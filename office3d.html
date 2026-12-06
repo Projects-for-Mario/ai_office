@@ -72,7 +72,7 @@
 <body>
 <div id="c"></div>
 <div class="top">
-  <div class="logo" style="display:flex;align-items:center;gap:6px;padding:4px 12px 4px 6px"><img src="/logo.png" alt="" style="width:34px;height:34px">ИИ-ОФИС</div>
+  <div class="logo" style="display:flex;align-items:center;gap:6px;padding:4px 12px 4px 6px"><img src="/logo.png" alt="" style="width:34px;height:34px"><div style="display:flex;flex-direction:column;line-height:1.05">ИИ-ОФИС<span id="verLbl" style="font:600 11px 'Segoe UI',sans-serif;opacity:.55;letter-spacing:.2px"></span></div></div>
   <div class="clock" id="clock">--:--</div>
   <div class="sp"></div>
   <div class="hint">колесо — приблизить · левая кнопка — двигать · правая — вращать · клик по сотруднику или цеху — управление</div>
@@ -1301,15 +1301,24 @@ const MENU = [
   {ic: '⏻', t: 'Выключить офис', d: 'остановить агентов и цеха', fn: () => askOff(), danger: 1},
 ];
 function menuBadgeOn(id){ const b = document.getElementById(id); return b && b.style.display !== 'none'; }
+function verStr(n){ n = parseInt(n, 10); return isNaN(n) ? '' : '1.' + Math.floor(n / 100) + '.' + (n % 100); }
+let CUR_MENU = MENU;
 function buildMenu(){
   const dd = document.getElementById('menuDD');
-  dd.innerHTML = MENU.map((m, i) => m.sep ? '<div class="mdsep"></div>' :
-    `<div class="mdi${m.danger ? ' danger' : ''}" onclick="menuPick(${i})">
+  CUR_MENU = MENU.slice();
+  if (menuBadgeOn('updBadge')) {           // пришло обновление — первым пунктом и крупно, чтобы было видно, где обновить
+    const notes = UPD && UPD.notes ? String(UPD.notes).slice(0, 90) + (String(UPD.notes).length > 90 ? '…' : '') : '';
+    CUR_MENU.unshift(UPD
+      ? {ic: '⬆️', t: 'Доступно обновление ' + verStr(UPD.version), d: 'нажми, чтобы установить' + (notes ? ' · ' + notes : ''), fn: () => doUpdate(), hot: 1}
+      : {ic: '⬆️', t: 'Есть новая версия экрана', d: 'нажми, чтобы обновить окно', fn: () => doUpdate(), hot: 1}, {sep: 1});
+  }
+  dd.innerHTML = CUR_MENU.map((m, i) => m.sep ? '<div class="mdsep"></div>' :
+    `<div class="mdi${m.danger ? ' danger' : ''}${m.hot ? ' hot' : ''}" onclick="menuPick(${i})">
        <span class="mdic">${m.ic}</span>
-       <span class="mdtx"><b>${H(m.t)}${m.badge && menuBadgeOn(m.badge) ? ' <span class="mddot">●</span>' : ''}</b><span>${H(m.d)}</span></span>
+       <span class="mdtx"><b>${H(m.t)}${m.hot || (m.badge && menuBadgeOn(m.badge)) ? ' <span class="badge">!</span>' : ''}</b><span>${H(m.d)}</span></span>
      </div>`).join('');
 }
-function menuPick(i){ closeMenu(); const m = MENU[i]; if (m && m.fn) m.fn(); }
+function menuPick(i){ closeMenu(); const m = CUR_MENU[i]; if (m && m.fn) m.fn(); }
 function toggleMenu(){ const dd = document.getElementById('menuDD'); if (dd.style.display === 'block') { closeMenu(); return; } buildMenu(); dd.style.display = 'block'; setTimeout(() => document.addEventListener('click', menuOutside), 0); }
 function closeMenu(){ document.getElementById('menuDD').style.display = 'none'; document.removeEventListener('click', menuOutside); }
 function menuOutside(e){ if (!e.target.closest('#menuDD') && e.target.id !== 'menuBtn') closeMenu(); }
@@ -1432,10 +1441,12 @@ async function updWatch(){
   UPD = srv;
   const fresh = (sg && PAGE_SIG && sg !== PAGE_SIG) || !!srv;
   const b = document.getElementById('updBadge'); b.style.display = fresh ? 'inline-block' : 'none';
-  document.getElementById('updBtn').title = srv ? ('Есть обновление офиса: версия ' + srv.version + (srv.notes ? ' — ' + srv.notes : '') + '. Нажми, чтобы обновить') :
+  document.getElementById('updBtn').title = srv ? ('Есть обновление офиса: версия ' + verStr(srv.version) + (srv.notes ? ' — ' + srv.notes : '') + '. Нажми, чтобы обновить') :
     fresh ? 'Есть новая версия экрана — нажми, чтобы обновить' : 'Обновить офис (F5)';
 }
 setTimeout(updWatch, 3000); setInterval(updWatch, 60000);
+async function showVersion(){ try { const d = await (await fetch('/api/changelog', {cache:'no-store'})).json(); if (d.version) document.getElementById('verLbl').textContent = 'версия ' + d.version; } catch {} }
+showVersion();
 function updMsg(t, d){ const b = document.getElementById('offBox'); b.style.display = 'grid'; document.getElementById('offA').style.display = 'none';
   document.getElementById('offT').textContent = t; document.getElementById('offD').innerHTML = d; }
 async function doUpdate(){
@@ -1443,7 +1454,7 @@ async function doUpdate(){
   let srv = UPD;
   try { await fetch('/api/ws/dist_check', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}); const d = await (await fetch('/api/dist', {cache:'no-store'})).json(); srv = d.update || srv; } catch {}
   if (!srv) { updMsg('🔄 Обновляю экран…', 'Новых версий на сервере нет — просто перезагружаю окно.'); setTimeout(() => location.reload(), 600); return; }
-  updMsg('⬇️ Ставлю версию ' + srv.version + '…', (srv.notes ? srv.notes + '<br><br>' : '') + 'Агенты продолжают работать. Офис перезапустится сам — окно обновится автоматически.');
+  updMsg('⬇️ Ставлю версию ' + verStr(srv.version) + '…', (srv.notes ? srv.notes + '<br><br>' : '') + 'Агенты продолжают работать. Офис перезапустится сам — окно обновится автоматически.');
   try { await fetch('/api/ws/dist_apply', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}); } catch {}
   await new Promise(r => setTimeout(r, 8000));
   for (let i = 0; i < 90; i++) { try { const r = await fetch('/api/whoami', {cache:'no-store'}); if (r.ok) break; } catch {} await new Promise(r => setTimeout(r, 2000)); }
@@ -1497,6 +1508,8 @@ async function doOff(){
 .menu-dd .mdtx b{font:700 14px 'Segoe UI',sans-serif;color:#fff}
 .menu-dd .mdtx span{font-size:12px;color:#9a96b0}
 .menu-dd .mddot{color:#e74c3c;font-size:11px}
+.menu-dd .mdi.hot{background:rgba(124,92,255,.16);box-shadow:inset 3px 0 0 #7c5cff}
+.menu-dd .mdi.hot b{color:#7c5cff}
 .menu-dd .mdsep{height:1px;background:#2e2a40;margin:5px 8px}
 #menuBadge{margin-left:2px}
 </style>

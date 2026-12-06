@@ -458,9 +458,21 @@ begin
       + 'Без них базовая работа идёт, но часть функций (видео-монтаж, анимация, голосовой помощник) будет недоступна.', mbInformation, MB_OK);
 end;
 
+procedure HideClutter;
+var rc: Integer;
+begin
+  { В папке программы человеку видны только ярлык, значок, settings.txt и ПРОЧТИ.txt — остальное прячем }
+  Exec(ExpandConstant('{cmd}'),
+    '/c attrib +h +s "{app}\*.py" "{app}\*.pyc" "{app}\*.pyd" "{app}\*.pyw" "{app}\*.pyi" "{app}\*.html" '
+    + '"{app}\*.mjs" "{app}\*.bmp" "{app}\*.ico" "{app}\*.png" "{app}\*.json" "{app}\*.bat" '
+    + '"{app}\license_public.txt" "{app}\license_server.txt" "{app}\revoked.json" 2>nul & '
+    + 'attrib -h -s "{app}\settings.txt" "{app}\ПРОЧТИ.txt" "{app}\office.ico" 2>nul',
+    '', SW_HIDE, ewWaitUntilTerminated, rc);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if CurStep = ssPostInstall then begin SetupRuntime(); CheckDeps(); SetProgress(100, 'Готово'); end;
+  if CurStep = ssPostInstall then begin SetupRuntime(); CheckDeps(); HideClutter(); SetProgress(100, 'Готово'); end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

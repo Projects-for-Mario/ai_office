@@ -61,9 +61,21 @@ def rj(p: Path, default=None):
 
 def wj(p: Path, data):
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(p.suffix + ".tmp")
+    tmp = p.with_suffix(p.suffix + f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, p)
+    for i in range(10):                      # Windows: файл могли на миг открыть (антивирус/чтение) — os.replace даёт WinError 5
+        try:
+            os.replace(tmp, p)
+            return
+        except PermissionError:
+            time.sleep(0.1 + i * 0.1)
+    try:                                      # в крайнем случае — прямая запись, лишь бы не потерять данные
+        p.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
 
 
 def pid_alive(pid: int) -> bool:

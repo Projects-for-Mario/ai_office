@@ -411,6 +411,7 @@ function goPanel(){
   const m = location.hash.match(/go=([^&]+)/); if (!m || !STATE) return;
   const [k, a, b] = decodeURIComponent(m[1]).split(':');
   history.replaceState(null, '', location.pathname + location.search);
+  DEEPLINK = EMBED && ['agent', 'tiktok', 'youtube', 'campaign', 'staff', 'role', 'brain', 'studio'].includes(k);
   ({ tiktok: () => openTikTok(a), youtube: () => openYouTube(a), campaign: () => openCampaign(a), agent: () => openDrawer(a, b || 'overview'),
      staff: () => openStaff(a), role: () => openRole(a), brain: () => openBrain(), studio: () => openStudio(), tasks: () => openTasks(),
      jobs: () => openJobs(), hire: () => openHire() }[k] || (() => {}))();
@@ -467,6 +468,8 @@ function drawLaunch(){
     <div class="tiles">${staff.map(([k, ic]) => { const i = STAFF_INFO[k] || [k, '']; return tile(ic, esc(i[0]), esc(String(i[1]).split(/(?<=\.)\s/)[0]), 'staff:' + k); }).join('')}
       ${(STATE.roles || []).map(r => tile('🎓', esc(r.name), esc(r.title || 'ИИ-сотрудник'), 'role:' + r.id)).join('')}</div>`;
 }
+let DEEPLINK = false;                         // открыли конкретный канал/раздел прямо из 3D — закрытие вернёт в офис, а не в пульт
+function backOrClose(){ if (DEEPLINK && parent !== window) { DEEPLINK = false; parent.postMessage({ closePanel: true }, location.origin); return true; } return false; }
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
@@ -924,7 +927,7 @@ async function loadJobs(){
 let CURROLE = null;
 function openDrawer(id, tab){ CUR=id; if (tab.startsWith('role:')){ CURROLE = tab.slice(5); tab='role'; } else CURROLE = null; CURTAB=tab; const a=STATE.agents.find(x=>x.id===id);
   $('#dtitle').textContent = a.name.toUpperCase(); $('#drawer').classList.add('open'); drawTab(); }
-function closeDrawer(){ $('#drawer').classList.remove('open'); CUR=null; }
+function closeDrawer(){ $('#drawer').classList.remove('open'); CUR=null; backOrClose(); }
 function drawTab(){
   $('#dtabs').innerHTML = (CURROLE ? [['role','👤 '+CURROLE]] : []).concat([['overview','📊 Обзор'],['videos','🎞 Готовые'],['log','📜 Журнал'],['opt','📈 Оптимизатор'],['qa','🔍 Контролёр'],['settings','⚙ Настройки']])
     .map(([k,l])=>`<div class="tab ${k===CURTAB?'on':''}" onclick="CURTAB='${k}';drawTab()">${l}</div>`).join('');
@@ -1262,7 +1265,7 @@ async function saveSet(key){ const r = await post('/api/settings',{agent:CUR,key
 
 // ---- задачи
 function openTasks(){ $('#tasksModal').classList.add('open'); renderTasks(); }
-function closeModal(id){ $('#'+id).classList.remove('open'); }
+function closeModal(id){ $('#'+id).classList.remove('open'); backOrClose(); }
 const OPENREP = new Set();   // открытые отчёты не закрываются при автообновлении
 function renderTasks(){
   const cols = [['todo','НУЖНО СДЕЛАТЬ'],['doing','В РАБОТЕ'],['done','ГОТОВО']];

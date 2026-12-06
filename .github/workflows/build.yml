@@ -1,6 +1,6 @@
 # Сборка и выпуск ИИ-офиса без ПК владельца.
 #  • Проверочная сборка (защищённая поставка + установщик, результат в «Artifacts») — коммит со словом [build].
-#  • Выпуск всем пользователям — коммит со словом [publish] в сообщении, или вручную:
+#  • Выпуск всем пользователям — коммит, сообщение которого НАЧИНАЕТСЯ с [publish], или вручную:
 #    Actions → «Сборка и выпуск» → Run workflow → publish = true.
 #    Выпуск = обновление на сервере лицензий (приходит в офисы с действующим ключом) + релиз с установщиком.
 name: Сборка и выпуск
@@ -26,13 +26,14 @@ concurrency:
 jobs:
   build:
     # сборка на Windows-сервере тратит минуты GitHub вдвое — запускаем только по метке или вручную
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build]') || contains(github.event.head_commit.message, '[publish]')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build]') || startsWith(github.event.head_commit.message, '[publish]')
     runs-on: windows-latest
     timeout-minutes: 60
     env:
       PYTHONUTF8: "1"
       HAS_SETUP_KEY: ${{ secrets.SETUP_KEY != '' }}
-      PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish || contains(github.event.head_commit.message, '[publish]') }}
+      # выпуск — только явно: кнопкой (publish = true) или коммитом, сообщение которого начинается с [publish]
+      PUBLISH: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish]')) }}
     steps:
       - uses: actions/checkout@v4
 
@@ -151,7 +152,7 @@ jobs:
           git config user.name "ai-office-ci"
           git config user.email "ci@users.noreply.github.com"
           git checkout --orphan ci-status
-          git rm -r --cached . -q
+          git read-tree --empty
           git add -f ci
           git commit -q -m "Сборка ${{ github.run_number }}: ${{ job.status }}"
           git push -f origin ci-status

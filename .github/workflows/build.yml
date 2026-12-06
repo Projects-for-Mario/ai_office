@@ -1,0 +1,157 @@
+# Сборка и выпуск ИИ-офиса без ПК владельца.
+#  • Проверочная сборка (защищённая поставка + установщик, результат в «Artifacts») — коммит со словом [build].
+#  • Выпуск всем пользователям — коммит со словом [publish] в сообщении, или вручную:
+#    Actions → «Сборка и выпуск» → Run workflow → publish = true.
+#    Выпуск = обновление на сервере лицензий (приходит в офисы с действующим ключом) + релиз с установщиком.
+name: Сборка и выпуск
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["version.json", "**.md"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Выпустить всем (обновление + релиз с установщиком)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # сборка на Windows-сервере тратит минуты GitHub вдвое — запускаем только по метке или вручную
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build]') || contains(github.event.head_commit.message, '[publish]')
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      PYTHONUTF8: "1"
+      HAS_SETUP_KEY: ${{ secrets.SETUP_KEY != '' }}
+      PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish || contains(github.event.head_commit.message, '[publish]') }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"      # у пользователей офис работает на 3.11 — модули и байткод собираются под неё
+
+      - name: Инструменты сборки (Nuitka, uv, Inno Setup)
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install nuitka ordered-set zstandard uv
+          $uv = Join-Path (python -c "import sysconfig;print(sysconfig.get_path('scripts'))") "uv.exe"
+          if (-not (Test-Path $uv)) { throw "uv.exe не найден" }
+          "UV_EXE=$uv" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          choco install innosetup -y --no-progress
+
+      - name: Что нового (из changelog.json, без пунктов для разработки)
+        shell: python
+        run: |
+          import json, os
+          cl = json.load(open("changelog.json", encoding="utf-8"))
+          e = cl[-1] if cl else {}
+          items = [i["x"] for i in e.get("items", []) if not i.get("dev")]
+          notes = (e.get("title", "") + ": " + "; ".join(items)).strip(": ")[:1500]
+          open("dist_notes.txt", "w", encoding="utf-8").write(notes)
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
+              f.write("RELEASE_NOTES<<EOF_NOTES\n" + notes + "\nEOF_NOTES\n")
+
+      - name: Сборка (защита кода + установщик)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          python build/ci_build.py --installer --notes-file dist_notes.txt 2>&1 | Tee-Object -FilePath dist/build.log
+          exit $LASTEXITCODE
+
+      - name: Результат сборки
+        id: res
+        shell: python
+        run: |
+          import json, os
+          r = json.load(open("dist/build_result.json", encoding="utf-8"))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              for k in ("version", "display", "zip", "installer"):
+                  f.write(f"{k}={r[k]}\n")
+          print(r)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ai_office_v${{ steps.res.outputs.display }}
+          path: |
+            ${{ steps.res.outputs.installer }}
+            ${{ steps.res.outputs.zip }}
+          retention-days: 30
+
+      # ---------------- выпуск всем ----------------
+      - name: Обновление на сервер лицензий (Cloudflare KV)
+        if: env.PUBLISH == 'true'
+        shell: pwsh
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if (-not $env:CLOUDFLARE_API_TOKEN) { throw "Нет секрета CLOUDFLARE_API_TOKEN — добавь его в Settings → Secrets → Actions" }
+          $kv = (Select-String -Path license_server/wrangler.toml -Pattern '^id = "([0-9a-f]+)"').Matches[0].Groups[1].Value
+          python -c "import json; v=json.load(open('version.json',encoding='utf-8')); json.dump({k:v.get(k) for k in ('version','date','notes')}, open('dist/latest.json','w',encoding='utf-8'), ensure_ascii=False)"
+          Push-Location license_server
+          npx --yes wrangler@3 kv key put --namespace-id $kv latest.zip --path "${{ steps.res.outputs.zip }}"
+          if ($LASTEXITCODE) { throw "не выложил latest.zip" }
+          npx --yes wrangler@3 kv key put --namespace-id $kv latest.json --path ../dist/latest.json
+          if ($LASTEXITCODE) { throw "не выложил latest.json" }
+          Pop-Location
+
+      - name: Новость в офисы
+        if: env.PUBLISH == 'true' && env.HAS_SETUP_KEY == 'true'
+        shell: python
+        env:
+          SETUP_KEY: ${{ secrets.SETUP_KEY }}
+        run: |
+          import json, os, urllib.request
+          url = open("license_server.txt", encoding="utf-8").read().strip().rstrip("/")
+          text = f"🆕 Версия ${{ steps.res.outputs.display }}: " + os.environ.get("RELEASE_NOTES", "")
+          req = urllib.request.Request(f"{url}/api/news/add?key={os.environ['SETUP_KEY']}", method="POST",
+                                       data=json.dumps({"text": text[:3000]}).encode(),
+                                       headers={"content-type": "application/json", "User-Agent": "ai-office-ci"})
+          print(urllib.request.urlopen(req, timeout=30).status)
+
+      - name: Номер версии — в репозиторий
+        if: env.PUBLISH == 'true'
+        shell: pwsh
+        run: |
+          git config user.name "ai-office-ci"
+          git config user.email "ci@users.noreply.github.com"
+          git add version.json
+          git commit -m "Версия ${{ steps.res.outputs.display }} выпущена [skip ci]"
+          git push
+
+      - name: Релиз с установщиком
+        if: env.PUBLISH == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${{ steps.res.outputs.display }}" "${{ steps.res.outputs.installer }}" --title "ИИ-офис ${{ steps.res.outputs.display }}" --notes-file dist_notes.txt
+
+      # Журнал и установщик — в служебную ветку ci-status: их можно забрать обычным git (без доступа к API)
+      - name: Статус сборки → ветка ci-status
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force ci | Out-Null
+          if (Test-Path dist/build.log) { Copy-Item dist/build.log ci/ }
+          if (Test-Path dist/build_result.json) { Copy-Item dist/build_result.json ci/ }
+          Get-ChildItem dist -Filter "AIOffice-Setup-*.exe" -ErrorAction SilentlyContinue | Copy-Item -Destination ci/
+          @{ status = "${{ job.status }}"; sha = "${{ github.sha }}"; run = "${{ github.run_number }}"; publish = "$env:PUBLISH" } | ConvertTo-Json | Out-File ci/status.json -Encoding utf8
+          git config user.name "ai-office-ci"
+          git config user.email "ci@users.noreply.github.com"
+          git checkout --orphan ci-status
+          git rm -r --cached . -q
+          git add -f ci
+          git commit -q -m "Сборка ${{ github.run_number }}: ${{ job.status }}"
+          git push -f origin ci-status

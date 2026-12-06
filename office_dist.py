@@ -32,8 +32,8 @@ CODE = ["office.py", "studio_ws.py", "office_dist.py", "office3d.html", "studio.
         "youtube_worker.py", "longvid.py", "tts_setup.py", "ig_login.py", "ig_probe.py", "ig_fetch.py", "banner_dl.py",
         "bleep.py", "budget_check.py", "ext_prep.py", "start_office.bat", "stop_office_force.bat", "office_license.py",
         "activate.html", "license_public.txt", "contacts.json", "revoked.json", "migrate_helper.py", "launcher.pyw",
-        "office.ico", "office_icon.png", "setup.ico", "wizard_small.bmp", "wizard_big.bmp", "installer.iss", "changelog.json", "ai_engines.py", "secure.py", "license_server.txt"]
-CODE_DIRS = ["design", "agency-agents", "skills", "tools/p5brush", "tools/jarvis_patch"]
+        "office.ico", "office_icon.png", "setup.ico", "wizard_small.bmp", "wizard_big.bmp", "changelog.json", "ai_engines.py", "secure.py", "license_server.txt"]
+CODE_DIRS = ["design/setup_ui", "agency-agents", "skills", "tools/p5brush", "tools/jarvis_patch"]
 # шаблоны агентов-нарезчиков: только код и нужные картинки, без settings/.env/data/venv
 AGENT_TEMPLATE_EXT = (".py", ".onnx", ".txt", ".bat", ".jpg", ".png", ".md")
 AGENT_SKIP = re.compile(r"^(settings\.txt|\.env.*|avatar_.*|.*session.*|.*\.db)$", re.I)
@@ -94,6 +94,23 @@ def _copy(src: Path, dst: Path):
 
 
 TEMPLATE_TYPES = {"comedy"}
+# своё у человека — обновление их не трогает
+USER_FILES = {"settings.txt", "agents.json", "staff_roles.json", "start_office.bat"}
+# после перехода на защищённую поставку у человека удаляются старые открытые исходники ядра
+OBSOLETE = ["office_license.py", "studio_ws.py", "ai_engines.py", "office_dist.py", "secure.py", "installer.iss"]
+
+
+def _protect(out: Path) -> bool:
+    """Защита кода (ядро → машинный код, остальное → байткод). Включается на сборщике: AIOFFICE_PROTECT=1."""
+    if os.environ.get("AIOFFICE_PROTECT") != "1":
+        return False
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("aio_protect", BASE / "build" / "protect.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    rep = mod.protect(out)
+    log(f"код защищён: ядро {len(rep['core'])} модулей, байткод {len(rep['bytecode'])} файлов")
+    return True
 # Хэштег канала владельца в коде шаблона → хэштег из названия канала самого пользователя (CHANNEL_NAME).
 OWNER_TAG = '"#смехотерапия"'
 BRAND_TAG_DEF = ('\n\ndef _brand_tag():\n'
@@ -215,9 +232,15 @@ def dist_build(notes: str = "") -> str:
         OUT.mkdir(parents=True)
         try:
             import office_license
-            office_license.ensure_keys()          # открытый ключ проверки — в сборку, закрытый остаётся у владельца
+            # Открытый ключ проверки — в сборку, закрытый остаётся у владельца. ВАЖНО: ensure_keys() без закрытого
+            # ключа создала бы НОВУЮ пару и подменила license_public.txt — все выданные ключи перестали бы работать.
+            # Поэтому трогаем ключи только там, где закрытый ключ есть (у владельца), а на сборщике берём файл как есть.
+            if office_license.has_private():
+                office_license.ensure_keys()
         except Exception as e:
             log(f"ключи активации: {e}")
+        if not (BASE / "license_public.txt").exists():
+            raise RuntimeError("нет license_public.txt — без него ни один ключ активации не пройдёт проверку")
         for f in CODE:
             if (BASE / f).exists():
                 _copy(BASE / f, OUT / f)
@@ -236,7 +259,13 @@ def dist_build(notes: str = "") -> str:
         # шаблоны агентов-нарезчиков. Новым людям нужен только «юмор» (из него клонируются их каналы);
         # агент Рехаба — личный, в поставку не идёт. Из шаблона убираем следы канала владельца.
         seen = set()
-        for a in O["load_agents"]():
+        srcs = [{"type": t, "folder": str(BASE / "templates_src" / t)} for t in TEMPLATE_TYPES
+                if (BASE / "templates_src" / t).exists()]
+        try:
+            srcs += O["load_agents"]()
+        except Exception:
+            pass
+        for a in srcs:
             t = a.get("type")
             if t not in TEMPLATE_TYPES or t in seen or not Path(a["folder"]).exists():
                 continue
@@ -260,10 +289,6 @@ def dist_build(notes: str = "") -> str:
         (OUT / "settings.txt").write_text(_settings_template(), encoding="utf-8")
         (OUT / "agents.json").write_text("[]", encoding="utf-8")
         (OUT / "staff_roles.json").write_text("[]", encoding="utf-8")
-        v = version()
-        nv = {"version": int(v.get("version", 0)) + 1, "date": dt.datetime.now().isoformat(timespec="minutes"),
-              "notes": notes.strip()[:2000], "code": CODE + [f"{d}/" for d in CODE_DIRS]}
-        (OUT / "version.json").write_text(json.dumps(nv, ensure_ascii=False, indent=1), encoding="utf-8")
         (OUT / "ПРОЧТИ.txt").write_text(README, encoding="utf-8")
         bad = _scan_secrets(OUT)
         bad += [f"{f.name}: закрытый ключ" for f in OUT.rglob("*") if f.name in ("license_private.key", "licenses_issued.json", "license.key")]
@@ -272,6 +297,14 @@ def dist_build(notes: str = "") -> str:
             STATE["msg"] = "⛔ Сборка отменена — нашёл похожее на ключи: " + "; ".join(bad[:5])
             log(STATE["msg"])
             return STATE["msg"]
+        protected = _protect(OUT)
+        v = version()
+        files = sorted(str(f.relative_to(OUT)).replace("\\", "/") for f in OUT.rglob("*") if f.is_file())
+        nv = {"version": int(v.get("version", 0)) + 1, "date": dt.datetime.now().isoformat(timespec="minutes"),
+              "notes": notes.strip()[:2000], "protected": protected,
+              "code": [f for f in files if f not in USER_FILES and f != "version.json" and not f.startswith("design/")],
+              "remove": OBSOLETE if protected else []}
+        (OUT / "version.json").write_text(json.dumps(nv, ensure_ascii=False, indent=1), encoding="utf-8")
         VERSION_FILE.write_text(json.dumps(nv, ensure_ascii=False, indent=1), encoding="utf-8")
         z = DIST / f"ai_office_v{nv['version']}.zip"
         with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -341,7 +374,9 @@ def build_installer(notes: str = "") -> str:
     if not msg.startswith("✅"):
         return msg
     # uv — ставит программе свой Python при установке (без него у человека ничего не заработает)
-    uv = next((p for p in (BASE / "tts" / "uvpkg").rglob("uv.exe") if p.is_file()), None) if (BASE / "tts" / "uvpkg").exists() else None
+    uv = Path(os.environ["UV_EXE"]) if os.environ.get("UV_EXE") and Path(os.environ["UV_EXE"]).exists() else None
+    if not uv and (BASE / "tts" / "uvpkg").exists():
+        uv = next((p for p in (BASE / "tts" / "uvpkg").rglob("uv.exe") if p.is_file()), None)
     if not uv:
         STATE["msg"] = "⚠️ не нашёл uv.exe (tts\\uvpkg) — без него установщик не соберу"
         return STATE["msg"]
@@ -360,7 +395,7 @@ def build_installer(notes: str = "") -> str:
     v = version()["version"]
     vs = ver_str(v)
     STATE["msg"] = "⏳ собираю установщик…"
-    r = subprocess.run([str(iscc), f"/DSrcDir={OUT}", f"/DOutDir={DIST}", f"/DAppVersion={vs}", "/Q", str(OUT / "installer.iss")],
+    r = subprocess.run([str(iscc), f"/DSrcDir={OUT}", f"/DOutDir={DIST}", f"/DAppVersion={vs}", "/Q", str(BASE / "installer.iss")],
                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800, creationflags=NOWIN)
     exe = DIST / f"AIOffice-Setup-v{vs}.exe"
     if r.returncode or not exe.exists():
@@ -494,6 +529,39 @@ def check(force: bool = False) -> dict:
     return {"ok": True, "update": STATE["update"]}
 
 
+def _put(dst: Path, data: bytes):
+    """Записать файл обновления. Загруженный модуль ядра (.pyd) Windows перезаписать не даёт, но даёт переименовать:
+    старый уходит в *.aio_old (удалится при следующем запуске), новый ложится на его место."""
+    tmp = dst.with_name(dst.name + ".aio_new")
+    tmp.write_bytes(data)
+    try:
+        os.replace(tmp, dst)
+    except PermissionError:
+        old = dst.with_name(f"{dst.name}.{int(time.time())}.aio_old")
+        os.replace(dst, old)
+        os.replace(tmp, dst)
+
+
+def _cleanup_old():
+    for f in list(BASE.glob("*.aio_old")) + list(BASE.glob("*.aio_new")):
+        try:
+            f.unlink()
+        except OSError:
+            pass
+    # переход с открытой версии: старое обновление не умело удалять файлы — убираем исходники ядра,
+    # если рядом уже стоит его скомпилированная версия (иначе код остался бы лежать открытым).
+    # У владельца исходники — рабочий код, там ничего не трогаем.
+    if (BASE / "license_private.key").exists() or cfg().get("UPDATE_SOURCE") == "self":
+        return
+    for rel in OBSOLETE:
+        f = BASE / rel
+        if f.suffix == ".py" and f.is_file() and (list(BASE.glob(f"{f.stem}.*.pyd")) or list(BASE.glob(f"{f.stem}.*.so"))):
+            try:
+                f.unlink()
+            except OSError:
+                pass
+
+
 def apply() -> str:
     c = cfg()
     if STATE["busy"]:
@@ -528,13 +596,19 @@ def apply() -> str:
             dst.parent.mkdir(parents=True, exist_ok=True)
             if rel == "office.py":
                 continue            # office.py — последним, он перезапускает офис
-            dst.write_bytes(zf.read(name))
+            _put(dst, zf.read(name))
             n += 1
+        for rel in remote.get("remove") or []:          # старые открытые исходники после перехода на защищённую поставку
+            f = BASE / rel
+            if ".." not in Path(rel).parts and f.is_file():
+                (bk / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(f, bk / rel)
+                f.unlink()
         VERSION_FILE.write_text(json.dumps(remote, ensure_ascii=False, indent=1), encoding="utf-8")
         (BASE / "whatsnew.json").write_text(json.dumps({"version": ver_str(remote.get("version")), "notes": remote.get("notes", ""),
                                                         "shown": False}, ensure_ascii=False), encoding="utf-8")
         if f"{root}/office.py" in zf.namelist():
-            (BASE / "office.py").write_bytes(zf.read(f"{root}/office.py"))
+            _put(BASE / "office.py", zf.read(f"{root}/office.py"))     # новая дата office.py → офис перезапустится
             n += 1
         STATE["update"] = None
         STATE["msg"] = f"✅ Офис обновлён до версии {ver_str(remote.get('version'))} ({n} файлов). {remote.get('notes', '')}"
@@ -559,6 +633,7 @@ def loop():
 
 
 def start():
+    _cleanup_old()
     threading.Thread(target=loop, daemon=True).start()
 
 

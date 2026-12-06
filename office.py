@@ -752,13 +752,26 @@ for _col in ("result", "backup"):
     except sqlite3.OperationalError:
         pass
 olock = threading.Lock()
+def _onetime_keys() -> list[str]:
+    """Ключи разовых правок владельца. В исходнике — читаем сами себя; в скомпилированной поставке исходника нет,
+    поэтому сборка кладёт рядом office_onetime.txt со списком (иначе эти правки запустились бы у чужих людей)."""
+    me = Path(__file__)
+    if me.suffix == ".py" and me.exists():
+        try:
+            return re.findall(r'(?m)^if ometa\("([^"]+)"\) != "done"', me.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    f = BASE / "office_onetime.txt"
+    return f.read_text(encoding="utf-8").split() if f.exists() else []
+
+
 # Разовые правки ниже («if ometa(…) != "done"») — под каналы владельца. В копиях офиса у других людей (и в новом
 # офисе с пустой базой) они не нужны и не должны запускаться — помечаем их выполненными до того, как дойдёт очередь.
 try:
     _st = (BASE / "settings.txt").read_text(encoding="utf-8-sig", errors="replace") if (BASE / "settings.txt").exists() else ""
     OWNER_OFFICE = (BASE / "license_private.key").exists() or bool(re.search(r"(?m)^\s*UPDATE_SOURCE\s*=\s*self", _st))
     if not OWNER_OFFICE or not odb.execute("SELECT 1 FROM meta LIMIT 1").fetchone():
-        for _k in re.findall(r'(?m)^if ometa\("([^"]+)"\) != "done"', Path(__file__).read_text(encoding="utf-8")):
+        for _k in _onetime_keys():
             odb.execute("INSERT OR IGNORE INTO meta(key, value) VALUES(?, 'done')", (_k,))
         odb.commit()
 except Exception:
@@ -6562,7 +6575,7 @@ def hire_clone(name: str, aid: str, niche: str, queries: str, channel_name: str)
         return f"Папка {dst} уже есть"
     dst.mkdir(parents=True)
     for f in srcdir.iterdir():
-        if f.is_file() and (f.suffix.lower() in (".py", ".onnx", ".bat", ".txt", ".jpg", ".png")) and f.name != "settings.txt":
+        if f.is_file() and (f.suffix.lower() in (".py", ".pyc", ".onnx", ".bat", ".txt", ".jpg", ".png")) and f.name != "settings.txt":
             shutil.copy2(f, dst / f.name)
     base = (srcdir / "settings.txt").read_text(encoding="utf-8-sig", errors="replace")
     keep = []

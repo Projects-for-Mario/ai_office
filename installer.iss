@@ -51,7 +51,7 @@ FinishedLabel=Всё готово. Офис откроется в отдельн
 
 [Files]
 ; код программы — обновляется всегда
-Source: "{#SrcDir}\*"; DestDir: "{app}"; Excludes: "settings.txt,agents.json,staff_roles.json,contacts.json,start_office.bat,tools\uv\*"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#SrcDir}\*"; DestDir: "{app}"; Excludes: "settings.txt,agents.json,staff_roles.json,contacts.json,start_office.bat,tools\uv\*,installer.iss,*.pyi,\design"; Flags: recursesubdirs createallsubdirs ignoreversion
 ; настройки и списки — только если их ещё нет (у существующего офиса ничего не перезаписывается)
 Source: "{#SrcDir}\settings.txt"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "{#SrcDir}\agents.json"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall
@@ -62,6 +62,15 @@ Source: "{#SrcDir}\tools\uv\*"; DestDir: "{app}\runtime\uv"; Flags: recursesubdi
 
 ; картинки окна установщика (во временную папку)
 Source: "{#SrcDir}\design\setup_ui\*.bmp"; Flags: dontcopy
+
+[Dirs]
+; служебные папки — скрытые: у человека в папке программы только то, что нужно для запуска
+Name: "{app}\runtime"; Attribs: hidden
+Name: "{app}\agency-agents"; Attribs: hidden
+Name: "{app}\remotion_studio"; Attribs: hidden
+Name: "{app}\skills"; Attribs: hidden
+Name: "{app}\templates"; Attribs: hidden
+Name: "{app}\tools"; Attribs: hidden
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\runtime\venv\Scripts\pythonw.exe"; Parameters: """{app}\launcher.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\office.ico"; Check: WantStart

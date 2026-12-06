@@ -1589,7 +1589,7 @@ def tiktok_install():
             r = subprocess.run([str(tt_python()), "-m", "pip", "install", "--upgrade", "tiktok-uploader"], stdout=lf,
                                stderr=lf, stdin=subprocess.DEVNULL, timeout=1500, creationflags=0x08000000 if IS_WIN else 0)
         if r.returncode != 0:
-            raise RuntimeError("pip не смог поставить tiktok-uploader — смотри F:\\ai_office\\tiktok\\install.log")
+            raise RuntimeError(f"pip не смог поставить tiktok-uploader — смотри {BASE / 'tiktok' / 'install.log'}")
         (TT_DIR / "installed.ok").write_text(dt.datetime.now().isoformat(timespec="minutes"), encoding="utf-8")
         TT_STATE["msg"] = "✅ загрузчик TikTok установлен — теперь «Войти в TikTok»"
         log("TikTok: загрузчик установлен")
@@ -7368,7 +7368,7 @@ def offline_tts_install():
             r = subprocess.run([str(office_python()), "-m", "pip", "install", "--upgrade", "piper-tts"], stdout=lf, stderr=lf,
                                stdin=subprocess.DEVNULL, timeout=1200, creationflags=0x08000000 if IS_WIN else 0)
         if r.returncode != 0:
-            raise RuntimeError("pip не смог поставить piper-tts — смотри F:\\ai_office\\voices\\install.log")
+            raise RuntimeError(f"pip не смог поставить piper-tts — смотри {BASE / 'voices' / 'install.log'}")
         name = offline_voice_name()                 # ru_RU-dmitri-medium
         lang, spk, q = name.split("-", 2)
         base = f"https://huggingface.co/rhasspy/piper-voices/resolve/main/{lang.split('_')[0]}/{lang}/{spk}/{q}/{name}"

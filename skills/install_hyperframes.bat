@@ -24,8 +24,8 @@ call npx --yes hyperframes@latest skills update
 echo.
 echo Шаг 2 из 2: проверяю, что команда работает...
 call npx --yes hyperframes@latest --version
-if not exist "F:\ai_office\hyperframes" mkdir "F:\ai_office\hyperframes"
+if not exist "%~dp0..\hyperframes" mkdir "%~dp0..\hyperframes"
 echo.
-echo ГОТОВО. Папка для проектов: F:\ai_office\hyperframes
+echo ГОТОВО. Папка для проектов: %~dp0..\hyperframes
 echo Пришлите Claude скриншот этого окна.
 pause

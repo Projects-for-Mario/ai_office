@@ -411,14 +411,28 @@ async function createWs(){ const r = await post('/api/ws/create', readForm()); t
 // ---------------- склад
 function viewTools(){
   const t = S.tools;
+  const st = [S.install, S.tooltest].filter(Boolean).join(' · ');
   $('#view').innerHTML = `<h2>🧰 Склад инструментов</h2><p class="muted">Всё, чем умеют пользоваться сотрудники цехов. ИИ-архитектор собирает цеха только из того, что здесь есть.</p>
+    <div id="toolState" class="card" style="${st ? '' : 'display:none'}">${esc(st)}</div>
     <div class="grid">${t.map(x => `<div class="card"><div class="tool"><span class="em">${esc(x.emoji)}</span><div><b>${esc(x.name)}</b> ${x.ok ? '<span class="ok-dot">● готов</span>' : '<span class="no-dot">● не установлен</span>'}
-      <div class="muted">${esc(x.what)}</div>${x.source ? `<div class="muted"><a href="${esc(x.source)}" target="_blank">${esc(x.source)}</a></div>` : ''}</div></div></div>`).join('')}</div>
+      <div class="muted">${esc(x.what)}</div>${x.source ? `<div class="muted"><a href="${esc(x.source)}" target="_blank">${esc(x.source)}</a></div>` : ''}
+      ${x.install || x.test ? `<div class="row" style="margin-top:8px">${x.install ? `<button class="btn go" onclick="toolAct('tool_install','${esc(x.id)}')">Установить</button>` : ''}${x.test ? `<button class="btn" onclick="toolAct('tool_test','${esc(x.id)}')">Проверить</button>` : ''}</div>` : ''}</div></div></div>`).join('')}</div>
     <h3>➕ Подключить инструмент из GitHub</h3>
     <div class="card"><label style="margin-top:0">Ссылка на репозиторий</label><input type="text" id="ghUrl" placeholder="https://github.com/автор/репозиторий">
       <label>Зачем он (необязательно)</label><input type="text" id="ghNote" placeholder="Например: генерация музыки без авторских прав">
       <div class="row" style="margin-top:10px"><button class="btn go" onclick="addGh()">Поручить ИИ-программисту</button></div>
       <p class="muted">Программист изучит репозиторий, поставит его в отдельную папку склада (систему не трогает) и заведёт карточку. Установка начнётся, когда ты подтвердишь задачу на доске задач.</p></div>`;
+}
+let toolTimer = null;
+async function toolAct(path, id){
+  const r = await post('/api/ws/' + path, { id });
+  toast(r.msg);
+  clearInterval(toolTimer);
+  toolTimer = setInterval(async () => {          // ход установки/проверки — пока идёт, обновляем склад
+    await load();
+    if (location.hash.slice(1).split('/')[0] === 'tools' && !document.querySelector('.modal.open')) viewTools();
+    if (![S.install, S.tooltest].some(x => (x || '').startsWith('⏳'))) clearInterval(toolTimer);
+  }, 4000);
 }
 async function addGh(){ const r = await post('/api/ws/tool_github', { url: $('#ghUrl').value.trim(), note: $('#ghNote').value.trim() }); toast(r.msg); }
 

@@ -977,7 +977,7 @@ async function openStaff(key){
       <button class="btn go" onclick="hireAI()">🔎 Найти и нанять</button>
       <p class="note">HR сам придумает сотрудника (имя, должность, инструкцию), посадит в «Новые сотрудники» и сразу отправит на обучение.</p>
       <h4 style="margin-top:20px">📺 Нанять новый канал (копия юмор-агента)</h4><div class="form-row"><label>Имя отдела</label><input id="hr_name" placeholder="Например: Авто-угар"></div>
-      <div class="form-row"><label>id латиницей (папка будет F:\\id_agent)</label><input id="hr_id" placeholder="auto"></div>
+      <div class="form-row"><label>id латиницей (папка канала — agents\\id в папке программы)</label><input id="hr_id" placeholder="auto"></div>
       <div class="form-row"><label>Ниша</label><select class="btn" id="hr_niche">${r.niches.map(n=>`<option>${n}</option>`).join('')}<option value="">своя (впишу запросы)</option></select></div>
       <div class="form-row"><label>Свои поисковые запросы через | (для своей ниши)</label><input id="hr_q" placeholder="приколы на рыбалке|рыбаки смешно"></div>
       <div class="form-row"><label>Название канала (водяной знак)</label><input id="hr_ch" placeholder="АВТО-УГАР"></div>

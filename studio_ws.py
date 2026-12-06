@@ -182,10 +182,30 @@ def builtin_tools() -> list[dict]:
                 f'пример — {P5B / "examples" / "watercolor_sun.js"}. Рендер ~0.5 сек на кадр 1080×1920 — для длинных сцен делай короткие петли или PNG + ffmpeg. '
                 f'Если ok=false: в папке {P5B} выполни npm install.',
          "source": "https://github.com/acamposuribe/p5.brush"},
-        {"id": "hyperframes", "emoji": "🧩", "name": "HyperFrames (графика и анимация из HTML → видео)",
-         "ok": any("hyperframes" in x for x in _skills()) or (BASE / "skills" / "install_hyperframes.bat").exists(),
-         "what": "анимированные титры, инфографика, моушн-дизайн на HTML/CSS/JS с рендером в mp4",
-         "how": "npx --yes hyperframes@latest (команды: --help); проекты — в папке ролика"},
+        {"id": "hyperframes", "emoji": "🧩", "name": "HyperFrames (ролик из слов, графика и анимация из HTML → видео)",
+         "ok": any("hyperframes" in x for x in _skills()),
+         "what": "ролик по текстовому описанию, анимированные титры, инфографика, моушн-дизайн на HTML/CSS/JS с рендером в mp4; "
+                 "сотни готовых блоков (registry) и подбор музыки/медиа (media-use)",
+         "how": f"npx --yes hyperframes@latest (команды: --help); инструкции — скиллы hyperframes* в {SKILLS_DIR}; "
+                f"проекты — в папке ролика. Если ok=false — установка со склада (нужен Node.js 22+)",
+         "source": "https://github.com/heygen-com/hyperframes"},
+        {"id": "remotion_skills", "emoji": "🎞", "name": "Скиллы Remotion (анимации кодом, субтитры «каждое слово под голос»)",
+         "ok": any(x.startswith("remotion") for x in _skills()),
+         "what": "официальные инструкции от создателей Remotion: как правильно делать анимации, переходы, графики, "
+                 "субтитры с подсветкой слова под голос, рендер — агент делает ролики в Remotion без ошибок новичка",
+         "how": f"прочитай SKILL.md скилла remotion-best-practices в {SKILLS_DIR} и нужные rules/*.md (субтитры — captions); "
+                f"проект Remotion офиса — {remotion_dir()}",
+         "source": "https://github.com/remotion-dev/skills"},
+        {"id": "video_effects", "emoji": "✨", "name": "Эффекты для видео «говорю в камеру» (больше 50 эффектов)",
+         "ok": (VFX / "SKILL.md").exists(),
+         "what": "находит лицо, вырезает человека из комнаты, кладёт графику за спину и следит, чтобы ничего не закрывало лицо. "
+                 "Например: glass-widgets — стеклянные виджеты вокруг головы; orbit — ролики кружат вокруг; spotlight — свет гаснет, "
+                 "человек в луче; tap — кнопка «Подписаться» жмётся сама; checklist — чек-лист под подбородком; reject-stamp — штамп «нет». "
+                 "Можно по времени: «orbit с 3 по 6 секунду». Рендер 1080p, звук не меняется, субтитров нет — их делает этап субтитров",
+         "how": f"прочитай {VFX / 'SKILL.md'} и делай по нему; работай из папки {VFX}. Окружение уже готово — scripts/setup.sh НЕ запускай, "
+                f"Python скилла: {VFX / '.venv' / 'Scripts' / 'python.exe'}. Сначала проверка кадров (--still), потом рендер; "
+                f"результат — *_effects.mp4 рядом с исходником, звук не меняется",
+         "source": "https://github.com/Vibha-Ramprakash/claude-video-effects"},
         {"id": "publish", "emoji": "📤", "name": "Публикация TikTok / YouTube", "ok": True,
          "what": "этап «Публикация» сам выкладывает final.mp4 по расписанию цеха (вход в аккаунты — в настройках цеха)",
          "how": "ничего делать не нужно: положи final.mp4 и publish.json {title, description, hashtags}."},
@@ -258,13 +278,21 @@ def _pixabay() -> str:
         return ""
 
 
+INSTALLABLE = {"contentskills", "jarvis", "hyperframes", "remotion_skills", "video_effects"}
+TESTABLE = {"p5brush"}
+
+
 def tools_all() -> list[dict]:
     extra = rj(TOOLS / "tools.json", []) or []
     for t in extra:
         t.setdefault("emoji", "🧩")
         t["ok"] = bool(t.get("ok", True)) and (not t.get("path") or Path(t["path"]).exists())
         t["custom"] = True
-    return builtin_tools() + extra
+    out = builtin_tools() + extra
+    for t in out:
+        t["install"] = t.get("id") in INSTALLABLE and not t.get("ok")
+        t["test"] = t.get("id") in TESTABLE and bool(t.get("ok"))
+    return out
 
 
 def tools_text() -> str:
@@ -371,6 +399,8 @@ def _node_ok() -> tuple[str, int]:
     return "", 0
 
 
+SKILLS_DIR = Path.home() / ".claude" / "skills"   # скиллы агентов (Claude Code читает их отсюда)
+VFX = SKILLS_DIR / "effects"                       # claude-video-effects: 51 эффект для роликов «говорю в камеру»
 JRV = BASE / "tools" / "jarvis"            # Джарвис: голосовой помощник офиса (русский, мозг — Claude Code)
 JRV_PATCH = BASE / "tools" / "jarvis_patch"
 
@@ -425,10 +455,133 @@ def jarvis_install() -> str:
     return "Ставлю Джарвиса — 3–6 минут"
 
 
+# Скиллы для агентов: что ставить и как проверить, что встало
+SKILL_TOOLS = {
+    "hyperframes": {"label": "HyperFrames", "node": 22,
+                    "cmds": [["npx", "--yes", "hyperframes@latest", "skills", "update"]],
+                    "ok": lambda: any("hyperframes" in x for x in _skills())},
+    "remotion_skills": {"label": "Скиллы Remotion", "node": 22,
+                        "cmds": [["npx", "--yes", "skills", "add", "remotion-dev/skills", "-g", "-a", "claude-code", "-y"]],
+                        "ok": lambda: any(x.startswith("remotion") for x in _skills())},
+    # скилл ждёт своё окружение .venv в своей папке (у него это делает bash scripts/setup.sh — на Windows bash обычно нет),
+    # поэтому окружение создаём сами на Python офиса: тогда команды из его SKILL.md работают как есть
+    "video_effects": {"label": "Эффекты для видео", "repo": ("Vibha-Ramprakash", "claude-video-effects"), "dest": VFX,
+                      "own_venv": ["-r", "requirements.txt", "faster-whisper"], "ffmpeg": True,
+                      "ok": lambda: (VFX / "SKILL.md").exists() and _py_works(VFX / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))},
+}
+
+
+def _get_repo(owner: str, repo: str, dest: Path, say) -> bool:
+    """Скачать репозиторий в dest (git, иначе архивом). Старую копию заменяем целиком."""
+    import io
+    import zipfile
+    tmp = dest.with_name(dest.name + "_new")
+    shutil.rmtree(tmp, ignore_errors=True)
+    git = shutil.which("git")
+    if git:
+        say(f"⏳ скачиваю {owner}/{repo} (git)…")
+        subprocess.run([git, "clone", "--depth", "1", f"https://github.com/{owner}/{repo}.git", str(tmp)],
+                       capture_output=True, timeout=1800, creationflags=NOWIN)
+    if not tmp.exists():
+        say(f"⏳ скачиваю {owner}/{repo} (архив)…")
+        data = urllib.request.urlopen(urllib.request.Request(f"https://github.com/{owner}/{repo}/archive/HEAD.zip",
+                                                             headers={"User-Agent": "ai-office"}), timeout=900).read()
+        unz = dest.with_name(dest.name + "_unz")
+        shutil.rmtree(unz, ignore_errors=True)
+        zipfile.ZipFile(io.BytesIO(data)).extractall(unz)
+        shutil.move(str(next(unz.iterdir())), str(tmp))
+        shutil.rmtree(unz, ignore_errors=True)
+    if not tmp.exists():
+        return False
+    shutil.rmtree(tmp / ".git", ignore_errors=True)
+    shutil.rmtree(dest, ignore_errors=True)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(tmp), str(dest))
+    return True
+
+
+def _skill_install(tid: str) -> str:
+    spec = SKILL_TOOLS[tid]
+    name = spec["label"]
+    if STATE.get("install", "").startswith("⏳"):
+        return STATE["install"]
+
+    def run():
+        logf = BASE / "tools" / f"{tid}_install.log"
+        logf.parent.mkdir(parents=True, exist_ok=True)
+        lg = open(logf, "a", encoding="utf-8")
+
+        def say(m):
+            STATE["install"] = f"{name}: {m}" if not m.startswith(("⏳", "✅", "⚠️")) else m.replace("⏳ ", f"⏳ {name}: ", 1) \
+                .replace("✅ ", f"✅ {name}: ", 1).replace("⚠️ ", f"⚠️ {name}: ", 1)
+            lg.write(time.strftime("%d.%m %H:%M:%S  ") + STATE["install"] + "\n")
+            lg.flush()
+
+        try:
+            env = dict(os.environ)
+            if spec.get("node"):
+                node, ver = _node_ok()
+                if ver < spec["node"]:
+                    say(f"⏳ нужен Node.js {spec['node']}+ (сейчас {ver or 'нет'}) — ставлю (winget, без окон)…")
+                    for verb in ("install", "upgrade"):
+                        subprocess.run(["winget", verb, "--id", "OpenJS.NodeJS.LTS", "-e", "--silent", "--accept-package-agreements",
+                                        "--accept-source-agreements"], stdout=lg, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                       timeout=1800, creationflags=NOWIN)
+                    node, ver = _node_ok()
+                    if ver < spec["node"]:
+                        say(f"⚠️ нужен Node.js {spec['node']}+ (сейчас {ver or 'нет'}). Поставь Node.js LTS с nodejs.org и нажми «Установить» ещё раз")
+                        return
+                env["PATH"] = os.pathsep.join([str(Path(node).parent), env.get("PATH", "")])
+            if spec.get("repo"):
+                if not _get_repo(*spec["repo"], spec["dest"], say):
+                    say("⚠️ не получилось скачать с GitHub — проверь интернет и нажми ещё раз")
+                    return
+            for cmd in spec.get("cmds", []):
+                say(f"⏳ {' '.join(cmd[:4])}…")
+                full = ["cmd", "/c", *cmd] if os.name == "nt" else cmd
+                r = subprocess.run(full, env=env, stdout=lg, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                   timeout=1800, creationflags=NOWIN)
+                if r.returncode:
+                    say(f"⚠️ команда не прошла (код {r.returncode}). Подробности: {logf}")
+                    return
+            if spec.get("ffmpeg") and not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+                say("⏳ ставлю ffmpeg (winget)…")
+                subprocess.run(["winget", "install", "--id", "Gyan.FFmpeg", "-e", "--silent", "--accept-package-agreements",
+                                "--accept-source-agreements"], stdout=lg, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                               timeout=1800, creationflags=NOWIN)
+            if spec.get("own_venv"):
+                d = spec["dest"]
+                vpy = d / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+                base_py = Path(sys.executable)
+                if base_py.name.lower() == "pythonw.exe":
+                    base_py = base_py.with_name("python.exe")
+                if not _py_works(vpy):
+                    say("⏳ готовлю окружение Python для скилла…")
+                    shutil.rmtree(d / ".venv", ignore_errors=True)
+                    subprocess.run([str(base_py), "-m", "venv", str(d / ".venv")], stdout=lg, stderr=subprocess.STDOUT,
+                                   stdin=subprocess.DEVNULL, timeout=900, creationflags=NOWIN)
+                say("⏳ ставлю пакеты (поиск лица, вырезание фона, распознавание речи) — 3–10 минут…")
+                r = subprocess.run([str(vpy), "-m", "pip", "install", "-q", *spec["own_venv"]], cwd=str(d), stdout=lg,
+                                   stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=3600, creationflags=NOWIN)
+                if r.returncode:
+                    say(f"⚠️ пакеты не поставились. Подробности: {logf}")
+                    return
+            say("✅ установлено — цеха видят его на складе" if spec["ok"]() else f"⚠️ установка прошла, но скилл не найден. Подробности: {logf}")
+        except Exception as e:
+            say(f"⚠️ {e}")
+        finally:
+            lg.close()
+    STATE["install"] = f"⏳ {name}: начинаю установку…"
+    threading.Thread(target=run, daemon=True).start()
+    return f"Ставлю «{name}» — ход видно на складе"
+
+
 def tool_install(tid: str) -> str:
     """Установка большого инструмента склада в фоне: ход — в STATE['install'] и tools/<id>_install.log."""
     if tid == "jarvis":
         return jarvis_install()
+    if tid in SKILL_TOOLS:
+        return _skill_install(tid)
     if tid != "contentskills":
         return "Для этого инструмента установки пока нет"
     if STATE.get("install", "").startswith("⏳"):
@@ -578,6 +731,15 @@ def ensure_tools():
     threading.Thread(target=_setup_venv, daemon=True).start()
 
 
+def _py_works(py: Path) -> bool:
+    """Python реально запускается (а не только лежит файлом)."""
+    try:
+        return py.exists() and subprocess.run([str(py), "-c", "import sys"], capture_output=True, timeout=60,
+                                              creationflags=NOWIN).returncode == 0
+    except Exception:
+        return False
+
+
 def _setup_venv():
     STATE["setup"] = "⏳ ставлю Python студии (pillow, moviepy, edge-tts, faster-whisper)…"
     lf = TOOLS / "setup.log"
@@ -588,6 +750,11 @@ def _setup_venv():
             if uv:
                 subprocess.run([str(uv), "venv", "--python", "3.11", str(TOOLS / "venv")], stdout=fh, stderr=fh,
                                env=env, creationflags=NOWIN, timeout=1800)
+                if not _py_works(studio_py()):      # uv-трамплин на части машин не находит Python (os error 2)
+                    fh.write("uv venv не запускается — пересоздаю штатным python -m venv\n")
+                    shutil.rmtree(TOOLS / "venv", ignore_errors=True)
+                    uv = None
+            if uv:
                 r = subprocess.run([str(uv), "pip", "install", "--python", str(studio_py()), "pillow", "numpy", "moviepy",
                                     "requests", "edge-tts", "faster-whisper"], stdout=fh, stderr=fh, env=env,
                                    creationflags=NOWIN, timeout=3600)
@@ -1438,6 +1605,7 @@ def summary() -> dict:
             "personas": [{"id": a["id"], "name": a["name"], "emoji": a["emoji"]} for a in agency_index()], "templates": {k: {x: v[x] for x in ("name", "emoji", "about")}
                                                               for k, v in TEMPLATES.items()},
             "setup": STATE["setup"], "msg": STATE["msg"], "tools": tools_all(),
+            "install": STATE.get("install", ""), "tooltest": STATE.get("tooltest", ""),
             "first_run": not out and not agents}
 
 

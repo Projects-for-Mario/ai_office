@@ -82,9 +82,27 @@ def pid_alive(pid: int) -> bool:
     if not pid:
         return False
     if os.name == "nt":
-        r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True,
-                           creationflags=NOWIN, errors="replace")
-        return str(pid) in (r.stdout or "")
+        try:                                   # родной Windows API — без запуска tasklist.exe на каждый тик
+            import ctypes
+            from ctypes import wintypes
+            k = ctypes.WinDLL("kernel32", use_last_error=True)
+            h = k.OpenProcess(0x1000, False, int(pid))     # PROCESS_QUERY_LIMITED_INFORMATION
+            if not h:
+                return ctypes.get_last_error() == 5        # ERROR_ACCESS_DENIED → процесс есть
+            try:
+                code = wintypes.DWORD()
+                if k.GetExitCodeProcess(h, ctypes.byref(code)):
+                    return code.value == 259               # STILL_ACTIVE
+                return True
+            finally:
+                k.CloseHandle(h)
+        except Exception:
+            try:
+                r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True,
+                                   creationflags=NOWIN, errors="replace")
+                return str(pid) in (r.stdout or "")
+            except Exception:
+                return True                                # не смогли проверить — считаем живым, чтобы не плодить дубли
     try:
         os.kill(pid, 0)
         return True
@@ -96,7 +114,18 @@ def kill_tree(pid: int):
     if not pid:
         return
     if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=NOWIN)
+        try:
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=NOWIN, timeout=20)
+        except Exception:
+            try:
+                import ctypes
+                k = ctypes.WinDLL("kernel32", use_last_error=True)
+                h = k.OpenProcess(0x0001, False, int(pid))     # PROCESS_TERMINATE
+                if h:
+                    k.TerminateProcess(h, 1)
+                    k.CloseHandle(h)
+            except Exception:
+                pass
     else:
         try:
             os.kill(pid, 9)

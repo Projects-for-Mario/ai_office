@@ -1,0 +1,810 @@
+"""
+TikTok для ИИ-офиса: вход (ты сам вводишь логин/пароль в окне браузера) и загрузка роликов в TikTok Studio,
+в том числе с отложенной публикацией. Работает в своём окружении F:\\ai_office\\tiktok\\venv (ставит офис).
+
+    python tiktok_worker.py login  <канал>
+    python tiktok_worker.py upload <канал> <видео.mp4> <подпись.txt> <когда: ISO-время UTC или now>
+    python tiktok_worker.py check  <канал>
+
+Последняя строка вывода — JSON {"ok": true/false, "msg": "..."}.
+Загрузку делает библиотека tiktok-uploader (Playwright, открытый код, обновляется под изменения TikTok).
+Браузер — установленный Chrome или Edge (отдельный Chromium не скачиваем).
+Логин и пароль нигде не сохраняются — только cookies сессии в tiktok\\<канал>\\cookies.txt, как сессия Instagram.
+"""
+from __future__ import annotations
+
+import contextlib
+import datetime as dt
+import io
+import json
+import os
+import shutil
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent / "tiktok"
+
+
+def out(ok: bool, msg: str, **kw):
+    print(json.dumps({"ok": ok, "msg": msg, **kw}, ensure_ascii=False), flush=True)
+    sys.exit(0 if ok else 1)
+
+
+def chan_dir(ch: str) -> Path:
+    d = ROOT / ch
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def browser_name() -> str:
+    """Chrome, если установлен, иначе Edge (он есть в любой Windows)."""
+    forced = os.environ.get("TIKTOK_BROWSER", "").lower()
+    if forced in ("chrome", "edge"):
+        return forced
+    if shutil.which("chrome") or any(Path(p).exists() for p in (
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"))):
+        return "chrome"
+    return "edge"
+
+
+def open_login_browser(ch: str):
+    """Обычное окно Chrome/Edge со своим профилем для канала — в нём владелец сам входит в TikTok."""
+    from playwright.sync_api import sync_playwright
+    pw = sync_playwright().start()
+    kw = dict(channel="chrome" if browser_name() == "chrome" else "msedge", headless=False,
+              args=[], locale="ru-RU", no_viewport=True)
+    try:
+        ctx = pw.chromium.launch_persistent_context(str(chan_dir(ch) / "profile"), chromium_sandbox=True,
+                                                    ignore_default_args=["--enable-automation", "--no-sandbox"], **kw)
+    except Exception:
+        ctx = pw.chromium.launch_persistent_context(str(chan_dir(ch) / "profile"), **kw)
+    return pw, ctx
+
+
+def save_netscape(cookies: list[dict], path: Path):
+    lines = ["# Netscape HTTP Cookie File"]
+    far = int(time.time()) + 180 * 86400
+    for c in cookies:
+        dom = c.get("domain", ".tiktok.com")
+        lines.append("\t".join([dom, "TRUE" if dom.startswith(".") else "FALSE", c.get("path", "/"),
+                                "TRUE" if c.get("secure") else "FALSE", str(int(c.get("expiry") or far)),
+                                c["name"], c["value"]]))
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def cmd_login(ch: str):
+    """Открывает окно TikTok. Ты сам входишь (логин/пароль/код). Как только вход состоялся — сохраняем сессию."""
+    pw, ctx = open_login_browser(ch)
+    try:
+        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        page.goto("https://www.tiktok.com/login")
+        t0 = time.time()
+        while time.time() - t0 < 900:          # 15 минут на вход
+            try:
+                cookies = ctx.cookies("https://www.tiktok.com")
+            except Exception:
+                out(False, "окно входа закрыли до входа")
+            if any(c["name"] == "sessionid" and c.get("value") for c in cookies):
+                time.sleep(4)                  # даём TikTok дописать остальные cookies
+                cookies = [{**c, "expiry": c.get("expires")} for c in ctx.cookies("https://www.tiktok.com")
+                           if (c.get("expires") or 0) > 0]
+                save_netscape(cookies, chan_dir(ch) / "cookies.txt")
+                (chan_dir(ch) / "login.json").write_text(json.dumps(
+                    {"at": dt.datetime.now().isoformat(timespec="minutes")}), encoding="utf-8")
+                out(True, "вход выполнен, сессия сохранена")
+            time.sleep(2)
+        out(False, "за 15 минут вход не выполнен")
+    finally:
+        for x in (ctx.close, pw.stop):
+            try:
+                x()
+            except Exception:
+                pass
+
+
+def cmd_check(ch: str):
+    f = chan_dir(ch) / "cookies.txt"
+    if not f.exists() or "sessionid" not in f.read_text(encoding="utf-8"):
+        out(False, "не выполнен вход")
+    out(True, "сессия есть")
+
+
+STATE = {"clicked": False, "sched_fail": False, "dom": None}
+
+
+def _dismiss(page):
+    """Всплывающие окна TikTok Studio, которые перекрывают кнопки. Настройки аккаунта не меняем — только «Отмена»/«Понятно»."""
+    for name in ("Got it", "Понятно", "Not now", "Не сейчас"):
+        try:
+            b = page.get_by_role("button", name=name, exact=True)
+            if b.count() and b.first.is_visible():
+                b.first.click(timeout=2000)
+        except Exception:
+            pass
+    try:
+        m = page.get_by_text("Turn on automatic content checks?")
+        if m.count() and m.first.is_visible():
+            page.get_by_role("button", name="Cancel", exact=True).first.click(timeout=2000)
+    except Exception:
+        pass
+
+
+def _install_handlers(page):
+    """Playwright сам закроет эти окна, если они всплывут посреди любого действия."""
+    def h_checks(_=None):
+        page.get_by_role("button", name="Cancel", exact=True).first.click(timeout=3000)
+    def h_gotit(_=None):
+        page.get_by_role("button", name="Got it", exact=True).first.click(timeout=3000)
+    def h_allow(_=None):
+        btns = [x for x in page.get_by_role("button", name="Allow", exact=True).all() if x.is_visible()]
+        if btns:
+            btns[-1].click(timeout=3000)
+    hs = [(page.get_by_text("Turn on automatic content checks?"), h_checks),
+          (page.get_by_role("button", name="Got it", exact=True), h_gotit)]
+    if os.environ.get("TIKTOK_ALLOW_SCHEDULE", "0") == "1":   # владелец разрешил — жмём «Allow», когда бы оно ни всплыло
+        hs.append((page.get_by_text("Allow your video to be saved for scheduled posting?"), h_allow))
+    for loc, fn in hs:
+        try:
+            page.add_locator_handler(loc, fn, no_wait_after=True)
+        except Exception:
+            pass
+
+
+def _visible_inputs(page):
+    out_ = []
+    for el in page.locator("input").all():
+        try:
+            if el.is_visible():
+                out_.append((el, el.input_value()))
+        except Exception:
+            pass
+    return out_
+
+
+def _pick_option(page, text: str, nth: int = 0):
+    """Кликает видимый пункт выпадающего списка с точным текстом (nth — какой по счёту из видимых)."""
+    opts = [o for o in page.get_by_text(text, exact=True).all() if o.is_visible()]
+    if len(opts) <= nth:
+        raise RuntimeError(f"нет пункта «{text}» в выборе времени/даты")
+    opts[nth].scroll_into_view_if_needed()
+    opts[nth].click()
+
+
+LOC_ALIASES = {"москва": ["москв", "moscow", "moskau"]}
+
+
+def set_location(page) -> None:
+    """Метка места (TIKTOK_LOCATION, напр. «Москва»): ищем в поле Location и берём подходящий вариант.
+    Не нашлось — публикуем без метки, загрузку из-за этого не срываем."""
+    q = (os.environ.get("TIKTOK_LOCATION") or "").strip()
+    if not q or STATE.get("loc_done"):
+        return
+    STATE["loc_done"] = True
+    keys = LOC_ALIASES.get(q.lower(), [q.lower()[:5]])
+    try:
+        page.keyboard.press("Escape")
+        trig = page.locator(".poi-search button[role='combobox']").first
+        trig.scroll_into_view_if_needed(timeout=8000)
+        trig.click(timeout=8000)
+        inp = page.locator(".poi-search input.Select__searchInput").first
+        inp.click(timeout=5000)
+        inp.fill("")
+        page.keyboard.type(q, delay=80)
+        pick = None
+        for _ in range(16):
+            time.sleep(0.5)
+            for o in page.locator("[role='option']").all():
+                try:
+                    if o.is_visible() and any(k in (o.inner_text() or "").lower() for k in keys):
+                        pick = o
+                        break
+                except Exception:
+                    continue
+            if pick:
+                break
+        if pick:
+            pick.click(timeout=5000)
+            time.sleep(1)
+        else:
+            page.keyboard.press("Escape")
+        try:
+            page.screenshot(path=str(chan_dir(STATE.get("ch", "x")) / "location.png"))
+        except Exception:
+            pass
+    except Exception:
+        try:
+            page.keyboard.press("Escape")
+        except Exception:
+            pass
+
+
+def my_schedule(page, schedule):
+    """Отложенная публикация в новом TikTok Studio: «When to post» → «Schedule» → дата → время.
+    Если что-то не так — сохраняем разметку страницы для разбора и сообщаем офису (он опубликует в нужное время сам)."""
+    import pytz
+    tz = pytz.timezone(page.evaluate("Intl.DateTimeFormat().resolvedOptions().timeZone"))
+    t = schedule.astimezone(tz)
+    set_location(page)
+    try:
+        page.keyboard.press("Escape")          # закрыть подсказки хэштегов
+        _dismiss(page)
+        radio = page.locator("input[name='postSchedule'][value='schedule']")
+        try:      # переключится только после «Allow», поэтому не check(); перехода страницы не ждём — его нет
+            radio.click(force=True, timeout=15000, no_wait_after=True)
+        except Exception:
+            if not (radio.count() and radio.first.is_checked()):
+                raise
+        time.sleep(1.5)
+        # TikTok спрашивает разрешение хранить ролик до публикации — подтверждаем, только если владелец разрешил
+        dlg = page.get_by_text("Allow your video to be saved for scheduled posting?")
+        for _ in range(4):                    # TikTok может спросить «Allow» дважды подряд
+            if not (dlg.count() and dlg.first.is_visible()):
+                break
+            if os.environ.get("TIKTOK_ALLOW_SCHEDULE", "0") != "1":
+                raise RuntimeError("TikTok спрашивает разрешение на отложенную публикацию — нужно согласие владельца")
+            btns = [x for x in page.get_by_role("button", name="Allow", exact=True).all() if x.is_visible()]
+            if btns:
+                btns[-1].click(timeout=5000)
+            time.sleep(2)
+        _dismiss(page)
+        if not radio.is_checked():
+            radio.click(force=True, timeout=5000)
+            time.sleep(1.5)
+        if not radio.is_checked():
+            raise RuntimeError("переключатель «Schedule» не включился")
+        # Новый TikTok Studio: дата и время — выпадающие списки (combobox «Select date» / «Select time»)
+        date_cb = page.locator("[role='combobox'][aria-label='Select date']").first
+        time_cb = page.locator("[role='combobox'][aria-label='Select time']").first
+        date_cb.wait_for(state="visible", timeout=10000)
+        val = lambda cb: cb.locator(".Picker__value").inner_text().strip()
+        want_d = f"{t:%b} {t.day}, {t.year}"           # как показывает TikTok: «Nov 2, 2026»
+        want_t = f"{t.hour:02d}:{t.minute:02d}"
+        if val(date_cb) != want_d:
+            date_cb.click()
+            time.sleep(1)
+            for _ in range(2):                           # нужный месяц: листаем вперёд, если надо
+                pop = page.locator("[role='dialog'], [class*='Picker__content'], [class*='calendar'], [class*='Calendar']")
+                if want_d.split()[0] in (pop.first.inner_text() if pop.count() else "") or not pop.count():
+                    break
+                nxt = [a for a in page.locator("[aria-label*='ext'], [class*='next'], [class*='Next'], [data-icon='ChevronRight'], [data-icon='ArrowRight']").all() if a.is_visible()]
+                if not nxt:
+                    break
+                nxt[-1].click()
+                time.sleep(0.7)
+            days = [d for d in page.get_by_text(str(t.day), exact=True).all() if d.is_visible()]
+            if not days:
+                raise RuntimeError(f"в календаре нет дня {t.day}")
+            days[0].click()
+            time.sleep(1)
+        if val(date_cb) != want_d:
+            raise RuntimeError(f"дата не выставилась: «{val(date_cb)}» вместо «{want_d}»")
+        if val(time_cb) != want_t:
+            time_cb.click()
+            time.sleep(1)
+            hrs = [h for h in page.get_by_text(f"{t.hour:02d}", exact=True).all() if h.is_visible()]
+            if hrs:
+                hrs[0].scroll_into_view_if_needed()
+                hrs[0].click()
+                time.sleep(0.6)
+                mins = [m for m in page.get_by_text(f"{t.minute:02d}", exact=True).all() if m.is_visible()]
+                if mins:
+                    mins[-1].scroll_into_view_if_needed()
+                    mins[-1].click()
+                    time.sleep(0.6)
+            else:                                        # список вида «18:00», «18:15»…
+                opts = [o for o in page.get_by_text(want_t, exact=True).all() if o.is_visible()]
+                if not opts:
+                    raise RuntimeError(f"в выборе времени нет «{want_t}»")
+                opts[-1].scroll_into_view_if_needed()
+                opts[-1].click()
+                time.sleep(0.6)
+            if val(time_cb) != want_t:
+                STATE["dom"] = page.content()            # снимок с открытым списком — для разбора
+            page.keyboard.press("Escape")
+            time.sleep(0.5)
+        if val(time_cb) != want_t:
+            raise RuntimeError(f"время не выставилось: «{val(time_cb)}» вместо «{want_t}»")
+    except Exception as e:
+        STATE["sched_fail"] = True
+        try:
+            STATE["dom"] = STATE["dom"] or page.content()
+        except Exception:
+            pass
+        raise RuntimeError(f"не получилось выставить время публикации: {e}")
+
+
+def my_post(page):
+    """Нажимает «Post/Schedule» и ждёт подтверждения. После нажатия считаем, что ролик мог уйти (без повторов)."""
+    set_location(page)          # при публикации «сейчас» my_schedule не вызывается
+    btn = page.locator("xpath=//button[@data-e2e='post_video_button']")
+    for _ in range(90):
+        try:
+            if btn.get_attribute("data-disabled") == "false":
+                break
+        except Exception:
+            pass
+        time.sleep(2)
+    _dismiss(page)
+    btn.scroll_into_view_if_needed()
+    btn.click()
+    STATE["clicked"] = True
+    try:
+        pn = page.get_by_role("button", name="Post now")
+        if pn.count() and pn.first.is_visible(timeout=4000):
+            pn.first.click()
+    except Exception:
+        pass
+    ok_texts = ["Your video has been uploaded", "Video published", "scheduled", "Scheduled", "Manage your posts",
+                "Your post", "Видео опубликовано", "запланирован"]
+    t0 = time.time()
+    while time.time() - t0 < 90:
+        try:
+            if "/content" in page.url or "/manage" in page.url:
+                return
+            body = page.inner_text("body")
+            if any(x in body for x in ok_texts) and "upload" not in page.url.split("?")[0][-7:]:
+                return
+            if any(x in body for x in ok_texts[:2]):
+                return
+        except Exception:
+            pass
+        time.sleep(2)
+    raise RuntimeError("после нажатия «Опубликовать» не дождался подтверждения")
+
+
+def _hide_window():
+    """Окно браузера открывается за пределами экрана — не мешает работать. Полностью «невидимый» режим (headless)
+    TikTok распознаёт чаще и чаще просит «я не робот», поэтому так. TIKTOK_WINDOW=show — показывать окно."""
+    if os.environ.get("TIKTOK_WINDOW", "hidden") == "show":
+        return
+    from playwright.sync_api import BrowserType
+    orig = BrowserType.launch
+    def launch(self, *a, **kw):
+        kw["args"] = list(kw.get("args") or []) + ["--start-minimized", "--window-size=1280,900"]
+        return orig(self, *a, **kw)
+    BrowserType.launch = launch
+
+
+def _minimize(page):
+    """Сворачиваем окно браузера сразу после запуска (Chrome не даёт держать окно за краем экрана)."""
+    if os.environ.get("TIKTOK_WINDOW", "hidden") == "show":
+        return
+    try:
+        cdp = page.context.new_cdp_session(page)
+        wid = cdp.send("Browser.getWindowForTarget")["windowId"]
+        cdp.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {"windowState": "minimized"}})
+    except Exception:
+        pass
+
+
+PERSIST = {"ch": "", "ctx": None, "pw": None}
+
+
+def _persistent_page(ch: str, headless: bool):
+    """Загружаем из того же профиля браузера, в котором владелец входил в TikTok. Для TikTok это «тот же браузер»,
+    поэтому он не разлогинивает (с подставленными cookies в чистом браузере TikTok часто сбрасывал вход)."""
+    from playwright.sync_api import sync_playwright
+    from tiktok_uploader import config
+    pw = sync_playwright().start()
+    args = []
+    if os.environ.get("TIKTOK_WINDOW", "hidden") != "show":
+        args += ["--start-minimized"]
+    kw = dict(channel="chrome" if browser_name() == "chrome" else "msedge", headless=headless, args=args,
+              viewport={"width": 1280, "height": 900}, locale="en-US")
+    try:      # обычный Chrome с «песочницей» и без плашки «управляется автоматически»
+        ctx = pw.chromium.launch_persistent_context(str(chan_dir(ch) / "profile"), chromium_sandbox=True,
+                                                    ignore_default_args=["--enable-automation", "--no-sandbox"], **kw)
+    except Exception:
+        ctx = pw.chromium.launch_persistent_context(str(chan_dir(ch) / "profile"), **kw)
+    ctx.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
+    PERSIST.update(ch=ch, ctx=ctx, pw=pw)
+    page = ctx.pages[0] if ctx.pages else ctx.new_page()
+    page.set_default_timeout(config.implicit_wait * 1000)
+    _orig_goto = page.goto
+
+    def _goto(url, **k):   # TikTok тяжёлый: ждать полного «load» долго — хватает готового DOM; при сбое сети — ещё раз
+        k.setdefault("wait_until", "domcontentloaded")
+        k["timeout"] = max(k.get("timeout") or 0, 150000)
+        try:
+            return _orig_goto(url, **k)
+        except Exception as e:
+            if "Timeout" not in str(e) and "net::" not in str(e):
+                raise
+            time.sleep(10)
+            return _orig_goto(url, **k)
+    page.goto = _goto
+    _minimize(page)
+    return page
+
+
+def _close_persistent():
+    ctx, pw = PERSIST.get("ctx"), PERSIST.get("pw")
+    if ctx:
+        try:   # обновляем сохранённую сессию — TikTok её продлевает
+            cookies = [{**c, "expiry": c.get("expires")} for c in ctx.cookies("https://www.tiktok.com")
+                       if (c.get("expires") or 0) > 0]
+            if any(c["name"] == "sessionid" for c in cookies):
+                save_netscape(cookies, chan_dir(PERSIST["ch"]) / "cookies.txt")
+        except Exception:
+            pass
+        for x in (ctx.close, pw.stop):
+            try:
+                x()
+            except Exception:
+                pass
+    PERSIST.update(ctx=None, pw=None)
+
+
+def my_cover(page, cover_path: str) -> None:
+    """Своя обложка под новое окно TikTok Studio («Edit cover» → «Upload cover» → «Save»).
+    Открыто ли окно обложки — проверяем по кнопке «Upload cover» (она есть только в нём): кнопка «Cancel»
+    есть и на самой странице загрузки и отменяет загрузку — её не трогаем. Не вышло — Esc, публикуем как есть."""
+    import re as _re
+    shots = Path(cover_path).parent
+    up_re = _re.compile(r"Upload cover|Загрузить обложку")
+
+    def snap(n):
+        try:
+            page.screenshot(path=str(shots / f"cover_step_{n}.png"))
+        except Exception:
+            pass
+
+    def dialog_open() -> bool:
+        """Окно обложки открыто: шапка «Edit cover» (кнопка «Upload cover» после загрузки картинки пропадает)."""
+        try:
+            if page.locator(".cover-editor-header").first.is_visible():
+                return True
+        except Exception:
+            pass
+        try:
+            return page.get_by_text(up_re).first.is_visible()
+        except Exception:
+            return False
+
+    def keep_upload():
+        """Если всплыло «Sure you want to cancel your upload?» — отвечаем «No»."""
+        try:
+            if page.get_by_text(_re.compile(r"cancel your upload|отменить загрузку", _re.I)).first.is_visible():
+                page.get_by_role("button", name=_re.compile(r"^(No|Нет)$")).first.click(timeout=5000)
+        except Exception:
+            pass
+
+    try:
+        _dismiss(page)
+        page.get_by_text(_re.compile(r"^(Edit cover|Изменить обложку)$")).first.click(timeout=30000)
+        page.get_by_text(up_re).first.wait_for(state="visible", timeout=30000)
+        snap(1)
+        time.sleep(2)                   # окно обложки догружается (лента кадров)
+        try:                            # надёжнее всего — как человек: «Upload cover» → выбор файла
+            btn_up = next(x for x in page.get_by_text(up_re).all() if x.is_visible())
+            with page.expect_file_chooser(timeout=15000) as fc:
+                btn_up.click()
+            fc.value.set_files(cover_path)
+        except Exception:
+            inp = page.locator("input[type=file][accept*='image'], input[type=file][accept*='jpg'], "
+                               "input[type=file][accept*='png']")
+            if inp.count():
+                inp.last.set_input_files(cover_path)
+        # ждём, пока картинка реально загрузится: на месте кнопки «Upload cover» появляется её миниатюра.
+        # Если нажать «Save» раньше — TikTok оставляет кадр из видео.
+        def uploaded() -> bool:
+            """Кнопка «Upload cover» исчезла (на её месте — миниатюра нашей картинки). Смотрим ВСЕ совпадения:
+            первое может быть скрытым элементом, тогда проверка «срабатывала» сразу."""
+            try:
+                return not any(x.is_visible() for x in page.get_by_text(up_re).all())
+            except Exception:
+                return False
+        deadline = time.time() + 30
+        while time.time() < deadline and not uploaded():
+            time.sleep(1)
+        if not uploaded():              # не взяла — ещё раз через скрытое поле файла
+            try:
+                inp = page.locator("input[type=file][accept*='image'], input[type=file][accept*='jpg'], "
+                                   "input[type=file][accept*='png']")
+                if inp.count():
+                    inp.last.set_input_files(cover_path)
+                deadline = time.time() + 30
+                while time.time() < deadline and not uploaded():
+                    time.sleep(1)
+            except Exception:
+                pass
+        if not uploaded():
+            raise RuntimeError("обложка не загрузилась в окно TikTok")
+        time.sleep(3)                   # картинка в превью дорисовывается
+        time.sleep(2)
+        snap(2)
+        for _ in range(3):        # бывает шаг подтверждения/обрезки, потом основное «Save»
+            if not dialog_open():
+                break
+            dlg = page.locator("[role=dialog]").filter(has=page.locator(".cover-editor-header"))
+            scope = dlg.last if dlg.count() else page
+            btn = scope.get_by_role("button", name=_re.compile(r"^(Save|Confirm|Сохранить|Подтвердить)$"))
+            if not btn.count():
+                break
+            try:
+                btn.last.click(timeout=10000)
+            except Exception:
+                break
+            time.sleep(3)
+        if dialog_open():         # окно обложки так и не закрылось — «Save» не сработал, обложка не сохранилась
+            raise RuntimeError("окно обложки не закрылось после «Save»")
+        keep_upload()
+        # TikTok догружает обложку на сервер уже после «Save»; если сразу жать «Опубликовать»/«Запланировать»,
+        # он иногда публикует с кадром из видео. Даём ему время.
+        time.sleep(12)
+        snap(3)
+    except Exception:
+        snap("err")
+        if dialog_open():      # закрыть именно окно обложки: «Cancel» внутри него (не на странице!), иначе Esc
+            try:
+                dlg = page.locator("[role=dialog]").filter(has=page.locator(".cover-editor-header")).last
+                dlg.get_by_role("button", name=_re.compile(r"^(Cancel|Отмена)$")).first.click(timeout=5000)
+                time.sleep(1)
+            except Exception:
+                try:
+                    page.keyboard.press("Escape")
+                except Exception:
+                    pass
+        keep_upload()
+        if os.environ.get("TIKTOK_COVER_REQUIRED", "1") == "1":
+            # владелец не хочет роликов без обложки: эту загрузку прерываем, офис повторит её позже.
+            # Библиотека сама глотает ошибки обложки и публикует с кадром из видео — поэтому уводим страницу,
+            # чтобы ей нечего было опубликовать, и помечаем неудачу.
+            STATE["cover_fail"] = True
+            try:
+                page.goto("about:blank")
+            except Exception:
+                pass
+            raise RuntimeError("не получилось поставить обложку — ролик без обложки не публикую, повторю позже")
+
+
+def _patch_library():
+    _hide_window()
+    import tiktok_uploader.upload as U
+    def get_browser(*a, **kw):
+        return _persistent_page(PERSIST["ch"], bool(kw.get("headless")))
+    U.get_browser = get_browser
+    from tiktok_uploader import config
+    try:
+        config.max_description_length = 2000        # у TikTok лимит 4000, у библиотеки по умолчанию 150
+        config.implicit_wait = 90                   # интернет через телефон медленный — ждём страницы дольше
+        config.explicit_wait = 150
+        config.uploading_wait = 400
+    except Exception:
+        pass
+    U._set_schedule_video = my_schedule
+    U._post_video = my_post
+    U._set_cover = my_cover
+    def set_desc(page, d):
+        """Подпись вставляем целиком одним куском (родной способ библиотеки печатает по словам и путает текст)."""
+        _install_handlers(page)
+        _dismiss(page)
+        box = page.locator("xpath=//div[@contenteditable='true']").first
+        box.wait_for(state="visible", timeout=60000)
+        box.click()
+        page.keyboard.press("Control+A")
+        page.keyboard.press("Delete")
+        time.sleep(0.5)
+        lines = d.split("\n")
+        for i, line in enumerate(lines):
+            if line:
+                page.keyboard.insert_text(line)
+            if i < len(lines) - 1:
+                page.keyboard.press("Shift+Enter")
+        time.sleep(1)
+        page.keyboard.press("Escape")     # закрыть подсказки хэштегов
+        time.sleep(0.5)
+    U._set_description = set_desc
+
+
+def _save_log(ch: str, junk: io.StringIO):
+    """Журнал последней загрузки без строк с cookies (там сессия)."""
+    lines = [x for x in junk.getvalue().splitlines() if "cookie" not in x.lower() and "sessionid" not in x.lower()]
+    (chan_dir(ch) / "last_upload.log").write_text("\n".join(lines[-300:]), encoding="utf-8")
+
+
+def cmd_upload(ch: str, video: str, cap_file: str, when: str):
+    cookies = chan_dir(ch) / "cookies.txt"
+    if not cookies.exists():
+        out(False, "не выполнен вход в TikTok")
+    desc = Path(cap_file).read_text(encoding="utf-8").strip()
+    sched = None
+    if when and when != "now":
+        sched = dt.datetime.fromisoformat(when).replace(tzinfo=dt.timezone.utc)   # библиотеке нужно время с поясом
+        if sched < dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=21):
+            sched = None                          # слишком близко — публикуем сразу
+        else:
+            sched = sched.replace(minute=sched.minute - sched.minute % 5, second=0, microsecond=0)
+            # библиотека ломается на времени с поясом UTC («Not naive datetime»): даём местное время без пояса —
+            # она сама переведёт его в UTC, а потом в пояс браузера
+            sched = sched.astimezone().replace(tzinfo=None)
+    headless = os.environ.get("TIKTOK_HEADLESS", "0") == "1"
+    kw = {"description": desc}
+    cov = os.environ.get("TIKTOK_COVER", "")
+    if cov and Path(cov).is_file():          # своя обложка (если не получится — библиотека оставит кадр из видео)
+        kw["cover"] = cov
+    if sched:
+        kw["schedule"] = sched
+    junk = io.StringIO()      # библиотека печатает cookies в вывод — глушим, чтобы сессия не попала в журналы
+    import logging
+    h = logging.StreamHandler(junk)
+    h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    logging.getLogger().addHandler(h)
+    logging.getLogger().setLevel(logging.DEBUG)
+    res, shot = False, chan_dir(ch) / "last_error.png"
+    try:
+        with contextlib.redirect_stdout(junk), contextlib.redirect_stderr(junk):
+            from tiktok_uploader.upload import TikTokUploader
+            PERSIST["ch"] = ch
+            _patch_library()
+            up = TikTokUploader(cookies=str(cookies), browser=browser_name(), headless=headless)
+            try:
+                STATE["cover_fail"] = False
+                STATE["loc_done"] = False
+                STATE["ch"] = ch
+                res = up.upload_video(video, **kw)
+                if STATE.get("cover_fail"):
+                    res = False
+                if not res:
+                    if STATE["dom"]:
+                        (chan_dir(ch) / "schedule_dom.html").write_text(STATE["dom"], encoding="utf-8")
+                    try:
+                        up.page.screenshot(path=str(shot), full_page=True)
+                        (chan_dir(ch) / "last_error.txt").write_text(up.page.url + "\n\n" + up.page.inner_text("body")[:6000],
+                                                                    encoding="utf-8")
+                    except Exception:
+                        pass
+            finally:
+                _close_persistent()
+    except Exception as e:
+        _save_log(ch, junk)
+        name = type(e).__name__
+        if name == "InsufficientAuth":
+            out(False, "сессия TikTok устарела — нужно «Войти заново»")
+        out(False, f"загрузка не удалась: {name}: {str(e)[:250]}")
+    _save_log(ch, junk)
+    if not res and STATE["clicked"]:
+        out(False, "кнопку «Опубликовать» нажал, но подтверждения не увидел — проверь TikTok Studio", maybe_posted=True)
+    if not res and STATE.get("cover_fail") and not STATE["clicked"]:
+        out(False, "не получилось поставить обложку — ролик без обложки не публикую, повторю позже")
+    if not res and STATE["sched_fail"]:
+        out(False, "TikTok Studio: не получилось выставить время отложенной публикации", sched_fail=True)
+    if not res:
+        out(False, "TikTok не принял ролик (возможно, проверка «я не робот» или изменилась страница)")
+    out(True, "запланирован" if sched else "опубликован", scheduled=bool(sched))
+
+
+def _num(t: str) -> int:
+    """«1.2K» / «3,4M» / «987» → число."""
+    t = (t or "").strip().upper().replace(",", ".").replace(" ", "")
+    m = __import__("re").match(r"([\d.]+)([KMB])?", t)
+    if not m:
+        return 0
+    v = float(m.group(1)) if m.group(1).count(".") <= 1 else float(m.group(1).replace(".", ""))
+    return int(v * {"K": 1e3, "M": 1e6, "B": 1e9}.get(m.group(2) or "", 1))
+
+
+def cmd_stats(ch: str):
+    """Просмотры роликов канала: открываем свой профиль и читаем список роликов (то же, что видно на странице)."""
+    import re as _re
+    if not (chan_dir(ch) / "cookies.txt").exists():
+        out(False, "не выполнен вход в TikTok")
+    junk = io.StringIO()
+    items, user, err = {}, os.environ.get("TIKTOK_USER", "").lstrip("@"), ""
+    capture = {"on": False}      # ловим список роликов только на СВОЕЙ странице (на главной — чужая лента)
+    try:
+        with contextlib.redirect_stdout(junk), contextlib.redirect_stderr(junk):
+            from tiktok_uploader import config
+            config.implicit_wait = 90
+            page = _persistent_page(ch, os.environ.get("TIKTOK_HEADLESS", "0") == "1")
+            def on_resp(r):
+                if not capture["on"] or "item_list" not in r.url:
+                    return
+                try:
+                    for it in (r.json().get("itemList") or []):
+                        au = ((it.get("author") or {}).get("uniqueId") or "").lower()
+                        if au and user and au != user.lower():
+                            continue
+                        st = it.get("stats") or it.get("statsV2") or {}
+                        items[str(it.get("id"))] = {"id": str(it.get("id")), "desc": it.get("desc", ""),
+                                                    "views": int(st.get("playCount") or 0),
+                                                    "likes": int(st.get("diggCount") or 0),
+                                                    "created": int(it.get("createTime") or 0)}
+                except Exception:
+                    pass
+            page.on("response", on_resp)
+            page.goto("https://www.tiktok.com/", wait_until="domcontentloaded", timeout=120000)
+            time.sleep(4)
+            if not user:     # свой ник: сначала из данных аккаунта, потом из меню сайта
+                try:
+                    info = page.request.get("https://www.tiktok.com/passport/web/account/info/?aid=1459").json()
+                    user = ((info or {}).get("data") or {}).get("username", "") or ""
+                except Exception:
+                    user = ""
+            if not user:
+                for sel in ("a[data-e2e='nav-profile']", "a[href^='/@'][data-e2e]", "nav a[href^='/@']"):
+                    loc = page.locator(sel)
+                    if loc.count():
+                        m = _re.search(r"/@([\w.]+)", loc.first.get_attribute("href") or "")
+                        if m:
+                            user = m.group(1)
+                            break
+            if not user:
+                err = "не нашёл ник профиля — впиши TIKTOK_USER_<КАНАЛ>=ник (без @) в settings.txt офиса"
+            else:
+                capture["on"] = True
+                page.goto(f"https://www.tiktok.com/@{user}", wait_until="domcontentloaded", timeout=120000)
+                time.sleep(6)
+                def _scroll():
+                    for _ in range(6):               # долистываем, чтобы подгрузились старые ролики
+                        page.mouse.wheel(0, 4000)
+                        page.evaluate("window.scrollBy(0, 4000)")
+                        time.sleep(2.5)
+                _scroll()
+                if not items and not page.locator("[data-e2e='user-post-item']").count():
+                    # список не появился (свёрнутое окно, плашка cookie, «что-то пошло не так») — пробуем ещё раз
+                    for txt in ("Отклонить", "Decline", "Refresh", "Обновить"):
+                        try:
+                            b = page.get_by_role("button", name=_re.compile(txt, _re.I))
+                            if b.count():
+                                b.first.click(timeout=3000)
+                                time.sleep(2)
+                        except Exception:
+                            pass
+                    try:
+                        page.bring_to_front()
+                    except Exception:
+                        pass
+                    page.reload(wait_until="domcontentloaded", timeout=120000)
+                    time.sleep(8)
+                    _scroll()
+                if not items and not page.locator("[data-e2e='user-post-item']").count():
+                    try:      # для разбора: что было на экране
+                        page.screenshot(path=str(chan_dir(ch) / "last_stats.png"))
+                        err = f"страница профиля открылась без списка роликов ({page.title()[:60]})"
+                    except Exception:
+                        err = "страница профиля открылась без списка роликов"
+                for card in page.locator("[data-e2e='user-post-item']").all():   # запасной путь — сама страница
+                    try:
+                        href = card.locator("a").first.get_attribute("href") or ""
+                        m = _re.search(r"/video/(\d+)", href)
+                        if not m or m.group(1) in items:
+                            continue
+                        views = _num(card.locator("[data-e2e='video-views']").first.inner_text())
+                        alt = card.locator("img").first.get_attribute("alt") or ""
+                        items[m.group(1)] = {"id": m.group(1), "desc": alt, "views": views, "likes": 0, "created": 0}
+                    except Exception:
+                        pass
+    except Exception as e:
+        err = f"статистика не получилась: {type(e).__name__}: {str(e)[:200]}"
+    finally:
+        _close_persistent()
+    (chan_dir(ch) / "last_stats.log").write_text(
+        "\n".join(x for x in junk.getvalue().splitlines() if "cookie" not in x.lower())[-5000:], encoding="utf-8")
+    if err and not items:
+        out(False, err)
+    out(True, f"роликов: {len(items)}", user=user, items=list(items.values()))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 3:
+        out(False, "нужно: login|check|upload <канал> ...")
+    c, ch = sys.argv[1], sys.argv[2]
+    try:
+        if c == "login":
+            cmd_login(ch)
+        elif c == "check":
+            cmd_check(ch)
+        elif c == "stats":
+            cmd_stats(ch)
+        elif c == "upload" and len(sys.argv) >= 6:
+            cmd_upload(ch, sys.argv[3], sys.argv[4], sys.argv[5])
+        else:
+            out(False, "неизвестная команда")
+    except SystemExit:
+        raise
+    except Exception as e:
+        out(False, f"ошибка: {str(e)[:300]}")

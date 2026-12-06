@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ИИ-офис · макет v1 (статичный, данные условные)</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:var(--fs-md)/1.5 var(--font)}
+a{color:inherit}
+:focus-visible{outline:none;box-shadow:var(--focus)}
+.app{display:grid;grid-template-columns:232px 1fr;min-height:100vh}
+nav{background:var(--surface);border-right:1px solid var(--border);padding:var(--s5) var(--s3);position:sticky;top:0;height:100vh}
+.brand{display:flex;gap:var(--s2);align-items:center;font-weight:700;padding:0 var(--s2) var(--s5)}
+.brand i{width:28px;height:28px;border-radius:var(--r-sm);background:var(--accent)}
+nav a{display:flex;gap:var(--s3);align-items:center;padding:var(--s2) var(--s3);border-radius:var(--r-sm);text-decoration:none;color:var(--muted);font-size:var(--fs-sm)}
+nav a svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+nav a:hover{background:var(--surface-2);color:var(--text)}
+nav a[aria-current]{background:var(--surface-2);color:var(--text);font-weight:600}
+nav h6{margin:var(--s5) var(--s3) var(--s2);font-size:var(--fs-xs);color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+main{padding:var(--s5) var(--s6);max-width:1240px}
+.top{display:flex;gap:var(--s3);align-items:center;flex-wrap:wrap;margin-bottom:var(--s5)}
+.top h1{margin:0;font-size:var(--fs-xl);flex:1}
+.btn{border:1px solid var(--border);background:var(--surface);color:var(--text);padding:var(--s2) var(--s4);border-radius:var(--r-sm);font:600 var(--fs-sm) var(--font);cursor:pointer;min-height:40px}
+.btn:hover{background:var(--surface-2)}
+.btn.primary{background:var(--accent);color:var(--on-accent);border-color:transparent}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:var(--s4);margin-bottom:var(--s5)}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);padding:var(--s4);box-shadow:var(--shadow)}
+.kpi b{display:block;font-size:var(--fs-xl);line-height:1.2}
+.kpi span{color:var(--muted);font-size:var(--fs-sm)}
+h2{font-size:var(--fs-lg);margin:var(--s6) 0 var(--s3)}
+h2 small{font-size:var(--fs-sm);color:var(--muted);font-weight:400;margin-left:var(--s2)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:var(--s4)}
+.status{display:inline-flex;gap:6px;align-items:center;font-size:var(--fs-xs);font-weight:600;padding:2px 10px;border-radius:99px;background:var(--surface-2)}
+.status::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+.s-ok{color:var(--ok)}.s-idle{color:var(--warn)}.s-err{color:var(--err)}.s-off{color:var(--muted)}
+.person{display:flex;gap:var(--s3);align-items:center}
+.ava{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-weight:700;background:var(--surface-2);border:2px solid var(--c,var(--border))}
+.person p{margin:0;line-height:1.3}.person small{color:var(--muted)}
+.chan{border-top:4px solid var(--c)}
+.chan h3{margin:0 0 var(--s1);color:var(--c)}
+.chan .acts{display:flex;gap:var(--s2);flex-wrap:wrap;margin-top:var(--s3)}
+.dept{display:flex;flex-direction:column;gap:var(--s3)}
+.dept h3{margin:0;font-size:var(--fs-md);display:flex;justify-content:space-between;gap:var(--s2)}
+.note{color:var(--muted);font-size:var(--fs-sm)}
+@media (max-width:860px){.app{grid-template-columns:1fr}nav{position:static;height:auto;border-right:0;border-bottom:1px solid var(--border)}main{padding:var(--s4)}}
+@media (prefers-reduced-motion:no-preference){.btn,nav a{transition:background .15s}}
+</style>
+</head>
+<body>
+<div class="app">
+<nav aria-label="Основная навигация">
+  <div class="brand"><i></i> ИИ-офис</div>
+  <a href="#" aria-current="page"><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></svg>Обзор</a>
+  <a href="#"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16M3 10h5"/></svg>Задачи</a>
+  <a href="#"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM9 9h6M9 13h6"/></svg>Результаты</a>
+  <h6>Каналы</h6>
+  <a href="#"><svg viewBox="0 0 24 24"><path d="M12 21s-7-4.5-7-10a4 4 0 017-2.6A4 4 0 0119 11c0 5.5-7 10-7 10z"/></svg>Рехаб</a>
+  <a href="#"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 3 4 3 4-3 4-3M9 9.5h.01M15 9.5h.01"/></svg>СМЕХОТЕРАПИЯ</a>
+  <h6>Команда</h6>
+  <a href="#"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 3-6 6.5-6s6.5 2.4 6.5 6M17 4.5a3.5 3.5 0 010 7"/></svg>Отделы и сотрудники</a>
+  <a href="#"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Нанять агента</a>
+</nav>
+<main>
+  <div class="top">
+    <h1>Обзор офиса</h1>
+    <button class="btn" id="theme" aria-label="Сменить тему">◐ Тема</button>
+    <button class="btn primary">+ Поручить задачу</button>
+  </div>
+
+  <section class="kpis" aria-label="Ключевые показатели">
+    <div class="card kpi"><b>2 / 2</b><span>каналов в работе</span></div>
+    <div class="card kpi"><b>5</b><span>задач в очереди</span></div>
+    <div class="card kpi"><b>12</b><span>готовых видео</span></div>
+    <div class="card kpi"><b style="color:var(--warn)">1</b><span>требует внимания</span></div>
+  </section>
+
+  <h2>Каналы <small>производство</small></h2>
+  <div class="grid">
+    <article class="card chan" style="--c:var(--rehab)">
+      <h3>Рехаб</h3><span class="status s-ok">работает</span>
+      <p class="note">@rehab_centr_live · тон: забота, спокойствие</p>
+      <div class="acts"><button class="btn primary">Запустить</button><button class="btn">Готовые</button><button class="btn">Журнал</button></div>
+    </article>
+    <article class="card chan" style="--c:var(--comedy)">
+      <h3>СМЕХОТЕРАПИЯ</h3><span class="status s-idle">ожидает</span>
+      <p class="note">@smehterapiya · тон: живой, тёплый</p>
+      <div class="acts"><button class="btn primary">Запустить</button><button class="btn">Готовые</button><button class="btn">Журнал</button></div>
+    </article>
+  </div>
+
+  <h2>Отделы <small>кто за что отвечает</small></h2>
+  <div class="grid">
+    <article class="card dept"><h3>Руководство <span class="note">3</span></h3>
+      <div class="person"><div class="ava">Д</div><p>Директор<br><small>сводка каждое утро</small></p></div>
+      <div class="person"><div class="ava">З</div><p>Зам директора</p></div>
+      <div class="person"><div class="ava">С</div><p>Секретарь</p></div></article>
+    <article class="card dept"><h3>Операции <span class="note">3</span></h3>
+      <div class="person"><div class="ava">М</div><p>Менеджер агентов</p></div>
+      <div class="person"><div class="ava">О</div><p>Охранник</p></div>
+      <div class="person"><div class="ava">У</div><p>Уборщик</p></div></article>
+    <article class="card dept"><h3>Финансы и право <span class="note">2</span></h3>
+      <div class="person"><div class="ava">Б</div><p>Бухгалтер</p></div>
+      <div class="person"><div class="ava">Ю</div><p>Юрист</p></div></article>
+    <article class="card dept"><h3>Кадры <span class="note">1</span></h3>
+      <div class="person"><div class="ava">H</div><p>HR-менеджер</p></div></article>
+    <article class="card dept"><h3>Развитие (ИИ) <span class="note">3</span></h3>
+      <div class="person"><div class="ava">И</div><p>Исследователь</p></div>
+      <div class="person"><div class="ava">С</div><p>Сценарист</p></div>
+      <div class="person"><div class="ava">Н</div><p>Наставник</p></div></article>
+    <article class="card dept" style="outline:2px dashed var(--accent);outline-offset:-2px"><h3>Дизайн и визуализация <span class="note">1 · новый</span></h3>
+      <div class="person"><div class="ava" style="--c:var(--accent)">Д</div><p>Дарья Визуальская<br><small>Дизайнер офиса</small></p></div>
+      <span class="status s-ok">на работе</span></article>
+  </div>
+  <p class="note" style="margin-top:var(--s6)">Макет статичный: данные условные. Пиксельный стиль текущего офиса можно сохранить как тему «Ретро» (вариант C в design-system.md).</p>
+</main>
+</div>
+<script>
+const r=document.documentElement,b=document.getElementById('theme');
+b.onclick=()=>{r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'};
+</script>
+</body>
+</html>

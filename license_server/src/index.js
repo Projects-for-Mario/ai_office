@@ -1,0 +1,477 @@
+// Сервер лицензий ИИ-офиса (Cloudflare Worker + D1).
+// Регистрация: код на почту или вход через Google → заявка владельцу в Telegram → он жмёт «выдать» →
+// сервер подписывает ключ (Ed25519, тот же формат, что office_license.py) → программа забирает ключ сама.
+// Один аккаунт = один компьютер; программа раз в сутки сверяется (/api/check), отзыв действует сразу.
+
+const EPOCH = Date.UTC(2026, 0, 1);
+const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+function b32enc(bytes) {
+  let bits = 0, val = 0, out = "";
+  for (const b of bytes) { val = (val << 8) | b; bits += 8; while (bits >= 5) { out += B32[(val >>> (bits - 5)) & 31]; bits -= 5; } }
+  if (bits > 0) out += B32[(val << (5 - bits)) & 31];
+  return out;
+}
+function b32dec(s) {
+  s = s.toUpperCase().replace(/[^A-Z2-7]/g, "");
+  let bits = 0, val = 0; const out = [];
+  for (const c of s) { val = (val << 5) | B32.indexOf(c); bits += 5; if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; } }
+  return new Uint8Array(out);
+}
+const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json; charset=utf-8", "access-control-allow-origin": "*" } });
+const html = (body, status = 200) => new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8" } });
+const now = () => new Date().toISOString().slice(0, 16);
+const rid = (n = 20) => [...crypto.getRandomValues(new Uint8Array(n))].map(b => "abcdefghijkmnpqrstuvwxyz23456789"[b % 32]).join("");
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+async function signKey(env, machineCode, days, lid) {
+  const seed = Uint8Array.from(atob(env.SIGN_KEY), c => c.charCodeAt(0));
+  const pkcs8 = new Uint8Array([0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20, ...seed]);
+  const key = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, false, ["sign"]);
+  const mb = b32dec(machineCode).slice(0, 10);
+  if (mb.length !== 10) throw new Error("bad machine code");
+  const exp = days > 0 ? Math.floor((Date.now() + days * 86400000 - EPOCH) / 86400000) : 0;
+  const payload = new Uint8Array([1, ...mb, exp >> 8, exp & 255, (lid >> 8) & 255, lid & 255]);
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, key, payload));
+  const k = b32enc(new Uint8Array([...payload, ...sig]));
+  const until = exp ? new Date(EPOCH + exp * 86400000).toISOString().slice(0, 10) : "";
+  return { key: "AIO-" + k.match(/.{1,6}/g).join("-"), until };
+}
+
+// проверка ключа по подписи (ключи, выданные вручную офлайн, сервер в базе не знает)
+async function keyValid(env, key, machine) {
+  try {
+    const raw = b32dec(String(key).replace(/^AIO-/, ""));
+    const payload = raw.slice(0, 15), sig = raw.slice(15, 79);
+    const seed = Uint8Array.from(atob(env.SIGN_KEY), c => c.charCodeAt(0));
+    const pkcs8 = new Uint8Array([0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20, ...seed]);
+    const priv = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, true, ["sign"]);
+    const jwk = await crypto.subtle.exportKey("jwk", priv);
+    const pub = await crypto.subtle.importKey("jwk", { kty: "OKP", crv: "Ed25519", x: jwk.x }, { name: "Ed25519" }, false, ["verify"]);
+    if (!(await crypto.subtle.verify({ name: "Ed25519" }, pub, sig, payload))) return false;
+    const mb = b32dec(String(machine)).slice(0, 10);
+    if (mb.length !== 10 || mb.some((b, i) => b !== payload[1 + i])) return false;
+    const exp = (payload[11] << 8) | payload[12];
+    if (exp && Date.now() > EPOCH + (exp + 1) * 86400000) return false;
+    const lid = (payload[13] << 8) | payload[14];
+    const lic = await env.DB.prepare("SELECT revoked FROM licenses WHERE id=?").bind(lid).first();
+    return !(lic && lic.revoked);
+  } catch (e) { return false; }
+}
+
+async function tg(env, method, body) {
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${env.TG_TOKEN}/${method}`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    return await r.json();
+  } catch (e) { return {}; }
+}
+async function opt(env, k, v) {
+  if (v === undefined) return (await env.DB.prepare("SELECT v FROM opts WHERE k=?").bind(k).first())?.v;
+  await env.DB.prepare("INSERT OR REPLACE INTO opts(k, v) VALUES(?,?)").bind(k, String(v)).run();
+}
+const KB = id => ({ inline_keyboard: [[{ text: "✅ 30 дней", callback_data: `ok:${id}:30` }, { text: "✅ 90 дней", callback_data: `ok:${id}:90` }],
+  [{ text: "✅ Навсегда", callback_data: `ok:${id}:0` }, { text: "❌ Отклонить", callback_data: `no:${id}` }]] });
+async function issueLicense(env, userId, machine, days) {
+  if (userId) await env.DB.prepare("UPDATE licenses SET revoked=1 WHERE user_id=? AND machine<>?").bind(userId, machine).run();   // 1 аккаунт = 1 ПК
+  const last = await env.DB.prepare("SELECT MAX(id) AS m FROM licenses").first();
+  const lid = Math.max(1000, last?.m || 0) + 1;
+  const k = await signKey(env, machine, Number(days) || 0, lid);
+  await env.DB.prepare("INSERT INTO licenses(id, user_id, machine, key, until, created) VALUES(?,?,?,?,?,?)").bind(lid, userId || null, machine, k.key, k.until, now()).run();
+  return { lid, ...k };
+}
+
+async function sendMail(env, to, subject, text) {
+  if (env.BREVO_KEY && env.MAIL_FROM) {          // Brevo: без своего домена — отправитель подтверждается письмом
+    const r = await fetch("https://api.brevo.com/v3/smtp/email", { method: "POST",
+      headers: { "api-key": env.BREVO_KEY, "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ sender: { name: "ИИ-офис", email: env.MAIL_FROM }, to: [{ email: to }], subject, textContent: text }) });
+    if (!r.ok) throw new Error("письмо не отправилось");
+    return;
+  }
+  if (!env.RESEND_KEY || !env.MAIL_FROM) throw new Error("почта не настроена");
+  const r = await fetch("https://api.resend.com/emails", {
+    method: "POST", headers: { authorization: `Bearer ${env.RESEND_KEY}`, "content-type": "application/json" },
+    body: JSON.stringify({ from: env.MAIL_FROM, to: [to], subject, text }) });
+  if (!r.ok) throw new Error("письмо не отправилось");
+}
+
+// ---------------------------------------------------------------- заявка владельцу
+async function toOwner(env, req, user, other) {
+  const ident = String(user.email).startsWith("tg:") ? `✈️ Telegram id ${esc(user.email.slice(3))}` : `✉️ ${esc(user.email)}${user.google ? " (Google)" : ""}`;
+  const lines = [`🔑 <b>Заявка на ИИ-офис</b>`, `👤 ${esc(user.name || "—")}`, ident,
+    `📞 ${esc(req.contact || "—")}`, `💻 ПК: <code>${esc(req.machine)}</code> ${esc(req.pc || "")}`];
+  if (other) lines.push(`⚠️ Аккаунт уже привязан к другому ПК (<code>${esc(other.machine)}</code>, ключ #${other.id}). Выдача перенесёт его сюда, старый ПК отключится.`);
+  const quiet = (await opt(env, "notify")) === "off";
+  const r = quiet ? {} : await tg(env, "sendMessage", { chat_id: env.TG_ADMIN, text: lines.join("\n"), parse_mode: "HTML", reply_markup: KB(req.id) });
+  await env.DB.prepare("UPDATE reqs SET status='pending', tg_msg=? WHERE id=?").bind(r?.result?.message_id || null, req.id).run();
+}
+
+async function verified(env, reqId, email, name, google) {
+  email = email.trim().toLowerCase();
+  let user = await env.DB.prepare("SELECT * FROM users WHERE email=?").bind(email).first();
+  if (!user) {
+    await env.DB.prepare("INSERT INTO users(email, name, google, created) VALUES(?,?,?,?)").bind(email, name || "", google ? 1 : 0, now()).run();
+    user = await env.DB.prepare("SELECT * FROM users WHERE email=?").bind(email).first();
+  } else if (name && !user.name) {
+    await env.DB.prepare("UPDATE users SET name=? WHERE id=?").bind(name, user.id).run();
+    user.name = name;
+  }
+  await env.DB.prepare("UPDATE reqs SET user_id=?, status='verified' WHERE id=?").bind(user.id, reqId).run();
+  const req = await env.DB.prepare("SELECT * FROM reqs WHERE id=?").bind(reqId).first();
+  const lic = await env.DB.prepare("SELECT * FROM licenses WHERE user_id=? AND revoked=0 ORDER BY id DESC").bind(user.id).first();
+  if (lic && lic.machine === req.machine && (!lic.until || lic.until >= now().slice(0, 10))) {     // переустановка на том же ПК
+    await env.DB.prepare("UPDATE reqs SET status='approved', key=?, license_id=? WHERE id=?").bind(lic.key, lic.id, reqId).run();
+    return "Готово — ключ уже был выдан этому компьютеру, программа активируется сама.";
+  }
+  await toOwner(env, req, user, lic && lic.machine !== req.machine ? lic : null);
+  return "Почта подтверждена. Заявка отправлена владельцу — как только он одобрит, программа активируется сама (окно можно закрыть).";
+}
+
+// ---------------------------------------------------------------- страница входа
+function loginPage(env, req, msg = "") {
+  const g = env.GOOGLE_ID ? `<a class="g" href="/auth/google?req=${req.id}">Войти через Google</a><div class="or">или по почте</div>` : "";
+  return html(`<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ИИ-офис — вход</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#17151f;font:15px/1.5 "Segoe UI",system-ui,sans-serif;color:#1e1e2a;padding:16px;box-sizing:border-box}
+.c{background:#fff;border-radius:18px;padding:26px;width:min(440px,100%);box-shadow:0 20px 60px #0008}.l{display:inline-block;background:#6c5ce7;color:#fff;font-weight:900;padding:6px 12px;border-radius:9px}
+h1{font-size:21px;margin:12px 0}input{width:100%;box-sizing:border-box;border:1px solid #ddd;border-radius:10px;padding:11px;font:inherit;margin:6px 0}
+button,.g{display:block;width:100%;box-sizing:border-box;border:0;border-radius:10px;padding:12px;font-weight:700;cursor:pointer;background:#6c5ce7;color:#fff;font-size:15px;text-align:center;text-decoration:none;margin-top:8px}
+.g{background:#fff;color:#1e1e2a;border:1px solid #ddd}.or{text-align:center;color:#888;margin:12px 0 4px;font-size:13px}.m{margin-top:12px;font-weight:700}.mu{color:#6b6b80;font-size:13px}</style></head>
+<body><div class="c"><span class="l">ИИ-ОФИС</span><h1>Регистрация и вход</h1>
+<p class="mu">Компьютер: <b>${esc(req.machine)}</b>. Аккаунт привязывается к одному компьютеру.</p>
+${msg ? `<div class="m">${esc(msg)}</div>` : `
+<input id="name" placeholder="Как тебя зовут">
+<input id="contact" placeholder="Telegram или телефон для связи">
+${g}
+<div id="s1"><input id="email" type="email" placeholder="Почта"><button onclick="start()">Получить код</button></div>
+<div id="s2" style="display:none"><input id="code" placeholder="Код из письма" inputmode="numeric"><button onclick="verify()">Подтвердить</button></div>
+<div class="m" id="m"></div>`}</div>
+<script>
+const R=${JSON.stringify(req.id)};
+async function p(u,b){const r=await fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});return r.json()}
+const who=()=>({name:document.getElementById('name').value,contact:document.getElementById('contact').value});
+document.querySelectorAll('.g').forEach(a=>a.onclick=e=>{e.preventDefault();const w=who();location.href=a.href+'&name='+encodeURIComponent(w.name)+'&contact='+encodeURIComponent(w.contact)});
+async function start(){const r=await p('/auth/email/start',{req:R,email:document.getElementById('email').value,...who()});document.getElementById('m').textContent=r.msg;if(r.ok){s1.style.display='none';s2.style.display='block'}}
+async function verify(){const r=await p('/auth/email/verify',{req:R,code:document.getElementById('code').value});document.getElementById('m').textContent=r.msg;if(r.ok)s2.style.display='none'}
+</script></body></html>`);
+}
+
+// ---------------------------------------------------------------- роутер
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url), path = url.pathname;
+    const body = request.method === "POST" ? await request.json().catch(() => ({})) : {};
+    try {
+      // программа: начать вход
+      if (path === "/api/start" && request.method === "POST") {
+        const m = String(body.machine || "").toUpperCase();
+        if (b32dec(m).length < 10) return json({ ok: false, msg: "неверный код ПК" }, 400);
+        const id = rid();
+        await env.DB.prepare("INSERT INTO reqs(id, machine, pc, status, created) VALUES(?,?,?,'new',?)").bind(id, m, String(body.pc || "").slice(0, 80), now()).run();
+        const bot = await opt(env, "bot_username");
+        return json({ ok: true, req: id, url: bot ? `https://t.me/${bot}?start=${id}` : `${url.origin}/login?req=${id}`, bot: bot || "" });
+      }
+      // программа: имя бота для экрана активации
+      if (path === "/api/info") return json({ ok: true, bot: (await opt(env, "bot_username")) || "" });
+      // программа ждёт ключ по коду своего ПК (человек отправил код боту)
+      if (path.startsWith("/api/bymachine/")) {
+        const m = decodeURIComponent(path.slice(15)).toUpperCase();
+        const r = await env.DB.prepare("SELECT status, key, msg FROM reqs WHERE machine=? ORDER BY created DESC LIMIT 1").bind(m).first();
+        return json(r ? { ok: true, status: r.status, key: r.status === "approved" ? r.key : "", msg: r.msg || "" } : { ok: true, status: "none" });
+      }
+      // программа: ждёт результат
+      if (path.startsWith("/api/req/")) {
+        const r = await env.DB.prepare("SELECT status, key, msg FROM reqs WHERE id=?").bind(path.slice(9)).first();
+        return json(r ? { ok: true, status: r.status, key: r.status === "approved" ? r.key : "", msg: r.msg || "" } : { ok: false, status: "unknown" });
+      }
+      // программа: ежедневная проверка
+      if (path === "/api/check" && request.method === "POST") {
+        const lic = await env.DB.prepare("SELECT * FROM licenses WHERE key=?").bind(String(body.key || "")).first();
+        if (!lic) return json({ ok: true, known: false });          // ключ выдан вручную (офлайн) — сервер его не знает
+        if (lic.revoked) return json({ ok: false, known: true, msg: "ключ отозван владельцем" });
+        if (lic.machine !== String(body.machine || "").toUpperCase()) return json({ ok: false, known: true, msg: "ключ привязан к другому компьютеру" });
+        await env.DB.prepare("UPDATE licenses SET last_check=? WHERE id=?").bind(now(), lic.id).run();
+        return json({ ok: true, known: true, until: lic.until });
+      }
+      // обновления и новости — только для действующих ключей
+      if (path === "/api/update/latest" && request.method === "POST") {
+        if (!(await keyValid(env, body.key, body.machine))) return json({ ok: false, msg: "ключ не действует" }, 403);
+        const latest = env.REL ? JSON.parse((await env.REL.get("latest.json")) || "{}") : {};
+        const { results } = await env.DB.prepare("SELECT id, at, text FROM news ORDER BY id DESC LIMIT 30").all();
+        return json({ ok: true, latest, news: results });
+      }
+      if (path === "/api/update/zip" && request.method === "POST") {
+        if (!(await keyValid(env, body.key, body.machine))) return json({ ok: false, msg: "ключ не действует" }, 403);
+        const z = env.REL ? await env.REL.get("latest.zip", "arrayBuffer") : null;
+        if (!z) return json({ ok: false, msg: "обновления нет" }, 404);
+        return new Response(z, { headers: { "content-type": "application/zip" } });
+      }
+      if (path === "/api/news/add" && request.method === "POST" && url.searchParams.get("key") === env.SETUP_KEY) {
+        const text = String(body.text || "").trim().slice(0, 3000);
+        if (text) await env.DB.prepare("INSERT INTO news(at, text) VALUES(?,?)").bind(now(), text).run();
+        return json({ ok: true });
+      }
+      if (path === "/login") {
+        const req = await env.DB.prepare("SELECT * FROM reqs WHERE id=?").bind(url.searchParams.get("req") || "").first();
+        if (!req) return html("Ссылка устарела — нажми «Войти» в программе ещё раз.", 404);
+        if (req.status === "pending") return loginPage(env, req, "Заявка у владельца — как только он одобрит, программа активируется сама.");
+        if (req.status === "approved") return loginPage(env, req, "Готово — программа активирована, окно можно закрыть.");
+        return loginPage(env, req);
+      }
+      if (path === "/auth/email/start" && request.method === "POST") {
+        const req = await env.DB.prepare("SELECT * FROM reqs WHERE id=? AND status IN ('new','verified')").bind(body.req || "").first();
+        const email = String(body.email || "").trim().toLowerCase();
+        if (!req || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ ok: false, msg: "Проверь почту" });
+        const code = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+        await env.DB.prepare("INSERT OR REPLACE INTO codes(req, email, code, expires, tries) VALUES(?,?,?,?,0)").bind(req.id, email, code, Date.now() + 15 * 60000).run();
+        await env.DB.prepare("UPDATE reqs SET contact=? WHERE id=?").bind(`${String(body.name || "").slice(0, 60)} | ${String(body.contact || "").slice(0, 80)}`, req.id).run();
+        await sendMail(env, email, "Код для ИИ-офиса", `Твой код подтверждения: ${code}\n\nЕсли ты не регистрировался в ИИ-офисе — просто удали это письмо.`);
+        return json({ ok: true, msg: "Код отправлен — проверь почту (и папку «Спам»)" });
+      }
+      if (path === "/auth/email/verify" && request.method === "POST") {
+        const c = await env.DB.prepare("SELECT * FROM codes WHERE req=?").bind(body.req || "").first();
+        if (!c || c.expires < Date.now() || c.tries >= 5) return json({ ok: false, msg: "Код устарел — запроси новый" });
+        if (String(body.code || "").trim() !== c.code) {
+          await env.DB.prepare("UPDATE codes SET tries=tries+1 WHERE req=?").bind(c.req).run();
+          return json({ ok: false, msg: "Неверный код" });
+        }
+        await env.DB.prepare("DELETE FROM codes WHERE req=?").bind(c.req).run();
+        const req = await env.DB.prepare("SELECT contact FROM reqs WHERE id=?").bind(c.req).first();
+        return json({ ok: true, msg: await verified(env, c.req, c.email, (req?.contact || "").split(" | ")[0], false) });
+      }
+      if (path === "/auth/google") {
+        const req = url.searchParams.get("req") || "";
+        await env.DB.prepare("UPDATE reqs SET contact=? WHERE id=?").bind(`${(url.searchParams.get("name") || "").slice(0, 60)} | ${(url.searchParams.get("contact") || "").slice(0, 80)}`, req).run();
+        const q = new URLSearchParams({ client_id: env.GOOGLE_ID, redirect_uri: `${url.origin}/auth/google/callback`, response_type: "code",
+          scope: "openid email profile", state: req, prompt: "select_account" });
+        return Response.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${q}`, 302);
+      }
+      if (path === "/auth/google/callback") {
+        const reqId = url.searchParams.get("state") || "";
+        const req = await env.DB.prepare("SELECT * FROM reqs WHERE id=?").bind(reqId).first();
+        if (!req) return html("Ссылка устарела — нажми «Войти» в программе ещё раз.", 404);
+        const t = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ code: url.searchParams.get("code") || "", client_id: env.GOOGLE_ID, client_secret: env.GOOGLE_SECRET,
+            redirect_uri: `${url.origin}/auth/google/callback`, grant_type: "authorization_code" }) }).then(r => r.json());
+        if (!t.access_token) return loginPage(env, req, "Google не подтвердил вход — попробуй ещё раз или войди по почте.");
+        const u = await fetch("https://openidconnect.googleapis.com/v1/userinfo", { headers: { authorization: `Bearer ${t.access_token}` } }).then(r => r.json());
+        if (!u.email || !u.email_verified) return loginPage(env, req, "У этого Google-аккаунта не подтверждена почта.");
+        const msg = await verified(env, reqId, u.email, (req.contact || "").split(" | ")[0] || u.name || "", true);
+        return loginPage(env, { ...req, status: "x" }, msg);
+      }
+      // Telegram: всё управление — кнопками под чатом (и старые /команды тоже работают)
+      if (path === `/tg/${env.SETUP_KEY}` && request.method === "POST") {
+        const cq = body.callback_query, msg = body.message;
+        const from = String((cq || msg)?.from?.id || "");
+        const ut = String(msg?.text || "").trim();
+        // регистрация пользователя: программа открыла t.me/бот?start=<заявка> — Telegram сам подтверждает, кто это
+        if (msg && ut.startsWith("/start ") && ut.length > 8) {
+          const reqId = ut.slice(7).trim();
+          const req = await env.DB.prepare("SELECT * FROM reqs WHERE id=?").bind(reqId).first();
+          const fu = msg.from || {};
+          const nm = [fu.first_name, fu.last_name].filter(Boolean).join(" ") + (fu.username ? ` (@${fu.username})` : "");
+          let reply;
+          if (!req) reply = "Ссылка устарела — нажми «Зарегистрироваться» в программе ещё раз.";
+          else if (req.status === "approved") reply = "✅ Доступ уже выдан — программа активирована.";
+          else if (req.status === "pending") reply = "⏳ Заявка уже у автора — как только он одобрит, программа активируется сама, а я напишу сюда.";
+          else {
+            await env.DB.prepare("UPDATE reqs SET contact=? WHERE id=?").bind(`${nm} | ${fu.username ? "@" + fu.username : "id " + fu.id}`, reqId).run();
+            reply = await verified(env, reqId, `tg:${fu.id}`, nm, false);
+            reply = reply.replace("Почта подтверждена. ", "Telegram подтверждён. ").replace(" (окно можно закрыть)", "");
+          }
+          await tg(env, "sendMessage", { chat_id: msg.chat.id, text: reply });
+          return json({ ok: true });
+        }
+        const codeRe = /^[A-Z2-7]{4}-?[A-Z2-7]{4}-?[A-Z2-7]{4}-?[A-Z2-7]{4}$/;
+        const asCode = ut.toUpperCase().replace(/\s+/g, "");
+        if (msg && codeRe.test(asCode) && (from !== String(env.TG_ADMIN) || (await opt(env, "await")) !== "key")) {   // человек прислал код ПК из программы
+          const code = asCode.replace(/-/g, "").match(/.{4}/g).join("-");
+          const fu = msg.from || {};
+          const nm = [fu.first_name, fu.last_name].filter(Boolean).join(" ") + (fu.username ? ` (@${fu.username})` : "");
+          const last = await env.DB.prepare("SELECT * FROM reqs WHERE machine=? ORDER BY created DESC LIMIT 1").bind(code).first();
+          let reply;
+          if (last && last.status === "pending") reply = "⏳ Заявка на этот компьютер уже у автора — как только он одобрит, программа активируется сама, а я пришлю ключ сюда.";
+          else {
+            const id = rid();
+            await env.DB.prepare("INSERT INTO reqs(id, machine, pc, contact, status, created) VALUES(?,?,?,?,'new',?)")
+              .bind(id, code, "", `${nm} | ${fu.username ? "@" + fu.username : "id " + fu.id}`, now()).run();
+            reply = (await verified(env, id, `tg:${fu.id}`, nm, false)).replace("Почта подтверждена. ", "✅ Код принят. ").replace(" (окно можно закрыть)", "");
+          }
+          await tg(env, "sendMessage", { chat_id: msg.chat.id, text: reply });
+          return json({ ok: true });
+        }
+        if (from !== String(env.TG_ADMIN)) {               // обычный пользователь пишет боту
+          if (msg) {
+            const fu = msg.from || {};
+            if (ut === "/start") await tg(env, "sendMessage", { chat_id: msg.chat.id, text: "👋 Это бот ИИ-офиса.\n\nЧтобы получить доступ, открой программу — на экране активации будет «код ПК» (например ABCD-EFGH-IJKL-MNOP). Пришли его сюда одним сообщением.\n\nВопрос автору — просто напиши сюда." });
+            else if (/^[A-Za-z0-9\- ]{12,24}$/.test(ut)) await tg(env, "sendMessage", { chat_id: msg.chat.id, text: "Не похоже на код ПК. Он выглядит так: ABCD-EFGH-IJKL-MNOP (4 группы по 4 знака) — скопируй его кнопкой «Копировать» в программе." });
+            else if (ut) {
+              await tg(env, "sendMessage", { chat_id: env.TG_ADMIN, text: `💬 Сообщение от ${[fu.first_name, fu.last_name].filter(Boolean).join(" ")}${fu.username ? " @" + fu.username : ""} (id ${fu.id}):\n\n${ut.slice(0, 3000)}` });
+              await tg(env, "sendMessage", { chat_id: msg.chat.id, text: "✉️ Передал автору — он ответит тебе в Telegram." });
+            }
+          }
+          return json({ ok: true });
+        }
+        const chat = env.TG_ADMIN;
+        const menu = async () => ({ keyboard: [[{ text: "📥 Заявки" }, { text: "🔑 Выдать ключ" }], [{ text: "📋 Ключи" }, { text: "⛔ Отозвать ключ" }],
+          [{ text: "👤 Найти человека" }, { text: "📰 Новость всем" }],
+          [{ text: (await opt(env, "notify")) === "off" ? "🔕 Уведомления: выкл" : "🔔 Уведомления: вкл" }]], resize_keyboard: true, is_persistent: true });
+        const say = async (text, extra = {}) => tg(env, "sendMessage", { chat_id: chat, text, ...extra });
+        const DAYS = code => ({ inline_keyboard: [[{ text: "30 дней", callback_data: `mk:${code}:30` }, { text: "90 дней", callback_data: `mk:${code}:90` }],
+          [{ text: "1 год", callback_data: `mk:${code}:365` }, { text: "Навсегда", callback_data: `mk:${code}:0` }], [{ text: "Отмена", callback_data: "cancel" }]] });
+        const issueText = (k, code) => `✅ Ключ #${k.lid} для ПК ${code} · ${k.until ? "до " + k.until : "навсегда"}\n\n${k.key}\n\nОтправь его человеку — он вставит ключ на экране активации.`;
+        if (cq) {
+          const d = String(cq.data || ""), [act, a1, a2] = d.split(":");
+          let note = "", edit = null;
+          if (act === "ok" || act === "no") {
+            const req = await env.DB.prepare("SELECT * FROM reqs WHERE id=?").bind(a1).first();
+            note = "Заявка не найдена";
+            if (req && req.status === "pending") {
+              if (act === "ok") {
+                const k = await issueLicense(env, req.user_id, req.machine, a2);
+                await env.DB.prepare("UPDATE reqs SET status='approved', key=?, license_id=? WHERE id=?").bind(k.key, k.lid, a1).run();
+                note = `✅ Выдан ключ #${k.lid} ${k.until ? "до " + k.until : "навсегда"} — программа активируется сама`;
+                const u = await env.DB.prepare("SELECT email FROM users WHERE id=?").bind(req.user_id).first();
+                if (u && String(u.email).startsWith("tg:")) await tg(env, "sendMessage", { chat_id: u.email.slice(3),
+                  text: `✅ Доступ к ИИ-офису выдан ${k.until ? "до " + k.until : "без срока"}. Программа активируется сама в течение минуты.\n\nЕсли не активировалась — вставь этот ключ в поле на экране активации:\n\n${k.key}` });
+              } else {
+                await env.DB.prepare("UPDATE reqs SET status='rejected', msg='Владелец отклонил заявку' WHERE id=?").bind(a1).run();
+                note = "❌ Отклонено";
+                const u = await env.DB.prepare("SELECT email FROM users WHERE id=?").bind(req.user_id).first();
+                if (u && String(u.email).startsWith("tg:")) await tg(env, "sendMessage", { chat_id: u.email.slice(3), text: "Автор пока не выдал доступ. Если есть вопрос — напиши сюда." });
+              }
+            } else if (req) note = `Уже обработана: ${req.status}`;
+            edit = (cq.message?.text || "") + "\n\n" + note;
+          } else if (act === "mk") {
+            const k = await issueLicense(env, null, a1, Number(a2) || 0);
+            await opt(env, "await", "");
+            edit = issueText(k, a1); note = "Ключ выдан";
+          } else if (act === "rv") {
+            await env.DB.prepare("UPDATE licenses SET revoked=1 WHERE id=?").bind(Number(a1)).run();
+            edit = `⛔ Ключ #${a1} отозван — программа у человека закроется при ближайшей проверке (до суток)`; note = "Отозван";
+          } else if (act === "news") {
+            const draft = await opt(env, "draft");
+            if (draft) await env.DB.prepare("INSERT INTO news(at, text) VALUES(?,?)").bind(now(), draft).run();
+            await opt(env, "draft", "");
+            edit = "📰 Новость опубликована — пользователи увидят её в офисе в течение пары часов:\n\n" + (draft || ""); note = "Опубликовано";
+          } else if (act === "cancel") {
+            await opt(env, "await", ""); await opt(env, "draft", "");
+            edit = "Отменено"; note = "Отменено";
+          }
+          await tg(env, "answerCallbackQuery", { callback_query_id: cq.id, text: note.slice(0, 190) });
+          if (cq.message && edit) await tg(env, "editMessageText", { chat_id: cq.message.chat.id, message_id: cq.message.message_id, text: edit.slice(0, 4000) });
+          return json({ ok: true });
+        }
+        const t = String(msg?.text || "").trim();
+        const waiting = await opt(env, "await");
+        const listKeys = async (onlyActive) => (await env.DB.prepare(`SELECT l.id, l.machine, l.until, l.revoked, l.last_check, u.email, u.name FROM licenses l
+          LEFT JOIN users u ON u.id=l.user_id ${onlyActive ? "WHERE l.revoked=0" : ""} ORDER BY l.id DESC LIMIT 20`).all()).results;
+        // кнопки меню
+        if (t === "📥 Заявки" || t.startsWith("/pending")) {
+          const { results } = await env.DB.prepare("SELECT r.id, r.machine, r.contact, r.created, u.email FROM reqs r LEFT JOIN users u ON u.id=r.user_id WHERE r.status='pending' ORDER BY r.created DESC LIMIT 10").all();
+          if (!results.length) await say("Заявок нет 👌", { reply_markup: await menu() });
+          for (const r of results) await say(`🔑 ${r.email || "—"} · ${(r.contact || "").replace(" | ", " · ")}\n💻 ПК ${r.machine} · ${r.created}`, { reply_markup: KB(r.id) });
+          return json({ ok: true });
+        }
+        if (t === "🔑 Выдать ключ") {
+          await opt(env, "await", "key");
+          await say("Пришли код ПК из программы (он на экране активации, например ABCD-EFGH-IJKL-MNOP):", { reply_markup: { inline_keyboard: [[{ text: "Отмена", callback_data: "cancel" }]] } });
+          return json({ ok: true });
+        }
+        if (t === "📋 Ключи" || t.startsWith("/keys")) {
+          const rows = await listKeys(false);
+          await say(rows.map(r => `#${r.id} ${r.revoked ? "⛔" : "✅"} ${r.name || (r.email ? "" : "(выдан вручную)")}\n   ПК ${r.machine} · ${r.until || "навсегда"} · был в сети ${r.last_check || "—"}`).join("\n") || "Ключей пока нет", { reply_markup: await menu() });
+          return json({ ok: true });
+        }
+        if (t === "⛔ Отозвать ключ") {
+          const rows = await listKeys(true);
+          if (!rows.length) await say("Действующих ключей нет", { reply_markup: await menu() });
+          else await say("Какой ключ отозвать?", { reply_markup: { inline_keyboard: [...rows.slice(0, 15).map(r => [{ text: `⛔ #${r.id} ${r.name || r.email || r.machine}`.slice(0, 60), callback_data: `rv:${r.id}` }]),
+            [{ text: "Отмена", callback_data: "cancel" }]] } });
+          return json({ ok: true });
+        }
+        if (t === "👤 Найти человека") {
+          await opt(env, "await", "user");
+          await say("Пришли @username человека в Telegram (или его id):", { reply_markup: { inline_keyboard: [[{ text: "Отмена", callback_data: "cancel" }]] } });
+          return json({ ok: true });
+        }
+        if (t === "📰 Новость всем") {
+          await opt(env, "await", "news");
+          await say("Напиши текст новости — её увидят все пользователи офиса:", { reply_markup: { inline_keyboard: [[{ text: "Отмена", callback_data: "cancel" }]] } });
+          return json({ ok: true });
+        }
+        if (t.startsWith("🔔 Уведомления") || t.startsWith("🔕 Уведомления") || t.startsWith("/notify")) {
+          const cur = (await opt(env, "notify")) === "off";
+          const v = t.startsWith("/notify") ? ((t.split(/\s+/)[1] || "").toLowerCase() === "off" ? "off" : "on") : (cur ? "on" : "off");
+          await opt(env, "notify", v);
+          await say(v === "off" ? "🔕 Уведомления о новых заявках выключены — смотри их кнопкой «📥 Заявки»" : "🔔 Уведомления о новых заявках включены", { reply_markup: await menu() });
+          return json({ ok: true });
+        }
+        // ответы на вопросы бота
+        if (waiting === "key" && t && !t.startsWith("/")) {
+          const code = t.toUpperCase().replace(/\s+/g, "");
+          if (b32dec(code).length < 10) await say("Не похоже на код ПК. Он выглядит так: ABCD-EFGH-IJKL-MNOP. Пришли ещё раз:");
+          else await say(`ПК ${code}. На какой срок выдать ключ?`, { reply_markup: DAYS(code) });
+          return json({ ok: true });
+        }
+        if (waiting === "user" && t && !t.startsWith("/")) {
+          await opt(env, "await", "");
+          const q = t.trim().replace(/^@/, "");
+          const u = /^\d+$/.test(q) ? await env.DB.prepare("SELECT * FROM users WHERE email=?").bind("tg:" + q).first()
+            : await env.DB.prepare("SELECT * FROM users WHERE lower(name) LIKE ? OR email=? ORDER BY id DESC").bind(`%@${q.toLowerCase()})%`, q.toLowerCase()).first();
+          if (!u) { await say("Такого нет", { reply_markup: await menu() }); return json({ ok: true }); }
+          const { results } = await env.DB.prepare("SELECT id, machine, until, revoked, last_check FROM licenses WHERE user_id=?").bind(u.id).all();
+          await say(`👤 ${u.name || ""} ${String(u.email).startsWith("tg:") ? "· Telegram id " + u.email.slice(3) : u.email}\nс ${u.created}\n\n` + (results.map(r => `#${r.id} ${r.revoked ? "⛔" : "✅"} ПК ${r.machine} · ${r.until || "навсегда"} · был ${r.last_check || "—"}`).join("\n") || "ключей нет"),
+            { reply_markup: { inline_keyboard: results.filter(r => !r.revoked).map(r => [{ text: `⛔ Отозвать #${r.id}`, callback_data: `rv:${r.id}` }]) } });
+          return json({ ok: true });
+        }
+        if (waiting === "news" && t && !t.startsWith("/")) {
+          await opt(env, "await", ""); await opt(env, "draft", t.slice(0, 3000));
+          await say(`Опубликовать для всех?\n\n${t.slice(0, 3000)}`, { reply_markup: { inline_keyboard: [[{ text: "📰 Опубликовать", callback_data: "news" }, { text: "Отмена", callback_data: "cancel" }]] } });
+          return json({ ok: true });
+        }
+        // старые команды
+        const arg = t.split(/\s+/).slice(1);
+        if (t.startsWith("/key ")) {
+          const code = (arg[0] || "").toUpperCase();
+          if (b32dec(code).length < 10) await say("Нужен код ПК из программы: /key ABCD-EFGH-IJKL-MNOP 30");
+          else await say(issueText(await issueLicense(env, null, code, Number(arg[1] || 0)), code), { reply_markup: await menu() });
+          return json({ ok: true });
+        }
+        if (t.startsWith("/revoke")) {
+          await env.DB.prepare("UPDATE licenses SET revoked=1 WHERE id=?").bind(Number(arg[0] || 0)).run();
+          await say(`⛔ Ключ #${arg[0]} отозван`, { reply_markup: await menu() });
+          return json({ ok: true });
+        }
+        if (t.startsWith("/news ")) {
+          await env.DB.prepare("INSERT INTO news(at, text) VALUES(?,?)").bind(now(), t.slice(6).trim().slice(0, 3000)).run();
+          await say("📰 Новость опубликована", { reply_markup: await menu() });
+          return json({ ok: true });
+        }
+        await say("ИИ-офис · управление ключами. Пользуйся кнопками внизу 👇", { reply_markup: await menu() });
+        return json({ ok: true });
+      }
+      // настройка: схема базы и webhook бота
+      if (path === "/setup" && url.searchParams.get("key") === env.SETUP_KEY) {
+        const sql = ["CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT UNIQUE, name TEXT, google INTEGER DEFAULT 0, created TEXT)",
+          "CREATE TABLE IF NOT EXISTS reqs (id TEXT PRIMARY KEY, user_id INTEGER, machine TEXT, pc TEXT, contact TEXT, status TEXT, created TEXT, license_id INTEGER, key TEXT, msg TEXT, tg_msg INTEGER)",
+          "CREATE TABLE IF NOT EXISTS codes (req TEXT PRIMARY KEY, email TEXT, code TEXT, expires INTEGER, tries INTEGER DEFAULT 0)",
+          "CREATE TABLE IF NOT EXISTS licenses (id INTEGER PRIMARY KEY, user_id INTEGER, machine TEXT, key TEXT, until TEXT, revoked INTEGER DEFAULT 0, created TEXT, last_check TEXT)",
+          "CREATE TABLE IF NOT EXISTS opts (k TEXT PRIMARY KEY, v TEXT)",
+          "CREATE TABLE IF NOT EXISTS news (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, text TEXT)"];
+        for (const s of sql) await env.DB.prepare(s).run();
+        const w = await tg(env, "setWebhook", { url: `${url.origin}/tg/${env.SETUP_KEY}`, allowed_updates: ["message", "callback_query"] });
+        const me = await tg(env, "getMe", {});
+        if (me?.result?.username) await opt(env, "bot_username", me.result.username);
+        await tg(env, "sendMessage", { chat_id: env.TG_ADMIN, text: "🔑 Сервер лицензий ИИ-офиса подключён. Сюда будут приходить заявки. Кнопки управления — внизу 👇",
+          reply_markup: { keyboard: [[{ text: "📥 Заявки" }, { text: "🔑 Выдать ключ" }], [{ text: "📋 Ключи" }, { text: "⛔ Отозвать ключ" }],
+            [{ text: "👤 Найти человека" }, { text: "📰 Новость всем" }], [{ text: "🔔 Уведомления: вкл" }]], resize_keyboard: true, is_persistent: true } });
+        return json({ ok: true, webhook: w.ok, bot: me?.result?.username || "", google: !!env.GOOGLE_ID, mail: !!((env.RESEND_KEY || env.BREVO_KEY) && env.MAIL_FROM) });
+      }
+      if (path === "/") return html("ИИ-офис — сервер лицензий работает.");
+      return json({ ok: false, msg: "not found" }, 404);
+    } catch (e) {
+      return json({ ok: false, msg: String(e.message || e) }, 500);
+    }
+  },
+};

@@ -1,0 +1,361 @@
+"""ИИ-движки офиса: любой ИИ вместо «только Claude».
+
+Два вида:
+  • агенты (CLI): Claude Code, ChatGPT/Codex CLI, Gemini CLI, Qwen Code — сами работают с файлами и командами,
+    поэтому тянут всё: цеха (монтаж, озвучка, публикация), задачи программисту, сотрудников;
+  • API-ключ (OpenAI, Gemini, DeepSeek, OpenRouter, Ollama, свой адрес) — только текст: подписи, идеи, сценарии, совещания.
+
+Выбор — мастер в офисе (кнопка 🧠). Настройки в settings.txt офиса:
+  AI_ENGINE=claude|codex|gemini|qwen     — основной агент
+  AI_TEXT=agent|api                      — кто пишет тексты (по умолчанию тот же агент)
+  AI_API_PROVIDER / AI_API_BASE / AI_API_MODEL / AI_API_KEY (ключ хранится зашифрованным, см. secure.py)
+"""
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+IS_WIN = os.name == "nt"
+NOWIN = 0x08000000 if IS_WIN else 0
+HOME = Path.home()
+
+ENGINES = {
+    "claude": {"name": "Claude Code", "emoji": "🟠", "vendor": "Anthropic",
+               "about": "Лучше всех справляется с цехами и монтажом. Нужна подписка Claude (Pro/Max) или ключ Anthropic.",
+               "npm": "@anthropic-ai/claude-code", "bins": ["claude"],
+               "extra": [HOME / ".local" / "bin" / "claude.exe"],
+               "login": ["claude"], "login_hint": "В открывшемся окне введи /login и войди в свой аккаунт Claude, потом закрой окно.",
+               "auth_files": [HOME / ".claude" / ".credentials.json"], "settings_key": "CLAUDE_PATH"},
+    "codex": {"name": "ChatGPT (Codex CLI)", "emoji": "🟢", "vendor": "OpenAI",
+              "about": "Агент OpenAI. Входит в подписку ChatGPT Plus/Pro — отдельный ключ не нужен.",
+              "npm": "@openai/codex", "bins": ["codex"], "extra": [],
+              "login": ["codex", "login"], "login_hint": "Откроется браузер — войди в аккаунт ChatGPT. Окно можно закрыть, когда напишет, что вход выполнен.",
+              "auth_files": [HOME / ".codex" / "auth.json"]},
+    "gemini": {"name": "Gemini CLI", "emoji": "🔵", "vendor": "Google",
+               "about": "Агент Google. Бесплатно с обычным Google-аккаунтом (есть дневной лимит запросов).",
+               "npm": "@google/gemini-cli", "bins": ["gemini"], "extra": [],
+               "login": ["gemini"], "login_hint": "В окне выбери «Login with Google» и войди в браузере. Потом закрой окно.",
+               "auth_files": [HOME / ".gemini" / "oauth_creds.json"]},
+    "qwen": {"name": "Qwen Code", "emoji": "🟣", "vendor": "Alibaba",
+             "about": "Бесплатный агент (Qwen OAuth, дневной лимит). Слабее Claude, но работает без оплаты.",
+             "npm": "@qwen-code/qwen-code", "bins": ["qwen"], "extra": [],
+             "login": ["qwen"], "login_hint": "В окне выбери вход Qwen OAuth и войди в браузере. Потом закрой окно.",
+             "auth_files": [HOME / ".qwen" / "oauth_creds.json"]},
+}
+
+API_PROVIDERS = {
+    "openai": {"name": "OpenAI (ChatGPT API)", "base": "https://api.openai.com/v1", "model": "gpt-4.1-mini", "key": True},
+    "gemini": {"name": "Google Gemini API", "base": "https://generativelanguage.googleapis.com/v1beta/openai", "model": "gemini-2.5-flash", "key": True},
+    "deepseek": {"name": "DeepSeek", "base": "https://api.deepseek.com/v1", "model": "deepseek-chat", "key": True},
+    "openrouter": {"name": "OpenRouter (любые модели)", "base": "https://openrouter.ai/api/v1", "model": "openai/gpt-4.1-mini", "key": True},
+    "ollama": {"name": "Ollama (локально, бесплатно)", "base": "http://localhost:11434/v1", "model": "qwen2.5:7b", "key": False},
+    "custom": {"name": "Свой адрес (OpenAI-совместимый)", "base": "", "model": "", "key": True},
+}
+
+STATE = {"busy": {}, "msg": {}}
+_lock = threading.Lock()
+CFG = {"read": None, "write": None}      # офис подставляет read_settings()/settings_set() при импорте
+
+
+def cfg() -> dict:
+    try:
+        return CFG["read"]() if CFG["read"] else {}
+    except Exception:
+        return {}
+
+
+def _which(e: dict) -> str | None:
+    c = cfg()
+    if e.get("settings_key") and c.get(e["settings_key"]) and Path(c[e["settings_key"]]).exists():
+        return c[e["settings_key"]]
+    for b in e["bins"]:
+        p = shutil.which(b)
+        if p:
+            return p
+    npm_dir = Path(os.environ.get("APPDATA", "")) / "npm"
+    for b in e["bins"]:
+        for ext in (".cmd", ".exe", ""):
+            if (npm_dir / (b + ext)).exists():
+                return str(npm_dir / (b + ext))
+    for x in e.get("extra", []):
+        if Path(x).exists():
+            return str(x)
+    return None
+
+
+def exe_of(eid: str) -> str | None:
+    e = ENGINES.get(eid)
+    return _which(e) if e else None
+
+
+def _wrap(exe: str) -> list[str]:
+    return ["cmd", "/c", exe] if exe.lower().endswith((".cmd", ".bat")) else [exe]
+
+
+def current() -> str:
+    """Основной агент: из настроек, иначе первый установленный (Claude приоритетнее — так работают старые офисы)."""
+    want = cfg().get("AI_ENGINE", "").strip()
+    if want in ENGINES and exe_of(want):
+        return want
+    for k in ENGINES:
+        if exe_of(k):
+            return k
+    return want if want in ENGINES else ""
+
+
+def api_conf() -> dict:
+    c = cfg()
+    p = c.get("AI_API_PROVIDER", "")
+    d = API_PROVIDERS.get(p, {})
+    return {"provider": p, "base": c.get("AI_API_BASE") or d.get("base", ""), "model": c.get("AI_API_MODEL") or d.get("model", ""),
+            "key": c.get("AI_API_KEY", ""), "needs_key": d.get("key", True)}
+
+
+def api_ready() -> bool:
+    a = api_conf()
+    return bool(a["provider"] and a["base"] and a["model"] and (a["key"] or not a["needs_key"]))
+
+
+def agent_ready() -> bool:
+    return bool(current())
+
+
+def ready() -> bool:
+    """Есть хоть какой-то ИИ (агент или API)."""
+    return agent_ready() or api_ready()
+
+
+def logged_hint(eid: str) -> bool | None:
+    """Похоже ли, что вход выполнен (по файлам входа). None — не знаем (точно скажет «Проверить»)."""
+    e = ENGINES[eid]
+    files = e.get("auth_files", [])
+    if not files:
+        return None
+    return any(Path(f).exists() for f in files) or None
+
+
+# ----------------------------------------------------------------------------- запуск агента
+
+def agent_cmd(eid: str, tools: list[str] | None, cwd: Path, edit: bool, model: str = "", add_dirs: list[Path] | None = None,
+              out_file: Path | None = None) -> tuple[list[str], str, dict]:
+    """Команда для одного задания (текст задания — через stdin). Возвращает (cmd, parse, env_extra).
+    parse: claude_json | gemini_json | file:<путь> | text."""
+    exe = exe_of(eid)
+    if not exe:
+        raise RuntimeError(f"{ENGINES.get(eid, {}).get('name', eid)} не установлен — подключи ИИ в мастере (кнопка 🧠)")
+    add_dirs = add_dirs or []
+    env = {}
+    if eid == "claude":
+        args = ["-p", "Выполни задание из входных данных.", "--output-format", "json"]
+        if tools:
+            args += ["--allowedTools", *tools]
+        if edit:
+            args += ["--permission-mode", "acceptEdits"]
+        for d in add_dirs:
+            args += ["--add-dir", str(d)]
+        if model:
+            args += ["--model", model]
+        return _wrap(exe) + args, "claude_json", env
+    if eid == "codex":
+        of = out_file or Path(tempfile.gettempdir()) / f"codex_{int(time.time() * 1000)}.txt"
+        args = ["exec", "--skip-git-repo-check", "--cd", str(cwd), "-o", str(of)]
+        # правки: песочница «запись в рабочей папке» + сеть (цехам нужно качать видео/пакеты); тексты — только чтение
+        args += ["--full-auto", "-c", "sandbox_workspace_write.network_access=true"] if edit else ["--sandbox", "read-only"]
+        for d in add_dirs:
+            args += ["--add-dir", str(d)]
+        if model:
+            args += ["-m", model]
+        args += ["Выполни задание из входных данных (stdin). Отвечай по-русски."]
+        return _wrap(exe) + args, f"file:{of}", env
+    if eid in ("gemini", "qwen"):
+        args = ["-p", "Выполни задание из входных данных выше. Отвечай по-русски.", "--output-format", "json"]
+        if edit or (tools and any(t in tools for t in ("Bash", "Write", "Edit"))):
+            args += ["--yolo"]
+        if add_dirs:
+            args += ["--include-directories", ",".join(str(d) for d in add_dirs)]
+        if model:
+            args += ["-m", model]
+        env = {"GEMINI_CLI_TRUST_WORKSPACE": "true", "QWEN_CLI_TRUST_WORKSPACE": "true"}
+        return _wrap(exe) + args, "gemini_json", env
+    raise RuntimeError(f"неизвестный ИИ: {eid}")
+
+
+def parse_out(parse: str, stdout: str, stderr: str, rc: int) -> tuple[bool, str, float | None]:
+    """→ (ok, text, cost)"""
+    if parse == "claude_json":
+        try:
+            d = json.loads(stdout)
+            return (not d.get("is_error")), str(d.get("result", "")), d.get("total_cost_usd")
+        except Exception:
+            return rc == 0, (stdout or stderr or "")[-4000:], None
+    if parse == "gemini_json":
+        try:
+            i = stdout.find("{")
+            d = json.loads(stdout[i:]) if i >= 0 else {}
+            if d.get("error"):
+                return False, str(d["error"].get("message", d["error"]))[:600], None
+            return True, str(d.get("response", "")), None
+        except Exception:
+            return rc == 0, (stdout or stderr or "")[-4000:], None
+    if parse.startswith("file:"):
+        f = Path(parse[5:])
+        try:
+            t = f.read_text(encoding="utf-8", errors="replace") if f.exists() else ""
+            f.unlink(missing_ok=True)
+        except Exception:
+            t = ""
+        return (rc == 0 and bool(t.strip())), (t or stdout or stderr or "")[-6000:], None
+    return rc == 0, stdout or stderr, None
+
+
+def run_agent(prompt: str, tools: list[str] | None, cwd: Path, timeout: int = 1200, edit: bool = False, model: str = "",
+              eid: str = "", add_dirs: list[Path] | None = None) -> str:
+    eid = eid or current()
+    if not eid:
+        raise RuntimeError("ИИ не подключён — нажми 🧠 в офисе и выбери ИИ")
+    cmd, parse, env_x = agent_cmd(eid, tools, cwd, edit, model if eid == "claude" else "", add_dirs)
+    r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                       cwd=str(cwd), creationflags=NOWIN, env=dict(os.environ, **env_x))
+    ok, text, _ = parse_out(parse, r.stdout, r.stderr, r.returncode)
+    if not ok:
+        raise RuntimeError((text or r.stderr or "ИИ вернул ошибку").strip()[-400:])
+    return text
+
+
+# ----------------------------------------------------------------------------- текст через API
+
+def api_chat(prompt: str, timeout: int = 300) -> str:
+    a = api_conf()
+    if not api_ready():
+        raise RuntimeError("API-ключ ИИ не настроен")
+    body = {"model": a["model"], "messages": [{"role": "user", "content": prompt}], "temperature": 0.7}
+    h = {"Content-Type": "application/json", "User-Agent": "ai-office"}
+    if a["key"]:
+        h["Authorization"] = f"Bearer {a['key']}"
+    req = urllib.request.Request(a["base"].rstrip("/") + "/chat/completions", data=json.dumps(body).encode(), headers=h)
+    try:
+        d = json.loads(urllib.request.urlopen(req, timeout=timeout).read().decode())
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"API {a['provider']}: {e.code} {e.read().decode(errors='replace')[:300]}")
+    return d["choices"][0]["message"]["content"]
+
+
+def text(prompt: str, cwd: Path, timeout: int = 600, web: bool = False, model: str = "") -> str:
+    """Текстовая задача (подписи, идеи, сценарии): API, если выбран, иначе основной агент."""
+    if (cfg().get("AI_TEXT") == "api" or not agent_ready()) and api_ready() and not web:
+        return api_chat(prompt, timeout)
+    return run_agent(prompt, ["WebSearch", "WebFetch"] if web else [], cwd, timeout, edit=False, model=model)
+
+
+# ----------------------------------------------------------------------------- мастер: установка, вход, проверка
+
+def status() -> dict:
+    out = []
+    cur = current()
+    for k, e in ENGINES.items():
+        ex = exe_of(k)
+        out.append({"id": k, "name": e["name"], "emoji": e["emoji"], "vendor": e["vendor"], "about": e["about"],
+                    "installed": bool(ex), "logged": logged_hint(k) if ex else False, "current": k == cur,
+                    "busy": STATE["busy"].get(k, False), "msg": STATE["msg"].get(k, ""), "login_hint": e["login_hint"]})
+    a = api_conf()
+    node = shutil.which("node") or shutil.which("node.exe")
+    return {"engines": out, "current": cur, "text_mode": cfg().get("AI_TEXT", "agent"),
+            "api": {"provider": a["provider"], "base": a["base"], "model": a["model"], "has_key": bool(a["key"]),
+                    "ready": api_ready(), "msg": STATE["msg"].get("api", "")},
+            "providers": [{"id": k, **{x: v[x] for x in ("name", "base", "model", "key")}} for k, v in API_PROVIDERS.items()],
+            "node": bool(node), "ready": ready()}
+
+
+def _npm() -> str | None:
+    for c in (shutil.which("npm.cmd"), shutil.which("npm"), r"C:\Program Files\nodejs\npm.cmd"):
+        if c and Path(c).exists():
+            return c
+    return None
+
+
+def install(eid: str) -> str:
+    e = ENGINES.get(eid)
+    if not e:
+        return "?"
+    if STATE["busy"].get(eid):
+        return "Уже ставлю…"
+    npm = _npm()
+    if not npm:
+        return "Нет Node.js — поставь Node.js LTS (nodejs.org) или переустанови офис свежим установщиком"
+
+    def run():
+        STATE["busy"][eid] = True
+        STATE["msg"][eid] = "⏳ ставлю (1–3 минуты)…"
+        try:
+            r = subprocess.run(_wrap(npm) + ["install", "-g", e["npm"]], capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=900, creationflags=NOWIN, stdin=subprocess.DEVNULL)
+            STATE["msg"][eid] = "✅ установлен — теперь «Войти»" if exe_of(eid) else "⚠️ не поставился: " + (r.stderr or r.stdout)[-200:]
+        except Exception as ex:
+            STATE["msg"][eid] = f"⚠️ {ex}"
+        finally:
+            STATE["busy"][eid] = False
+    threading.Thread(target=run, daemon=True).start()
+    return f"Ставлю {e['name']}…"
+
+
+def logout(eid: str) -> str:
+    """Сбросить вход: удаляем файлы входа этого ИИ (сам аккаунт не трогаем, можно войти заново)."""
+    e = ENGINES.get(eid)
+    if not e:
+        return "?"
+    n = 0
+    for f in e.get("auth_files", []):
+        try:
+            if Path(f).exists():
+                Path(f).unlink()
+                n += 1
+        except Exception:
+            pass
+    if eid == current():
+        try:
+            CFG["write"] and CFG["write"]("AI_ENGINE", "")
+        except Exception:
+            pass
+    STATE["msg"][eid] = "отключён — вход сброшен" if n else "вход уже сброшен"
+    return STATE["msg"][eid]
+
+
+def login(eid: str) -> str:
+    """Открывает обычное окно консоли с входом — пароль вводит сам пользователь, офис его не видит."""
+    e = ENGINES.get(eid)
+    ex = exe_of(eid) if e else None
+    if not ex:
+        return "Сначала «Установить»"
+    args = [ex] + e["login"][1:]
+    if IS_WIN:
+        line = " ".join(f'"{a}"' if " " in a else a for a in args)
+        subprocess.Popen(f'start "Вход: {e["name"]}" cmd /k {line}', shell=True, cwd=str(HOME))
+    else:
+        subprocess.Popen(args, cwd=str(HOME))
+    return e["login_hint"]
+
+
+def test(eid: str, work: Path) -> str:
+    """Короткая проверка: ИИ отвечает и вход выполнен."""
+    if eid == "api":
+        try:
+            t = api_chat("Это проверка связи. Ответь ровно одним словом: готово", 60)
+            STATE["msg"]["api"] = "✅ работает: " + t.strip()[:40]
+        except Exception as ex:
+            STATE["msg"]["api"] = f"⚠️ {str(ex)[:200]}"
+        return STATE["msg"]["api"]
+    try:
+        work.mkdir(parents=True, exist_ok=True)
+        t = run_agent("Это проверка связи с офисом. Задание: ответь ровно одним словом «готово».", [], work, 180, eid=eid)
+        STATE["msg"][eid] = "✅ работает: " + t.strip()[:40]
+    except Exception as ex:
+        m = str(ex)
+        if any(w in m.lower() for w in ("login", "auth", "credential", "unauthor", "api key", "войд")):
+            m = "не выполнен вход — нажми «Войти». " + m[:150]
+        STATE["msg"][eid] = f"⚠️ {m[:240]}"
+    return STATE["msg"][eid]

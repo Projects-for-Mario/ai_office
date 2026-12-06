@@ -1,0 +1,10 @@
+telethon>=1.40
+cryptg
+instagrapi>=2.1
+opencv-python-headless
+numpy
+python-dotenv
+faster-whisper
+yt-dlp
+requests
+onnxruntime

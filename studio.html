@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ИИ-студия</title>
+<style>
+  :root { --bg:#15131d; --card:#1f1c2b; --card2:#262236; --ink:#ececf6; --muted:#9a96b0; --line:#2e2a40; --accent:#6c5ce7; --accent2:#8b7cff; --ok:#55efc4; --warn:#e17055; --rev:#fdcb6e; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.5 "Segoe UI", system-ui, sans-serif; }
+  a { color:var(--accent2); }
+  ::-webkit-scrollbar { height:10px; width:10px; } ::-webkit-scrollbar-thumb { background:#3a3550; border-radius:6px; } ::-webkit-scrollbar-track { background:transparent; }
+  header { position:sticky; top:0; z-index:5; background:#120f1a; border-bottom:1px solid var(--line); display:flex; gap:8px; align-items:center; padding:10px 14px; flex-wrap:wrap; }
+  header b { font-size:16px; letter-spacing:.5px; }
+  header .sp { flex:1; }
+  .btn { border:0; border-radius:10px; padding:8px 13px; font-weight:700; cursor:pointer; background:var(--card2); color:var(--ink); font-size:13px; transition:filter .1s, background .1s; }
+  .btn:hover { filter:brightness(1.15); }
+  .btn.go { background:linear-gradient(90deg,var(--accent2),var(--accent)); color:#fff; } .btn.ok { background:linear-gradient(90deg,#43e8b0,#1dd1a1); color:#06281f; } .btn.bad { background:#3a2130; color:#ff8da3; }
+  .btn.ghost { background:transparent; border:1px solid var(--line); color:var(--muted); }
+  header .btn { background:#ffffff14; color:#fff; } header .btn.sel { background:var(--accent); }
+  main { padding:18px; max-width:1420px; margin:0 auto; }
+  h2 { margin:4px 0 14px; font-size:21px; } h3 { margin:18px 0 8px; font-size:15px; color:#cfc9ee; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:14px; }
+  .card { background:var(--card); border-radius:16px; padding:16px; border:1px solid var(--line); }
+  .card.click { cursor:pointer; transition:border-color .12s, transform .12s; } .card.click:hover { border-color:var(--accent2); transform:translateY(-2px); }
+  .ws-h { display:flex; align-items:center; gap:12px; } .ws-h .em { font-size:30px; width:52px; height:52px; display:grid; place-items:center; background:var(--card2); border-radius:13px; flex:none; }
+  .muted { color:var(--muted); font-size:12.5px; }
+  .pill { display:inline-block; padding:3px 10px; border-radius:20px; font-size:11px; font-weight:700; background:#34304a; color:#cfc9ee; margin:2px 4px 2px 0; }
+  .pill.working { background:#2f6fd0; color:#fff; } .pill.review,.pill.owner { background:var(--rev); color:#3a2c00; } .pill.done { background:#1dd1a1; color:#06281f; }
+  .pill.failed { background:#c0392b; color:#fff; } .pill.queued,.pill.pub_wait { background:#3a3550; } .pill.paused { background:#4a4660; color:#fff; } .pill.ready { background:#8b7cff; color:#fff; }
+  .board { display:flex; gap:12px; overflow-x:auto; padding-bottom:12px; align-items:flex-start; }
+  .col { min-width:240px; width:240px; background:#1a1726; border:1px solid var(--line); border-radius:14px; padding:10px; flex:none; }
+  .col.done-col { background:#15271f; border-color:#1dd1a133; }
+  .col h4 { margin:2px 4px 10px; font-size:13px; display:flex; justify-content:space-between; color:#cfc9ee; }
+  .it { background:var(--card2); border-radius:11px; padding:10px 12px; margin-bottom:9px; cursor:pointer; border:1px solid transparent; transition:border-color .12s; }
+  .it:hover { border-color:var(--accent2); } .it b { display:block; font-size:13px; margin-bottom:3px; }
+  .it img { width:100%; border-radius:9px; margin-top:7px; max-height:160px; object-fit:cover; }
+  textarea, input[type=text], input[type=number], input[type=password], select { width:100%; border:1px solid var(--line); border-radius:10px; padding:9px 11px; font:inherit; background:#16131f; color:var(--ink); }
+  textarea:focus, input:focus, select:focus { outline:none; border-color:var(--accent2); }
+  textarea { min-height:80px; resize:vertical; }
+  select option { background:#1f1c2b; }
+  label { display:block; font-weight:600; font-size:12.5px; margin:12px 0 5px; color:#cfc9ee; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; } .row > * { flex:none; }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:12px; } @media (max-width:700px){ .two{grid-template-columns:1fr} }
+  .stage { border:1px solid var(--line); border-radius:13px; padding:12px; margin-bottom:10px; background:var(--card2); }
+  .stage .row input[type=text] { width:auto; flex:1; min-width:120px; } .stage .row input.s-emoji { flex:none; width:52px; min-width:0; }
+  .modal { position:fixed; inset:0; background:#000a; display:none; align-items:flex-start; justify-content:center; z-index:20; overflow:auto; padding:20px 10px; }
+  .modal.open { display:flex; } .modal > .card { width:min(900px, 100%); position:relative; }
+  .x { position:absolute; right:12px; top:10px; border:0; background:var(--card2); width:34px; height:34px; border-radius:50%; font-size:18px; cursor:pointer; color:var(--muted); }
+  .hist { border-left:3px solid var(--line); padding:4px 0 4px 12px; margin:8px 0; white-space:pre-wrap; font-size:13px; }
+  .hist.bad { border-color:#c0392b; }
+  video { width:100%; max-height:70vh; background:#000; border-radius:11px; }
+  .files a { display:inline-block; margin:2px 8px 2px 0; font-size:12.5px; }
+  .drop { border:2px dashed #3a3550; border-radius:13px; padding:20px; text-align:center; color:var(--muted); cursor:pointer; }
+  .drop.on { border-color:var(--accent2); background:#6c5ce71a; }
+  .tpl { text-align:left; }
+  .tpl.sel { border-color:var(--accent2); box-shadow:0 0 0 2px var(--accent2) inset; }
+  .toast { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); background:#2b2740; color:#fff; padding:11px 18px; border-radius:11px; z-index:50; display:none; max-width:90vw; box-shadow:0 10px 30px #0008; }
+  .tool { display:flex; gap:10px; align-items:flex-start; } .tool .em { font-size:22px; }
+  .ok-dot { color:var(--ok); font-weight:800; } .no-dot { color:var(--warn); font-weight:800; }
+  .bar { height:6px; background:#2e2a40; border-radius:6px; overflow:hidden; margin-top:6px; } .bar i { display:block; height:100%; background:var(--accent2); }
+  .secnav { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:14px; }
+  .secnav .btn { background:var(--card2); } .secnav .btn.sel { background:var(--accent); color:#fff; }
+  .steps { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0 }
+  .step-chip { background:var(--card2); border:1px solid var(--line); border-radius:10px; padding:6px 11px; font-size:12.5px; display:flex; gap:6px; align-items:center }
+  body.embed header .home3d { display:none; }
+</style>
+</head>
+<body>
+<header>
+  <b>🏭 ИИ-СТУДИЯ</b>
+  <button class="btn" onclick="go('')">Цеха</button>
+  <button class="btn" onclick="go('new')">➕ Новый цех</button>
+  <button class="btn" onclick="go('tools')">🧰 Склад</button>
+  <button class="btn" onclick="go('office')">⚙ Офис и обновления</button>
+  <span class="sp"></span>
+  <span id="setupMsg" class="muted" style="color:#ffeaa7"></span>
+  <a class="btn home3d" href="/" style="text-decoration:none">🧊 Офис</a>
+</header>
+<main id="view">Загрузка…</main>
+
+<div class="modal" id="itemModal"><div class="card"><button class="x" onclick="closeItem()">×</button><div id="itemBox"></div></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+if (new URLSearchParams(location.search).get('embed')) document.body.classList.add('embed');
+const ST = { working:'в работе', queued:'в очереди', review:'ждёт тебя', owner:'ждёт тебя', done:'готово', failed:'ошибка',
+             paused:'остановлен', pub_wait:'ждёт публикации', ready:'готов, без публикации' };
+let S = null, CURWS = null, CURITEM = null, DRAFT = null, timer = null;
+
+function toast(m){ const t=$('#toast'); t.textContent=m; t.style.display='block'; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display='none', 4500); }
+async function api(url){ return (await fetch(url, {cache:'no-store'})).json(); }
+async function post(url, body){ return (await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body||{})})).json(); }
+function go(h){ location.hash = h; }
+window.addEventListener('hashchange', route);
+
+async function load(){ S = await api('/api/ws'); $('#setupMsg').textContent = S.setup && !S.setup.startsWith('✅') ? S.setup : ''; }
+
+async function route(){
+  clearInterval(timer);
+  await load();
+  const h = location.hash.slice(1).split('/');
+  if (!h[0] && S.first_run) return viewNew(true);
+  if (h[0] === 'ws' && h[1]) { CURWS = h[1]; if (h[2] === 'settings') return viewSettings(h[1]); return viewWs(h[1]); }
+  if (h[0] === 'new') return viewNew(false);
+  if (h[0] === 'tools') return viewTools();
+  if (h[0] === 'office') return viewOffice();
+  return viewHome();
+}
+
+// ---------------- цеха
+function wsStatusLine(w){
+  const c = w.counts;
+  const out = [];
+  if (!w.active) out.push('<span class="pill paused">⏸ на паузе</span>');
+  if (c.working) out.push(`<span class="pill working">⚙️ в работе ${c.working}</span>`);
+  if (c.review) out.push(`<span class="pill review">✋ ждёт тебя ${c.review}</span>`);
+  if (c.failed) out.push(`<span class="pill failed">⚠️ ошибок ${c.failed}</span>`);
+  out.push(`<span class="pill done">✅ готово ${c.done}</span>`);
+  return out.join('');
+}
+function stepsPreview(w){
+  return `<div class="steps">${w.stages.slice(0, 7).map(s => `<span class="step-chip">${esc(s.emoji)} ${esc(s.name)}</span>`).join('')}${w.stages.length > 7 ? `<span class="step-chip">+${w.stages.length - 7}</span>` : ''}</div>`;
+}
+function viewHome(){
+  const ws = S.workshops;
+  const act = ws.filter(w => w.active).length;
+  if (!ws.length && !S.agents.length){            // совсем новый офис — приветствие и первые шаги
+    $('#view').innerHTML = `
+      <div class="card" style="text-align:center;padding:30px 24px;background:linear-gradient(180deg,#201d2e,#1a1826)">
+        <div style="font-size:46px">🏭</div>
+        <h2 style="margin:8px 0 4px">Добро пожаловать в ИИ-офис</h2>
+        <div class="muted" style="max-width:520px;margin:0 auto 20px">Это твоя студия: создаёшь «цех», словами описываешь, какие ролики нужны — и ИИ-сотрудники сами собирают видео по конвейеру. Два шага, чтобы начать:</div>
+        <div class="grid" style="max-width:640px;margin:0 auto;grid-template-columns:1fr 1fr;gap:12px;text-align:left">
+          <div class="card" style="margin:0">
+            <div style="font-size:26px">🧠</div><b>1. Подключи ИИ</b>
+            <div class="muted" style="margin:6px 0 12px">Без него сотрудники не смогут работать. Любой на выбор: Claude, Codex, Gemini, Qwen или свой API-ключ.</div>
+            <button class="btn" onclick="openAIWizard()">Открыть мастер ИИ</button>
+          </div>
+          <div class="card" style="margin:0">
+            <div style="font-size:26px">🏭</div><b>2. Создай первый цех</b>
+            <div class="muted" style="margin:6px 0 12px">Опиши, что за ролики хочешь — ИИ-архитектор предложит этапы и сотрудников, ты поправишь и запустишь.</div>
+            <button class="btn go" onclick="go('new')">Создать цех</button>
+          </div>
+        </div>
+        <div class="muted" style="margin-top:18px;font-size:13px">Нужна помощь или активация — «☰ Меню» → «Помощь» (там контакт в Telegram).</div>
+      </div>`;
+    timer = setInterval(async () => { if (!location.hash.slice(1)) { await load(); if (!document.querySelector('.modal.open') && (S.workshops.length || S.agents.length)) viewHome(); } }, 8000);
+    return;
+  }
+  $('#view').innerHTML = `
+    <div class="row" style="justify-content:space-between;align-items:flex-end">
+      <div><h2 style="margin-bottom:2px">Мои цеха</h2><div class="muted">${ws.length} цех(ов) · ${act} активных · каждый сам делает ролики по своему конвейеру</div></div>
+      <button class="btn go" onclick="go('new')">➕ Новый цех</button>
+    </div>
+    <div class="grid" style="margin-top:14px">${ws.map(w => `
+      <div class="card">
+        <div class="ws-h click" onclick="go('ws/${w.id}')"><span class="em">${esc(w.emoji)}</span>
+          <div style="flex:1"><b style="font-size:16px">${esc(w.name)}</b>
+            <div class="muted">${w.stages.length} этапов · ${w.auto_per_day ? 'сам делает ' + w.auto_per_day + ' в день' : 'работает по заданиям'}</div></div></div>
+        <div style="margin-top:10px">${wsStatusLine(w)}</div>
+        ${stepsPreview(w)}
+        <div class="muted" style="margin:6px 0 12px;min-height:18px">${esc((w.goal || '').slice(0, 130))}</div>
+        <div class="row">
+          <button class="btn go" onclick="go('ws/${w.id}')">📂 Открыть</button>
+          <button class="btn" onclick="event.stopPropagation();wsAct('${w.id}','${w.active ? 'pause' : 'resume'}')">${w.active ? '⏸ Пауза' : '▶ Запустить'}</button>
+          <button class="btn ghost" onclick="go('ws/${w.id}/settings')">⚙ Настроить</button>
+        </div>
+      </div>`).join('')}
+      <div class="card click" onclick="go('new')" style="display:grid;place-items:center;min-height:180px;border-style:dashed;border-color:#3a3550">
+        <div style="text-align:center"><div style="font-size:34px">➕</div><b style="font-size:16px">Новый цех</b><div class="muted" style="max-width:200px">опиши словами, что за ролики нужны — ИИ соберёт конвейер и сотрудников</div></div></div>
+    </div>
+    ${S.agents.length ? `<h3>📺 Каналы-нарезки <span class="muted" style="font-weight:400">— мои первые автоканалы (управление по-старому)</span></h3>
+      <div class="grid">${S.agents.map(a => `
+      <div class="card"><div class="ws-h"><span class="em">${a.type === 'rehab' ? '📺' : '😂'}</span><div style="flex:1"><b style="font-size:16px">${esc(a.name)}</b><div class="muted">${a.instagram ? '@' + esc(a.instagram) : 'канал'}</div></div></div>
+      <div class="row" style="margin-top:12px"><button class="btn go" onclick="panel('agent:${a.id}:overview')">📂 Открыть</button><button class="btn" onclick="panel('tiktok:${a.id}')">🎵 TikTok</button><button class="btn" onclick="panel('youtube:${a.id}')">▶ YouTube</button></div></div>`).join('')}</div>` : ''}`;
+  timer = setInterval(async () => { if (!location.hash.slice(1)) { await load(); if (!document.querySelector('.modal.open')) viewHome(); } }, 8000);
+}
+function panel(goTo){   // старые панели (TikTok, YouTube, агенты) — внутри офиса
+  if (parent !== window) parent.postMessage({ panel: goTo }, '*'); else location.href = '/classic?embed=1#go=' + goTo;
+}
+function openAIWizard(){   // мастер подключения ИИ живёт в самом офисе (3D)
+  if (parent !== window) parent.postMessage({ aiwizard: true }, '*'); else location.href = '/#ai';
+}
+function verStr(n){ n = parseInt(n, 10); if (isNaN(n)) return ''; return '1.' + Math.floor(n / 100) + '.' + (n % 100); }
+
+function ago(t){ if (!t) return 'только что'; const m = Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 60000));
+  return m < 1 ? 'только что' : m < 60 ? m + ' мин' : Math.floor(m / 60) + ' ч ' + (m % 60) + ' мин'; }
+async function viewWs(id){
+  const w = S.workshops.find(x => x.id === id);
+  if (!w) { $('#view').innerHTML = '<p>Цех не найден</p>'; return; }
+  const its = (await api('/api/ws/items?ws=' + id)).items;
+  const cols = w.stages.map((s, i) => ({ s, i, list: its.filter(x => x.stage === i && !['done', 'ready'].includes(x.status)) }));
+  const done = its.filter(x => ['done', 'ready'].includes(x.status));
+  const card = x => `<div class="it" onclick="openItem('${id}','${x.id}')"><b>${esc(x.title || (x.brief || '').slice(0, 50) || 'Новый ролик')}</b>
+      <span class="pill ${x.status}">${ST[x.status] || x.status}</span>${x.pub_at && x.status === 'pub_wait' ? `<span class="muted">${esc(x.pub_at.slice(5).replace('T', ' '))}</span>` : ''}
+      ${x.status === 'working' ? `<div class="muted" style="margin-top:4px">⚙️ ${esc((w.stages[x.stage] || {}).who || 'сотрудник')} работает · ${ago(x.updated)}</div>` : ''}
+      ${x.status === 'queued' ? `<div class="muted" style="margin-top:4px">⏳ ждёт своей очереди</div>` : ''}
+      ${x.error ? `<div class="muted" style="color:var(--warn)">${esc(x.error.slice(0, 90))}</div>` : ''}
+      ${x.cover ? `<img src="/api/ws/file?ws=${id}&id=${x.id}&f=cover.jpg" loading="lazy">` : ''}</div>`;
+  $('#view').innerHTML = `
+    <div class="row" style="justify-content:space-between"><h2>${esc(w.emoji)} ${esc(w.name)} ${w.active ? '' : '<span class="pill paused">пауза</span>'}</h2>
+      <div class="row"><button class="btn go" onclick="newItem('${id}')">➕ Новый ролик / загрузить видео</button>
+        <button class="btn" onclick="wsAct('${id}','${w.active ? 'pause' : 'resume'}')">${w.active ? '⏸ Пауза' : '▶ Запустить'}</button>
+        <button class="btn" onclick="go('ws/${id}/settings')">⚙ Настройки цеха</button></div></div>
+    <p class="muted">${esc(w.goal)}</p>
+    <div id="newBox"></div>
+    <div class="board">${cols.map(c => `<div class="col"><h4><span>${esc(c.s.emoji)} ${esc(c.s.name)}</span><span class="muted">${esc(c.s.who)}${c.s.approve ? ' · ✋' : ''}</span></h4>${c.list.map(card).join('') || '<div class="muted" style="padding:4px">—</div>'}</div>`).join('')}
+      <div class="col done-col"><h4><span>✅ Готово</span><span class="muted">${done.length}</span></h4>${done.slice(0, 30).map(card).join('') || '<div class="muted" style="padding:4px">—</div>'}</div></div>`;
+  timer = setInterval(() => { if (location.hash === '#ws/' + id && !document.querySelector('.modal.open') && !$('#newBox').innerHTML) viewWs(id); }, 10000);
+}
+async function wsAct(ws, action, id, text){ const r = await post('/api/ws/action', { ws, id: id || '', action, text: text || '' }); toast(r.msg); await load(); if (CURITEM && id) openItem(ws, id); else route(); }
+
+function newItem(ws){
+  const w = S.workshops.find(x => x.id === ws);
+  $('#newBox').innerHTML = `<div class="card" style="margin-bottom:12px"><b>Новый ролик в «${esc(w.name)}»</b>
+    <label>Что сделать (своими словами)</label>
+    <textarea id="nbBrief" placeholder="Например: «Серия про кота-механика, который чинит ракету соседу» или «Нарежь это видео на 3 клипа с субтитрами и переведи на английский»"></textarea>
+    <label>Файлы (необязательно): видео, фото, музыка, образец голоса</label>
+    <div class="drop" id="drop">Перетащи файлы сюда или нажми, чтобы выбрать<input type="file" id="nbFiles" multiple style="display:none"></div>
+    <div id="upl"></div>
+    <div class="row" style="margin-top:10px"><button class="btn go" id="nbGo" onclick="submitItem('${ws}')">▶ В работу</button><button class="btn ghost" onclick="$('#newBox').innerHTML=''">Отмена</button></div></div>`;
+  const d = $('#drop'), inp = $('#nbFiles');
+  d.onclick = () => inp.click();
+  d.ondragover = e => { e.preventDefault(); d.classList.add('on'); }; d.ondragleave = () => d.classList.remove('on');
+  d.ondrop = e => { e.preventDefault(); d.classList.remove('on'); inp.files = e.dataTransfer.files; showFiles(); };
+  inp.onchange = showFiles;
+}
+function showFiles(){ const fs = [...$('#nbFiles').files]; $('#upl').innerHTML = fs.map((f, i) => `<div class="muted">${esc(f.name)} · ${(f.size / 1048576).toFixed(1)} МБ<div class="bar"><i id="pb${i}" style="width:0"></i></div></div>`).join(''); }
+function upload(ws, id, f, i){
+  return new Promise((ok, bad) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', `/api/ws/upload?ws=${ws}&id=${id}&name=${encodeURIComponent(f.name)}`);
+    x.upload.onprogress = e => { const b = $('#pb' + i); if (b && e.lengthComputable) b.style.width = (e.loaded / e.total * 100) + '%'; };
+    x.onload = () => x.status < 300 ? ok() : bad(x.responseText); x.onerror = () => bad('сеть');
+    x.send(f);
+  });
+}
+async function submitItem(ws){
+  const brief = $('#nbBrief').value.trim(), fs = [...$('#nbFiles').files];
+  if (!brief && !fs.length) { toast('Напиши, что сделать, или добавь файл'); return; }
+  $('#nbGo').disabled = true;
+  if (!fs.length) { const r = await post('/api/ws/action', { ws, action: 'new', text: brief }); toast(r.msg); $('#newBox').innerHTML = ''; return route(); }
+  const { id } = await post('/api/ws/new_item', { ws, text: brief });
+  try { for (let i = 0; i < fs.length; i++) await upload(ws, id, fs[i], i); }
+  catch (e) { toast('Файл не загрузился: ' + e); $('#nbGo').disabled = false; return; }
+  const r = await post('/api/ws/action', { ws, id, action: 'start', text: brief || 'Обработай загруженные файлы в духе цеха' });
+  toast(r.msg); $('#newBox').innerHTML = ''; route();
+}
+
+async function openItem(ws, id){
+  CURITEM = id;
+  const w = S.workshops.find(x => x.id === ws);
+  const { item: it, files } = await api(`/api/ws/item?ws=${ws}&id=${id}`);
+  if (!it) return;
+  const s = w.stages[it.stage] || {};
+  const vids = files.filter(f => /\.(mp4|webm|mov)$/i.test(f.f) && !f.f.startsWith('input/')).sort((a, b) => (/^final/.test(b.f) - /^final/.test(a.f)));
+  const auds = files.filter(f => /\.(mp3|wav|m4a)$/i.test(f.f)).slice(0, 12);
+  const imgs = files.filter(f => /\.(png|jpe?g|webp)$/i.test(f.f)).slice(0, 12);
+  const url = f => `/api/ws/file?ws=${ws}&id=${id}&f=${encodeURIComponent(f)}`;
+  const st = it.status;
+  $('#itemBox').innerHTML = `
+    <h2 style="margin-right:30px">${esc(it.title || 'Новый ролик')}</h2>
+    <div><span class="pill ${st}">${ST[st] || st}</span> этап ${it.stage + 1}/${w.stages.length}: <b>${esc(s.emoji)} ${esc(s.name)}</b> · ${esc(s.who)}
+      ${it.pub_at && st === 'pub_wait' ? ` · публикация ${esc(it.pub_at.replace('T', ' '))}` : ''}</div>
+    ${it.error ? `<p style="color:var(--warn)">${esc(it.error)}</p>` : ''}
+    ${it.brief ? `<p class="muted">Задание: ${esc(it.brief)}</p>` : ''}
+    ${vids.length ? `<video controls preload="metadata" src="${url(vids[0].f)}"></video><div class="files">${vids.map(v => `<a href="${url(v.f)}" target="_blank">🎞 ${esc(v.f)}</a>`).join('')}</div>`
+      : `<p class="muted" style="margin:10px 0">Готового видео пока нет — сотрудник ещё работает над этим этапом.</p>`}
+    <div style="background:${['review', 'owner'].includes(st) ? '#2f2a4d' : 'var(--card2)'};border:1px solid ${['review', 'owner'].includes(st) ? 'var(--accent)' : 'var(--line)'};border-radius:13px;padding:12px 14px;margin-top:12px">
+      <label style="margin-top:0">✍️ Что поправить? Напиши замечание сотруднику</label>
+      <textarea id="cmt" placeholder="Например: «на последних кадрах звук взрыва искажён — убери искажение», «голос ниже и медленнее», «субтитры крупнее», «концовку смешнее»"></textarea>
+      <div class="row" style="margin-top:10px">
+        ${['review', 'owner'].includes(st) ? `<button class="btn ok" onclick="wsAct('${ws}','approve','${id}',$('#cmt').value)">✅ Всё хорошо — одобрить</button>` : ''}
+        <button class="btn go" onclick="wsAct('${ws}','redo','${id}',$('#cmt').value)" title="Текущий сотрудник переделает этот этап с учётом замечания">↻ Переделать этот этап</button>
+        ${it.stage > 0 ? `<button class="btn" onclick="wsAct('${ws}','back','${id}',$('#cmt').value)" title="Вернуть на прошлый этап — например, если дело в звуке или монтаже раньше">⬅ Вернуть на прошлый этап</button>` : ''}
+      </div>
+      <div class="muted" style="margin-top:8px">💡 «Переделать этот этап» — правит текущий сотрудник (${esc(s.who || '—')}). «Вернуть на прошлый этап» — если проблема появилась раньше (звук, монтаж, сценарий).</div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      ${st === 'failed' ? `<button class="btn" onclick="wsAct('${ws}','retry','${id}')">🔁 Повторить</button>` : ''}
+      ${st === 'paused' ? `<button class="btn go" onclick="wsAct('${ws}','start','${id}')">▶ Продолжить</button>` : ''}
+      ${st === 'working' ? `<button class="btn" onclick="wsAct('${ws}','stop','${id}')">⏹ Остановить</button>` : ''}
+      ${['pub_wait', 'ready', 'done'].includes(st) || s.type === 'publish' ? `<button class="btn go" onclick="wsAct('${ws}','publish_now','${id}')">📤 Опубликовать сейчас</button>` : ''}
+      ${!['done'].includes(st) ? `<button class="btn ghost" onclick="wsAct('${ws}','skip','${id}')">⏭ Пропустить этап</button>` : ''}
+      <button class="btn bad" onclick="if(confirm('Убрать ролик в корзину цеха?')){wsAct('${ws}','delete','${id}');closeItem();}">🗑 Убрать</button>
+    </div>
+    ${(imgs.length || auds.length) ? `<details style="margin-top:14px"><summary style="cursor:pointer;color:var(--muted);font-size:13px">🎛 Черновые материалы этапа (кадры, звуки) — ${imgs.length + auds.length}</summary>
+      ${imgs.length ? `<div class="row" style="margin-top:8px">${imgs.map(f => `<a href="${url(f.f)}" target="_blank"><img src="${url(f.f)}" style="height:90px;border-radius:8px" loading="lazy"></a>`).join('')}</div>` : ''}
+      ${auds.length ? `<div style="margin-top:8px">${auds.map(f => `<div class="row"><span class="muted" style="width:170px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${esc(f.f)}</span><audio controls preload="none" src="${url(f.f)}" style="height:30px"></audio></div>`).join('')}</div>` : ''}</details>` : ''}
+    ${Object.keys(it.pub || {}).length ? `<h3>Публикация</h3>${Object.entries(it.pub).map(([k, v]) => `<div class="muted">${v.ok ? '✅' : '⚠️'} ${esc(k)} — ${esc(v.msg)} ${esc((v.at || '').replace('T', ' '))}</div>`).join('')}` : ''}
+    <h3>Ход работы</h3>
+    ${(it.history || []).slice().reverse().map(h => `<div class="hist ${h.ok ? '' : 'bad'}"><b>${esc(h.stage_name)}</b> · ${esc(h.who)} · <span class="muted">${esc((h.at || '').replace('T', ' '))}${h.sec ? ' · ' + Math.round(h.sec / 60) + ' мин' : ''}</span>\n${esc(h.text)}</div>`).join('') || '<p class="muted">Ещё не начинали.</p>'}
+    ${(it.comments || []).length ? `<h3>Твои замечания</h3>${it.comments.map(c => `<div class="muted">• ${esc(c.text)}</div>`).join('')}` : ''}
+    <h3>Файлы (${files.length})</h3><div class="files">${files.map(f => `<a href="${url(f.f)}" target="_blank">${esc(f.f)}</a>`).join('') || '—'}</div>`;
+  $('#itemModal').classList.add('open');
+}
+function closeItem(){ $('#itemModal').classList.remove('open'); CURITEM = null; route(); }
+
+// ---------------- настройки цеха / редактор этапов
+function stageEditor(stages){
+  return `<div id="stages">${stages.map((s, i) => `<div class="stage" data-i="${i}">
+      <div class="row"><b>${i + 1}.</b><input type="text" class="s-emoji" value="${esc(s.emoji)}" style="width:50px;flex:none">
+        <input type="text" class="s-name" value="${esc(s.name)}" placeholder="Этап"><input type="text" class="s-who" value="${esc(s.who)}" placeholder="Сотрудник">
+        <select class="s-type" style="width:auto"><option value="ai"${s.type === 'ai' ? ' selected' : ''}>ИИ делает</option><option value="owner"${s.type === 'owner' ? ' selected' : ''}>делаю я</option><option value="publish"${s.type === 'publish' ? ' selected' : ''}>публикация</option></select>
+        <label style="margin:0;display:flex;gap:4px;align-items:center"><input type="checkbox" class="s-approve"${s.approve ? ' checked' : ''}> ✋ жду одобрения</label>
+        <button class="btn ghost" onclick="mvStage(${i},-1)">↑</button><button class="btn ghost" onclick="mvStage(${i},1)">↓</button><button class="btn ghost" onclick="rmStage(${i})">✕</button></div>
+      <div class="row" style="margin:6px 0"><span class="muted">👥 Специалист:</span><input type="text" class="s-persona" list="personaList" value="${esc(s.persona || '')}" placeholder="необязательно — например marketing-tiktok-strategist" style="flex:1;width:auto">
+        <span class="muted">${esc(((S.personas || []).find(p => p.id === s.persona) || {}).name || '')}</span></div>
+      <textarea class="s-do" placeholder="Что именно делает сотрудник на этом этапе">${esc(s.do || '')}</textarea></div>`).join('')}</div>
+    <datalist id="personaList">${(S.personas || []).map(p => `<option value="${esc(p.id)}">${esc(p.emoji)} ${esc(p.name)}</option>`).join('')}</datalist>
+    <button class="btn" onclick="addStage()">➕ Этап</button>`;
+}
+function readStages(){ return [...document.querySelectorAll('#stages .stage')].map(d => ({ emoji: d.querySelector('.s-emoji').value, name: d.querySelector('.s-name').value, who: d.querySelector('.s-who').value, type: d.querySelector('.s-type').value, approve: d.querySelector('.s-approve').checked, do: d.querySelector('.s-do').value, persona: d.querySelector('.s-persona').value.trim() })); }
+function redrawStages(st){ $('#stagesBox').innerHTML = stageEditor(st); }
+function mvStage(i, d){ const st = readStages(); const j = i + d; if (j < 0 || j >= st.length) return; [st[i], st[j]] = [st[j], st[i]]; redrawStages(st); }
+function rmStage(i){ const st = readStages(); st.splice(i, 1); redrawStages(st); }
+function addStage(){ const st = readStages(); const pub = st.findIndex(s => s.type === 'publish'); const n = { emoji: '⚙', name: '', who: '', type: 'ai', approve: false, do: '' }; if (pub >= 0) st.splice(pub, 0, n); else st.push(n); redrawStages(st); }
+
+function wsForm(w, bible){
+  const p = w.publish || {};
+  return `<div class="two"><div><label>Название</label><input type="text" id="f_name" value="${esc(w.name)}"></div>
+      <div class="row" style="align-items:flex-end"><div style="width:80px"><label>Значок</label><input type="text" id="f_emoji" value="${esc(w.emoji)}"></div>
+      <div style="flex:1"><label>Формат</label><select id="f_format">${['9:16', '16:9', '1:1'].map(x => `<option${w.format === x ? ' selected' : ''}>${x}</option>`).join('')}</select></div></div></div>
+    <label>Цель цеха — что делаем и для кого</label><textarea id="f_goal">${esc(w.goal)}</textarea>
+    <label>Стиль и постоянные правила</label><textarea id="f_style" placeholder="Тон, юмор, цвета, чего не делать">${esc(w.style || '')}</textarea>
+    <div class="two"><div><label>Длительность</label><input type="text" id="f_duration" value="${esc(w.duration || '')}"></div>
+      <div><label>Язык роликов</label><input type="text" id="f_lang" value="${esc(w.lang || 'ru')}"></div></div>
+    <div class="two"><div><label>Сам начинает роликов в день (0 — только по заданиям)</label><input type="number" id="f_auto" min="0" max="20" value="${w.auto_per_day || 0}"></div>
+      <div><label>Не больше роликов в работе одновременно</label><input type="number" id="f_backlog" min="1" max="20" value="${w.backlog || 2}"></div></div>
+    <h3>Публикация</h3>
+    <div class="row"><label style="margin:0"><input type="checkbox" id="f_tt"${p.tiktok ? ' checked' : ''}> TikTok</label>
+      <label style="margin:0"><input type="checkbox" id="f_yt"${p.youtube ? ' checked' : ''}> YouTube</label>
+      <span class="muted">Instagram для новых цехов — следующим шагом</span></div>
+    <div class="two"><div><label>Время публикаций (через запятую)</label><input type="text" id="f_times" value="${esc((p.times || ['12:00', '19:00']).join(', '))}"></div>
+      <div><label>Хэштеги всегда</label><input type="text" id="f_tags" value="${esc(p.hashtags || '')}"></div></div>
+    ${w.id ? `<div class="row" style="margin-top:8px"><button class="btn" onclick="login('${w.id}','tiktok')">🔑 Войти в TikTok цеха</button><button class="btn" onclick="login('${w.id}','youtube')">🔑 Войти в YouTube цеха</button><span class="muted" id="loginMsg"></span></div>` : ''}
+    <h3>Этапы конвейера</h3><div id="stagesBox">${stageEditor(w.stages || [])}</div>
+    <h3>Библия цеха</h3><p class="muted">Персонажи, мир, голоса, стиль — то, что должно быть одинаковым во всех роликах. Сотрудники дополняют её сами.</p>
+    <textarea id="f_bible" style="min-height:140px">${esc(bible || '')}</textarea>`;
+}
+function readForm(){
+  return { name: $('#f_name').value, emoji: $('#f_emoji').value, format: $('#f_format').value, goal: $('#f_goal').value, style: $('#f_style').value,
+    duration: $('#f_duration').value, lang: $('#f_lang').value, auto_per_day: +$('#f_auto').value || 0, backlog: +$('#f_backlog').value || 2,
+    publish: { tiktok: $('#f_tt').checked, youtube: $('#f_yt').checked, times: $('#f_times').value, hashtags: $('#f_tags').value },
+    stages: readStages(), bible: $('#f_bible').value };
+}
+async function login(ws, platform){ const r = await post('/api/ws/login', { ws, platform }); toast(r.msg); $('#loginMsg').textContent = r.msg; }
+
+async function viewSettings(id){
+  const d = await api('/api/ws/workshop?ws=' + id);
+  if (!d.ws) { $('#view').innerHTML = 'Нет цеха'; return; }
+  $('#view').innerHTML = `<div class="row" style="justify-content:space-between"><h2>⚙ ${esc(d.ws.emoji)} ${esc(d.ws.name)}</h2><button class="btn" onclick="go('ws/${id}')">← К роликам</button></div>
+    <div class="card">${wsForm(d.ws, d.bible)}
+      <div class="row" style="margin-top:14px"><button class="btn go" onclick="saveWs('${id}')">💾 Сохранить</button>
+        <button class="btn bad" onclick="archiveWs('${id}')">Убрать цех в архив</button></div></div>
+    ${d.tt || d.yt ? `<p class="muted">TikTok: ${esc(d.tt)}<br>YouTube: ${esc(d.yt)}</p>` : ''}
+    <h3>Уроки цеха</h3><div class="card" style="white-space:pre-wrap;font-size:13px">${esc(d.lessons || 'пока нет — появятся после первых роликов и твоих замечаний')}</div>`;
+}
+async function saveWs(id){ const r = await post('/api/ws/update', { ws: id, patch: readForm() }); toast(r.msg); }
+async function archiveWs(id){ if (!confirm('Убрать цех в архив? Файлы останутся в папке workshops/_archive.')) return; const r = await post('/api/ws/delete', { ws: id }); toast(r.msg); go(''); }
+
+// ---------------- мастер нового цеха
+let TPL = '';
+function viewNew(first){
+  DRAFT = null;
+  $('#view').innerHTML = `${first ? `<div class="card" style="margin-bottom:12px;background:#1e1e2a;color:#fff"><h2 style="margin-top:0">👋 Добро пожаловать в ИИ-студию</h2>
+      Соберём твой первый цех. Опиши, какие видео хочешь делать — ИИ-архитектор предложит этапы и сотрудников, ты поправишь и запустишь.
+      Потом можно добавлять сколько угодно цехов.</div>` : '<h2>Новый цех</h2>'}
+    <div class="card"><label style="margin-top:0">1. Что хочешь делать? Опиши как видишь — подробно</label>
+      <textarea id="wzText" style="min-height:120px" placeholder="Например: «Мультики про кота-механика и его друзей из гаража. 40–60 секунд, смешные, для детей и взрослых. Каждый день по одной серии, постоянные персонажи и голоса. Сначала показывай мне сценарий, потом готовое видео. Публиковать в TikTok и YouTube в 12:00 и 19:00»"></textarea>
+      <label>2. С чего начать (необязательно)</label>
+      <div class="grid">${Object.entries(S.templates).map(([k, t]) => `<div class="card click tpl" data-k="${k}" onclick="pickTpl('${k}')"><b>${esc(t.emoji)} ${esc(t.name)}</b><div class="muted">${esc(t.about)}</div></div>`).join('')}
+        <div class="card click tpl" onclick="panel('hire')"><b>📺 Нарезки для Instagram</b><div class="muted">Агент сам ищет смешные ролики на YouTube → нарезка → Reels и TikTok</div></div></div>
+      <div class="row" style="margin-top:12px"><button class="btn go" id="wzGo" onclick="designIt()">🧠 Собрать цех по описанию</button>
+        <button class="btn" onclick="useTpl()">Взять шаблон как есть</button><span class="muted" id="wzMsg"></span></div></div>
+    <div id="wzEdit"></div>`;
+  TPL = '';
+}
+function pickTpl(k){ TPL = TPL === k ? '' : k; document.querySelectorAll('.tpl').forEach(e => e.classList.toggle('sel', e.dataset.k === TPL)); }
+async function useTpl(){ if (!TPL) { toast('Выбери шаблон'); return; } const r = await post('/api/ws/template', { key: TPL }); showDraft(r.data, []); }
+async function designIt(){
+  const text = $('#wzText').value.trim();
+  if (text.length < 15) { toast('Опиши подробнее — хотя бы пару предложений'); return; }
+  $('#wzGo').disabled = true; $('#wzMsg').textContent = '🧠 Архитектор продумывает цех… (1–3 минуты)';
+  const { job } = await post('/api/ws/design', { text, base: TPL });
+  const t0 = Date.now();
+  const tick = async () => {
+    const r = await api('/api/ws/design?job=' + job);
+    if (r.state === 'working' && Date.now() - t0 < 600000) { $('#wzMsg').textContent = `🧠 Архитектор продумывает цех… ${Math.round((Date.now() - t0) / 1000)} с`; return setTimeout(tick, 3000); }
+    $('#wzGo').disabled = false;
+    if (r.state !== 'ok') { $('#wzMsg').textContent = '⚠️ ' + (r.msg || 'не получилось'); return; }
+    $('#wzMsg').textContent = '✅ Готово — проверь и поправь';
+    showDraft(r.data, r.data.missing || []);
+  };
+  tick();
+}
+function showDraft(d, missing){
+  DRAFT = d;
+  d.stages = (d.stages || []).map(s => Object.assign({ type: 'ai', approve: false, emoji: '⚙' }, s));
+  $('#wzEdit').innerHTML = `<div class="card" style="margin-top:12px"><h2 style="margin-top:0">3. Проверь и поправь</h2>
+    ${missing.length ? `<div class="card" style="background:#fff8e6;margin-bottom:10px"><b>Не хватает на складе:</b>${missing.map(m => `<div class="muted">• ${esc(m.name)} — ${esc(m.why || '')}</div>`).join('')}<div class="muted">Цех будет работать без них; их можно подключить на 🧰 Складе.</div></div>` : ''}
+    ${wsForm(Object.assign({ publish: {} }, d), d.bible || '')}
+    <div class="row" style="margin-top:14px"><button class="btn go" onclick="createWs()">🏭 Создать цех</button></div></div>`;
+  $('#wzEdit').scrollIntoView({ behavior: 'smooth' });
+}
+async function createWs(){ const r = await post('/api/ws/create', readForm()); toast(r.msg); if (r.id) { if (parent !== window) parent.postMessage({ reload3d: true }, '*'); go('ws/' + r.id); } }
+
+// ---------------- склад
+function viewTools(){
+  const t = S.tools;
+  $('#view').innerHTML = `<h2>🧰 Склад инструментов</h2><p class="muted">Всё, чем умеют пользоваться сотрудники цехов. ИИ-архитектор собирает цеха только из того, что здесь есть.</p>
+    <div class="grid">${t.map(x => `<div class="card"><div class="tool"><span class="em">${esc(x.emoji)}</span><div><b>${esc(x.name)}</b> ${x.ok ? '<span class="ok-dot">● готов</span>' : '<span class="no-dot">● не установлен</span>'}
+      <div class="muted">${esc(x.what)}</div>${x.source ? `<div class="muted"><a href="${esc(x.source)}" target="_blank">${esc(x.source)}</a></div>` : ''}</div></div></div>`).join('')}</div>
+    <h3>➕ Подключить инструмент из GitHub</h3>
+    <div class="card"><label style="margin-top:0">Ссылка на репозиторий</label><input type="text" id="ghUrl" placeholder="https://github.com/автор/репозиторий">
+      <label>Зачем он (необязательно)</label><input type="text" id="ghNote" placeholder="Например: генерация музыки без авторских прав">
+      <div class="row" style="margin-top:10px"><button class="btn go" onclick="addGh()">Поручить ИИ-программисту</button></div>
+      <p class="muted">Программист изучит репозиторий, поставит его в отдельную папку склада (систему не трогает) и заведёт карточку. Установка начнётся, когда ты подтвердишь задачу на доске задач.</p></div>`;
+}
+async function addGh(){ const r = await post('/api/ws/tool_github', { url: $('#ghUrl').value.trim(), note: $('#ghNote').value.trim() }); toast(r.msg); }
+
+// ---------------- офис: версия, раздача другим, обновления
+async function viewOffice(){
+  const d = await api('/api/dist');
+  const v = d.version || {};
+  $('#view').innerHTML = `<h2>⚙ Офис и обновления</h2>
+    <div class="card"><b>Версия офиса: ${v.display || verStr(v.version) || '—'}</b> <span class="muted">${esc(v.date || '')}</span>
+      ${d.self ? '<p class="muted">Этот офис — <b>источник обновлений</b>: он сам не обновляется, а раздаёт новые версии другим.</p>'
+               : `<p class="muted">Обновления берутся из: ${esc(d.repo || 'не настроено')} · ставить сами: ${d.auto ? 'да' : 'нет'}</p>`}
+      ${d.update ? `<p>🔔 Есть новая версия ${verStr(d.update.version)}: ${esc(d.update.notes || '')} <button class="btn go" onclick="distAct('dist_apply')">Обновить</button></p>` : ''}
+      ${!d.self ? `<button class="btn" onclick="distAct('dist_check')">Проверить обновления</button>` : ''}</div>
+    ${d.self ? `<h3>Раздать офис другим людям</h3>
+    <div class="card"><p class="muted" style="margin-top:0">Собирается чистая копия: код, 3D-офис, студия, шаблоны цехов и агентов, склад (The Agency, навыки).
+      <b>Без</b> твоих паролей, сессий, ботов, роликов, баз и настроек каналов — перед упаковкой каждый файл проверяется на ключи.
+      Новый владелец при первом запуске проходит мастер и собирает свои цеха.</p>
+      <label>Что нового (для получателей)</label><textarea id="dNotes" style="min-height:60px" placeholder="Например: новый цех «Мультстудия», загрузка своих видео"></textarea>
+      <div class="row" style="margin-top:8px"><button class="btn" onclick="distAct('dist_build')">📦 Собрать архив для друга</button>
+        <button class="btn go" onclick="distAct('dist_installer')">💿 Собрать установщик .exe</button>
+        <button class="btn" onclick="distAct('dist_test')">🧪 Запустить чистый офис для теста</button>
+        <button class="btn go" onclick="distAct('dist_publish')">📤 Выпустить обновление всем</button></div>
+      <label>📰 Новость всем пользователям (без выпуска версии)</label><textarea id="newsText" style="min-height:50px" placeholder="Например: завтра выйдет цех мультиков, следите за обновлениями"></textarea>
+      <div class="row" style="margin-top:6px"><button class="btn" onclick="(async()=>{const r=await post('/api/ws/news_add',{text:$('#newsText').value});toast(r.msg)})()">📰 Отправить новость</button></div>
+      <p class="muted">Установщик появится в папке офиса: dist\\AIOffice-Setup-vN.exe — его и отправляй (архив dist\\ai_office_vN.zip — запасной вариант).
+      «Выпустить обновление» кладёт новую версию на твой сервер лицензий (Cloudflare): все копии с действующим ключом подхватят её сами в течение пары часов и увидят «Что нового». Их цеха, агенты и настройки не меняются.</p>
+      ${d.msg ? `<p><b>${esc(d.msg)}</b></p>` : ''}</div>` : ''}
+    ${d.self ? `<h3>🔑 Ключи активации</h3>
+    <div class="card"><p class="muted" style="margin-top:0">Копия офиса у другого человека не запустится без ключа. Он видит экран активации с кодом своего ПК
+      и твоими контактами, присылает код — ты выпускаешь ключ здесь. Ключ работает только на том ПК: если он передаст программу дальше, у следующего человека нужен новый ключ.</p>
+      <div class="two"><div><label>Код ПК (присылает человек)</label><input type="text" id="lcCode" placeholder="ABCD-EFGH-IJKL-MNOP"></div>
+        <div><label>Кому (для себя)</label><input type="text" id="lcName" placeholder="Например: Саша, Telegram @sasha"></div></div>
+      <div class="row" style="margin-top:8px"><label style="margin:0">Срок, дней (0 — бессрочно)</label><input type="number" id="lcDays" value="0" min="0" style="width:100px">
+        <button class="btn go" onclick="lcIssue()">Выпустить ключ</button></div>
+      <div id="lcOut"></div>
+      <h3>Выданные ключи</h3><div id="lcList" class="muted">…</div>
+      <h3>✈️ Регистрация через Telegram</h3>
+      <div id="srvBox" class="muted">…</div>
+      <h3>Контакты на экране активации</h3>
+      <label>Текст</label><input type="text" id="ctText" placeholder="Чтобы получить ключ, напиши мне — пришлю в течение дня">
+      <div class="two"><div><label>Telegram</label><input type="text" id="ctTg" placeholder="@логин"></div><div><label>Discord</label><input type="text" id="ctDc"></div></div>
+      <div class="two"><div><label>Почта</label><input type="text" id="ctMail"></div><div><label>Цена / как купить</label><input type="text" id="ctPrice" placeholder="Например: бесплатно для своих / 20 € в месяц"></div></div>
+      <label>Сайт</label><input type="text" id="ctSite">
+      <div class="row" style="margin-top:8px"><button class="btn" onclick="ctSave()">💾 Сохранить контакты</button></div></div>` : ''}
+    ${(d.migrate || []).length ? `<h3>Переезд папок</h3><div class="card" style="white-space:pre-wrap;font-size:12.5px">${esc(d.migrate.join('\n'))}</div>` : ''}`;
+  if (d.self) lcLoad();
+}
+async function lcLoad(){
+  const L = await api('/api/license'); if (!L.owner) return;
+  srvRender(L.server || {});
+  const c = L.contacts || {};
+  [['ctText','text'],['ctTg','telegram'],['ctDc','discord'],['ctMail','email'],['ctPrice','price'],['ctSite','site']].forEach(([i,k]) => { const e = $('#'+i); if (e && !e.value) e.value = c[k] || ''; });
+  $('#lcList').innerHTML = (L.issued || []).slice().reverse().map(x => `<div style="padding:6px 0;border-bottom:1px solid var(--line)">
+    #${x.id} <b>${esc(x.name)}</b> · ПК ${esc(x.code)} · ${x.until ? 'до ' + esc(x.until) : 'бессрочно'} · ${esc(x.at.replace('T',' '))}
+    ${x.revoked ? '<span class="pill failed">отозван</span>' : `<button class="btn ghost" onclick="lcRevoke(${x.id})">Отозвать</button>`}
+    <button class="btn ghost" onclick="navigator.clipboard.writeText('${esc(x.key)}');toast('Ключ скопирован')">Копировать ключ</button></div>`).join('') || 'Пока ни одного.';
+}
+function srvRender(v){
+  const b = $('#srvBox'); if (!b) return;
+  b.innerHTML = `<p>Сервер: ${v.url ? `<b>${esc(v.url)}</b>` : 'ещё не развёрнут'} · бот ${v.tg ? '✅' : '—'}</p>
+    <p>Человек жмёт «Зарегистрироваться», подтверждает почту или входит через Google — тебе в бот приходит заявка с кнопками «30 дней / 90 / навсегда / отклонить».
+      В боте всё кнопками под чатом: 📥 Заявки, 🔑 Выдать ключ (по коду ПК из программы), 📋 Ключи, ⛔ Отозвать, 👤 Найти человека, 📰 Новость всем, 🔔 вкл/выкл уведомления.</p>
+    <p>Регистрация идёт через твоего Telegram-бота: человек жмёт в программе «Зарегистрироваться через Telegram», нажимает Start — тебе приходит заявка, ты выдаёшь доступ кнопкой, программа активируется сама.</p>
+    <div class="two"><div><label>Токен нового бота из @BotFather (перед этим напиши боту /start). Токен уходит прямо в твой Cloudflare.</label><input type="password" id="sTg" autocomplete="off"></div><div></div></div>
+    <div class="row" style="margin-top:8px"><button class="btn go" onclick="srvDeploy()" ${v.busy ? 'disabled' : ''}>${v.url ? '🔄 Обновить сервер' : '🚀 Развернуть сервер на моём Cloudflare'}</button></div>
+    ${(v.log || []).length ? `<div class="card" style="white-space:pre-wrap;font-size:12.5px;margin-top:8px">${esc(v.log.join('\n'))}</div>` : ''}`;
+  if (v.busy) setTimeout(async () => { const L = await api('/api/license'); srvRender(L.server || {}); }, 4000);
+}
+async function srvDeploy(){
+  const r = await post('/api/license/server_deploy', { TG_TOKEN: $('#sTg').value });
+  toast(r.msg); setTimeout(async () => { const L = await api('/api/license'); srvRender(L.server || {}); }, 2000);
+}
+async function lcIssue(){
+  const r = await post('/api/license/issue', { code: $('#lcCode').value, name: $('#lcName').value, days: +$('#lcDays').value || 0 });
+  toast(r.msg);
+  if (r.rec) { $('#lcOut').innerHTML = `<div class="card" style="margin-top:8px;background:#f1eef9"><b>Ключ для ${esc(r.rec.name)}:</b><div style="font:12px ui-monospace,monospace;word-break:break-all;margin:6px 0">${esc(r.rec.key)}</div>
+    <button class="btn go" onclick="navigator.clipboard.writeText('${esc(r.rec.key)}');toast('Скопировано — отправь человеку')">Копировать</button></div>`; lcLoad(); }
+}
+async function lcRevoke(id){ if (!confirm('Отозвать ключ #' + id + '? Офис у человека перестанет работать после ближайшего обновления.')) return; const r = await post('/api/license/revoke', { id }); toast(r.msg); lcLoad(); }
+async function ctSave(){ const r = await post('/api/license/contacts', { text: $('#ctText').value, telegram: $('#ctTg').value, discord: $('#ctDc').value, email: $('#ctMail').value, price: $('#ctPrice').value, site: $('#ctSite').value }); toast(r.msg); }
+async function distAct(a){ const r = await post('/api/ws/' + a, { notes: ($('#dNotes') || {}).value || '' }); toast(r.msg); setTimeout(viewOffice, 2000); }
+
+(function start(n){ route().catch(() => { $('#view').textContent = 'Офис перезапускается…'; setTimeout(() => start(n + 1), 2500); }); })(0);
+</script>
+</body>
+</html>

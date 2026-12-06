@@ -1,0 +1,39 @@
+/* ИИ-офис · дизайн-токены v1 · Дарья Визуальская
+   Подключение: <link rel="stylesheet" href="design/tokens.css">
+   Тема: <html data-theme="dark|light">; без атрибута — по системной настройке. */
+:root,
+:root[data-theme="dark"]{
+  --bg:#12141f; --surface:#1b1e2e; --surface-2:#242840; --border:#33375a;
+  --text:#f2f1fb; --muted:#a9abc9;
+  --accent:#9a8cff; --on-accent:#12141f;
+  --ok:#3ddc97; --warn:#f5c451; --err:#ff7b7b; --info:#6cc0ff;
+  --rehab:#6fc1c9; --comedy:#ff9a62;           /* акценты каналов */
+  --shadow:0 1px 2px #0006,0 8px 24px #0004;
+}
+:root[data-theme="light"]{
+  --bg:#f5f4fb; --surface:#ffffff; --surface-2:#ecebf7; --border:#d3d1e6;
+  --text:#1d1d2b; --muted:#575a78;
+  --accent:#5333e6; --on-accent:#ffffff;
+  --ok:#0a6e45; --warn:#8a5700; --err:#c22a2a; --info:#0b62b8;
+  --rehab:#1d6f7a; --comedy:#a63f0a;
+  --shadow:0 1px 2px #1d1d2b14,0 8px 24px #1d1d2b14;
+}
+@media (prefers-color-scheme:light){
+  :root:not([data-theme]){
+    --bg:#f5f4fb; --surface:#ffffff; --surface-2:#ecebf7; --border:#d3d1e6;
+    --text:#1d1d2b; --muted:#575a78; --accent:#5333e6; --on-accent:#ffffff;
+    --ok:#0a6e45; --warn:#8a5700; --err:#c22a2a; --info:#0b62b8;
+    --rehab:#1d6f7a; --comedy:#a63f0a;
+    --shadow:0 1px 2px #1d1d2b14,0 8px 24px #1d1d2b14;
+  }
+}
+:root{
+  /* типографика: системный стек, без внешних шрифтов (нет вопросов лицензии и задержек) */
+  --font:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --font-mono:ui-monospace,"Cascadia Mono",Consolas,monospace;
+  --fs-xs:12px; --fs-sm:14px; --fs-md:16px; --fs-lg:20px; --fs-xl:28px;
+  /* сетка 4px */
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px;
+  --r-sm:8px; --r-md:12px; --r-lg:16px;
+  --focus:0 0 0 3px color-mix(in srgb,var(--accent) 55%,transparent);
+}

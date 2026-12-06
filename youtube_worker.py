@@ -1,0 +1,660 @@
+"""
+YouTube Shorts для ИИ-офиса: вход (ты сам входишь в Google в обычном окне Chrome) и загрузка роликов
+в YouTube Studio с отложенной публикацией. Работает в окружении TikTok-загрузчика (там есть Playwright).
+
+    python youtube_worker.py login  <канал>
+    python youtube_worker.py check  <канал>
+    python youtube_worker.py upload <канал> <видео.mp4> <meta.json> <когда: местное время ISO или now>
+
+meta.json: {"title": "...", "description": "..."}.  Последняя строка вывода — JSON {"ok": ..., "msg": ...}.
+Пароль нигде не сохраняется: вход живёт в отдельном профиле браузера youtube\\<канал>\\profile.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent / "youtube"
+RU_MON = ["янв.", "февр.", "мар.", "апр.", "мая", "июн.", "июл.", "авг.", "сент.", "окт.", "нояб.", "дек."]
+
+
+def out(ok: bool, msg: str, **kw):
+    print(json.dumps({"ok": ok, "msg": msg, **kw}, ensure_ascii=True), flush=True)
+    sys.exit(0 if ok else 1)
+
+
+def chan_dir(ch: str) -> Path:
+    d = ROOT / ch
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def browser_exe() -> tuple[str, str]:
+    """(путь к exe, канал Playwright): Chrome, если есть, иначе Edge."""
+    for p in (r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+              r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+              os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe")):
+        if Path(p).exists():
+            return p, "chrome"
+    w = shutil.which("chrome")
+    if w:
+        return w, "chrome"
+    for p in (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+              r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"):
+        if Path(p).exists():
+            return p, "msedge"
+    return "", "chrome"
+
+
+def open_ctx(ch: str, show: bool = False):
+    from playwright.sync_api import sync_playwright
+    pw = sync_playwright().start()
+    args = [] if show or os.environ.get("YT_WINDOW") == "show" else ["--start-minimized"]
+    kw = dict(channel=browser_exe()[1], headless=False, args=args, viewport={"width": 1280, "height": 900})
+    try:
+        ctx = pw.chromium.launch_persistent_context(str(chan_dir(ch) / "profile"), chromium_sandbox=True,
+                                                    ignore_default_args=["--enable-automation", "--no-sandbox"], **kw)
+    except Exception:
+        ctx = pw.chromium.launch_persistent_context(str(chan_dir(ch) / "profile"), **kw)
+    ctx.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
+    page = ctx.pages[0] if ctx.pages else ctx.new_page()
+    if args:        # окно свёрнуто, чтобы не мешать работать (YT_WINDOW=show — показывать)
+        try:
+            cdp = page.context.new_cdp_session(page)
+            wid = cdp.send("Browser.getWindowForTarget")["windowId"]
+            cdp.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {"windowState": "minimized"}})
+        except Exception:
+            pass
+    return pw, ctx, page
+
+
+def close_ctx(pw, ctx):
+    for x in (ctx.close, pw.stop):
+        try:
+            x()
+        except Exception:
+            pass
+
+
+def studio_channel(page) -> str:
+    """Открывает YouTube Studio; возвращает id канала (UC…) или '' если не вошли / канала нет."""
+    page.goto("https://studio.youtube.com/", wait_until="domcontentloaded", timeout=120000)
+    for _ in range(100):
+        try:
+            href = page.evaluate("location.href") or page.url
+        except Exception:
+            href = page.url
+        try:     # id канала есть и в ссылках меню Студии — на случай, если адрес ещё не сменился
+            href += " " + (page.evaluate("Array.from(document.querySelectorAll('a[href*=\"/channel/UC\"]')).map(a=>a.href).join(' ')") or "")
+        except Exception:
+            pass
+        m = re.search(r"/channel/(UC[\w-]+)", href)
+        if m:
+            time.sleep(3)
+            for sel in ("ytcp-button#dismiss-button", "#dismiss-button", "ytcp-warm-welcome-dialog #close-button"):
+                try:      # окно «Добро пожаловать в Студию» при первом входе
+                    b = page.locator(sel).first
+                    if b.is_visible():
+                        b.click(timeout=5000)
+                except Exception:
+                    pass
+            return m.group(1)
+        # accounts.google.com мелькает и при «тихом» входе (перенаправление) — считаем, что входа нет, только
+        # если там видна форма ввода логина
+        try:
+            if "accounts.google.com" in page.url and page.locator("#identifierId, input[type=email]").first.is_visible():
+                return ""
+        except Exception:
+            pass
+        time.sleep(1.5)
+    return ""
+
+
+def cmd_login(ch: str, url: str = ""):
+    """Обычное окно Chrome (не автоматизированное — Google иначе не пускает) с профилем канала.
+    Владелец входит в Google, открывает YouTube Studio своего канала и закрывает окно."""
+    exe, _ = browser_exe()
+    if not exe:
+        out(False, "не нашёл Chrome или Edge")
+    prof = chan_dir(ch) / "profile"
+    p = subprocess.Popen([exe, f"--user-data-dir={prof}", "--no-first-run", "--new-window",
+                          url or "https://studio.youtube.com/"])
+    t0 = time.time()
+    while p.poll() is None and time.time() - t0 < 1500:
+        time.sleep(2)
+    if p.poll() is None:
+        out(False, "окно входа открыто дольше 25 минут — закрой его и нажми «Войти» ещё раз")
+    time.sleep(3)
+    cmd_check(ch)
+
+
+def cmd_check(ch: str):
+    pw, ctx, page = open_ctx(ch)
+    try:
+        cid = studio_channel(page)
+        try:      # для разбора: что видит проверка (без паролей — только адрес и текст страницы)
+            page.screenshot(path=str(chan_dir(ch) / "last_check.png"))
+            (chan_dir(ch) / "last_check.txt").write_text(page.url + "\n\n" + page.inner_text("body")[:3000],
+                                                       encoding="utf-8")
+        except Exception:
+            pass
+        name = ""
+        if cid:
+            try:
+                name = page.locator("#entity-name").first.inner_text(timeout=8000).strip()
+            except Exception:
+                pass
+    finally:
+        close_ctx(pw, ctx)
+    if not cid:
+        out(False, "вход в YouTube не выполнен (или у аккаунта нет канала)")
+    (chan_dir(ch) / "login.json").write_text(json.dumps({"at": dt.datetime.now().isoformat(timespec="minutes"),
+                                                         "channel": cid, "name": name}, ensure_ascii=False),
+                                            encoding="utf-8")
+    out(True, f"вход выполнен: {name or cid}", channel=cid, name=name)
+
+
+def cmd_cookies(ch: str, dst: str):
+    """Куки YouTube из профиля канала — для yt-dlp, когда YouTube просит «войдите, что вы не бот».
+    Файл остаётся только на ПК (youtube\\<канал>\\yt_cookies.txt), в журналы не пишется."""
+    pw, ctx, page = open_ctx(ch)
+    try:
+        page.goto("https://www.youtube.com/", wait_until="domcontentloaded", timeout=120000)
+        time.sleep(5)
+        cookies = ctx.cookies(["https://www.youtube.com", "https://accounts.google.com", "https://google.com"])
+    finally:
+        close_ctx(pw, ctx)
+    if not any(c["name"] in ("SAPISID", "__Secure-3PSID", "LOGIN_INFO") for c in cookies):
+        out(False, "в профиле нет входа в YouTube")
+    far = int(time.time()) + 30 * 86400
+    lines = ["# Netscape HTTP Cookie File"]
+    for c in cookies:
+        dom = c.get("domain", ".youtube.com")
+        lines.append("\t".join([dom, "TRUE" if dom.startswith(".") else "FALSE", c.get("path", "/"),
+                                "TRUE" if c.get("secure") else "FALSE", str(int(c.get("expires") or 0) if (c.get("expires") or 0) > 0 else far),
+                                c["name"], c["value"]]))
+    Path(dst).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    out(True, f"куки сохранены ({len(cookies)})")
+
+
+def _keep_upload(page):
+    """Если всплыло «Отмена загрузки?» — жмём «Закрыть» (загрузку НЕ отменяем)."""
+    try:
+        dlg = page.get_by_text(re.compile(r"Отмена загрузки|Cancel upload", re.I))
+        if dlg.count() and any(x.is_visible() for x in dlg.all()[:3]):
+            box = page.locator("tp-yt-paper-dialog, ytcp-dialog, [role=dialog], [role=alertdialog]").filter(
+                has_text=re.compile(r"Отмена загрузки|Cancel upload", re.I)).last
+            box.get_by_role("button", name=re.compile(r"^\s*(Закрыть|Close)\s*$", re.I)).first.click(timeout=5000)
+            time.sleep(1)
+    except Exception:
+        pass
+
+
+def _type_box(page, sel: str, text: str):
+    """Пишем в поле Студии (contenteditable). Фокус ставим именно на это поле и проверяем, что текст попал туда —
+    иначе описание может уйти в поле названия."""
+    box = page.locator(sel).first
+    box.wait_for(state="visible", timeout=60000)
+    want = re.sub(r"\s+", " ", text or "").strip()
+    for attempt in range(3):
+        _keep_upload(page)
+        box.scroll_into_view_if_needed()
+        box.click()
+        box.focus()
+        time.sleep(0.4)
+        if not box.evaluate("el => el === document.activeElement || el.contains(document.activeElement)"):
+            time.sleep(1)
+            continue
+        page.keyboard.press("Control+A")
+        page.keyboard.press("Delete")
+        if text:
+            page.keyboard.insert_text(text)
+        time.sleep(0.6)
+        got = re.sub(r"\s+", " ", box.inner_text() or "").strip()
+        if got[:40] == want[:40]:
+            _keep_upload(page)   # Escape не жмём: в окне загрузки он вызывает «Отмена загрузки»
+            return
+    raise RuntimeError(f"не получилось заполнить поле {sel}")
+
+
+def _fmt_date(d: dt.date, sample: str) -> str:
+    s = sample or ""
+    if re.search(r"\d{1,2}\.\d{1,2}\.\d{4}", s):
+        return d.strftime("%d.%m.%Y")
+    if re.search(r"[а-яё]", s, re.I):
+        return f"{d.day} {RU_MON[d.month - 1]} {d.year} г."
+    if re.search(r"\d{4}-\d{2}-\d{2}", s):
+        return d.isoformat()
+    return d.strftime("%b ") + str(d.day) + d.strftime(", %Y")
+
+
+def _fmt_time(t: dt.datetime, sample: str) -> str:
+    if re.search(r"[AaPp]\.?\s*[Mm]", sample or ""):
+        return t.strftime("%I:%M %p").lstrip("0")
+    return t.strftime("%H:%M")
+
+
+def _wait_upload(page, limit: int = 1500):
+    """Ждём, пока файл догрузится (проценты пропадут из строки прогресса)."""
+    t0 = time.time()
+    gone = 0
+    while time.time() - t0 < limit:
+        try:
+            txt = " ".join(x.inner_text() for x in page.locator(".progress-label, ytcp-video-upload-progress").all()[:3])
+        except Exception:
+            txt = ""
+        if txt and not re.search(r"\d+\s*%", txt):
+            return
+        try:      # окно загрузки закрыли (загрузку отменили вручную) — не ждём часами
+            alive = (page.locator(".progress-label, ytcp-video-upload-progress").count() > 0
+                     or page.locator("#next-button, #done-button").count() > 0)
+            gone = 0 if alive else gone + 1
+        except Exception:
+            gone = gone          # временная ошибка страницы — не считаем
+        if gone >= 20:
+            raise RuntimeError("окно загрузки закрыто — загрузку отменили")
+        time.sleep(3)
+    raise RuntimeError(f"файл не догрузился за {limit // 60} минут")
+
+
+def _snap(page, ch: str, name: str):
+    """Снимок шага загрузки (youtube\\<канал>\\steps) — чтобы разбирать сбои по картинкам."""
+    try:
+        d = chan_dir(ch) / "steps"
+        d.mkdir(exist_ok=True)
+        page.screenshot(path=str(d / f"{name}.png"))
+    except Exception:
+        pass
+
+
+def _open_upload(page, ch: str):
+    """Окно загрузки: по ссылке ?d=ud оно открывается не всегда — тогда «Создать» → «Загрузить видео».
+    Кнопку ищем по тексту (у Студии меняются id и оформление, в т.ч. тёмная тема)."""
+    inp = page.locator("input[type=file]").first
+    try:
+        inp.wait_for(state="attached", timeout=15000)
+        return
+    except Exception:
+        pass
+    create_re = re.compile(r"^\s*(Создать|Create)\s*$", re.I)
+    upload_re = re.compile(r"Загрузить видео|Upload videos?", re.I)
+    for attempt in range(4):
+        try:            # на главной Студии есть отдельная кнопка-стрелка «Загрузить видео» — сначала она
+            up = page.get_by_role("button", name=upload_re)
+            if up.count() and up.first.is_visible() and not up.first.is_disabled():
+                up.first.click(timeout=10000)
+                inp.wait_for(state="attached", timeout=30000)
+                return
+        except Exception:
+            try:
+                page.keyboard.press("Escape")
+            except Exception:
+                pass
+        try:
+            btn = None
+            # именно «Создать» в шапке Студии, не «Создать Shorts» в карточке на главной
+            for cand in (page.locator("ytcp-header, #header, header").get_by_role("button", name=create_re),
+                         page.get_by_role("button", name=create_re),
+                         page.locator("ytcp-button#create-icon, #create-icon")):
+                try:
+                    cand.first.wait_for(state="visible", timeout=10000)
+                    btn = cand.first
+                    break
+                except Exception:
+                    continue
+            if btn is None:
+                raise RuntimeError("нет кнопки «Создать»")
+            if btn.is_disabled() or (btn.get_attribute("aria-disabled") or "") == "true":
+                time.sleep(8)           # пока Студия грузится, кнопка серая
+                continue
+            btn.click(timeout=15000)
+            time.sleep(1.5)
+            item = page.get_by_role("menuitem", name=upload_re)
+            if not item.count():
+                item = page.get_by_text(upload_re)
+            item.first.click(timeout=15000)
+            inp.wait_for(state="attached", timeout=30000)
+            return
+        except Exception:
+            try:
+                page.keyboard.press("Escape")
+            except Exception:
+                pass
+            time.sleep(4)
+            if attempt == 1:      # ещё раз через страницу «Контент»
+                try:
+                    page.goto(page.url.split("?")[0].split("/videos")[0] + "/videos/upload?d=ud",
+                              wait_until="domcontentloaded", timeout=60000)
+                    inp.wait_for(state="attached", timeout=20000)
+                    return
+                except Exception:
+                    pass
+    _snap(page, ch, "0_no_upload_dialog")
+    raise RuntimeError("Студия не открыла окно загрузки (не нашёл «Создать» → «Загрузить видео»)")
+
+
+def _set_tags(page, tags: list) -> bool:
+    """Теги (под «Показать дополнительные настройки»): через запятую, до 500 символов."""
+    tags = [t.strip().lstrip("#") for t in tags if t and t.strip().lstrip("#")]
+    if not tags:
+        return False
+    try:
+        inp = page.locator("#tags-container input#text-input").first
+        if not inp.is_visible():
+            page.locator("ytcp-button#toggle-button").first.click(timeout=10000)
+            inp.wait_for(state="visible", timeout=15000)
+        text, out_ = "", []
+        for t in dict.fromkeys(tags):
+            if len(text) + len(t) + 2 > 480:
+                break
+            out_.append(t)
+            text = ", ".join(out_)
+        inp.scroll_into_view_if_needed()
+        inp.click(timeout=10000)
+        page.keyboard.type(text + ",", delay=15)
+        time.sleep(1)
+        page.keyboard.press("Tab")
+        return True
+    except Exception as e:
+        print("теги не добавились:", str(e)[:150], flush=True)
+        return False
+
+
+def _set_related(page, title: str) -> bool:
+    """«Видео по теме» у Shorts → наш последний длинный ролик (поле #linked-video-editor-link, окно выбора видео)."""
+    if not title:
+        return False
+    try:
+        trig = page.locator("#linked-video-editor-link").first
+        trig.wait_for(state="attached", timeout=8000)
+        if title[:30] in (trig.inner_text(timeout=3000) or ""):
+            return True                               # уже стоит
+        trig.scroll_into_view_if_needed()
+        trig.click(timeout=10000)
+        dlg = page.locator("ytcp-video-pick-dialog").first
+        dlg.locator("ytcp-entity-card").first.wait_for(state="visible", timeout=20000)
+        card = dlg.locator("ytcp-entity-card").filter(has_text=title[:40]).first
+        card.click(timeout=10000)
+        time.sleep(2)
+        try:
+            if dlg.locator("ytcp-entity-card").first.is_visible():     # окно не закрылось само — кнопка подтверждения
+                dlg.get_by_role("button", name=re.compile(r"Выбрать|Готово|Сохранить|Select|Done|Save", re.I)).last.click(timeout=5000)
+        except Exception:
+            pass
+        time.sleep(1)
+        return title[:30] in (trig.inner_text(timeout=3000) or "")
+    except Exception as e:
+        print("видео по теме не выбралось:", str(e)[:150], flush=True)
+        return False
+
+
+def _related_after(page, ch: str, vid: str, title: str) -> bool:
+    """Если в окне загрузки поля не было — ставим «Видео по теме» на странице «Сведения» и сохраняем."""
+    try:
+        page.goto(f"https://studio.youtube.com/video/{vid}/edit", wait_until="domcontentloaded", timeout=90000)
+        page.locator("#linked-video-editor-link").first.wait_for(state="attached", timeout=40000)
+        if not _set_related(page, title):
+            return False
+        save = page.locator("ytcp-button#save, #save").first
+        save.click(timeout=15000)
+        for _ in range(20):
+            time.sleep(1)
+            if (save.get_attribute("aria-disabled") or "") == "true" or save.is_disabled():
+                break
+        _snap(page, ch, "5_related_saved")
+        return True
+    except Exception as e:
+        print("видео по теме (после загрузки):", str(e)[:150], flush=True)
+        return False
+
+
+def cmd_upload(ch: str, video: str, meta_file: str, when: str):
+    meta = json.loads(Path(meta_file).read_text(encoding="utf-8"))
+    sched = None
+    of = Path(video).parent / "meta_override.json"   # доработанные описание/теги для этого ролика
+    if of.exists():
+        try:
+            ov = json.loads(of.read_text(encoding="utf-8"))
+            if ov.get("description_prefix"):
+                meta["description"] = (ov["description_prefix"].strip() + "\n\n" + meta.get("description", ""))[:4900]
+            for k in ("title", "tags"):
+                if ov.get(k):
+                    meta[k] = ov[k]
+        except Exception as e:
+            print("meta_override:", e, flush=True)
+    sf = Path(video).parent / "schedule_at.txt"       # владелец задал время публикации для этого ролика
+    if sf.exists() and sf.read_text(encoding="utf-8").strip():
+        when = sf.read_text(encoding="utf-8").strip()
+    if when and when != "now":
+        sched = dt.datetime.fromisoformat(when)
+        if sched < dt.datetime.now() + dt.timedelta(minutes=20):
+            sched = None
+    pw, ctx, page = open_ctx(ch)
+    shot = chan_dir(ch) / "last_error.png"
+    try:
+        cid = studio_channel(page)
+        if not cid:
+            out(False, "вход в YouTube устарел — нужно «Войти в YouTube» заново")
+        page.goto(f"https://studio.youtube.com/channel/{cid}/videos/upload?d=ud", wait_until="domcontentloaded",
+                  timeout=120000)
+        for old in (chan_dir(ch) / "steps").glob("*.png") if (chan_dir(ch) / "steps").exists() else []:
+            old.unlink(missing_ok=True)
+        _open_upload(page, ch)
+        page.locator("input[type=file]").first.set_input_files(video)
+        time.sleep(4)
+        try:      # суточный лимит загрузок канала: «Загрузка недоступна. Загрузить это видео можно будет через 24 часа»
+            lim = page.get_by_text(re.compile(r"Загрузка недоступна|можно будет через 24|daily upload limit|"
+                                              r"Upload unavailable|upload more videos in 24", re.I))
+            if lim.count() and any(x.is_visible() for x in lim.all()[:3]):
+                _snap(page, ch, "0_daily_limit")
+                try:
+                    page.locator("ytcp-uploads-dialog #close-button, #close-button").first.click(timeout=5000)
+                except Exception:
+                    pass
+                out(False, "YouTube: дневной лимит загрузок канала — следующие загрузки через 24 часа "
+                           "(лимит больше после подтверждения канала по телефону)", limit=True)
+        except SystemExit:
+            raise
+        except Exception:
+            pass
+        title = meta.get("title", "")[:100]
+        _type_box(page, "#title-textarea #textbox", title)
+        _type_box(page, "#description-textarea #textbox", meta.get("description", "")[:4900])
+        t_now = re.sub(r"\s+", " ", page.locator("#title-textarea #textbox").first.inner_text() or "").strip()
+        if t_now != re.sub(r"\s+", " ", title).strip():      # описание всё-таки попало в название — исправляем
+            _type_box(page, "#title-textarea #textbox", title)
+        thumb_ok = None
+        if meta.get("thumb") and Path(meta["thumb"]).exists():      # своя обложка (только для обычных видео)
+            try:
+                ti = page.locator("ytcp-thumbnails-compact-editor-uploader input[type=file], input#file-loader").first
+                ti.wait_for(state="attached", timeout=30000)
+                ti.set_input_files(meta["thumb"])
+                time.sleep(5)
+                thumb_ok = True
+                _snap(page, ch, "1b_thumb")
+            except Exception as e:
+                thumb_ok = False
+                print("обложка не встала:", str(e)[:150], flush=True)
+        page.locator("tp-yt-paper-radio-button[name='VIDEO_MADE_FOR_KIDS_NOT_MFK']").first.click(timeout=30000)
+        related_ok = _set_related(page, meta.get("related", "")) if meta.get("related") else None
+        if meta.get("tags"):
+            _set_tags(page, meta["tags"])
+        _keep_upload(page)
+        _snap(page, ch, "1_details")
+        link = ""
+        vis = page.locator("#second-container-expand-button, tp-yt-paper-radio-button[name='PUBLIC']").first
+        for _ in range(5):         # Детали → Элементы → Проверки → Доступ (шагов может быть меньше)
+            if vis.is_visible():
+                break
+            nb = page.locator("#next-button").first
+            for _w in range(60):
+                if nb.get_attribute("aria-disabled") != "true":
+                    break
+                time.sleep(1)
+            nb.click()
+            time.sleep(2)
+        if not vis.is_visible():
+            _snap(page, ch, "2_no_visibility")
+            raise RuntimeError("не дошёл до шага «Доступ»")
+        _snap(page, ch, "2_visibility")
+        try:
+            link = page.locator("span.video-url-fadeable a, a.ytcp-video-info").first.get_attribute("href", timeout=20000) or ""
+        except Exception:
+            pass
+        if sched:
+            page.locator("#second-container-expand-button").first.click(timeout=30000)
+            time.sleep(1)
+            page.locator("#datepicker-trigger").first.click(timeout=30000)
+            din = page.locator("ytcp-date-picker tp-yt-paper-input input, ytcp-date-picker input").first
+            din.wait_for(state="visible", timeout=20000)
+            din.fill(_fmt_date(sched.date(), din.input_value()))
+            din.press("Enter")
+            time.sleep(1)
+            tin = page.locator("#time-of-day-container tp-yt-paper-input input, #time-of-day-container input").first
+            tin.wait_for(state="visible", timeout=20000)
+            tin.fill(_fmt_time(sched, tin.input_value()))
+            tin.press("Enter")
+            time.sleep(1)
+            _snap(page, ch, "2b_schedule_set")
+        else:
+            page.locator("tp-yt-paper-radio-button[name='PUBLIC']").first.click(timeout=30000)
+        _keep_upload(page)
+        _snap(page, ch, "3_before_done")
+        _wait_upload(page, int(meta.get("wait", 1500)))
+        done = page.locator("ytcp-uploads-dialog #done-button, #done-button").first
+        for _w in range(60):
+            if done.get_attribute("aria-disabled") != "true":
+                break
+            time.sleep(1)
+        done.click(timeout=30000)
+        ok = False
+        for _ in range(120):
+            # бывает окно-предупреждение («опубликовать всё равно?») — подтверждаем
+            for sel in ("ytcp-prechecks-warning-dialog #primary-action-button",
+                        "ytcp-dialog[opened] #primary-action-button"):
+                try:
+                    b = page.locator(sel).first
+                    if b.is_visible():
+                        b.click(timeout=5000)
+                except Exception:
+                    pass
+            try:      # окно «Публикация видео запланирована» / «Видео опубликовано» (текст в shadow DOM — ищем локатором)
+                conf = page.get_by_text(re.compile(r"Публикация видео запланирована|Видео опубликовано|Обработка видео|"
+                                                   r"мы установим для|Video scheduled|Video published|"
+                                                   r"Video processing|we.ll set", re.I))
+                if conf.count() and any(x.is_visible() for x in conf.all()[:3]):
+                    ok = True
+                    try:
+                        lk = page.get_by_text(re.compile(r"youtube\.com/shorts/[\w-]{11}|youtu\.be/[\w-]{11}")).first.inner_text(timeout=5000)
+                        m2 = re.search(r"(?:shorts/|youtu\.be/)([\w-]{11})", lk)
+                        if m2:
+                            link = "https://youtu.be/" + m2.group(1)
+                    except Exception:
+                        pass
+                    break
+            except Exception:
+                pass
+            time.sleep(1)
+        _snap(page, ch, "4_after_done")
+        if not ok:
+            raise RuntimeError("после «Запланировать» YouTube не показал подтверждение — ролик мог остаться черновиком")
+        time.sleep(3)          # даём Студии сохранить, прежде чем закрыть браузер
+        m = re.search(r"(?:shorts/|youtu\.be/|v=)([\w-]{11})", link or "")
+        if meta.get("related") and not related_ok and m:
+            related_ok = _related_after(page, ch, m.group(1), meta["related"])
+        out(True, ("запланирован" if sched else "опубликован"), scheduled=bool(sched), video_id=m.group(1) if m else "",
+            thumb=thumb_ok, related=related_ok)
+    except SystemExit:
+        raise
+    except Exception as e:
+        try:
+            page.screenshot(path=str(shot), full_page=True)
+            (chan_dir(ch) / "last_error.txt").write_text(page.url + "\n\n" + page.inner_text("body")[:5000],
+                                                       encoding="utf-8")
+        except Exception:
+            pass
+        out(False, f"YouTube не принял ролик: {type(e).__name__}: {str(e)[:220]}")
+    finally:
+        close_ctx(pw, ctx)
+
+
+def cmd_edit(ch: str, jobs_file: str):
+    """Переписать название/описание (+ «Видео по теме») у уже загруженных видео. jobs: [{"vid","title","description","related"}]."""
+    jobs = json.loads(Path(jobs_file).read_text(encoding="utf-8"))
+    pw, ctx, page = open_ctx(ch)
+    res = []
+    try:
+        if not studio_channel(page):
+            out(False, "вход в YouTube устарел — нужно «Войти в YouTube» заново")
+        for j in jobs:
+            vid = j["vid"]
+            try:
+                page.goto(f"https://studio.youtube.com/video/{vid}/edit", wait_until="domcontentloaded", timeout=90000)
+                page.locator("#title-textarea #textbox").first.wait_for(state="visible", timeout=60000)
+                time.sleep(2)
+                _type_box(page, "#title-textarea #textbox", j["title"][:100])
+                _type_box(page, "#description-textarea #textbox", j["description"][:4900])
+                t_now = re.sub(r"\s+", " ", page.locator("#title-textarea #textbox").first.inner_text() or "").strip()
+                if t_now != re.sub(r"\s+", " ", j["title"][:100]).strip():
+                    _type_box(page, "#title-textarea #textbox", j["title"][:100])
+                rel = _set_related(page, j.get("related", "")) if j.get("related") else None
+                if j.get("tags"):
+                    _set_tags(page, j["tags"])
+                if j.get("thumb") and Path(j["thumb"]).exists():
+                    try:
+                        ti = page.locator("ytcp-thumbnails-compact-editor-uploader input[type=file], input#file-loader").first
+                        ti.wait_for(state="attached", timeout=20000)
+                        ti.set_input_files(j["thumb"])
+                        time.sleep(5)
+                    except Exception as e:
+                        print("значок не встал:", str(e)[:120], flush=True)
+                save = page.locator("ytcp-button#save, #save").first
+                save.click(timeout=15000)
+                saved = False
+                for _ in range(25):
+                    time.sleep(1)
+                    if (save.get_attribute("aria-disabled") or "") == "true" or save.is_disabled():
+                        saved = True
+                        break
+                _snap(page, ch, f"edit_{vid}")
+                res.append({"vid": vid, "ok": saved, "related": rel})
+            except Exception as e:
+                _snap(page, ch, f"edit_{vid}_err")
+                res.append({"vid": vid, "ok": False, "err": str(e)[:150]})
+        out(True, "готово", results=res)
+    finally:
+        try:
+            ctx.close()
+            pw.stop()
+        except Exception:
+            pass
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 3:
+        out(False, "нужно: login|check|upload <канал> ...")
+    c, ch = sys.argv[1], sys.argv[2]
+    try:
+        if c == "login":
+            cmd_login(ch, sys.argv[3] if len(sys.argv) > 3 else "")
+        elif c == "check":
+            cmd_check(ch)
+        elif c == "cookies" and len(sys.argv) >= 4:
+            cmd_cookies(ch, sys.argv[3])
+        elif c == "edit" and len(sys.argv) >= 4:
+            cmd_edit(ch, sys.argv[3])
+        elif c == "upload" and len(sys.argv) >= 6:
+            cmd_upload(ch, sys.argv[3], sys.argv[4], sys.argv[5])
+        else:
+            out(False, "неизвестная команда")
+    except SystemExit:
+        raise
+    except Exception as e:
+        out(False, f"ошибка: {str(e)[:300]}")

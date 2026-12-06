@@ -1,0 +1,48 @@
+# ===== НИКОГДА не попадает в репозиторий =====
+# ключи лицензий и сервер владельца
+license_private.key
+licenses_issued.json
+license.key
+license_server.json
+*.key
+# личные настройки, агенты и их данные (пароли, токены, сессии)
+settings.txt
+agents.json
+staff_roles.json
+staff_roles_removed.json
+agents/
+.env
+.env.*
+!.env.example
+*session*
+cookies.txt
+*.db
+*.sqlite
+# рабочие папки офиса
+data/
+runtime/
+backups/
+_old/
+dist/
+workspace/
+workshops/
+jobs/
+studio_tmp/
+tiktok/
+youtube/
+covers/
+banners/
+voices/
+tts/
+gta/
+brain/
+campaigns/
+AIOffice/
+# служебное
+__pycache__/
+*.pyc
+*.log
+node_modules/
+.wrangler/
+out/
+tools/uv/

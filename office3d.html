@@ -1,0 +1,1504 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ИИ-офис 3D</title>
+<style>
+  :root { --bg:#17151f; --panel:#ffffffee; --ink:#1e1e2a; --muted:#6b6b80; --accent:#6c5ce7; }
+  html,body { margin:0; height:100%; background:var(--bg); overflow:hidden; font-family: "Segoe UI", system-ui, sans-serif; }
+  #c { position:fixed; inset:0; }
+  .top { position:fixed; top:12px; left:12px; right:12px; display:flex; gap:10px; align-items:center; pointer-events:none; z-index:5; }
+  .top > * { pointer-events:auto; }
+  .logo { background:#fff; color:var(--accent); font-weight:900; letter-spacing:1px; padding:8px 14px; border-radius:10px;
+          box-shadow:0 4px 0 #0003; }
+  .clock { color:#ffeaa7; font: 700 18px ui-monospace, monospace; }
+  .btn { background:#fff; border:0; border-radius:10px; padding:8px 12px; font-weight:700; cursor:pointer; box-shadow:0 3px 0 #0003;
+         color:var(--ink); text-decoration:none; font-size:14px; white-space:nowrap; }
+  .btn:hover { transform:translateY(-1px); }
+  .sp { flex:1; }
+  .hint { color:#ffffff99; font-size:12px; }
+  .tag { font: 600 11px "Segoe UI", sans-serif; color:#2d3436; background:#ffffffe6; padding:2px 7px; border-radius:7px;
+         white-space:nowrap; border:1px solid #0001; transform:translateY(-4px); cursor:pointer; }
+  .tag.off { background:#dfe6e9cc; color:#636e72; }
+  .emo { font-size:18px; filter: drop-shadow(0 2px 2px #0006); transform:translateY(-4px); }
+  .bubble { font: 500 11px "Segoe UI", sans-serif; color:#2d3436; background:#fff; padding:4px 8px; border-radius:10px; max-width:180px; overflow-wrap:anywhere; word-break:break-word;
+            white-space:normal; box-shadow:0 2px 6px #0003; transform:translateY(-6px); line-height:1.25; }
+  .bubble::after { content:""; position:absolute; left:50%; bottom:-6px; margin-left:-6px; border:6px solid transparent; border-top-color:#fff; border-bottom:0; }
+  .closed { font: 900 15px "Segoe UI", sans-serif; letter-spacing:2px; color:#fff; text-shadow:0 2px 8px #000; white-space:nowrap; }
+  .card { position:fixed; right:14px; bottom:14px; width:320px; max-width:calc(100vw - 28px); background:var(--panel); border-radius:14px;
+          box-shadow:0 10px 30px #0006; padding:14px 16px; z-index:6; display:none; color:var(--ink); }
+  .card h3 { margin:0 0 2px; font-size:17px; }
+  .card .sub { color:var(--muted); font-size:13px; margin-bottom:8px; }
+  .card .st { font-size:13px; line-height:1.4; white-space:pre-wrap; overflow-wrap:anywhere; max-height:200px; overflow:auto; }
+  .card .x { position:absolute; right:10px; top:8px; border:0; background:none; font-size:20px; cursor:pointer; color:var(--muted); }
+  .pill { display:inline-block; font-size:11px; font-weight:700; padding:2px 8px; border-radius:20px; margin-right:6px; }
+  .pill.on { background:#55efc4; color:#00664d; } .pill.idle { background:#dfe6e9; color:#636e72; } .pill.off { background:#fab1a0; color:#8a2b12; }
+  .acts { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+  .acts .btn { font-size:12.5px; padding:6px 10px; box-shadow:0 2px 0 #0002; background:#f1eef9; }
+  .acts .btn.go { background:var(--accent); color:#fff; }
+  .acts textarea { width:100%; min-height:60px; border:1px solid #ddd; border-radius:8px; padding:6px 8px; font:inherit; }
+  .drawer { position:fixed; top:0; right:0; bottom:0; width:min(760px, 100vw); background:#f4f1ec; z-index:8; box-shadow:-10px 0 30px #0006;
+            transform:translateX(105%); transition:transform .25s; display:flex; flex-direction:column; }
+  .drawer.open { transform:none; } .drawer.wide { width:min(1300px, 100vw); }
+  .dhead { display:flex; gap:8px; align-items:center; padding:8px 10px; background:#1e1e2a; color:#fff; }
+  .drawer iframe { flex:1; border:0; width:100%; background:#f4f1ec; }
+  .wslabel { font: 800 12px "Segoe UI", sans-serif; color:#fff; background:#1e1e2acc; padding:4px 10px; border-radius:8px; cursor:pointer; pointer-events:auto; white-space:nowrap; }
+  .wslabel:hover { background:#6c5ce7; }
+  .deco { position:fixed; left:14px; top:70px; width:300px; max-width:calc(100vw - 28px); max-height:calc(100vh - 90px); overflow:auto;
+          background:var(--panel); border-radius:14px; box-shadow:0 10px 30px #0006; padding:12px 14px; z-index:7; display:none; color:var(--ink); font-size:13px; }
+  .deco .dh { display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; } .deco .x2 { border:0; background:none; font-size:20px; cursor:pointer; color:var(--muted); }
+  .deco .dl { font-weight:700; margin:10px 0 5px; font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.5px; }
+  .deco select { width:100%; padding:6px; border-radius:8px; border:1px solid #ddd; }
+  .deco .chips { display:flex; flex-wrap:wrap; gap:5px; } .deco .chips button { border:1px solid #ddd; background:#fff; border-radius:8px; padding:5px 8px; cursor:pointer; font-size:12px; }
+  .deco .chips button.on { background:var(--accent); color:#fff; border-color:var(--accent); } .deco .chips button.go { background:var(--accent); color:#fff; }
+  .deco .dept { display:block; padding:5px 0; border-bottom:1px solid #eee; cursor:pointer; } .deco .dept span { display:block; color:var(--muted); font-size:11.5px; margin-left:20px; }
+  .deco .row2 { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:6px; } .deco input[type=color] { width:44px; height:30px; border:0; padding:0; background:none; cursor:pointer; vertical-align:middle; }
+  .badge { display:inline-block; min-width:16px; padding:0 4px; margin-left:3px; border-radius:9px; background:#ff4d4f; color:#fff; font-size:11px; line-height:16px; }
+  .newsp { position:fixed; right:14px; top:70px; width:380px; max-width:calc(100vw - 28px); max-height:calc(100vh - 90px); overflow:auto; background:var(--panel);
+           border-radius:14px; box-shadow:0 10px 30px #0006; padding:14px 16px; z-index:7; display:none; color:var(--ink); font-size:13.5px; }
+  .newsp .ni { border-left:3px solid var(--accent); padding:4px 0 4px 10px; margin:10px 0; white-space:pre-wrap; overflow-wrap:anywhere; } .newsp .ni.unread { background:#f1eef9; }
+  .newsp .nd { color:var(--muted); font-size:12px; }
+  .load { position:fixed; inset:0; display:grid; place-items:center; color:#fff; font-size:18px; z-index:9; background:var(--bg); }
+  @media (max-width:640px){ .hint{display:none} }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="c"></div>
+<div class="top">
+  <div class="logo" style="display:flex;align-items:center;gap:6px;padding:4px 12px 4px 6px"><img src="/logo.png" alt="" style="width:34px;height:34px">ИИ-ОФИС</div>
+  <div class="clock" id="clock">--:--</div>
+  <div class="sp"></div>
+  <div class="hint">колесо — приблизить · левая кнопка — двигать · правая — вращать · клик по сотруднику или цеху — управление</div>
+  <button class="btn" onclick="openPanel('/studio?embed=1')">🏭 Студия</button>
+  <button class="btn" onclick="openPanel('/classic?embed=1')">🎛 Пульт</button>
+  <button class="btn" onclick="openPanel('/classic?embed=1#go=tasks')">📋 Задачи</button>
+  <button class="btn" id="rotL" title="Повернуть влево">⟲</button>
+  <button class="btn" id="rotR" title="Повернуть вправо">⟳</button>
+  <button class="btn" id="home" title="Весь офис">⌂</button>
+  <!-- служебные кнопки спрятаны (их открывает «☰ Меню»), чтобы работали badge-метки -->
+  <button class="btn" id="aiBtn" onclick="openAI()" style="display:none"><span id="aiBadge" class="badge" style="display:none">!</span></button>
+  <button class="btn" id="newsBtn" onclick="openNews()" style="display:none"><span id="newsBadge" class="badge" style="display:none"></span></button>
+  <button class="btn" id="updBtn" onclick="doUpdate()" style="display:none"><span id="updBadge" class="badge" style="display:none">!</span></button>
+  <div style="position:relative">
+    <button class="btn" id="menuBtn" onclick="toggleMenu()" style="font-weight:700">☰ Меню<span id="menuBadge" class="badge" style="display:none">!</span></button>
+    <div id="menuDD" class="menu-dd" style="display:none"></div>
+  </div>
+</div>
+<div id="netBar" style="display:none;position:fixed;left:50%;top:84px;transform:translateX(-50%);z-index:7;background:#2d2640;color:#fff;border:1px solid #6c5ce7;border-radius:12px;padding:9px 16px;font:600 14px 'Segoe UI',sans-serif;box-shadow:0 8px 24px #0007"></div>
+<div id="infoBox" style="display:none;position:fixed;inset:0;background:#000a;z-index:9998;place-items:center;font-family:'Segoe UI',system-ui,sans-serif">
+  <div style="background:#1f1c2b;color:#fff;border-radius:18px;width:min(760px,94vw);max-height:88vh;display:flex;flex-direction:column;box-shadow:0 20px 60px #000c;overflow:hidden">
+    <div style="display:flex;align-items:center;gap:10px;padding:16px 20px 10px">
+      <img src="/logo.png" style="width:34px;height:34px;border-radius:8px" alt="">
+      <div id="infoTitle" style="font:800 19px 'Segoe UI',sans-serif;flex:1">ИИ-офис</div>
+      <button onclick="closeInfo()" style="border:0;background:#34304a;color:#fff;border-radius:50%;width:32px;height:32px;cursor:pointer;font-size:16px">✕</button>
+    </div>
+    <div id="infoTabs" style="display:flex;gap:6px;padding:0 20px 10px;flex-wrap:wrap"></div>
+    <div id="infoBody" style="padding:4px 22px 18px;overflow:auto;line-height:1.55;font-size:14.5px;color:#dcd8f0"></div>
+    <div id="infoFoot" style="padding:12px 20px;border-top:1px solid #2e2a40;display:flex;gap:10px;align-items:center"></div>
+  </div>
+</div>
+<div id="offBox" style="display:none;position:fixed;inset:0;background:#0009;z-index:9999;place-items:center;font-family:'Segoe UI',system-ui,sans-serif">
+  <div style="background:#1f1c2b;color:#fff;border-radius:18px;padding:26px 28px;width:min(420px,92vw);box-shadow:0 20px 60px #000a">
+    <div id="offT" style="font:800 20px 'Segoe UI',sans-serif;margin-bottom:8px">Выключить офис?</div>
+    <div id="offD" style="color:#b9b4d4;font-size:14px;line-height:1.5">Агенты и цеха остановятся.<br>Если просто закрыть окно — офис продолжит работать в фоне (значок у часов Windows).</div>
+    <div id="offA" style="display:flex;gap:10px;margin-top:18px">
+      <button onclick="doOff()" style="flex:1;border:0;border-radius:12px;padding:12px;font-weight:800;font-size:14px;cursor:pointer;color:#fff;background:linear-gradient(90deg,#e1556b,#d63031)">⏻ Выключить</button>
+      <button onclick="document.getElementById('offBox').style.display='none'" style="flex:1;border:0;border-radius:12px;padding:12px;font-weight:700;font-size:14px;cursor:pointer;background:#34304a;color:#fff">Отмена</button>
+    </div>
+  </div>
+</div>
+<div class="card" id="card"><button class="x" onclick="this.parentNode.style.display='none'">×</button>
+  <h3 id="cName"></h3><div class="sub" id="cSub"></div><div id="cPill"></div><div class="st" id="cText"></div>
+  <div class="acts" id="cActs"></div></div>
+<div class="drawer" id="drawer"><div class="dhead"><b id="dTitle">Панель</b><span style="flex:1"></span>
+  <button class="btn" onclick="drawerWide()" title="Шире">⇔</button><button class="btn" onclick="closePanel()">✕</button></div>
+  <iframe id="dFrame" src="about:blank"></iframe></div>
+<div class="load" id="load">Строю офис…</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+// ---------- сцена ----------
+const host = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+host.appendChild(renderer.domElement);
+const labels = new CSS2DRenderer();
+labels.setSize(innerWidth, innerHeight);
+Object.assign(labels.domElement.style, { position: 'fixed', inset: '0', pointerEvents: 'none' });
+document.body.appendChild(labels.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#17151f');
+// цеха строятся из списка офиса: агенты нарезок + цеха студии (по 2 в ряд, 17×11)
+let INIT = {};
+try { INIT = await (await fetch('/api/state', { cache: 'no-store' })).json(); } catch { INIT = {}; }
+const WSHOPS = [
+  ...(INIT.agents || [])
+     .map(a => ({ key: 'a_' + a.id, agent: a.id, name: a.name, workers: ['Разведчик', 'Монтажёр', 'Публикатор', 'Аналитик', 'Оптимизатор', 'Контролёр'] })),
+  ...(INIT.ws || []).map(w => ({ key: 'w_' + w.id, ws: w.id, name: w.name, emoji: w.emoji, workers: w.stages.slice(0, 6).map(s => s.who) })),
+];
+const WS_SIG = (INIT.ws || []).map(w => w.id + w.stages.length).join(',') + '|' + (INIT.agents || []).map(a => a.id).join(',');
+let THEME0 = {};
+try { THEME0 = await (await fetch('/api/office3d/theme', { cache: 'no-store' })).json(); } catch { THEME0 = {}; }
+// отделы офиса: комнаты строятся только для включённых (в новом офисе — только холл, кухня и цеха)
+const DEPTS = {
+  lead:   { w: 9,  name: 'РУКОВОДСТВО', floor: '#c98b5b', neon: '#ffeaa7', about: 'Директор — утренняя сводка по всем каналам и решения; зам — итоги дня; секретарь — доска задач и напоминания.' },
+  ops:    { w: 9,  name: 'ОПЕРАЦИОННЫЙ ОТДЕЛ', floor: '#8fa3b8', neon: '#74b9ff', about: 'Менеджер следит, чтобы цеха не простаивали; охранник поднимает упавших агентов; уборщик чистит диск.' },
+  fin:    { w: 8,  name: 'ФИНАНСЫ И ПРАВО', floor: '#7fb7a2', neon: '#55efc4', about: 'Бухгалтер считает публикации, просмотры и расходы; юрист проверяет права на контент и правила площадок.' },
+  hr:     { w: 8,  name: 'ОТДЕЛ КАДРОВ', floor: '#e3b787', neon: '#fab1a0', about: 'HR подбирает новых ИИ-сотрудников под задачи и пишет им инструкции.' },
+  dev:    { w: 9,  name: 'ОТДЕЛ РАЗВИТИЯ (ИИ)', floor: '#a79bd6', neon: '#a29bfe', about: 'Исследователь ищет тренды, сценарист пишет идеи и хуки, наставник учит команду.' },
+  studio: { w: 9,  name: 'ВИДЕОСТУДИЯ', floor: '#3b3b4a', neon: '#ff7675', about: 'Ролики из стоковых видео с озвучкой: режиссёр, монтажёр, диктор.' },
+  new:    { w: 16, name: 'НОВЫЕ СОТРУДНИКИ', floor: '#d9e2ec', neon: '#81ecec', about: 'Сотрудники, которых ты нанял сам.' },
+  school: { w: 12, name: 'ШКОЛА', floor: '#e8cf9c', neon: '#55efc4', about: 'Здесь сотрудники учатся новым навыкам.' },
+};
+const OWNER_LIKE = (INIT.agents || []).some(a => ['rehab', 'comedy'].includes(a.id));
+const ON = new Set(THEME0.depts || (OWNER_LIKE ? Object.keys(DEPTS) : []));
+if ((INIT.roles || []).length) ON.add('new');
+const W = 34;
+let zCur = 0;
+const ROOM_PLAN = [];
+{ // ряды отделов (глубина 8), затем кухня и холл (6), затем цеха (11) — по ширине здания
+  let row = [];
+  const flush = (d) => { if (!row.length) return; const sum = row.reduce((a, r) => a + r.w, 0); row[row.length - 1].w += W - sum;
+    let x = 0; for (const r of row) { r.x0 = x; r.z0 = zCur; r.d = d; x += r.w; ROOM_PLAN.push(r); } zCur += d; row = []; };
+  for (const k of ['lead', 'ops', 'fin', 'hr', 'dev', 'studio', 'new'].filter(k => ON.has(k))) {
+    const r = { key: k, ...DEPTS[k] };
+    if (row.reduce((a, x) => a + x.w, 0) + r.w > W) flush(8);
+    row.push(r);
+  }
+  flush(8);
+  row = [{ key: 'kitchen', w: 9, doorX: 7.4, floor: '#f1ebe2', name: 'КУХНЯ', neon: '#fdcb6e' }, { key: 'hall', w: 13, floor: '#efe6da', name: 'ХОЛЛ', neon: '#dfe6e9' }];
+  if (ON.has('school')) row.push({ key: 'school', ...DEPTS.school });
+  flush(6);
+}
+const WS_Z = zCur;
+const D = WS_Z + Math.max(1, Math.ceil((WSHOPS.length + 1) / 2)) * 11;       // размер этажа (+ место под новый цех)
+const center = new THREE.Vector3(W / 2, 0, D / 2);
+let frus = 24;
+const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, -200, 400);
+function fitCam() {
+  const a = innerWidth / innerHeight;
+  cam.left = -frus * a; cam.right = frus * a; cam.top = frus; cam.bottom = -frus; cam.updateProjectionMatrix();
+}
+fitCam();
+// строгая изометрия, как в играх: угол наклона постоянный, поворот только шагом 90°
+const ISO_R = 60, ISO_H = ISO_R * Math.tan(Math.PI / 6) * 1.25;      // ~35° над горизонтом
+let az = Math.PI / 4, azTo = az;
+let cutReady = false;
+const isoSnap = a => Math.round(a / (Math.PI / 4)) * (Math.PI / 4);   // ровные ракурсы каждые 45°: «ромбом», прямо и сбоку — без перекоса
+const START_ZOOM = innerWidth < 700 ? 0.8 : 1.3;
+function placeCam(target) {
+  target.y = 0;                       // взгляд всегда на пол — наклон не «плывёт» при сдвиге карты
+  cam.position.set(target.x + Math.sin(az) * ISO_R, ISO_H, target.z + Math.cos(az) * ISO_R);
+  cam.lookAt(target);
+  if (cutReady) applyCut();
+}
+placeCam(center);
+cam.zoom = START_ZOOM;
+cam.updateProjectionMatrix();
+const controls = new OrbitControls(cam, renderer.domElement);
+controls.target.copy(center);
+controls.enableRotate = false;
+controls.enableDamping = true;
+controls.minZoom = 0.5; controls.maxZoom = 5;
+controls.screenSpacePanning = false;     // сдвиг — по полу, высота камеры не меняется
+controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: null };   // правой кнопкой — вращаем сами
+controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_PAN };
+controls.update();
+{ // вращение правой кнопкой мыши (наклон камеры не меняется — офис не «заваливается»)
+  let rx = null;
+  renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
+  renderer.domElement.addEventListener('pointerdown', e => { if (e.button === 2) { rx = e.clientX; renderer.domElement.setPointerCapture(e.pointerId); } });
+  const endRot = () => { if (rx === null) return; rx = null; azTo = isoSnap(az); setTimeout(saveView, 700); };   // отпустил — доводим до ровного угла
+  renderer.domElement.addEventListener('pointermove', e => { if (rx === null) return; if (!(e.buttons & 2)) { endRot(); return; } az -= (e.clientX - rx) * 0.008; azTo = az; rx = e.clientX; placeCam(controls.target); });
+  renderer.domElement.addEventListener('pointerup', e => { if (e.button === 2) endRot(); });
+  addEventListener('pointerup', endRot); addEventListener('mouseup', endRot); addEventListener('blur', endRot);
+  renderer.domElement.addEventListener('lostpointercapture', endRot);
+}
+// ракурс запоминается: как оставил — так и откроется
+function saveView() { try { localStorage.setItem('office3d_view', JSON.stringify({ az: azTo, zoom: cam.zoom, x: controls.target.x, z: controls.target.z })); } catch {} }
+try {
+  const v = JSON.parse(localStorage.getItem('office3d_view') || 'null');
+  if (v && isFinite(v.az)) { az = azTo = isoSnap(v.az); cam.zoom = v.zoom || START_ZOOM; controls.target.set(v.x, 0, v.z); cam.updateProjectionMatrix(); placeCam(controls.target); }
+} catch {}
+controls.addEventListener('end', saveView);
+document.getElementById('rotL').onclick = () => { azTo -= Math.PI / 2; setTimeout(saveView, 600); };
+document.getElementById('rotR').onclick = () => { azTo += Math.PI / 2; setTimeout(saveView, 600); };
+document.getElementById('home').onclick = () => { az = azTo = Math.PI / 4; controls.target.copy(center); cam.zoom = START_ZOOM; cam.updateProjectionMatrix(); placeCam(center); saveView(); };
+
+const hemi = new THREE.HemisphereLight('#fff6ee', '#5a4a6a', 1.15);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight('#fff3e0', 1.6);
+sun.position.set(center.x - 18, 40, center.z - 6);
+sun.target.position.copy(center);
+sun.castShadow = true;
+sun.shadow.mapSize.set(4096, 4096);
+{ const e = Math.max(30, D / 2 + 8); Object.assign(sun.shadow.camera, { left: -e, right: e, top: e, bottom: -e, near: 1, far: 160 }); }
+sun.shadow.bias = -0.0004;
+scene.add(sun, sun.target);
+
+// ---------- материалы и помощники ----------
+const M = {};
+const mat = (c, o = {}) => (M[c + JSON.stringify(o)] ||= new THREE.MeshStandardMaterial({ color: c, roughness: 0.85, metalness: 0, ...o }));
+function box(w, h, d, color, x, y, z, parent, o = {}) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), o.material || mat(color, o.m || {}));
+  m.position.set(x, y, z); m.castShadow = o.cast !== false; m.receiveShadow = true;
+  (parent || scene).add(m); return m;
+}
+function cyl(rt, rb, h, color, x, y, z, parent, seg = 16) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), mat(color));
+  m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; (parent || scene).add(m); return m;
+}
+function textTex(text, color = '#74b9ff', bg = '#1e1e2a', w = 512, h = 128) {
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const g = cv.getContext('2d');
+  g.fillStyle = bg; g.beginPath(); g.roundRect(0, 0, w, h, 18); g.fill();
+  let fs = 64; g.font = `900 ${fs}px Segoe UI, sans-serif`;
+  while (g.measureText(text).width > w - 40 && fs > 18) { fs -= 2; g.font = `900 ${fs}px Segoe UI, sans-serif`; }
+  g.fillStyle = color; g.shadowColor = color; g.shadowBlur = 18; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(text, w / 2, h / 2 + 3);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+function label(html, cls, obj, y) {
+  const el = document.createElement('div'); el.className = cls; el.innerHTML = html;
+  const o = new CSS2DObject(el); o.position.set(0, y, 0); obj.add(o); return o;
+}
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+// ---------- этаж и комнаты ----------
+// x0,z0,w,d — прямоугольник комнаты; floor — цвет пола; sign — табличка на задней стене
+const ROOMS = ROOM_PLAN.slice();
+const WS_FLOORS = ['#b98a62', '#d8a66b', '#8fb3a2', '#a89bc9', '#c9a27e', '#7fa6c4', '#c48f8f', '#9fb874'];
+const WS_NEON = ['#55efc4', '#fd79a8', '#74b9ff', '#ffeaa7', '#a29bfe', '#81ecec', '#fab1a0', '#55efc4'];
+WSHOPS.forEach((w, i) => ROOMS.push({ key: w.key, x0: (i % 2) * 17, z0: WS_Z + Math.floor(i / 2) * 11, w: 17, d: 11,
+  floor: WS_FLOORS[i % WS_FLOORS.length], neon: WS_NEON[i % WS_NEON.length], name: `ЦЕХ «${w.name.toUpperCase()}»`, shop: w }));
+{ const i = WSHOPS.length; ROOMS.push({ key: 'w_free', x0: (i % 2) * 17, z0: WS_Z + Math.floor(i / 2) * 11, w: i % 2 ? 17 : 34, d: 11, floor: '#d9e2ec',
+  neon: '#81ecec', name: 'МЕСТО ДЛЯ НОВОГО ЦЕХА', free: true }); }
+const R = Object.fromEntries(ROOMS.map(r => [r.key, r]));
+const WALL_H = 1.7, WT = 0.18;
+const wallMat = mat('#f5f1ec');
+const capMat = mat('#ffffff');
+
+// ---------- сетка проходимости (стены и мебель — препятствия) ----------
+const CELL = 0.25, GW = Math.ceil(W / CELL), GD = Math.ceil(D / CELL), INF = 0.3;
+const grid = new Uint8Array(GW * GD);
+function blockRect(x0, z0, x1, z1, inf = INF) {
+  const a = Math.max(0, Math.floor((x0 - inf) / CELL)), b = Math.min(GW - 1, Math.floor((x1 + inf) / CELL));
+  const c = Math.max(0, Math.floor((z0 - inf) / CELL)), d = Math.min(GD - 1, Math.floor((z1 + inf) / CELL));
+  for (let i = a; i <= b; i++) for (let j = c; j <= d; j++) grid[j * GW + i] = 1;
+}
+function obst(cx, cz, w, d, rot = 0) {      // прямоугольник мебели в мировых координатах
+  if (Math.abs(Math.sin(rot)) > 0.7) [w, d] = [d, w];
+  blockRect(cx - w / 2, cz - d / 2, cx + w / 2, cz + d / 2);
+}
+// края здания
+blockRect(-1, -1, W + 1, 0.05, 0.25); blockRect(-1, -1, 0.05, D + 1, 0.25);
+blockRect(W - 0.05, -1, W + 1, D + 1, 0.25); blockRect(-1, D - 0.05, W + 1, D + 1, 0.25);
+
+// основание здания
+box(W + 0.6, 0.5, D + 0.6, '#d7d0c8', W / 2, -0.25, D / 2);
+for (const r of ROOMS) {
+  const f = box(r.w, 0.06, r.d, r.floor, r.x0 + r.w / 2, 0.03, r.z0 + r.d / 2, null, { cast: false });
+  r.floorMesh = f;
+}
+const WALLS = [];
+const skirtMat = new THREE.MeshStandardMaterial({ color: '#8a7a6a', roughness: 0.6 });
+function wall(x, z, len, along, h = WALL_H, gap = null) {
+  // along: 'x' — стена вдоль X; gap — проём [from, to] вдоль стены. Концы стены заходят на половину толщины — углы без щелей
+  const segs = gap ? [[0, gap[0]], [gap[1], len]] : [[0, len]];
+  const out = [];
+  for (let [a, b] of segs) {
+    if (b - a <= 0.01) continue;
+    if (a <= 0.001) a -= WT / 2;
+    if (b >= len - 0.001) b += WT / 2;
+    const L = b - a, mid = a + L / 2;
+    if (along === 'x') blockRect(x + a, z - WT / 2, x + b, z + WT / 2, 0.32);
+    else blockRect(x - WT / 2, z + a, x + WT / 2, z + b, 0.32);
+    let w, c;
+    if (along === 'x') {
+      w = box(L, h, WT, '#f5f1ec', x + mid, h / 2, z, null, { material: wallMat });
+      box(L, 0.12, WT + 0.05, '#8a7a6a', x + mid, 0.06, z, null, { material: skirtMat, cast: false });
+      c = box(L, 0.06, WT + 0.06, '#fff', x + mid, h + 0.03, z, null, { material: capMat, cast: false });
+    } else {
+      w = box(WT, h, L, '#f5f1ec', x, h / 2, z + mid, null, { material: wallMat });
+      box(WT + 0.05, 0.12, L, '#8a7a6a', x, 0.06, z + mid, null, { material: skirtMat, cast: false });
+      c = box(WT + 0.06, 0.06, L, '#fff', x, h + 0.03, z + mid, null, { material: capMat, cast: false });
+    }
+    WALLS.push(Object.assign(w, { len: L, hgt: h }));
+    out.push({ w, c, h });
+  }
+  return out;
+}
+// наружные стены: со всех 4 сторон в полный рост; те, что смотрят на камеру, опускаются (как в The Sims) — офис со всех сторон одинаковый
+const OUTER = { N: [], S: [], E: [], W: [] };
+const DOORS = [];   // проёмы: мебель туда не ставим
+const LOW_H = 0.35;
+let cutKey = '';
+function applyCut() {
+  const sx = Math.sin(az), cz = Math.cos(az);
+  const low = { S: cz > 0.01, N: cz < -0.01, E: sx > 0.01, W: sx < -0.01 };
+  const key = Object.keys(low).filter(k => low[k]).join('');
+  if (key === cutKey) return;
+  cutKey = key;
+  for (const side in OUTER) for (const p of OUTER[side]) {
+    const h = low[side] ? LOW_H : p.h;
+    p.w.scale.y = h / p.h; p.w.position.y = h / 2; p.c.position.y = h + 0.03;
+    if (p.sign) p.sign.visible = !low[side];
+  }
+}
+// задняя (северная) и левая (западная) стена каждой комнаты, с проёмами
+for (const r of ROOMS) {
+  const dn = r.doorX ?? r.w / 2;
+  const doorN = r.z0 > 0 ? [dn - 0.9, dn + 0.9] : null;
+  if (doorN) DOORS.push({ x: r.x0 + dn, z: r.z0, along: 'x' });
+  if (r.x0 > 0) DOORS.push({ x: r.x0, z: r.z0 + r.d / 2, along: 'z' });
+  const nW = wall(r.x0, r.z0, r.w, 'x', WALL_H, doorN);
+  if (r.z0 === 0) OUTER.N.push(...nW);
+  const doorW = r.x0 > 0 ? [r.d / 2 - 0.9, r.d / 2 + 0.9] : null;
+  const wW = wall(r.x0, r.z0, r.d, 'z', WALL_H, doorW);
+  if (r.x0 === 0) OUTER.W.push(...wW);
+  // табличка на задней стене
+  const sw = Math.min(doorN ? dn - 1.3 : r.w - 1.2, 4.2);
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(sw, sw / 4),
+    new THREE.MeshBasicMaterial({ map: textTex(r.name, r.neon), transparent: true }));
+  r.sign = sign;
+  sign.position.set(doorN ? r.x0 + 0.5 + sw / 2 : r.x0 + r.w / 2, WALL_H - sw / 8 - 0.12, r.z0 + WT / 2 + 0.01);
+  scene.add(sign);
+  if (r.z0 === 0) for (const p of nW) p.sign = sign;
+}
+// правая и передняя наружные стены — тоже в полный рост
+OUTER.E.push(...wall(W, 0, D, 'z'));
+OUTER.S.push(...wall(0, D, W, 'x'));
+cutReady = true;
+applyCut();
+
+// ---------- мебель ----------
+// ---------- мебель не ставим в проходы: если место у двери — сдвигаем вдоль стены ----------
+function nearDoor(x, z, rad) {
+  return DOORS.some(d => d.along === 'x' ? (Math.abs(x - d.x) < 0.9 + rad + 0.4 && Math.abs(z - d.z) < rad + 1.0)
+                                         : (Math.abs(z - d.z) < 0.9 + rad + 0.4 && Math.abs(x - d.x) < rad + 1.0));
+}
+function roomAt(x, z) { return ROOMS.find(r => x >= r.x0 && x <= r.x0 + r.w && z >= r.z0 && z <= r.z0 + r.d); }
+function freeSpot(x, z, rad = 0.5) {
+  if (!nearDoor(x, z, rad)) return [x, z];
+  const r = roomAt(x, z);
+  for (let k = 1; k <= 16; k++) for (const [dx, dz] of [[k * 0.5, 0], [-k * 0.5, 0], [0, k * 0.5], [0, -k * 0.5]]) {
+    const nx = x + dx, nz = z + dz;
+    if (r && (nx < r.x0 + rad + 0.2 || nx > r.x0 + r.w - rad - 0.2 || nz < r.z0 + rad + 0.2 || nz > r.z0 + r.d - rad - 0.2)) continue;
+    if (!nearDoor(nx, nz, rad)) return [nx, nz];
+  }
+  return [x, z];
+}
+function plant(x, z, s = 1) {
+  [x, z] = freeSpot(x, z, 0.35);
+  const g = new THREE.Group(); g.position.set(x, 0, z); g.scale.setScalar(s); scene.add(g);
+  obst(x, z, 0.5 * s, 0.5 * s);
+  cyl(0.22, 0.17, 0.38, '#f5f1ec', 0, 0.19, 0, g);
+  for (let i = 0; i < 7; i++) {
+    const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.07, rnd(0.6, 0.95), 5), mat('#55c08a'));
+    leaf.position.set(rnd(-0.08, 0.08), 0.62, rnd(-0.08, 0.08));
+    leaf.rotation.set(rnd(-0.45, 0.45), 0, rnd(-0.45, 0.45)); leaf.castShadow = true; g.add(leaf);
+  }
+  return g;
+}
+function rug(x, z, w, d, c = '#f3a6c0', round = false) {
+  if (round) { const m = cyl(w / 2, w / 2, 0.02, c, x, 0.07, z, null, 40); m.castShadow = false; return m; }
+  box(w, 0.02, d, c, x, 0.07, z, null, { cast: false });
+  box(w - 0.35, 0.021, d - 0.35, '#ffffff', x, 0.071, z, null, { cast: false, m: { transparent: true, opacity: 0.28 } });
+}
+// стол с монитором и креслом. rot: 0 — сотрудник смотрит на север (к стене)
+function desk(x, z, rot = 0, chairColor = '#f19cb9') {
+  const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = rot; scene.add(g);
+  obst(x, z, 1.45, 0.75, rot);
+  box(1.4, 0.07, 0.7, '#e9d3b4', 0, 0.76, 0, g);
+  for (const [a, b] of [[-0.64, -0.28], [0.64, -0.28], [-0.64, 0.28], [0.64, 0.28]]) box(0.06, 0.74, 0.06, '#d9c09c', a, 0.37, b, g);
+  box(0.3, 0.32, 0.6, '#e0c7a3', 0.48, 0.55, 0, g);              // тумба
+  box(0.1, 0.22, 0.08, '#b2bec3', 0, 0.9, -0.18, g);             // ножка монитора
+  box(0.3, 0.02, 0.18, '#b2bec3', 0, 0.8, -0.18, g);
+  const screen = box(0.72, 0.42, 0.05, '#2d3436', 0, 1.18, -0.2, g);
+  const glow = box(0.64, 0.34, 0.01, '#9fb8c8', 0, 1.18, -0.172, g, { cast: false, m: { emissive: '#000000' } });
+  glow.material = new THREE.MeshStandardMaterial({ color: '#9fb8c8', emissive: '#000', roughness: 0.4 });
+  box(0.46, 0.02, 0.16, '#dfe6e9', 0, 0.8, 0.08, g);             // клавиатура
+  // кресло
+  const ch = new THREE.Group(); ch.position.set(0, 0, 0.75); g.add(ch);
+  const chair = [box(0.5, 0.1, 0.48, chairColor, 0, 0.48, 0, ch), box(0.5, 0.52, 0.1, chairColor, 0, 0.78, 0.22, ch)];
+  cyl(0.04, 0.04, 0.36, '#636e72', 0, 0.26, 0, ch, 8);
+  for (let i = 0; i < 5; i++) { const a = i / 5 * Math.PI * 2; box(0.3, 0.04, 0.05, '#636e72', Math.cos(a) * 0.15, 0.06, Math.sin(a) * 0.15, ch).rotation.y = -a; }
+  return { g, glow, chair, seat: new THREE.Vector3(0, 0, 0.62).applyAxisAngle(new THREE.Vector3(0, 1, 0), rot).add(new THREE.Vector3(x, 0, z)), rot };
+}
+function sofa(x, z, rot = 0, c = '#f3a6c0') { [x, z] = freeSpot(x, z, 1.2);
+  const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = rot; scene.add(g);
+  obst(x, z, 2.3, 1.0, rot);
+  box(2.2, 0.42, 0.9, c, 0, 0.21, 0, g); box(2.2, 0.55, 0.22, c, 0, 0.6, -0.34, g);
+  box(0.22, 0.6, 0.9, c, -1.0, 0.3, 0, g); box(0.22, 0.6, 0.9, c, 1.0, 0.3, 0, g);
+  box(0.9, 0.12, 0.6, '#ffd3e1', -0.48, 0.47, 0.05, g); box(0.9, 0.12, 0.6, '#ffd3e1', 0.48, 0.47, 0.05, g);
+}
+function shelf(x, z, rot = 0) { [x, z] = freeSpot(x, z, 0.7);
+  const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = rot; scene.add(g);
+  obst(x, z, 1.2, 0.4, rot);
+  box(1.2, 1.6, 0.35, '#e9d3b4', 0, 0.8, 0, g);
+  const cols = ['#ff7675', '#74b9ff', '#55efc4', '#ffeaa7', '#a29bfe', '#fd79a8'];
+  for (let r = 0; r < 3; r++) for (let i = 0; i < 6; i++) box(0.13, 0.3, 0.24, cols[(i + r) % 6], -0.45 + i * 0.17, 0.33 + r * 0.5, 0.06, g);
+}
+function table(x, z, w, d, n = 4) {
+  obst(x, z, w, d + 1.3);
+  box(w, 0.07, d, '#e9d3b4', x, 0.76, z);
+  for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) box(0.07, 0.74, 0.07, '#d9c09c', x + a * (w / 2 - 0.1), 0.37, z + b * (d / 2 - 0.1));
+  for (let i = 0; i < n; i++) {
+    const t = (i + 0.5) / n * w - w / 2;
+    for (const s of [-1, 1]) { box(0.42, 0.06, 0.4, '#e9d3b4', x + t, 0.46, z + s * (d / 2 + 0.3)); box(0.42, 0.5, 0.06, '#e9d3b4', x + t, 0.72, z + s * (d / 2 + 0.48)); }
+  }
+}
+function server(x, z) { [x, z] = freeSpot(x, z, 0.45);
+  obst(x, z, 0.75, 0.65);
+  box(0.7, 1.7, 0.6, '#2d3436', x, 0.85, z);
+  for (let i = 0; i < 7; i++) box(0.5, 0.04, 0.01, i % 3 ? '#55efc4' : '#ff7675', x, 0.3 + i * 0.2, z + 0.305, null, { cast: false, m: { emissive: i % 3 ? '#55efc4' : '#ff7675', emissiveIntensity: 0.9 } });
+}
+function lamp(x, z) { [x, z] = freeSpot(x, z, 0.25); obst(x, z, 0.3, 0.3); cyl(0.03, 0.03, 1.6, '#b2bec3', x, 0.8, z, null, 8); cyl(0.12, 0.25, 0.3, '#fff4d6', x, 1.65, z); }
+
+// расстановка
+const SEATS = {};       // ключ отдела → список мест (desk)
+function deskRow(roomKey, n, zOff = 2.0, color) {
+  const r = R[roomKey], list = SEATS[roomKey] ||= [];
+  const step = r.w / n;
+  for (let i = 0; i < n; i++) list.push(desk(r.x0 + step * (i + 0.5), r.z0 + zOff + 0.5, Math.PI, color));
+}
+const FURN = {
+  lead: r => { deskRow('lead', 3, 2.2, '#f19cb9'); rug(r.x0 + r.w / 2, r.z0 + 5.6, 4.2, 2.2, '#f3a6c0'); plant(r.x0 + 0.6, r.z0 + 7.3); plant(r.x0 + r.w - 0.6, r.z0 + 0.6); shelf(r.x0 + r.w - 1.4, r.z0 + 6.9, Math.PI); },
+  ops: r => { deskRow('ops', 3, 2.2, '#74b9ff'); server(r.x0 + r.w - 0.7, r.z0 + 6.8); plant(r.x0 + 0.6, r.z0 + 7.3); },
+  fin: r => { deskRow('fin', 2, 2.2, '#55efc4'); shelf(r.x0 + r.w - 1.4, r.z0 + 6.9, Math.PI); plant(r.x0 + 0.6, r.z0 + 7.3); },
+  hr: r => { deskRow('hr', 1, 2.2, '#fab1a0'); sofa(r.x0 + r.w / 2, r.z0 + 6.4, Math.PI, '#ffb38a'); plant(r.x0 + r.w - 0.6, r.z0 + 0.6); lamp(r.x0 + 1, r.z0 + 6.8); },
+  dev: r => { deskRow('dev', 3, 2.2, '#a29bfe'); table(r.x0 + r.w / 2, r.z0 + 5.5, 3, 1.1, 3); plant(r.x0 + 0.6, r.z0 + 7.3); },
+  studio: r => { deskRow('studio', 3, 2.2, '#ff7675');
+    for (const x of [r.x0 + 1.2, r.x0 + r.w - 1.2]) { obst(x, r.z0 + 7, 0.5, 0.4); cyl(0.03, 0.03, 1.9, '#636e72', x, 0.95, r.z0 + 7, null, 8); box(0.5, 0.4, 0.3, '#2d3436', x, 2, r.z0 + 7); }
+    obst(r.x0 + r.w / 2, r.z0 + 6.6, 0.4, 0.5); box(0.25, 0.25, 0.45, '#2d3436', r.x0 + r.w / 2, 1.2, r.z0 + 6.6); cyl(0.03, 0.03, 1.1, '#636e72', r.x0 + r.w / 2, 0.55, r.z0 + 6.6, null, 8);
+    { const gw = Math.min(3.2, r.w / 2 - 1.8), gx = r.x0 + r.w - 0.5 - gw / 2;
+      obst(gx, r.z0 + 0.25, gw, 0.1); box(gw, 1.5, 0.05, '#55efc4', gx, 0.85, r.z0 + 0.25, null, { cast: false }); } },
+  new: r => { rug(r.x0 + r.w / 2, r.z0 + 5.5, 3.2, 3.2, '#f3a6c0', true); plant(r.x0 + r.w - 0.6, r.z0 + 7.3); plant(r.x0 + 0.6, r.z0 + 7.3); },
+  kitchen: r => { const X = r.x0, Z = r.z0;
+    obst(X + 3.6, Z + 0.45, 4.6, 0.7); obst(X + 0.75, Z + 0.45, 0.8, 0.7);
+    box(4.6, 0.9, 0.7, '#f5f1ec', X + 3.6, 0.45, Z + 0.45); box(4.6, 0.05, 0.75, '#dfe6e9', X + 3.6, 0.92, Z + 0.45);
+    box(0.8, 1.9, 0.7, '#dfe6e9', X + 0.75, 0.95, Z + 0.45); box(0.6, 0.35, 0.4, '#2d3436', X + 2.2, 1.12, Z + 0.5);
+    cyl(0.12, 0.12, 0.3, '#ff7675', X + 4.4, 1.1, Z + 0.4); table(X + 4.5, Z + 3.6, 2.2, 1.0, 2); plant(X + r.w - 0.6, Z + 5.4); },
+  hall: r => { const X = r.x0, Z = r.z0;
+    sofa(X + 3.5, Z + 5.2, Math.PI, '#f3a6c0'); rug(X + r.w / 2, Z + 3.2, 5, 2.4, '#fbd2df'); plant(X + 0.6, Z + 0.6); plant(X + r.w - 0.6, Z + 5.4); lamp(X + r.w - 3.5, Z + 5.4);
+    obst(X + r.w - 3.7, Z + 1.0, 1.6, 0.6); box(1.6, 0.9, 0.6, '#e9d3b4', X + r.w - 3.7, 0.45, Z + 1.0); },
+  school: r => { const X = r.x0, Z = r.z0;
+    { const bw = Math.min(3.6, r.w / 2 - 1.8); box(bw, 1.1, 0.06, '#2d6a4f', X + r.w - 0.5 - bw / 2, 1.25, Z + 0.25, null, { cast: false }); }
+    for (let k = 0; k < 2; k++) for (let i = 0; i < Math.min(4, Math.floor((r.w - 1) / 2.6)); i++) { obst(X + 1.8 + i * 2.6, Z + 2.4 + k * 1.7, 1.1, 0.7);
+      box(1.1, 0.06, 0.55, '#e9d3b4', X + 1.8 + i * 2.6, 0.7, Z + 2.3 + k * 1.7); box(0.9, 0.68, 0.05, '#d9c09c', X + 1.8 + i * 2.6, 0.34, Z + 2.5 + k * 1.7); } },
+};
+for (const r of ROOMS) if (FURN[r.key]) FURN[r.key](r);
+// цеха
+for (const r of ROOMS.filter(x => x.shop)) {
+  const list = SEATS[r.key] = [];
+  for (let row = 0; row < 2; row++) for (let i = 0; i < 3; i++)
+    list.push(desk(r.x0 + 2.8 + i * 5.2, r.z0 + 2.9 + row * 4.4, Math.PI, r.neon));
+  { const [sx, sz] = freeSpot(r.x0 + 1.1, r.z0 + 10.2, 0.9); server(sx - 0.4, sz); server(sx + 0.4, sz); }
+  plant(r.x0 + r.w - 0.6, r.z0 + 0.6); plant(r.x0 + r.w - 0.6, r.z0 + 10.4);
+}
+for (const r of ROOMS.filter(x => x.free)) { plant(r.x0 + 1, r.z0 + 1); plant(r.x0 + r.w - 1, r.z0 + r.d - 1); rug(r.x0 + r.w / 2, r.z0 + r.d / 2, 6, 4, '#c8d6e5'); }
+
+// ---------- сотрудники (кубические человечки) ----------
+const SKIN = ['#f1c27d', '#e0ac69', '#c68642', '#8d5524', '#ffdbac'];
+const HAIR = ['#2d3436', '#1e1e2a', '#6d4c41', '#e17055', '#fdcb6e', '#636e72'];
+const SHIRT = ['#ff7675', '#74b9ff', '#55efc4', '#ffeaa7', '#a29bfe', '#fd79a8', '#fab1a0', '#81ecec', '#e17055', '#00cec9', '#fdcb6e', '#6c5ce7'];
+function hash(s) { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; }
+function person(seed, shirtIdx) {
+  const h = hash(seed), g = new THREE.Group();
+  const skin = SKIN[h % SKIN.length], hair = HAIR[(h >>> 3) % HAIR.length], shirt = SHIRT[(shirtIdx ?? h) % SHIRT.length];
+  const pants = ['#2d3436', '#3d5a80', '#636e72', '#5f3dc4'][(h >>> 5) % 4];
+  const legL = new THREE.Group(), legR = new THREE.Group(); legL.position.set(-0.11, 0.42, 0); legR.position.set(0.11, 0.42, 0);
+  box(0.17, 0.38, 0.19, pants, 0, -0.19, 0, legL); box(0.19, 0.08, 0.26, '#f5f6fa', 0, -0.38, 0.03, legL);
+  box(0.17, 0.38, 0.19, pants, 0, -0.19, 0, legR); box(0.19, 0.08, 0.26, '#f5f6fa', 0, -0.38, 0.03, legR);
+  g.add(legL, legR);
+  const body = box(0.5, 0.42, 0.32, shirt, 0, 0.63, 0, g);
+  const armL = new THREE.Group(), armR = new THREE.Group(); armL.position.set(-0.32, 0.8, 0); armR.position.set(0.32, 0.8, 0);
+  box(0.13, 0.36, 0.15, shirt, 0, -0.16, 0, armL); box(0.12, 0.1, 0.13, skin, 0, -0.38, 0, armL);
+  box(0.13, 0.36, 0.15, shirt, 0, -0.16, 0, armR); box(0.12, 0.1, 0.13, skin, 0, -0.38, 0, armR);
+  g.add(armL, armR);
+  const head = new THREE.Group(); head.position.set(0, 1.12, 0); g.add(head);
+  box(0.56, 0.5, 0.5, skin, 0, 0, 0, head);
+  const style = (h >>> 7) % 4;
+  box(0.6, 0.16, 0.54, hair, 0, 0.25, -0.01, head);
+  box(0.6, 0.42, 0.14, hair, 0, 0.06, -0.21, head);
+  if (style === 1) box(0.26, 0.22, 0.26, hair, 0, 0.42, -0.08, head);                 // пучок
+  if (style === 2) { box(0.64, 0.08, 0.64, '#fdcb6e', 0, 0.36, 0, head); box(0.4, 0.2, 0.4, '#fdcb6e', 0, 0.47, 0, head); } // шляпа
+  if (style === 3) box(0.6, 0.12, 0.2, hair, 0, 0.18, 0.2, head);                     // чёлка
+  box(0.07, 0.09, 0.02, '#1e1e2a', -0.13, 0.0, 0.255, head); box(0.07, 0.09, 0.02, '#1e1e2a', 0.13, 0.0, 0.255, head);
+  box(0.14, 0.03, 0.02, '#c0392b', 0, -0.13, 0.255, head);
+  if ((h >>> 9) % 5 === 0) box(0.36, 0.14, 0.04, '#2d3436', 0, -0.17, 0.25, head);    // борода
+  const mug = new THREE.Group(); mug.position.set(0, -0.42, 0.08); armR.add(mug);
+  cyl(0.06, 0.055, 0.13, '#ffffff', 0, 0, 0, mug, 10); box(0.03, 0.07, 0.05, '#ffffff', 0.07, 0, 0, mug);
+  cyl(0.05, 0.05, 0.005, '#6d4c41', 0, 0.064, 0, mug, 10); mug.visible = false;
+  const phone = box(0.09, 0.16, 0.02, '#2d3436', 0, -0.42, 0.08, armR); phone.visible = false;
+  const paper = box(0.24, 0.005, 0.3, '#ffffff', 0, -0.44, 0.12, armL); paper.visible = false;
+  g.userData = { legL, legR, armL, armR, head, body, mug, phone, paper };
+  g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  return g;
+}
+
+// ---------- данные офиса ----------
+const PEOPLE = [];      // {id, g, tag, bubble, home: Vector3, rot, desk, state:'busy'|'idle'|'off', walk}
+const BUILTIN = {
+  lead: [['director', 'Директор', 'Каждое утро делает сводку по всем каналам: что вышло, что набрало, что поменять. Проводит совещания и принимает решения.'],
+         ['deputy', 'Зам директора', 'Вечером подводит итоги дня и проверяет, готовы ли каналы к завтрашнему дню.'],
+         ['secretary', 'Секретарь', 'Ведёт твою доску задач и напоминает о вопросах, которые ждут ответа.']],
+  ops: [['manager', 'Менеджер агентов', 'Следит за конвейером: запас роликов, очередь, зависания. Сообщает, если цех встал.'],
+        ['guard', 'Охранник', 'Если агент упал — сам поднимает его. Следит за безопасностью аккаунтов.'],
+        ['cleaner', 'Уборщик', 'Чистит временные файлы и освобождает место на диске, не трогая нужное.']],
+  fin: [['accountant', 'Бухгалтер', 'Считает публикации, просмотры, подписчиков, расходы и доходы.'],
+        ['lawyer', 'Юрист', 'Проверяет права на контент, лицензии и правила площадок.']],
+  hr: [['hr', 'HR-менеджер', 'Подбирает новых ИИ-сотрудников под твои задачи (кнопка «Нанять»).']],
+  dev: [['brain', 'Исследователь', 'Ищет тренды и идеи, что сейчас набирает в Reels/Shorts/TikTok.'], ['brain', 'Сценарист', 'Пишет идеи, сценарии и хуки для роликов.'],
+        ['brain', 'Наставник', 'Решает, чему учиться команде, чтобы каналы росли.']],
+  studio: [['studio', 'Режиссёр', 'Собирает ролики из стоковых видео: структура, темп, удержание.'], ['studio', 'Монтажёр', 'Подбирает кадры и делает склейки.'],
+           ['studio', 'Диктор', 'Пишет и озвучивает текст для роликов.']],
+};
+const WORKERS = ['Разведчик', 'Монтажёр', 'Публикатор', 'Аналитик', 'Оптимизатор', 'Контролёр'];
+const CLOSED = {};
+const SC = 1.1;             // масштаб человечков: сидят на стуле, руки достают до клавиатуры
+function addPerson(id, name, sub, seat, shirtIdx) {
+  const g = person(id + name, shirtIdx);
+  g.position.copy(seat.seat); g.rotation.y = seat.rot + Math.PI;
+  g.scale.setScalar(SC);
+  scene.add(g);
+  const tag = label(name, 'tag', g, 1.85);
+  tag.element.style.pointerEvents = 'auto';
+  tag.element.onclick = () => showCard(p);
+  const bubble = label('', 'bubble', g, 2.3); bubble.visible = false;
+  const emo = label('', 'emo', g, 1.95); emo.visible = false;
+  const p = { id, name, sub, g, tag, bubble, emo, mode: 'sit', act: null, actT: 0, home: seat.seat.clone(), rot: seat.rot + Math.PI, desk: seat, state: 'idle', text: '',
+              walk: null, t0: Math.random() * 10, next: performance.now() / 1000 + rnd(8, 30) };
+  g.traverse(o => { o.userData.person = p; });
+  PEOPLE.push(p);
+  return p;
+}
+for (const [k, list] of Object.entries(BUILTIN)) if (R[k]) list.forEach(([key, nm, about], i) => { const p = addPerson(`staff:${key}:${i}`, nm, R[k].name, SEATS[k][i], hash(nm)); p.about = about; });
+ROOMS.filter(x => x.shop).forEach((r, ri) => {
+  const k = r.key;
+  r.shop.workers.forEach((w, i) => { const p = addPerson(`agent:${k}:${i}`, w, r.name, SEATS[k][i], i + ri * 5); p.si = i; p.room = r; });
+  const ov = new THREE.Object3D(); ov.position.set(r.x0 + r.w / 2, 2.2, r.z0 + r.d / 2); scene.add(ov);
+  CLOSED[k] = label('ЦЕХ ЗАКРЫТ · СВЕТ ВЫКЛЮЧЕН', 'closed', ov, 0); CLOSED[k].visible = false;
+  // кнопка цеха над входом
+  const lb = new THREE.Object3D(); lb.position.set(r.x0 + r.w / 2, 2.4, r.z0 + 0.3); scene.add(lb);
+  const L = label(`${r.shop.emoji || '🏭'} ${r.shop.name} — управление`, 'wslabel', lb, 0);
+  L.element.onclick = () => openShop(r.shop);
+});
+for (const r of ROOMS.filter(x => x.free)) {
+  const lb = new THREE.Object3D(); lb.position.set(r.x0 + r.w / 2, 1.2, r.z0 + r.d / 2); scene.add(lb);
+  const L = label('➕ Создать новый цех', 'wslabel', lb, 0); L.element.onclick = () => openPanel('/studio?embed=1#new');
+}
+// новые сотрудники — места создаём по мере найма
+const NEW_SEATS = [];
+if (R.new) for (let row = 0; row < 2; row++) for (let i = 0; i < 4; i++) NEW_SEATS.push(desk(R.new.x0 + 2.2 + i * 3.9, R.new.z0 + 2.5 + row * 3.6, Math.PI, '#81ecec'));
+const hired = new Map();
+
+function showCard(p) {
+  document.getElementById('cName').textContent = p.name;
+  document.getElementById('cSub').textContent = p.sub;
+  document.getElementById('cPill').innerHTML = p.state === 'busy' ? '<span class="pill on">работает</span>'
+    : p.state === 'off' ? '<span class="pill off">нет на месте</span>' : '<span class="pill idle">ждёт</span>';
+  document.getElementById('cText').textContent = (p.about ? '🧾 ' + p.about + '\n\n' : '') + (p.text ? 'Сейчас: ' + p.text : 'Сейчас без задачи.');
+  document.getElementById('cActs').innerHTML = cardActs(p);
+  document.getElementById('card').style.display = 'block';
+  CARD = p;
+}
+let CARD = null;
+const RUNNABLE = { director: 'Сводка', deputy: 'Итоги дня', manager: 'Проверить конвейер', accountant: 'Посчитать', lawyer: 'Проверить права', secretary: 'Напомнить задачи', cleaner: 'Убрать мусор' };
+const STAFF_ROLE = { director: 'staff_director', deputy: 'staff_deputy', secretary: 'staff_secretary', manager: 'staff_manager', guard: 'staff_guard',
+  cleaner: 'staff_cleaner', accountant: 'staff_accountant', lawyer: 'staff_lawyer', hr: 'staff_hr' };
+const BRAIN_ROLE = { 'Исследователь': 'brain_researcher', 'Сценарист': 'brain_writer', 'Наставник': 'brain_mentor', 'Режиссёр': 'studio_director', 'Монтажёр': 'studio_editor', 'Диктор': 'studio_voice' };
+const SLUG = { 'Разведчик': 'scout', 'Монтажёр': 'editor', 'Публикатор': 'publisher', 'Аналитик': 'analyst', 'Оптимизатор': 'optimizer', 'Контролёр': 'qa' };
+function roleIdOf(p) {
+  if (p.id.startsWith('role:')) return p.id.slice(5);
+  if (p.id.startsWith('staff:')) { const k = p.id.split(':')[1]; return STAFF_ROLE[k] || BRAIN_ROLE[p.name] || null; }
+  if (p.agent && SLUG[p.name]) return `ag_${p.agent.id}_${SLUG[p.name]}`;
+  return null;
+}
+function cardActs(p) {
+  const B = (t, f, cls = '') => `<button class="btn ${cls}" onclick="${f}">${t}</button>`;
+  let h = '';
+  if (p.shop && p.shop.ws) {
+    h += B('🏭 Открыть цех', `openShop(CARD.shop)`, 'go') + B('➕ Новый ролик', `openPanel('/studio?embed=1#ws/${p.shop.ws}')`) + B('⚙ Этапы и настройки', `openPanel('/studio?embed=1#ws/${p.shop.ws}/settings')`);
+    return h;
+  }
+  if (p.agent) {
+    const a = p.agent, on = a.running;
+    h += B(on ? '■ Остановить цех' : '▶ Запустить цех', `agentAct('${a.id}','${on ? 'stop' : 'start'}')`, on ? '' : 'go')
+       + B('📋 Цех', `openPanel('/classic?embed=1#go=agent:${a.id}:log')`) + B('🎵 TikTok', `openPanel('/classic?embed=1#go=tiktok:${a.id}')`)
+       + B('▶ YouTube', `openPanel('/classic?embed=1#go=youtube:${a.id}')`) + B('⚙ Настройки', `openPanel('/classic?embed=1#go=agent:${a.id}:settings')`);
+    if (p.name === 'Оптимизатор' || p.name === 'Контролёр') h += B('▶ Проверить сейчас', `staffRun('${p.name === 'Оптимизатор' ? 'opt' : 'qa'}','${a.id}')`);
+  }
+  if (p.id.startsWith('staff:')) {
+    const k = p.id.split(':')[1];
+    if (RUNNABLE[k]) h += B('▶ ' + RUNNABLE[k], `staffRun('${k}')`, 'go');
+    h += B('📂 Подробнее', `openPanel('/classic?embed=1#go=${k === 'brain' ? 'brain' : k === 'studio' ? 'studio' : 'staff:' + k}')`);
+  }
+  if (p.id.startsWith('role:')) h += B('📂 Карточка', `openPanel('/classic?embed=1#go=role:${p.id.slice(5)}')`);
+  const rid = roleIdOf(p);
+  if (rid) h += `<textarea id="taskText" placeholder="Задание для ${p.name}: что сделать?"></textarea>` + B('💬 Дать задание', `giveTask('${rid}')`, 'go');
+  if (p.agent) h += B('🛠 Задача программисту цеха', `devTask('${p.agent.name}')`);
+  return h;
+}
+async function post(url, body) { return (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })).json(); }
+function toast(m) { const c = document.getElementById('cText'); c.textContent = m; }
+window.agentAct = async (agent, action) => { const r = await post('/api/action', { agent, action }); toast(r.msg || 'ок'); setTimeout(poll, 1500); };
+window.staffRun = async (what, agent) => { toast('Выполняю…'); const r = await post('/api/staff/run', { what, agent }); toast((r.msg || 'Готово') + (r.text ? '\n\n' + r.text : '')); };
+window.giveTask = async (rid) => {
+  const t = document.getElementById('taskText').value.trim(); if (!t) return toast('Напиши задание');
+  const x = await post('/api/tasks', { title: t, agent_name: rid }); const r = await post('/api/tasks/run', { id: x.id });
+  toast((r.msg || 'Принято') + '\nРезультат появится на доске задач (📋).');
+};
+window.devTask = async (name) => {
+  const t = (document.getElementById('taskText') || {}).value || prompt('Что изменить в работе цеха (ИИ-программист сделает копию и внесёт правку)?');
+  if (!t || !t.trim()) return;
+  const x = await post('/api/tasks', { title: t.trim(), agent_name: name });
+  toast('Задача #' + x.id + ' на доске (📋). Нажми там «🤖 Выполнить», когда будешь готов.');
+};
+window.openShop = (shop) => shop.ws ? openPanel('/studio?embed=1#ws/' + shop.ws) : openPanel('/classic?embed=1#go=agent:' + shop.agent + ':log');
+function openPanel(url) {
+  const d = document.getElementById('drawer'), f = document.getElementById('dFrame');
+  const base = url.split('#')[0];
+  if (f.dataset.base === base && f.contentWindow) { f.contentWindow.location.hash = url.split('#')[1] || ''; }
+  else { f.src = url; f.dataset.base = base; }
+  document.getElementById('dTitle').textContent = url.startsWith('/studio') ? '🏭 ИИ-студия' : '🎛 Пульт офиса';
+  d.classList.add('open');
+}
+function closePanel() { document.getElementById('drawer').classList.remove('open'); if (NEED_RELOAD) location.reload(); }
+let NEED_RELOAD = false;
+window.openPanel = openPanel; window.closePanel = closePanel;
+window.drawerWide = () => document.getElementById('drawer').classList.toggle('wide');
+addEventListener('message', e => {
+  if (e.origin !== location.origin) return;
+  if (e.data && e.data.panel) openPanel('/classic?embed=1#go=' + e.data.panel);
+  if (e.data && e.data.reload3d) NEED_RELOAD = true;
+  if (e.data && e.data.aiwizard) { closePanel(); openAI(); }
+});
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
+renderer.domElement.addEventListener('click', e => {
+  mouse.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  ray.setFromCamera(mouse, cam);
+  const hit = ray.intersectObjects(PEOPLE.map(p => p.g), true)[0];
+  if (hit) { let o = hit.object; while (o && !o.userData.person) o = o.parent; if (o) showCard(o.userData.person); }
+});
+
+function setState(p, st, text) {
+  p.state = st; p.text = text || '';
+  p.tag.element.classList.toggle('off', st === 'off');
+  p.g.visible = st !== 'off';
+  const show = st === 'busy' && text;
+  if (show) { const t = text.replace(/https?:\/\/\S+/g, '🔗').replace(/\s+/g, ' ').trim(); p.bubble.element.textContent = t.length > 70 ? t.slice(0, 68) + '…' : t; }
+  p.desk.glow.material.emissive.set(st === 'busy' ? '#6fb3ff' : '#000000');
+  p.desk.glow.material.emissiveIntensity = st === 'busy' ? 0.9 : 0;
+}
+
+// ---------- интерьер: цвета, полы, стены, свет (сохраняется в офисе) ----------
+const FLOOR_TEX = {};
+const rand = (() => { let x = 12345; return () => ((x = (x * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff); })();
+function texCanvas(kind, color) {
+  const N = 512, cv = document.createElement('canvas'); cv.width = cv.height = N;
+  const g = cv.getContext('2d'), base = new THREE.Color(color);
+  const sh = (k, a = 1) => { const c = base.clone().multiplyScalar(k); return `rgba(${Math.min(255, c.r * 255) | 0},${Math.min(255, c.g * 255) | 0},${Math.min(255, c.b * 255) | 0},${a})`; };
+  const noise = (n, lo, hi, sz = 2, a = 1) => { for (let i = 0; i < n; i++) { g.fillStyle = sh(lo + rand() * (hi - lo), a); g.fillRect(rand() * N, rand() * N, sz, sz); } };
+  g.fillStyle = sh(1); g.fillRect(0, 0, N, N);
+  if (kind === 'planks') {                         // паркетная доска: разный тон досок, волокна, сучки, швы вразбежку
+    const ph = N / 8;
+    for (let row = 0; row < 8; row++) {
+      const y = row * ph, off = (row * 197) % N;
+      for (const [x0, len] of [[-off, N * 0.55], [-off + N * 0.55, N * 0.45], [-off + N, N * 0.55], [-off + N * 1.55, N * 0.45]]) {
+        const tone = 0.86 + rand() * 0.22;
+        g.fillStyle = sh(tone); g.fillRect(x0, y, len, ph);
+        for (let k = 0; k < 14; k++) {                // волокна
+          g.strokeStyle = sh(tone * (0.8 + rand() * 0.12), 0.35 + rand() * 0.3); g.lineWidth = 0.6 + rand() * 1.2;
+          g.beginPath(); const yy = y + rand() * ph; g.moveTo(x0, yy);
+          for (let xx = x0; xx < x0 + len; xx += 24) g.lineTo(xx, yy + Math.sin(xx * 0.02 + k) * 1.6 + (rand() - 0.5));
+          g.stroke();
+        }
+        if (rand() < 0.35) { g.fillStyle = sh(tone * 0.6, 0.6); g.beginPath(); g.ellipse(x0 + rand() * len, y + ph / 2, 5 + rand() * 4, 2.5, 0, 0, 7); g.fill(); }
+        g.fillStyle = sh(0.55, 0.9); g.fillRect(x0, y, 1.5, ph);
+      }
+      g.fillStyle = sh(0.5, 0.9); g.fillRect(0, y + ph - 1.5, N, 1.5);
+    }
+  } else if (kind === 'tiles' || kind === 'check') {   // керамика: тон плиток, лёгкий блик, затирка
+    const t = N / 4;
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+      const tone = kind === 'check' && (i + j) % 2 ? 0.72 : 0.95 + rand() * 0.08;
+      const gr = g.createLinearGradient(i * t, j * t, i * t + t, j * t + t);
+      gr.addColorStop(0, sh(tone * 1.04)); gr.addColorStop(1, sh(tone * 0.95));
+      g.fillStyle = gr; g.fillRect(i * t, j * t, t, t);
+    }
+    noise(9000, 0.9, 1.05, 1, 0.25);
+    g.fillStyle = sh(0.7); for (let i = 0; i <= N; i += t) { g.fillRect(i - 2, 0, 4, N); g.fillRect(0, i - 2, N, 4); }
+  } else if (kind === 'concrete') {                    // наливной пол / бетон: пятна и поры
+    for (let i = 0; i < 60; i++) { const r = 20 + rand() * 90, x = rand() * N, y = rand() * N, gr = g.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, sh(0.9 + rand() * 0.15, 0.35)); gr.addColorStop(1, sh(1, 0)); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); }
+    noise(14000, 0.8, 1.1, 1.4, 0.5);
+  } else if (kind === 'marble') {                      // мрамор: прожилки
+    noise(6000, 0.94, 1.04, 2, 0.4);
+    for (let k = 0; k < 9; k++) { g.strokeStyle = sh(0.62 + rand() * 0.15, 0.5); g.lineWidth = 0.8 + rand() * 2.2; g.beginPath();
+      let x = rand() * N, y = 0; g.moveTo(x, y); while (y < N) { x += (rand() - 0.5) * 40; y += 20 + rand() * 30; g.lineTo(x, y); } g.stroke(); }
+    g.fillStyle = sh(0.75); for (let i = 0; i <= N; i += N / 2) { g.fillRect(i - 1, 0, 2, N); g.fillRect(0, i - 1, N, 2); }
+  } else if (kind === 'carpet') {
+    noise(60000, 0.82, 1.12, 1.5, 0.6);
+  } else if (kind === 'plaster') {                     // стены: штукатурка
+    noise(30000, 0.93, 1.04, 1.5, 0.35);
+    for (let i = 0; i < 30; i++) { const r = 30 + rand() * 80, x = rand() * N, y = rand() * N, gr = g.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, sh(0.96, 0.25)); gr.addColorStop(1, sh(1, 0)); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); }
+  } else if (kind === 'brick') {
+    const bh = N / 8, bw = N / 4;
+    g.fillStyle = sh(0.78); g.fillRect(0, 0, N, N);
+    for (let row = 0; row < 8; row++) for (let i = -1; i < 5; i++) {
+      const x = i * bw + (row % 2 ? bw / 2 : 0), tone = 0.85 + rand() * 0.25;
+      g.fillStyle = sh(tone); g.fillRect(x + 3, row * bh + 3, bw - 6, bh - 6);
+    }
+    noise(12000, 0.75, 1.05, 1.5, 0.3);
+  } else if (kind === 'panels') {                      // деревянные панели
+    for (let i = 0; i < 6; i++) { g.fillStyle = sh(0.9 + rand() * 0.15); g.fillRect(i * N / 6, 0, N / 6, N);
+      g.fillStyle = sh(0.6, 0.8); g.fillRect(i * N / 6, 0, 2, N); }
+    for (let k = 0; k < 120; k++) { g.strokeStyle = sh(0.8, 0.25); g.lineWidth = 1; g.beginPath(); const x = rand() * N; g.moveTo(x, 0); g.lineTo(x + (rand() - 0.5) * 8, N); g.stroke(); }
+  }
+  return cv;
+}
+function floorTex(kind, color, w, d, scale = 3) {
+  const key = kind + color;
+  let t = FLOOR_TEX[key];
+  if (!t) { t = FLOOR_TEX[key] = new THREE.CanvasTexture(texCanvas(kind, color)); t.colorSpace = THREE.SRGBColorSpace;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = renderer.capabilities.getMaxAnisotropy(); }
+  const c = t.clone(); c.needsUpdate = true; c.repeat.set(w / scale, d / scale); return c;
+}
+const DEF_PATTERN = { kitchen: 'tiles', hall: 'marble', studio: 'carpet', school: 'planks', w_free: 'concrete' };
+// натуральные цвета материалов по умолчанию (отделы различаются табличками, а не кислотным полом)
+const REAL_FLOOR = { lead: '#9c6b45', ops: '#b88c5e', fin: '#a87b52', hr: '#c49a6c', dev: '#8f6646', new: '#c8a57c', studio: '#585a6b',
+  kitchen: '#e4ded5', hall: '#e9e3da', school: '#b88c5e', w_free: '#cfc9bf' };
+const FLOOR_MATS = {};
+function floorMat(r) {
+  const kind = r.pattern || 'plain', key = r.key + kind + r.floor;
+  const rough = { tiles: 0.35, check: 0.35, marble: 0.25, carpet: 0.95, concrete: 0.7, planks: 0.55 }[kind] ?? 0.85;
+  return FLOOR_MATS[key] ||= kind === 'plain' ? new THREE.MeshStandardMaterial({ color: r.floor, roughness: 0.85 })
+    : new THREE.MeshStandardMaterial({ color: '#ffffff', map: floorTex(kind, r.floor, r.w, r.d), roughness: rough });
+}
+const WALL_MATS = {};
+function wallMatFor(style, color, len, h) {
+  if (style === 'paint') return mat(color);
+  const k = style + color + len.toFixed(1);
+  return WALL_MATS[k] ||= new THREE.MeshStandardMaterial({ color: '#ffffff', map: floorTex(style, color, len, h, style === 'brick' ? 1.6 : 2.5), roughness: 0.9 });
+}
+const LIGHTS = { day: ['#fff6ee', '#5a4a6a', 1.15, '#fff3e0', 1.6], evening: ['#ffd7b0', '#4a3550', 0.8, '#ffb070', 1.15],
+                 night: ['#8fa0ff', '#20203a', 0.45, '#9fb3ff', 0.35] };
+const DEFAULT = { walls: '#f5f1ec', bg: '#17151f', light: 'day', rooms: {} };
+let THEME = JSON.parse(JSON.stringify(DEFAULT));
+THEME = Object.assign(THEME, THEME0);
+ROOMS.forEach(r => { r.floor0 = r.floor; r.neon0 = r.neon; });
+function roomChairs(r) { return (r.key === 'new' ? NEW_SEATS : SEATS[r.key] || []).flatMap(d => d.chair || []); }
+function applyTheme() {
+  wallMat.color.set(THEME.walls || DEFAULT.walls);
+  const ws = THEME.wallStyle || 'plaster';
+  for (const m of WALLS) m.material = wallMatFor(ws, THEME.walls || DEFAULT.walls, m.len, m.hgt);
+  skirtMat.color.set(ws === 'brick' ? '#5a4636' : '#8a7a6a');
+  scene.background = new THREE.Color(THEME.bg || DEFAULT.bg);
+  const L = LIGHTS[THEME.light] || LIGHTS.day;
+  hemi.color.set(L[0]); hemi.groundColor.set(L[1]); hemi.intensity = L[2]; sun.color.set(L[3]); sun.intensity = L[4];
+  for (const r of ROOMS) {
+    const t = (THEME.rooms || {})[r.key] || {};
+    r.floor = t.floor || (THEME.vivid ? r.floor0 : REAL_FLOOR[r.key] || (r.shop ? '#b9b3a9' : r.floor0)); r.pattern = t.pattern || THEME.pattern || DEF_PATTERN[r.key] || (r.shop ? 'concrete' : 'planks');
+    if (!r.floorMesh.material.color || r.floorMesh.material.color.getHexString() !== '4a4552') r.floorMesh.material = floorMat(r);
+    const neon = t.neon || r.neon0;
+    if (r.sign && neon !== r.neon) { r.neon = neon; r.sign.material.map = textTex(r.name, neon); r.sign.material.needsUpdate = true; }
+    if (t.chair) roomChairs(r).forEach(m => m.material = mat(t.chair));
+  }
+}
+const PRESETS = {
+  'Классика': { walls: '#f5f1ec', bg: '#17151f', light: 'day', rooms: {} },
+  'Яркий': { walls: '#f5f1ec', bg: '#17151f', light: 'day', vivid: true, pattern: 'plain', rooms: {} },
+  'Офис-лофт': { walls: '#b5654a', bg: '#141210', light: 'evening', wallStyle: 'brick', pattern: 'planks', floors: ['#8a5a3b', '#9b6b47', '#7d5236'] },
+  'Дерево': { walls: '#efe3d3', bg: '#1d1712', light: 'evening', pattern: 'planks', floors: ['#b07a4f', '#c08a5c', '#a06a40', '#c89a6a'] },
+  'Тёмный лофт': { walls: '#3a3a44', bg: '#0e0d12', light: 'night', pattern: 'tiles', floors: ['#2f3542', '#3d3d4e', '#2d3436', '#353b48'], neon: '#00e5ff' },
+  'Пастель': { walls: '#fdf6ff', bg: '#2b2440', light: 'day', pattern: 'carpet', floors: ['#ffd6e0', '#d6f0ff', '#e2ffd6', '#fff3c4', '#e8dcff'] },
+  'Шахматка': { walls: '#ffffff', bg: '#1b1b1b', light: 'day', pattern: 'check', floors: ['#dfe6e9', '#c8d6e5', '#f5f6fa'] },
+};
+function usePreset(name) {
+  const p = PRESETS[name]; if (!p) return;
+  THEME = { walls: p.walls, bg: p.bg, light: p.light, pattern: p.pattern, vivid: !!p.vivid, wallStyle: p.wallStyle || 'plaster', rooms: {}, depts: THEME.depts };
+  if (p.floors || p.neon) ROOMS.forEach((r, i) => { THEME.rooms[r.key] = { ...(p.floors ? { floor: p.floors[i % p.floors.length] } : {}), ...(p.neon ? { neon: p.neon } : {}) }; });
+  applyTheme(); decoFill();
+}
+function decoFill() {
+  const k = document.getElementById('dRoom').value, r = R[k] || ROOMS[0], t = (THEME.rooms || {})[r.key] || {};
+  document.getElementById('dFloor').value = '#' + new THREE.Color(t.floor || r.floor).getHexString();
+  document.getElementById('dNeon').value = '#' + new THREE.Color(t.neon || r.neon).getHexString();
+  document.getElementById('dChair').value = t.chair || '#f19cb9';
+  document.getElementById('dWalls').value = THEME.walls || DEFAULT.walls;
+  document.getElementById('dBg').value = THEME.bg || DEFAULT.bg;
+  document.querySelectorAll('#deco [data-pat]').forEach(b => b.classList.toggle('on', (t.pattern || THEME.pattern || 'plain') === b.dataset.pat));
+  document.querySelectorAll('#deco [data-light]').forEach(b => b.classList.toggle('on', (THEME.light || 'day') === b.dataset.light));
+  document.querySelectorAll('#deco [data-wall]').forEach(b => b.classList.toggle('on', (THEME.wallStyle || 'plaster') === b.dataset.wall));
+  document.querySelectorAll('#deco [data-pat]').forEach(b => b.classList.toggle('on', ((THEME.rooms || {})[r.key] || {}).pattern === b.dataset.pat || (!((THEME.rooms || {})[r.key] || {}).pattern && r.pattern === b.dataset.pat)));
+}
+function decoSet(field, val) {
+  const k = document.getElementById('dRoom').value;
+  if (['walls', 'bg', 'light', 'wallStyle'].includes(field)) THEME[field] = val;
+  else {
+    const keys = k === '*' ? ROOMS.map(r => r.key) : [k];
+    THEME.rooms ||= {};
+    keys.forEach(key => { (THEME.rooms[key] ||= {})[field] = val; });
+  }
+  applyTheme(); decoFill();
+}
+{
+  const panel = document.createElement('div'); panel.id = 'deco'; panel.className = 'deco';
+  panel.innerHTML = `<div class="dh"><b>🎨 Интерьер</b><button class="x2" onclick="document.getElementById('deco').style.display='none'">×</button></div>
+    <div class="dl">Готовые стили</div><div class="chips">${Object.keys(PRESETS).map(n => `<button data-preset="${n}">${n}</button>`).join('')}</div>
+    <div class="dl">Комната</div><select id="dRoom"><option value="*">Все комнаты</option>${ROOMS.map(r => `<option value="${r.key}">${r.name.replace(/[«»]/g, '')}</option>`).join('')}</select>
+    <div class="dl">Пол</div><div class="row2"><input type="color" id="dFloor"><div class="chips">${[['planks', 'Паркет'], ['tiles', 'Плитка'], ['marble', 'Мрамор'], ['concrete', 'Бетон'], ['carpet', 'Ковролин'], ['check', 'Шахматка'], ['plain', 'Гладкий']].map(([k, n]) => `<button data-pat="${k}">${n}</button>`).join('')}</div></div>
+    <div class="row2"><label>Табличка <input type="color" id="dNeon"></label><label>Кресла <input type="color" id="dChair"></label></div>
+    <div class="dl">Для всего офиса</div>
+    <div class="row2"><label>Стены <input type="color" id="dWalls"></label><label>Фон <input type="color" id="dBg"></label></div>
+    <div class="chips">${[['plaster', 'Штукатурка'], ['brick', 'Кирпич'], ['panels', 'Дерево'], ['paint', 'Краска']].map(([k, n]) => `<button data-wall="${k}">${n}</button>`).join('')}</div>
+    <div class="chips" style="margin-top:6px"><button data-light="day">☀️ День</button><button data-light="evening">🌇 Вечер</button><button data-light="night">🌙 Ночь</button></div>
+    <div class="dl">Отделы офиса</div>
+    <div id="dDepts">${Object.entries(DEPTS).map(([k, d]) => `<label class="dept" title="${d.about}"><input type="checkbox" data-dept="${k}" ${ON.has(k) ? 'checked' : ''}> <b>${d.name.replace(/[()]/g, '')}</b><span>${d.about}</span></label>`).join('')}</div>
+    <div class="nd" style="color:var(--muted);font-size:11.5px;margin-top:4px">Комнаты появляются только для включённых отделов. Цеха добавляются сами, когда ты их создаёшь.</div>
+    <div class="chips" style="margin-top:10px"><button class="go" id="dSave">💾 Сохранить</button><button id="dReset">↺ Как было</button></div>`;
+  document.body.appendChild(panel);
+  panel.querySelectorAll('[data-preset]').forEach(b => b.onclick = () => usePreset(b.dataset.preset));
+  panel.querySelectorAll('[data-pat]').forEach(b => b.onclick = () => decoSet('pattern', b.dataset.pat));
+  panel.querySelectorAll('[data-light]').forEach(b => b.onclick = () => decoSet('light', b.dataset.light));
+  panel.querySelectorAll('[data-wall]').forEach(b => b.onclick = () => decoSet('wallStyle', b.dataset.wall));
+  panel.querySelectorAll('[data-dept]').forEach(b => b.onchange = () => {
+    THEME.depts = [...panel.querySelectorAll('[data-dept]')].filter(x => x.checked).map(x => x.dataset.dept);
+    document.getElementById('dSave').textContent = '💾 Сохранить и перестроить';
+    window.__rebuild = true;
+  });
+  document.getElementById('dRoom').onchange = decoFill;
+  document.getElementById('dFloor').oninput = e => decoSet('floor', e.target.value);
+  document.getElementById('dNeon').onchange = e => decoSet('neon', e.target.value);
+  document.getElementById('dChair').oninput = e => decoSet('chair', e.target.value);
+  document.getElementById('dWalls').oninput = e => decoSet('walls', e.target.value);
+  document.getElementById('dBg').oninput = e => decoSet('bg', e.target.value);
+  document.getElementById('dSave').onclick = async () => {
+    const r = await fetch('/api/office3d/theme', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(THEME) }).then(x => x.json()).catch(() => ({}));
+    document.getElementById('dSave').textContent = r.ok ? '✅ Сохранено' : '⚠️ Не сохранилось';
+    if (r.ok && window.__rebuild) setTimeout(() => location.reload(), 600);
+    setTimeout(() => document.getElementById('dSave').textContent = '💾 Сохранить', 2000);
+  };
+  document.getElementById('dReset').onclick = () => { THEME = Object.assign(JSON.parse(JSON.stringify(DEFAULT)), { depts: THEME.depts }); ROOMS.forEach(r => roomChairs(r).forEach(m => m.material = mat('#f19cb9'))); applyTheme(); decoFill(); };
+  window.openDeco = () => { panel.style.display = panel.style.display === 'block' ? 'none' : 'block'; decoFill(); };
+}
+applyTheme();
+
+// ---------- новости и «что нового» ----------
+{
+  const np = document.createElement('div'); np.className = 'newsp'; np.id = 'newsP'; document.body.appendChild(np);
+  let N = { items: [] };
+  async function loadNews(show) {
+    try { N = await (await fetch('/api/news', { cache: 'no-store' })).json(); } catch { return; }
+    const unread = (N.items || []).filter(x => !x.read).length + (N.whatsnew ? 1 : 0);
+    const b = document.getElementById('newsBadge'); b.textContent = unread; b.style.display = unread ? 'inline-block' : 'none';
+    if (show || N.whatsnew) render();
+  }
+  function render() {
+    np.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><b>📰 Новости офиса</b><button class="x" style="position:static" onclick="closeNews()">×</button></div>
+      ${N.whatsnew ? `<div class="ni unread"><b>🆕 Офис обновлён до версии ${N.whatsnew.version}</b>\n${(N.whatsnew.notes || '').replace(/</g, '&lt;')}</div>` : ''}
+      ${(N.items || []).map(x => `<div class="ni ${x.read ? '' : 'unread'}"><div class="nd">${(x.at || '').replace('T', ' ')}</div>${String(x.text).replace(/</g, '&lt;')}</div>`).join('')
+        || (N.whatsnew ? '' : '<p class="nd">Новостей пока нет.</p>')}
+      <p class="nd">Версия офиса: ${N.version || '—'}</p>`;
+    np.style.display = 'block';
+  }
+  window.openNews = () => { if (np.style.display === 'block') return closeNews(); loadNews(true); };
+  window.closeNews = async () => { np.style.display = 'none'; await fetch('/api/news/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); loadNews(false); };
+  loadNews(false); setInterval(() => loadNews(false), 15 * 60 * 1000);
+}
+
+let lastData = null;
+async function poll() {
+  let d;
+  try { d = await (await fetch('/api/state', { cache: 'no-store' })).json(); }
+  catch { d = lastData || DEMO; }
+  lastData = d;
+  document.getElementById('clock').textContent = (d.time || '').slice(0, 5);
+  { const nb = document.getElementById('netBar'), n = d.net || {};
+    if (n.off) { const t = new Date(n.since * 1000); nb.textContent = `📡 Нет интернета с ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')} — агенты и цеха на паузе. Включу сам, когда сеть вернётся.`; nb.style.display = 'block'; }
+    else nb.style.display = 'none'; }
+  const staff = d.staff || {};
+  for (const p of PEOPLE) {
+    if (p.id.startsWith('staff:')) {
+      const key = p.id.split(':')[1], s = staff[key] || {};
+      setState(p, s.busy ? 'busy' : 'idle', s.last || '');
+    }
+  }
+  const sig = (d.ws || []).map(w => w.id + w.stages.length).join(',') + '|' + (d.agents || []).map(a => a.id).join(',');
+  if (d.ws && sig !== WS_SIG) {          // появился / удалён цех — перестраиваем офис (если открыта панель — сразу после её закрытия)
+    if (!document.getElementById('drawer').classList.contains('open')) { location.reload(); return; }
+    if (!NEED_RELOAD) { NEED_RELOAD = true; const t = document.getElementById('dTitle'); if (t && !/обновится/.test(t.textContent)) t.textContent += ' · офис обновится, когда закроешь панель'; }
+  }
+  for (const w of d.ws || []) {
+    const k = 'w_' + w.id; if (!R[k]) continue;
+    CLOSED[k].element.textContent = 'ЦЕХ НА ПАУЗЕ';
+    CLOSED[k].visible = !w.active;
+    R[k].floorMesh.material = w.active ? floorMat(R[k]) : mat('#4a4552');
+    for (const p of PEOPLE.filter(x => x.id.startsWith(`agent:${k}:`))) {
+      const job = w.working.find(j => j.stage === p.si), st = w.stages[p.si] || {};
+      p.sub = `${w.emoji} ${w.name} · ${st.name || ''}`; p.shop = R[k].shop;
+      setState(p, job ? 'busy' : 'idle', job ? `${st.name}: ${job.title || 'новый ролик'}` : (w.review ? `ждёт твоего одобрения: ${w.review}` : ''));
+    }
+  }
+  for (const a of d.agents || []) {
+    const k = 'a_' + a.id; if (!R[k]) continue;
+    const on = !!a.running;
+    CLOSED[k].visible = !on;
+    R[k].floorMesh.material = on ? floorMat(R[k]) : mat('#4a4552');
+    for (const p of PEOPLE.filter(x => x.id.startsWith(`agent:${k}:`))) {
+      const w = p.name; p.agent = a; p.shop = R[k].shop;
+      const busy = on && (a.active_role === w || (a.staff_busy || []).includes(w));
+      p.sub = `${a.name}${a.instagram ? ' · ' + a.instagram : ''}`;
+      setState(p, on ? (busy ? 'busy' : 'idle') : 'off', busy ? (a.activity || '') : (on ? a.status || '' : ''));
+    }
+  }
+  // нанятые сотрудники
+  const roles = d.roles || [];
+  roles.slice(0, NEW_SEATS.length).forEach((r, i) => {
+    let p = hired.get(r.id);
+    if (!p) { p = addPerson(`role:${r.id}`, r.name, `${r.title} · ${r.dept || 'Новые сотрудники'}`, NEW_SEATS[i], r.color); hired.set(r.id, p); }
+    setState(p, r.busy ? 'busy' : 'idle', r.last || '');
+  });
+  document.getElementById('load').style.display = 'none';
+}
+const DEMO = { time: '12:00', staff: { director: { busy: true, last: 'Готовлю утреннюю сводку' } },
+  agents: [{ id: 'clips', type: 'comedy', name: 'Нарезки', running: true, active_role: 'Монтажёр', activity: 'Монтирую ролик для Reels' },
+           { id: 'fun', type: 'comedy', name: 'Юмор-канал', running: false }], roles: [{ id: 'x', name: 'Тимур Ритмов', title: 'Стратег', busy: true, last: 'Пишу хуки' }] };
+poll(); setInterval(poll, 4000);
+if (!(INIT.ws || []).length && !(INIT.agents || []).length && INIT.time) openPanel('/studio?embed=1');   // чистый офис — сразу мастер
+
+// ---------- поиск пути (A* по сетке, без срезания углов) ----------
+const cellOf = v => [Math.min(GW - 1, Math.max(0, Math.floor(v.x / CELL))), Math.min(GD - 1, Math.max(0, Math.floor(v.z / CELL)))];
+const free = (i, j) => i >= 0 && j >= 0 && i < GW && j < GD && !grid[j * GW + i];
+function nearestFree(i, j) {
+  if (free(i, j)) return [i, j];
+  for (let r = 1; r < 8; r++) for (let di = -r; di <= r; di++) for (let dj = -r; dj <= r; dj++)
+    if (Math.max(Math.abs(di), Math.abs(dj)) === r && free(i + di, j + dj)) return [i + di, j + dj];
+  return [i, j];
+}
+function findPath(from, to) {
+  const [si, sj] = nearestFree(...cellOf(from)), [ti, tj] = nearestFree(...cellOf(to));
+  const N = GW * GD, g = new Float32Array(N).fill(Infinity), came = new Int32Array(N).fill(-1), closed = new Uint8Array(N);
+  const heap = [];        // [f, idx]
+  const push = (f, i) => { heap.push([f, i]); let k = heap.length - 1; while (k) { const p = (k - 1) >> 1; if (heap[p][0] <= heap[k][0]) break; [heap[p], heap[k]] = [heap[k], heap[p]]; k = p; } };
+  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let k = 0; for (;;) { const l = 2 * k + 1, r = l + 1; let m = k; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === k) break; [heap[m], heap[k]] = [heap[k], heap[m]]; k = m; } } return top; };
+  const H = (i, j) => Math.hypot(i - ti, j - tj);
+  const s0 = sj * GW + si, goal = tj * GW + ti;
+  g[s0] = 0; push(H(si, sj), s0);
+  let n = 0;
+  while (heap.length && n++ < 40000) {
+    const [, cur] = pop();
+    if (cur === goal) break;
+    if (closed[cur]) continue; closed[cur] = 1;
+    const ci = cur % GW, cj = (cur / GW) | 0;
+    for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) {
+      if (!di && !dj) continue;
+      const ni = ci + di, nj = cj + dj;
+      if (!free(ni, nj) && !(ni === ti && nj === tj)) continue;
+      if (di && dj && (!free(ci + di, cj) || !free(ci, cj + dj))) continue;    // углы не срезаем
+      const id = nj * GW + ni, ng = g[cur] + (di && dj ? 1.414 : 1);
+      if (ng < g[id]) { g[id] = ng; came[id] = cur; push(ng + H(ni, nj), id); }
+    }
+  }
+  if (came[goal] < 0 && goal !== s0) return null;
+  const cells = []; for (let c = goal; c >= 0 && c !== s0; c = came[c]) cells.push(c);
+  cells.reverse();
+  // сглаживание: оставляем точку, только если прямая к следующей задевает препятствие
+  const pts = cells.map(c => new THREE.Vector3((c % GW + 0.5) * CELL, 0, (((c / GW) | 0) + 0.5) * CELL));
+  const out = []; let anchor = from.clone();
+  const clear = (a, b) => { const L = a.distanceTo(b), steps = Math.ceil(L / (CELL / 5));
+    for (let k = 1; k < steps; k++) { const v = a.clone().lerp(b, k / steps); const [i, j] = cellOf(v); if (!free(i, j)) return false; } return true; };
+  for (let k = 0; k < pts.length; k++) {
+    if (k === pts.length - 1 || !clear(anchor, pts[k + 1])) { out.push(pts[k]); anchor = pts[k]; }
+  }
+  out.push(to.clone());
+  return out;
+}
+// места, куда ходят свободные сотрудники; каждое занимает только один человек
+const SPOTS = [
+  ...[[1.8, 1.5], [3.2, 1.5], [4.6, 1.5], [2.2, 5.2], [7.4, 2.6], [7.4, 4.4]].map(([x, z]) => ({ v: new THREE.Vector3(R.kitchen.x0 + x, 0, R.kitchen.z0 + z), by: null, kitchen: true })),
+  ...[[2.2, 4.0], [3.6, 4.0], [4.9, 4.0], [6.8, 2.2], [8.2, 2.0], [10.6, 2.2], [7.4, 4.6], [11.4, 4.2]].map(([x, z]) => ({ v: new THREE.Vector3(R.hall.x0 + x, 0, R.hall.z0 + z), by: null })),
+].filter(s => free(...cellOf(s.v)));
+const clock = new THREE.Clock();
+const UP = new THREE.Vector3(0, 1, 0);
+const SIT_Y = 0.53 - 0.42 * SC;            // высота, на которой человечек «сидит» на кресле
+const roomOf = v => ROOMS.find(r => v.x >= r.x0 && v.x <= r.x0 + r.w && v.z >= r.z0 && v.z <= r.z0 + r.d);
+// места в цехах: у серверов и в проходе
+for (const r of ROOMS.filter(x => x.shop)) {
+  const k = r.key;
+  for (const [dx, dz] of [[2.6, 10.1], [r.w / 2, 10.0], [r.w - 1.6, 10.0], [r.w / 2, 5.0]])
+    { const v = new THREE.Vector3(r.x0 + dx, 0, r.z0 + dz); if (free(...cellOf(v))) SPOTS.push({ v, by: null, room: k }); }
+}
+const say = (p, icon, sec) => { p.emo.element.textContent = icon; p.emoUntil = clock.elapsedTime + sec; };
+function startWalk(p, to, after) {
+  const path = findPath(p.g.position, to);
+  if (!path) return false;
+  p.mode = 'walk'; p.walk = { path, after, blocked: 0 }; p.act = null;
+  p.g.position.y = 0;
+  return true;
+}
+function goHome(p) {
+  if (p.spot) { p.spot.by = null; p.spot = null; }
+  if (p.chat && p.chat.with) p.chat.with.chatBy = null;
+  p.chat = null;
+  if (!startWalk(p, p.home, 'sit')) { p.g.position.copy(p.home); p.mode = 'sit'; }
+}
+// куда пойти свободному сотруднику
+function pickOuting(p, t) {
+  const agent = p.id.startsWith('agent:'), myRoom = agent ? p.id.split(':')[1] : null;
+  const roll = Math.random();
+  if (roll < 0.4) {                        // поболтать с коллегой у его стола
+    const cands = PEOPLE.filter(q => q !== p && q.g.visible && q.mode === 'sit' && !q.chatBy && (!agent || q.id.startsWith(`agent:${myRoom}:`)));
+    for (let n = 0; n < 4 && cands.length; n++) {
+      const q = cands.splice(Math.floor(Math.random() * cands.length), 1)[0];
+      const side = new THREE.Vector3(Math.random() < 0.5 ? -0.95 : 0.95, 0, -0.35).applyAxisAngle(UP, q.rot).add(q.home);
+      if (!free(...cellOf(side))) continue;
+      if (startWalk(p, side, 'chat')) { q.chatBy = p; p.chat = { with: q }; return; }
+    }
+  }
+  const spots = SPOTS.filter(s => !s.by && (agent ? s.room === myRoom : !s.room));
+  if (!spots.length) return;
+  const s = spots[Math.floor(Math.random() * spots.length)];
+  const kitchen = !!s.kitchen;
+  if (startWalk(p, s.v, kitchen ? 'coffee' : (Math.random() < 0.5 ? 'phone' : 'stand'))) { s.by = p; p.spot = s; }
+}
+function faceTo(p, v, dt, k = 8) {
+  const want = Math.atan2(v.x - p.g.position.x, v.z - p.g.position.z);
+  let dr = want - p.g.rotation.y; dr = Math.atan2(Math.sin(dr), Math.cos(dr));
+  p.g.rotation.y += dr * Math.min(1, dt * k);
+}
+function resetPose(u) {
+  u.legL.rotation.set(0, 0, 0); u.legR.rotation.set(0, 0, 0);
+  u.armL.rotation.set(0, 0, 0); u.armR.rotation.set(0, 0, 0);
+  u.head.rotation.set(0, 0, 0); u.head.position.y = 1.12; u.body.rotation.set(0, 0, 0);
+  u.mug.visible = u.phone.visible = u.paper.visible = false;
+}
+function step() {
+  const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
+  for (const p of PEOPLE) {
+    if (!p.g.visible) { p.mode = 'sit'; continue; }
+    const u = p.g.userData, k = t + p.t0;
+    resetPose(u);
+    // работа пришла — бегом за стол
+    if (p.state === 'busy' && p.mode !== 'sit' && !(p.mode === 'walk' && p.walk.after === 'sit')) goHome(p);
+    // свободный засиделся — встаёт и куда-нибудь идёт
+    if (p.state === 'idle' && p.mode === 'sit' && !p.chatBy && t > p.next) {
+      p.next = t + rnd(18, 55);
+      if (Math.random() < 0.75) pickOuting(p, t);
+    }
+    if (p.mode === 'walk') {
+      const w = p.walk, target = w.path[0];
+      const dir = target.clone().sub(p.g.position); dir.y = 0;
+      const dist = dir.length();
+      if (dist < 0.06) {
+        w.path.shift();
+        if (!w.path.length) {
+          if (w.after === 'sit') { p.mode = 'sit'; p.g.position.copy(p.home); p.next = t + rnd(20, 60); }
+          else { p.mode = w.after; p.until = t + rnd(8, 16); if (p.mode === 'coffee') say(p, '☕', 4);
+                 if (p.mode === 'chat') say(p, '💬', 3); if (p.mode === 'phone') say(p, '📱', 3); }
+        }
+      } else {
+        dir.normalize();
+        const ahead = p.g.position.clone().addScaledVector(dir, 0.45);
+        const other = PEOPLE.find(q => q !== p && q.g.visible && q.g.position.distanceTo(ahead) < 0.4);
+        if (other && w.blocked < 1.2) { w.blocked += dt; }
+        else {
+          if (other) dir.applyAxisAngle(UP, 0.9);
+          w.blocked = Math.max(0, w.blocked - dt);
+          p.g.position.addScaledVector(dir, Math.min(dist, dt * 1.4));
+          faceTo(p, p.g.position.clone().add(dir), dt, 10);
+          const sw = Math.sin(k * 9);
+          u.legL.rotation.x = sw * 0.6; u.legR.rotation.x = -sw * 0.6;
+          u.armL.rotation.x = -sw * 0.5; u.armR.rotation.x = sw * 0.5;
+          p.g.position.y = Math.abs(Math.cos(k * 9)) * 0.03;
+        }
+      }
+    } else if (p.mode === 'sit') {
+      // сидит в кресле лицом к монитору
+      p.g.position.set(p.home.x, SIT_Y, p.home.z);
+      let dr = p.rot - p.g.rotation.y; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); p.g.rotation.y += dr * Math.min(1, dt * 8);
+      u.legL.rotation.x = u.legR.rotation.x = -Math.PI / 2;
+      if (p.chatBy && p.chatBy.mode === 'chat') {          // к нему подошли — повернулся и разговаривает
+        const v = p.chatBy.g.position.clone().sub(p.g.position).applyAxisAngle(UP, -p.g.rotation.y);
+        u.head.rotation.y = THREE.MathUtils.clamp(Math.atan2(v.x, v.z), -1.1, 1.1);
+        u.armR.rotation.x = -0.6 + Math.sin(k * 4) * 0.25; u.armR.rotation.z = 0.2;
+      } else if (p.state === 'busy') {                       // печатает, иногда смотрит в монитор ближе / почесал голову
+        const phase = (k % 14);
+        if (phase < 11) {
+          u.armL.rotation.x = -1.25 + Math.sin(k * 19) * 0.1; u.armR.rotation.x = -1.25 + Math.cos(k * 17) * 0.1;
+          u.head.rotation.x = 0.12 + Math.sin(k * 1.3) * 0.05; u.body.rotation.x = 0.06;
+        } else if (phase < 12.5) {                            // мышка: правая рука на столе, левая лежит
+          u.armR.rotation.x = -1.2; u.armR.rotation.z = -0.15 + Math.sin(k * 5) * 0.05; u.armL.rotation.x = -0.9;
+          u.head.rotation.y = Math.sin(k * 2) * 0.15;
+        } else {                                              // задумался: рука к подбородку
+          u.armR.rotation.x = -2.3; u.armR.rotation.z = 0.35; u.armL.rotation.x = -1.2; u.head.rotation.x = -0.1;
+        }
+      } else {                                                // свободен, но на месте: разные мелочи
+        if (!p.act || t > p.actT) {
+          p.act = ['look', 'lean', 'coffee', 'stretch', 'phone', 'read', 'type'][Math.floor(Math.random() * 7)];
+          p.actT = t + rnd(3, 8);
+        }
+        const a = p.act;
+        if (a === 'look') { u.head.rotation.y = Math.sin(k * 0.9) * 0.7; }
+        if (a === 'lean') { u.body.rotation.x = -0.18; u.head.rotation.x = -0.15; u.armL.rotation.z = 0.5; u.armR.rotation.z = -0.5; }
+        if (a === 'coffee') { u.mug.visible = true; const sip = (Math.sin(k * 1.2) + 1) / 2; u.armR.rotation.x = -1.0 - sip * 1.2; u.head.rotation.x = -sip * 0.2; }
+        if (a === 'stretch') { const s2 = (Math.sin(k * 1.5) + 1) / 2; u.armL.rotation.x = u.armR.rotation.x = -2.8 * s2; u.armL.rotation.z = 0.3 * s2; u.armR.rotation.z = -0.3 * s2; u.body.rotation.x = -0.1 * s2; }
+        if (a === 'phone') { u.phone.visible = true; u.armR.rotation.x = -1.3; u.armR.rotation.z = 0.15; u.head.rotation.x = 0.35; u.phone.rotation.x = -0.6; }
+        if (a === 'read') { u.paper.visible = true; u.armL.rotation.x = -1.2; u.armR.rotation.x = -1.2; u.head.rotation.x = 0.3; }
+        if (a === 'type') { u.armL.rotation.x = -1.25 + Math.sin(k * 15) * 0.1; u.armR.rotation.x = -1.25 + Math.cos(k * 14) * 0.1; u.head.rotation.x = 0.1; }
+      }
+    } else {
+      // стоит на месте: кофе / телефон / разговор
+      p.g.position.y = Math.abs(Math.sin(k * 1.4)) * 0.012;
+      if (p.mode === 'chat' && p.chat) {
+        faceTo(p, p.chat.with.g.position, dt);
+        const g1 = Math.sin(k * 3);
+        u.armR.rotation.x = -0.7 + g1 * 0.35; u.armR.rotation.z = -0.2; u.armL.rotation.x = -0.3 - g1 * 0.2;
+        u.head.rotation.x = Math.sin(k * 5) * 0.06;
+      } else if (p.mode === 'coffee') {
+        if (p.spot) faceTo(p, new THREE.Vector3(p.g.position.x, 0, 16.2), dt);
+        u.mug.visible = true; const sip = (Math.sin(k * 1.1) + 1) / 2;
+        u.armR.rotation.x = -0.9 - sip * 1.4; u.head.rotation.x = -sip * 0.25; u.head.rotation.y = Math.sin(k * 0.5) * 0.4;
+      } else if (p.mode === 'phone') {
+        u.phone.visible = true; u.armR.rotation.x = -2.6; u.armR.rotation.z = 0.5; u.phone.rotation.x = 0.4;
+        u.head.rotation.z = 0.12; u.head.rotation.y = Math.sin(k * 0.8) * 0.3;
+        p.g.rotation.y += Math.sin(k * 0.7) * dt * 0.5;
+      } else {
+        u.head.rotation.y = Math.sin(k * 0.7) * 0.6; u.armL.rotation.z = 0.15; u.armR.rotation.z = -0.15;
+      }
+      if (t > p.until || p.state === 'busy') goHome(p);
+    }
+    p.emo.visible = p.g.visible && cam.zoom >= 1.2 && (p.emoUntil || 0) > t;
+  }
+  // люди не стоят друг в друге: расталкиваем стоящих и идущих
+  const movers = PEOPLE.filter(p => p.g.visible && p.mode !== 'sit');
+  for (const p of movers) for (const q of PEOPLE) {
+    if (q === p || !q.g.visible) continue;
+    const d = p.g.position.clone().sub(q.g.position); d.y = 0;
+    const L = d.length(), min = 0.55;
+    if (L < min && L > 1e-4) {
+      const push = d.multiplyScalar((min - L) / L * (q.mode === 'sit' ? 1 : 0.5));
+      const np = p.g.position.clone().add(push);
+      if (free(...cellOf(np))) p.g.position.x = np.x, p.g.position.z = np.z;
+    }
+  }
+  // надписи по масштабу: издалека только имена, вблизи — ещё и что делают
+  const zm = cam.zoom, showTags = zm >= 0.9, showBubbles = zm >= 1.7;
+  for (const p of PEOPLE) {
+    p.tag.visible = showTags && p.g.visible;
+    p.bubble.visible = showBubbles && p.g.visible && p.state === 'busy' && p.mode === 'sit' && !!p.text;
+  }
+  if (Math.abs(azTo - az) > 1e-4) {        // плавный поворот на 90°
+    az += (azTo - az) * Math.min(1, dt * 6);
+    if (Math.abs(azTo - az) < 1e-3) az = azTo;
+    placeCam(controls.target);
+  }
+  controls.update();
+  renderer.render(scene, cam);
+  labels.render(scene, cam);
+  requestAnimationFrame(step);
+}
+step();
+window.office3d = { cam, controls, PEOPLE, SPOTS, findPath, grid, GW, GD, CELL };
+addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); labels.setSize(innerWidth, innerHeight); fitCam(); });
+</script>
+<script>
+
+
+// ---------- 🧠 мастер подключения ИИ ----------
+let AIS = null, aiTimer = null;
+const aiPost = (op, body) => fetch('/api/ai/' + op, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body || {})}).then(r => r.json()).catch(() => ({msg: 'Офис не ответил'}));
+async function aiLoad(){ try { AIS = await (await fetch('/api/ai', {cache:'no-store'})).json(); } catch {} document.getElementById('aiBadge').style.display = AIS && !AIS.ready ? 'inline-block' : 'none'; return AIS; }
+function aiRender(){
+  const d = AIS; if (!d) return;
+  const card = e => {
+    const st = !e.installed ? '<span style="color:#9a96b0">не установлен</span>' : e.logged ? '<span style="color:#55efc4">✓ подключён · вход выполнен</span>' : '<span style="color:#fdcb6e">установлен · нужен вход</span>';
+    return `<div style="background:${e.current ? '#2f2a4d' : '#262236'};border:2px solid ${e.current ? '#8b7cff' : 'transparent'};border-radius:14px;padding:12px 14px;margin:8px 0">
+      <div style="display:flex;align-items:center;gap:8px"><b style="font-size:15px">${e.emoji} ${H(e.name)}</b><span style="color:#9a96b0;font-size:12px">${H(e.vendor)}</span>
+        ${e.current ? '<span style="margin-left:auto;background:#6c5ce7;border-radius:8px;padding:2px 8px;font-size:12px;font-weight:700">основной</span>' : ''}</div>
+      <div style="color:#b9b4d4;font-size:13px;margin:4px 0">${H(e.about)}</div>
+      <div style="font-size:13px">${st} ${e.msg ? '· ' + H(e.msg) : ''}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+        ${!e.installed ? `<button class="ib" ${e.busy ? 'disabled' : ''} onclick="aiAct('install','${e.id}')">⬇ Установить</button>` : ''}
+        ${e.installed && !e.logged ? `<button class="ib" onclick="aiAct('login','${e.id}')">🔑 Войти</button>` : ''}
+        ${e.installed && !e.current ? `<button class="ib main" onclick="aiAct('use','${e.id}')">Сделать основным</button>` : ''}
+        ${e.installed ? `<button class="ib" onclick="aiAct('test','${e.id}')">✔ Проверить</button>` : ''}
+        ${e.installed && e.logged ? `<button class="ib" onclick="aiAct('logout','${e.id}')">Отключить</button>` : ''}
+      </div></div>`; };
+  const a = d.api || {};
+  const opts = (d.providers || []).map(p => `<option value="${p.id}" ${p.id === a.provider ? 'selected' : ''}>${H(p.name)}</option>`).join('');
+  document.getElementById('infoBody').innerHTML = `
+    <p>Выбери, <b>какой ИИ будет работать в офисе</b>. Подойдёт любой — офис сам подстроится. Логины и пароли вводишь только ты, в окне входа самого ИИ: офис их не видит.</p>
+    ${d.ready ? '' : '<div class="hrow" style="border:1px solid #fdcb6e">⚠️ ИИ пока не подключён — сотрудники офиса не смогут работать. Начни с любого варианта ниже.</div>'}
+    ${d.node ? '' : '<div class="hrow">⚠️ Не найден Node.js — без него ИИ-агенты не ставятся. Переустанови офис свежим установщиком.</div>'}
+    <h3 style="margin:14px 0 4px">ИИ-агенты <span style="color:#9a96b0;font-weight:400;font-size:13px">— делают всё: цеха, монтаж, публикации, задачи</span></h3>
+    ${(d.engines || []).map(card).join('')}
+    <p style="color:#9a96b0;font-size:13px">Порядок: «Установить» → «Войти» (откроется окно, войди в свой аккаунт и закрой его) → «Проверить» → «Сделать основным».</p>
+    <h3 style="margin:16px 0 4px">API-ключ <span style="color:#9a96b0;font-weight:400;font-size:13px">— для текстов: подписи, идеи, сценарии (дешевле)</span></h3>
+    <div style="background:#262236;border-radius:14px;padding:12px 14px">
+      <div style="display:grid;grid-template-columns:110px 1fr;gap:8px;align-items:center">
+        <span>Провайдер</span><select id="apiProv" class="inp" onchange="aiProvChange()">${opts}<option value="" ${a.provider ? '' : 'selected'}>— не использовать —</option></select>
+        <span>Модель</span><input id="apiModel" class="inp" value="${H(a.model || '')}" placeholder="например gpt-4.1-mini">
+        <span>Адрес</span><input id="apiBase" class="inp" value="${H(a.base || '')}" placeholder="https://…/v1">
+        <span>Ключ</span><input id="apiKey" class="inp" type="password" placeholder="${a.has_key ? 'сохранён (зашифрован) — впиши новый, чтобы заменить' : 'вставь ключ'}">
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap">
+        <button class="ib main" onclick="aiSaveApi()">💾 Сохранить и проверить</button>
+        <label style="font-size:13px"><input type="checkbox" id="apiText" ${d.text_mode === 'api' ? 'checked' : ''} onchange="aiPost('text',{mode:this.checked?'api':'agent'})"> тексты писать через API-ключ</label>
+        <span style="font-size:13px">${a.ready ? '<span style="color:#55efc4">готов</span>' : ''} ${H(a.msg || '')}</span>
+      </div>
+      <div style="color:#9a96b0;font-size:12.5px;margin-top:6px">Ключ хранится зашифрованным (Windows) и работает только на этом ПК.</div>
+    </div>`;
+}
+function aiProvChange(){ const p = (AIS.providers || []).find(x => x.id === document.getElementById('apiProv').value); if (!p) return;
+  document.getElementById('apiModel').value = p.model; document.getElementById('apiBase').value = p.base; }
+async function aiSaveApi(){ const r = await aiPost('api', {provider: document.getElementById('apiProv').value, model: document.getElementById('apiModel').value,
+  base: document.getElementById('apiBase').value, key: document.getElementById('apiKey').value}); toastAI(r.msg); await aiLoad(); aiRender(); }
+async function aiAct(op, id){ if (op === 'logout' && !confirm('Отключить этот ИИ? Вход сбросится — потом можно войти заново.')) return; const r = await aiPost(op, {id}); toastAI(r.msg); await aiLoad(); aiRender(); }
+function toastAI(m){ const f = document.getElementById('infoFoot'); f.querySelector('.aimsg') && (f.querySelector('.aimsg').textContent = m || ''); }
+async function openAI(){
+  await aiLoad();
+  document.getElementById('infoTitle').textContent = '🧠 Подключение ИИ';
+  document.getElementById('infoTabs').style.display = 'none';
+  document.getElementById('infoFoot').innerHTML = `<span class="aimsg" style="flex:1;color:#cfc9ee;font-size:13px"></span><button class="ib main" onclick="closeInfo()">Готово</button>`;
+  aiRender();
+  document.getElementById('infoBox').style.display = 'grid';
+  clearInterval(aiTimer);
+  aiTimer = setInterval(async () => { if (document.getElementById('infoBox').style.display === 'none' || document.getElementById('infoTitle').textContent !== '🧠 Подключение ИИ') { clearInterval(aiTimer); return; }
+    const focus = document.activeElement && document.activeElement.classList.contains('inp'); await aiLoad(); if (!focus) aiRender(); }, 3000);
+}
+setTimeout(aiLoad, 1500);
+
+// ---------- ☰ Меню: понятный список всех кнопок ----------
+const MENU = [
+  {ic: '🧾', t: 'Что выполняется', d: 'текущие работы и очередь', fn: () => openPanel('/classic?embed=1#go=jobs')},
+  {ic: '🧠', t: 'Подключение ИИ', d: 'Claude, ChatGPT, Gemini, Qwen или API-ключ', fn: () => openAI(), badge: 'aiBadge'},
+  {ic: '🎙', t: 'Джарвис', d: 'голосовой помощник офиса', fn: () => openJarvis()},
+  {ic: '🎨', t: 'Интерьер', d: 'цвета, пол, стены, свет, отделы', fn: () => openDeco()},
+  {ic: '📰', t: 'Новости', d: 'что нового и обновления', fn: () => openNews(), badge: 'newsBadge'},
+  {ic: '❓', t: 'Помощь', d: 'как всё устроено и связь с автором', fn: () => openHelp()},
+  {sep: 1},
+  {ic: '🔄', t: 'Обновить офис', d: 'перезагрузить окно / поставить обновление', fn: () => doUpdate(), badge: 'updBadge'},
+  {ic: '⏻', t: 'Выключить офис', d: 'остановить агентов и цеха', fn: () => askOff(), danger: 1},
+];
+function menuBadgeOn(id){ const b = document.getElementById(id); return b && b.style.display !== 'none'; }
+function buildMenu(){
+  const dd = document.getElementById('menuDD');
+  dd.innerHTML = MENU.map((m, i) => m.sep ? '<div class="mdsep"></div>' :
+    `<div class="mdi${m.danger ? ' danger' : ''}" onclick="menuPick(${i})">
+       <span class="mdic">${m.ic}</span>
+       <span class="mdtx"><b>${H(m.t)}${m.badge && menuBadgeOn(m.badge) ? ' <span class="mddot">●</span>' : ''}</b><span>${H(m.d)}</span></span>
+     </div>`).join('');
+}
+function menuPick(i){ closeMenu(); const m = MENU[i]; if (m && m.fn) m.fn(); }
+function toggleMenu(){ const dd = document.getElementById('menuDD'); if (dd.style.display === 'block') { closeMenu(); return; } buildMenu(); dd.style.display = 'block'; setTimeout(() => document.addEventListener('click', menuOutside), 0); }
+function closeMenu(){ document.getElementById('menuDD').style.display = 'none'; document.removeEventListener('click', menuOutside); }
+function menuOutside(e){ if (!e.target.closest('#menuDD') && e.target.id !== 'menuBtn') closeMenu(); }
+function refreshMenuBadge(){ const on = menuBadgeOn('aiBadge') || menuBadgeOn('newsBadge') || menuBadgeOn('updBadge'); document.getElementById('menuBadge').style.display = on ? 'inline-block' : 'none'; }
+setInterval(refreshMenuBadge, 2000);
+
+// ---------- ❓ Помощь, 🆕 что нового, связь с автором ----------
+let INFO = null;
+const TT = { new: ['🆕', 'Новое'], fix: ['🔧', 'Исправлено'], improve: ['✨', 'Улучшено'] };
+const H = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function clHtml(list){
+  if (!list.length) return '<p>Пока нет записей.</p>';
+  return list.map(e => `<div style="background:#262236;border-radius:12px;padding:12px 14px;margin:10px 0">
+    <div style="font-weight:800;margin-bottom:6px">${H(e.title || 'Обновление')} <span style="color:#9a96b0;font-weight:500;font-size:13px">· ${H(e.date || '')}</span></div>
+    ${(e.items || []).map(i => `<div style="margin:3px 0">${(TT[i.t] || ['•'])[0]} ${H(i.x)}</div>`).join('')}</div>`).join('');
+}
+function contactHtml(c){
+  const rows = [];
+  if (c.telegram) rows.push(`<button class="ib" onclick="openLink('https://t.me/${H(c.telegram.replace(/^@/, ''))}')">✈️ Написать в Telegram: ${H(c.telegram)}</button>`);
+  if (c.discord) rows.push(`<div style="margin:6px 0">💬 Discord: <b>${H(c.discord)}</b></div>`);
+  if (c.email) rows.push(`<button class="ib" onclick="openLink('mailto:${H(c.email)}')">✉️ ${H(c.email)}</button>`);
+  return (c.text ? `<p>${H(c.text)}</p>` : '') + (rows.join('') || '<p>Автор пока не указал контакты.</p>');
+}
+const HELP = {
+  about: ['✨ Что умеет офис', `
+<p><b>ИИ-офис</b> — это целая студия видео, где за тебя работают ИИ-сотрудники. Вот что он умеет:</p>
+<div class="hrow">🏭 <b>Цеха-конвейеры</b> — опиши словами, какие ролики нужны, и сотрудники сами ведут видео по этапам: идея → сценарий → озвучка → монтаж → проверка → публикация</div>
+<div class="hrow">🧠 <b>Любой ИИ на выбор</b> — Claude, ChatGPT, Gemini, Qwen (есть бесплатные) или свой API-ключ</div>
+<div class="hrow">🎬 <b>Разные форматы</b> — нарезки из длинных видео, перезалив из Telegram, мультики и заставки, или твои собственные видео («загрузи и скажи, что сделать»)</div>
+<div class="hrow">📤 <b>Публикация сама</b> — TikTok, YouTube, Instagram прямо из офиса</div>
+<div class="hrow">🧰 <b>Склад инструментов</b> — монтаж, озвучка, субтитры, рисованная графика, видеоредактор; новые добавляются ссылкой с GitHub</div>
+<div class="hrow">🎙 <b>Джарвис</b> — голосовой помощник: «сколько набрали ролики за неделю?», сводки и управление голосом</div>
+<div class="hrow">📊 <b>Аналитика</b> — какие видео сколько набрали, что зашло лучше всего</div>
+<div class="hrow">🏢 <b>Живой 3D-офис</b> — видно, чем занят каждый сотрудник; автопилот делает ролики каждый день сам</div>
+<div class="hrow">🔒 <b>Безопасность</b> — ключи и пароли хранятся зашифрованными, бесполезны на чужом компьютере</div>
+<p style="color:#9a96b0;margin-top:10px">Это короткий обзор. Как начать — на вкладке «🚀 Первые шаги».</p>`],
+  start: ['🚀 Первые шаги', `
+<p><b>ИИ-офис</b> — твоя видео-студия: ИИ-сотрудники сами придумывают, монтируют и публикуют ролики. Ты ставишь задачи и проверяешь результат.</p>
+<ol style="padding-left:20px">
+<li><b>Подключи ИИ</b> — кнопка 🧠. Подойдёт любой: Claude, ChatGPT, Gemini (бесплатно), Qwen (бесплатно) или API-ключ. Без ИИ сотрудники не смогут думать.</li>
+<li><b>Создай цех</b> — кнопка «🏭 Студия» → «＋ Новый цех» или «＋ Создать новый цех» прямо в офисе. Опиши словами, что за ролики нужны (мультики, нарезки, перезалив, «мои видео»…) — ИИ-архитектор соберёт этапы и сотрудников.</li>
+<li><b>Подключи площадки</b> — в настройках цеха «Публикация»: войди в TikTok / YouTube (логин и пароль вводишь только ты, в открывшемся окне).</li>
+<li><b>Запусти</b> — «Новый ролик» в цехе. Карточка ролика сама пойдёт по этапам; на этапах с проверкой офис ждёт твоего «Одобрить».</li>
+<li><b>Смотри за работой</b> — сотрудники в 3D-офисе показывают, чем заняты; клик по сотруднику или цеху — управление.</li>
+</ol>`],
+  buttons: ['🧭 Кнопки', `
+<p>Вверху всегда под рукой: <b>🏭 Студия</b>, <b>🎛 Пульт</b>, <b>📋 Задачи</b> и управление видом офиса.</p>
+<div class="hrow">🏭 <b>Студия</b> — цеха, ролики, склад инструментов, настройки офиса и обновления</div>
+<div class="hrow">🎛 <b>Пульт</b> — агенты-каналы, публикации, TikTok/YouTube, журнал</div>
+<div class="hrow">📋 <b>Задачи</b> — доска задач для ИИ-сотрудников и тебя</div>
+<div class="hrow">⟲ ⟳ ⌂ — повернуть офис / вернуть вид. Колесо — приблизить, левая кнопка — двигать, правая — вращать</div>
+<p style="margin-top:10px">Кнопка <b>☰ Меню</b> справа вверху — всё остальное, с подписями:</p>
+<div class="hrow">🧾 что выполняется · 🧠 подключение ИИ · 🎙 Джарвис (голос) · 🎨 интерьер</div>
+<div class="hrow">📰 новости · ❓ помощь · 🔄 обновить офис · ⏻ выключить офис</div>
+<p style="color:#9a96b0">Красная точка на «☰ Меню» значит, что внутри что-то ждёт: не подключён ИИ, есть новости или вышло обновление.</p>
+<p style="color:#9a96b0">Закрыть окно крестиком — офис продолжает работать в фоне (значок у часов Windows). Выключить полностью — ⏻.</p>`],
+  ws: ['🏭 Цеха и ролики', `
+<p><b>Цех</b> — конвейер из этапов (идея → сценарий → озвучка → монтаж → проверка → публикация). На каждом этапе свой ИИ-сотрудник.</p>
+<div class="hrow">• <b>Новый ролик</b> — дай тему или загрузи своё видео и скажи, что с ним сделать</div>
+<div class="hrow">• <b>На проверке</b> — открой карточку, посмотри результат: «Одобрить» или напиши, что исправить</div>
+<div class="hrow">• <b>Склад</b> — инструменты, которыми пользуются сотрудники (монтаж, голос, субтитры, рисование…). Новые можно добавить ссылкой с GitHub</div>
+<div class="hrow">• <b>Пауза</b> — цех перестаёт брать новые ролики, начатое доделывает</div>
+<p style="color:#9a96b0">Пропал интернет — цеха и агенты сами встают на паузу и сами продолжают.</p>`],
+  jarvis: ['🎙 Джарвис', `
+<p>Голосовой помощник офиса. Нажми 🎙 — откроется его окно: «INITIALISE» → разреши микрофон → скажи <b>«Джарвис, …»</b>.</p>
+<div class="hrow">«Джарвис, сводка за неделю» · «сколько набрали ролики в TikTok вчера?» · «какой ролик лучше всех зашёл?»</div>
+<div class="hrow">«что сейчас делают цеха?» · «поставь новый ролик в цех про машины» · «выключи агента нарезок»</div>
+<p style="color:#9a96b0">Цифры показывает на экране, вслух — коротко. Ничего не удаляет и не публикует сам.</p>`],
+  news: ['🆕 Что нового', ''],
+  help: ['💬 Связь', ''],
+};
+async function loadInfo(){ try { INFO = await (await fetch('/api/changelog', {cache:'no-store'})).json(); } catch { INFO = INFO || {all: [], new: [], contacts: {}}; } return INFO; }
+function infoTab(k){
+  document.querySelectorAll('#infoTabs .it').forEach(b => b.classList.toggle('on', b.dataset.k === k));
+  let html = HELP[k][1];
+  if (k === 'news') html = clHtml(INFO.all || []);
+  if (k === 'help') html = `<p>Что-то не работает, вопрос по настройке или активации — напиши автору программы:</p>${contactHtml(INFO.contacts || {})}
+    <p style="color:#9a96b0;margin-top:14px">Опиши, что делал и что пошло не так, приложи скриншот. Твой код компьютера для активации: <b>${H(INFO.code || '')}</b></p>`;
+  document.getElementById('infoBody').innerHTML = html;
+}
+function showInfo(title, tabs, first, foot){
+  document.getElementById('infoTitle').textContent = title;
+  document.getElementById('infoTabs').innerHTML = tabs.map(k => `<button class="it" data-k="${k}" onclick="infoTab('${k}')">${HELP[k][0]}</button>`).join('');
+  document.getElementById('infoTabs').style.display = tabs.length > 1 ? 'flex' : 'none';
+  infoTab(first);
+  document.getElementById('infoFoot').innerHTML = foot;
+  document.getElementById('infoBox').style.display = 'grid';
+}
+let infoOnClose = null;
+function closeInfo(){ document.getElementById('infoBox').style.display = 'none'; if (infoOnClose) { const f = infoOnClose; infoOnClose = null; f(); } }
+const footContact = () => `<button class="ib" onclick="infoTab('help')">💬 Связь с автором</button><span style="flex:1"></span><button class="ib main" onclick="closeInfo()">Понятно</button>`;
+async function openHelp(first){ await loadInfo(); try { const l = await (await fetch('/api/license')).json(); INFO.code = l.code; } catch {} showInfo('Помощь — ИИ-офис', ['about', 'start', 'buttons', 'ws', 'jarvis', 'news', 'help'], first || 'about', footContact()); }
+function openLink(u){ fetch('/api/open_url', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({url: u})}); }
+// после обновления/перезапуска: показать новое один раз; при первом запуске — помощь
+setTimeout(async () => {
+  const d = await loadInfo();
+  if (d.new && d.new.length) {
+    const last = d.new[d.new.length - 1].id;
+    HELP.news[1] = '';
+    document.getElementById('infoTitle').textContent = '';
+    showInfo('🆕 Что нового в ИИ-офисе', [], 'start', footContact());
+    document.getElementById('infoBody').innerHTML = clHtml(d.new.slice().reverse());
+    infoOnClose = () => { fetch('/api/changelog/seen', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({id: last})});
+      if (d.first_run) { fetch('/api/changelog/seen', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({help: 1})}); openHelp(); } };
+  } else if (d.first_run) {
+    fetch('/api/changelog/seen', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({help: 1})});
+    openHelp();
+    infoOnClose = async () => { const a = await aiLoad(); if (a && !a.ready) openAI(); };
+  } else { const a = await aiLoad(); if (a && !a.ready) openAI(); }
+}, 2500);
+
+// ---------- обновление: новая версия экрана на диске или обновление с сервера ----------
+let PAGE_SIG = null, UPD = null;
+async function pageSig(){ try { const t = await (await fetch('/office3d.html?sig=' + Date.now(), {cache:'no-store'})).text(); let h = 0; for (let i = 0; i < t.length; i += 7) h = (h * 31 + t.charCodeAt(i)) | 0; return t.length + ':' + h; } catch { return null; } }
+async function updWatch(){
+  const sg = await pageSig();
+  if (PAGE_SIG === null) PAGE_SIG = sg;
+  let srv = null;
+  try { const d = await (await fetch('/api/dist', {cache:'no-store'})).json(); srv = d.update; } catch {}
+  UPD = srv;
+  const fresh = (sg && PAGE_SIG && sg !== PAGE_SIG) || !!srv;
+  const b = document.getElementById('updBadge'); b.style.display = fresh ? 'inline-block' : 'none';
+  document.getElementById('updBtn').title = srv ? ('Есть обновление офиса: версия ' + srv.version + (srv.notes ? ' — ' + srv.notes : '') + '. Нажми, чтобы обновить') :
+    fresh ? 'Есть новая версия экрана — нажми, чтобы обновить' : 'Обновить офис (F5)';
+}
+setTimeout(updWatch, 3000); setInterval(updWatch, 60000);
+function updMsg(t, d){ const b = document.getElementById('offBox'); b.style.display = 'grid'; document.getElementById('offA').style.display = 'none';
+  document.getElementById('offT').textContent = t; document.getElementById('offD').innerHTML = d; }
+async function doUpdate(){
+  updMsg('🔄 Проверяю обновления…', 'Секунду.');
+  let srv = UPD;
+  try { await fetch('/api/ws/dist_check', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}); const d = await (await fetch('/api/dist', {cache:'no-store'})).json(); srv = d.update || srv; } catch {}
+  if (!srv) { updMsg('🔄 Обновляю экран…', 'Новых версий на сервере нет — просто перезагружаю окно.'); setTimeout(() => location.reload(), 600); return; }
+  updMsg('⬇️ Ставлю версию ' + srv.version + '…', (srv.notes ? srv.notes + '<br><br>' : '') + 'Агенты продолжают работать. Офис перезапустится сам — окно обновится автоматически.');
+  try { await fetch('/api/ws/dist_apply', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}); } catch {}
+  await new Promise(r => setTimeout(r, 8000));
+  for (let i = 0; i < 90; i++) { try { const r = await fetch('/api/whoami', {cache:'no-store'}); if (r.ok) break; } catch {} await new Promise(r => setTimeout(r, 2000)); }
+  location.reload();
+}
+addEventListener('keydown', e => { if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && (e.key === 'r' || e.key === 'к'))) { e.preventDefault(); location.reload(); } });
+
+async function openJarvis(){
+  updMsg('🎙 Запускаю Джарвиса…', 'Первый запуск — до минуты. Откроется отдельное окно: нажми INITIALISE, разреши микрофон и скажи «Джарвис, …».');
+  let m = '';
+  try { m = (await (await fetch('/api/jarvis/start', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})).json()).msg; } catch { m = 'Офис не ответил'; }
+  updMsg('🎙 Джарвис', m);
+  document.getElementById('offA').style.display = 'flex';
+  document.getElementById('offA').innerHTML = '<button onclick="document.getElementById(\'offBox\').style.display=\'none\'" style="flex:1;border:0;border-radius:12px;padding:12px;font-weight:700;font-size:14px;cursor:pointer;background:#34304a;color:#fff">Понятно</button>';
+}
+const OFF0 = {};
+function askOff(){
+  const ids = ['offT', 'offD', 'offA'];
+  if (!OFF0.offA) ids.forEach(i => OFF0[i] = document.getElementById(i).innerHTML);
+  ids.forEach(i => document.getElementById(i).innerHTML = OFF0[i]);
+  document.getElementById('offA').style.display = 'flex';
+  document.getElementById('offBox').style.display = 'grid';
+}
+addEventListener('DOMContentLoaded', () => ['offT', 'offD', 'offA'].forEach(i => { const e = document.getElementById(i); if (e && !OFF0[i]) OFF0[i] = e.innerHTML; }));
+async function doOff(){
+  document.getElementById('offA').style.display = 'none';
+  document.getElementById('offT').textContent = 'Выключаю…';
+  document.getElementById('offD').textContent = 'Останавливаю агентов и цеха.';
+  try { await fetch('/api/shutdown', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}); } catch {}
+  document.getElementById('offT').textContent = '✅ Офис выключен';
+  document.getElementById('offD').innerHTML = 'Включить снова — ярлык <b>«ИИ-офис»</b> на рабочем столе.';
+  setTimeout(() => { try { if (window.pywebview && pywebview.api && pywebview.api.close) pywebview.api.close(); else window.close(); } catch {} }, 2500);
+}
+</script>
+<style>
+#infoTabs .it{border:0;border-radius:10px;padding:7px 12px;background:#2b2740;color:#cfc9ee;font:600 13px 'Segoe UI',sans-serif;cursor:pointer}
+#infoTabs .it.on{background:#6c5ce7;color:#fff}
+#infoBox .ib{border:0;border-radius:11px;padding:10px 14px;background:#34304a;color:#fff;font:700 14px 'Segoe UI',sans-serif;cursor:pointer;margin:4px 0}
+#infoBox .ib.main{background:linear-gradient(90deg,#8b7cff,#6c5ce7)}
+#infoBox .hrow{background:#262236;border-radius:10px;padding:8px 12px;margin:6px 0}
+#infoBox ol li{margin:6px 0}
+#infoBox .inp{background:#1a1726;border:1px solid #3a3552;border-radius:9px;color:#fff;padding:8px 10px;font:14px 'Segoe UI',sans-serif;width:100%;box-sizing:border-box}
+#infoBox .ib[disabled]{opacity:.5}
+#infoBox h3{font-size:15px}
+.menu-dd{position:absolute;right:0;top:calc(100% + 6px);z-index:50;background:#1f1c2b;border:1px solid #352f4d;border-radius:14px;padding:6px;width:290px;box-shadow:0 18px 50px #000a}
+.menu-dd .mdi{display:flex;gap:10px;align-items:flex-start;padding:9px 10px;border-radius:10px;cursor:pointer}
+.menu-dd .mdi:hover{background:#2b2740}
+.menu-dd .mdi.danger:hover{background:#3a2130}
+.menu-dd .mdic{font-size:18px;width:24px;text-align:center;flex-shrink:0}
+.menu-dd .mdtx{display:flex;flex-direction:column;line-height:1.3}
+.menu-dd .mdtx b{font:700 14px 'Segoe UI',sans-serif;color:#fff}
+.menu-dd .mdtx span{font-size:12px;color:#9a96b0}
+.menu-dd .mddot{color:#e74c3c;font-size:11px}
+.menu-dd .mdsep{height:1px;background:#2e2a40;margin:5px 8px}
+#menuBadge{margin-left:2px}
+</style>
+</body>
+</html>

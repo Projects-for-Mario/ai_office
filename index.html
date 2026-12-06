@@ -1,0 +1,1245 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ИИ-офис</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --wall:#2b2d42; --wall2:#24263a; --floor1:#e8c59a; --floor2:#dcb486; --ink:#1d1d2b; --paper:#fff8ec;
+  --desk:#a86b3c; --desk2:#7f4f2a; --screen:#1b2a3a; --glow:#7ef9ff; --ok:#2ecc71; --idle:#f1c40f;
+  --err:#ff4d4d; --off:#636e72; --chip:#3a3d5c; --text:#f5f3ff; --muted:#a9a7c9;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--wall2);color:var(--text);font-family:Rubik,system-ui,sans-serif;min-height:100vh}
+.pix{font-family:"Press Start 2P",monospace;letter-spacing:.5px}
+header{display:flex;align-items:center;gap:14px;padding:14px 22px;background:var(--wall);border-bottom:6px solid #1a1b2b;
+  position:sticky;top:0;z-index:5;flex-wrap:wrap}
+.sign{background:#5b3cf5;color:#fff;padding:10px 14px;border:4px solid #fff;box-shadow:4px 4px 0 #000;font-size:14px}
+.clock{font-size:12px;color:var(--glow)}
+.spacer{flex:1}
+.btn{border:3px solid var(--ink);background:var(--paper);color:var(--ink);padding:8px 12px;font:600 14px Rubik,sans-serif;
+  cursor:pointer;box-shadow:3px 3px 0 var(--ink);transition:transform .05s}
+.btn:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink)}
+.btn.go{background:#7bed9f}.btn.stop{background:#ff8a8a}.btn.dark{background:var(--chip);color:var(--text);border-color:#11121c}
+.chip{font-size:12px;padding:6px 10px;background:var(--chip);border-radius:4px;color:var(--muted)}
+.chip b{color:var(--text)}
+/* ===== ПЛАН ЗДАНИЯ: вид сверху, всё помещается на один экран ===== */
+.ig{color:var(--muted);font-size:13px;text-decoration:none}
+.ig:hover{color:var(--glow)}
+select.btn{padding:7px 8px}
+header{padding:7px 16px;gap:12px;border-bottom-width:4px}
+.sign{font-size:12px;padding:7px 10px}
+header .btn,header select.btn{padding:5px 9px;font-size:13px;box-shadow:2px 2px 0 var(--ink)}
+:root{--wallc:#4b4e5f;--walld:#363846;--glass:#9fd8f5}
+body{overflow-x:hidden}
+#stage{padding:10px 0 0;display:flex;justify-content:center}
+#office{width:1900px;height:900px;display:grid;grid-template-rows:296px 136px 1fr;gap:8px;padding:10px;
+  background:var(--wallc);border-radius:4px;box-shadow:0 0 0 3px #22232e,0 14px 40px #0008;position:relative}
+.wing{display:flex;gap:8px;min-height:0}
+/* ---- комната */
+.room{position:relative;flex:3 1 0;min-width:0;display:flex;flex-direction:column;background:#ccc}
+.room .fl{position:relative;flex:1;overflow:hidden;box-shadow:inset 0 0 0 1px #0003,inset 0 12px 22px -8px #0006,inset 0 -6px 14px -8px #0005}
+.f-parquet{background:repeating-linear-gradient(90deg,#c9965f 0 26px,#be8b55 26px 27px),#c9965f}
+.f-parquet2{background:repeating-linear-gradient(0deg,#d8ad78 0 18px,#cfa26c 18px 19px),#d8ad78}
+.f-carpet{background:repeating-linear-gradient(0deg,#ffffff0a 0 1px,transparent 1px 30px),repeating-linear-gradient(90deg,#ffffff0a 0 1px,transparent 1px 30px),#6b7a8f}
+.f-carpet2{background:repeating-linear-gradient(0deg,#ffffff0a 0 1px,transparent 1px 30px),repeating-linear-gradient(90deg,#ffffff0a 0 1px,transparent 1px 30px),#5f8a7e}
+.f-carpet3{background:repeating-linear-gradient(45deg,#ffffff07 0 6px,transparent 6px 12px),#8a6f8f}
+.f-studio{background:repeating-linear-gradient(90deg,#33343d 0 40px,#2e2f37 40px 41px),#33343d}
+.f-tile{background:conic-gradient(#e9e6df 25%,#dcd8cf 0 50%,#e9e6df 0 75%,#dcd8cf 0) 0 0/36px 36px}
+.f-tile2{background:conic-gradient(#d7e3ea 25%,#c7d6df 0 50%,#d7e3ea 0 75%,#c7d6df 0) 0 0/22px 22px}
+.f-open{background:repeating-linear-gradient(90deg,#d9b382 0 30px,#cfa877 30px 31px),#d9b382}
+/* табличка на двери */
+.plate{position:absolute;left:10px;top:8px;z-index:6;display:flex;align-items:center;gap:6px;padding:4px 9px 4px 7px;
+  background:#22232e;color:#fff;font:700 11px Rubik,sans-serif;letter-spacing:.6px;border-radius:3px;
+  border-left:5px solid var(--c,#888);box-shadow:0 2px 0 #0006;white-space:nowrap}
+.plate .lv{font-weight:500;color:#bfc3d9;letter-spacing:0}
+.lamp{width:9px;height:9px;border-radius:50%;border:1px solid #000;flex:none}
+.lamp.busy{background:var(--ok);box-shadow:0 0 8px var(--ok);animation:blink 1.4s infinite}
+.lamp.idle{background:var(--idle)} .lamp.off{background:var(--off)} .lamp.error{background:var(--err);animation:blink .5s infinite}
+@keyframes blink{50%{opacity:.35}}
+/* окна в наружной стене и двери в коридор */
+.win{position:absolute;top:-10px;height:10px;background:linear-gradient(90deg,var(--glass),#d8f1ff 50%,var(--glass));
+  box-shadow:inset 0 0 0 2px #6a8ea3;z-index:3}
+.win.b{top:auto;bottom:-10px}
+.door{position:absolute;width:54px;height:8px;left:calc(50% - 27px);z-index:3;background:#d8d4cb}
+.door.d{bottom:-8px}.door.u{top:-8px}
+.door::after{content:"";position:absolute;left:0;width:52px;height:52px;border:2px dashed #0002;border-radius:0 0 52px 0;
+  border-left:0;border-top:0;pointer-events:none}
+.door.d::after{bottom:8px;transform:scaleY(-1);transform-origin:bottom}
+.door.u::after{top:8px}
+/* мебель (вид сверху) */
+.dec{position:absolute;pointer-events:none}
+.plant{width:34px;height:34px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#7ed36f 0 22%,transparent 23%),
+  radial-gradient(circle at 68% 40%,#5fbf55 0 24%,transparent 25%),radial-gradient(circle at 45% 70%,#4aa845 0 26%,transparent 27%),
+  radial-gradient(circle,#3c8a3a 0 58%,#8b5a3c 59% 70%,#6d4430 71%);filter:drop-shadow(0 3px 2px #0005)}
+.shelf{height:22px;background:repeating-linear-gradient(90deg,#c0392b 0 7px,#2980b9 7px 13px,#f1c40f 13px 18px,#27ae60 18px 25px,#8e44ad 25px 30px,#ecf0f1 30px 34px);
+  border:3px solid #6b4426;box-shadow:0 3px 0 #0004}
+.wboard{height:12px;background:#fff;border:3px solid #9aa3ad;box-shadow:0 3px 0 #0003}
+.wboard::after{content:"";position:absolute;left:6px;right:30%;top:3px;height:2px;background:#e74c3c;box-shadow:12px 0 0 #3498db}
+.cab{width:46px;height:28px;background:repeating-linear-gradient(90deg,#95a5a6 0 14px,#7f8c8d 14px 15px);border:2px solid #57606a;box-shadow:0 3px 0 #0004}
+.safe{width:34px;height:34px;background:#57606f;border:3px solid #2f3542;border-radius:3px;box-shadow:inset 0 0 0 5px #6c7a89}
+.safe::after{content:"";position:absolute;left:10px;top:10px;width:8px;height:8px;border-radius:50%;background:#f1c40f}
+.rug{border-radius:8px;background:repeating-linear-gradient(90deg,#8e3b46 0 6px,#a8474f 6px 12px);border:4px solid #d8b26e;opacity:.85}
+.sofa{width:90px;height:34px;background:#3d5a80;border-radius:10px;box-shadow:inset 0 10px 0 #2c4466,0 3px 0 #0005}
+.ctable{border-radius:50%;background:radial-gradient(#b5835a,#9c6b44);border:3px solid #6b4426;box-shadow:0 4px 0 #0004}
+.rack{width:34px;height:60px;background:#1e2128;border:3px solid #0c0d10;
+  background-image:repeating-linear-gradient(0deg,transparent 0 8px,#000 8px 9px)}
+.rack::before{content:"";position:absolute;left:4px;top:3px;width:4px;height:4px;background:#2ecc71;box-shadow:0 9px #2ecc71,0 18px #f1c40f,0 27px #2ecc71,0 36px #2ecc71,0 45px #e74c3c;animation:blink 1s infinite}
+.printer{width:42px;height:30px;background:#dfe4ea;border:3px solid #a4b0be;border-radius:3px;box-shadow:inset 0 -8px 0 #ced6e0,0 3px 0 #0004}
+.cooler{width:24px;height:24px;border-radius:50%;background:radial-gradient(#d6f0ff 0 45%,#74b9ff 46% 70%,#dfe6e9 71%);border:2px solid #636e72}
+.green{background:#27ae60;box-shadow:inset 0 -14px 20px #1e8449}
+.camera{width:22px;height:16px;background:#111;border-radius:3px;box-shadow:16px 0 0 -3px #333}
+.tripod{width:40px;height:40px;border-radius:50%;border:2px dashed #888}
+.softbox{width:30px;height:30px;background:radial-gradient(#fff 0 40%,#ffeaa7 70%,#636e72 72%);border-radius:4px;box-shadow:0 0 22px #ffeaa799}
+.counter{height:24px;background:linear-gradient(#b2bec3,#a0aab0);border:3px solid #636e72}
+.coffee{width:18px;height:18px;background:#2d3436;border-radius:3px;box-shadow:inset 0 -6px 0 #b2bec3}
+.fridge{width:30px;height:30px;background:#f5f6fa;border:3px solid #a4b0be}
+.wcstall{width:40px;height:44px;border:3px solid #7f8c8d;background:#ecf0f1}
+.wcstall::after{content:"";position:absolute;left:9px;top:6px;width:16px;height:22px;border-radius:50% 50% 45% 45%;background:#fff;border:2px solid #b2bec3}
+.sink{width:22px;height:16px;border-radius:0 0 10px 10px;background:#dfe6e9;border:2px solid #95a5a6}
+.glassdoor{width:100%;height:100%;background:linear-gradient(90deg,#9fd8f566,#d8f1ff99,#9fd8f566);border-left:3px solid #6a8ea3;border-right:3px solid #6a8ea3}
+/* ---- рабочее место: стул, сотрудник, стол с монитором, табличка */
+.desks{position:absolute;left:0;right:0;bottom:6px;display:flex;justify-content:space-evenly;align-items:flex-end;padding:0 6px;z-index:4}
+.desk{position:relative;flex:1 1 0;max-width:120px;min-width:0;height:142px;cursor:pointer}
+.desk .chair{position:absolute;top:8px;left:50%;width:38px;height:34px;margin-left:-19px;background:#2d3142;border-radius:10px 10px 6px 6px;
+  box-shadow:0 0 0 3px #1e2130 inset;transition:transform .5s}
+.desk .sprite{position:absolute;top:4px;left:50%;width:46px;height:46px;margin-left:-23px;image-rendering:pixelated;z-index:1;transition:filter .3s}
+.desk .table{position:absolute;top:44px;left:6%;width:88%;height:34px;background:linear-gradient(#b98552,#a4723f);
+  border:2px solid #5e3b1e;border-radius:3px;box-shadow:0 5px 0 #7a4c25,0 9px 8px #0004;z-index:2}
+.desk .monitor{position:absolute;top:2px;left:50%;width:34px;height:9px;margin-left:-17px;background:#22252e;border-radius:2px;
+  box-shadow:0 2px 0 #111}
+.desk .monitor::after{content:"";position:absolute;left:14px;top:9px;width:6px;height:5px;background:#333}
+.desk .kb{position:absolute;top:16px;left:50%;width:26px;height:7px;margin-left:-13px;background:#dfe4ea;border-radius:2px;opacity:.9}
+.desk .mug{position:absolute;top:14px;right:8px;width:9px;height:9px;border-radius:50%;background:#e17055;box-shadow:inset 0 0 0 2px #fff}
+.desk .papers{position:absolute;top:10px;left:7px;width:14px;height:17px;background:#fff;transform:rotate(-8deg);box-shadow:2px 2px 0 #ddd}
+.desk .name{position:absolute;top:88px;left:0;right:0;text-align:center;font:600 11px/1.15 Rubik,sans-serif;color:#fff;
+  background:#1d1f2bdd;padding:3px 4px;border-radius:3px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.desk .sub{position:absolute;top:118px;left:-4px;right:-4px;text-align:center;font:10px Rubik,sans-serif;color:#1d1f2b;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:#ffffffb8;border-radius:3px;padding:1px 3px}
+.f-carpet .desk .sub,.f-carpet2 .desk .sub,.f-carpet3 .desk .sub,.f-studio .desk .sub{background:#ffffffcc}
+.desk.active .name{background:#1f9e57}
+.desk.active .monitor{box-shadow:0 2px 0 #111,0 -6px 14px #7ef9ffcc}
+.desk.active .sprite{animation:type .5s infinite alternate;filter:drop-shadow(0 4px 8px #7ef9ff88)}
+@keyframes type{to{transform:translateY(-2px)}}
+.desk.sleep .sprite{filter:grayscale(.35) brightness(.9);animation:breathe 2.6s infinite ease-in-out}
+@keyframes breathe{50%{transform:translateY(1.5px)}}
+.desk.away .sprite{visibility:hidden}
+.desk.away .chair{transform:translateY(-6px) rotate(-16deg)}
+.desk.away .name::after{content:" " attr(data-away)}
+.desk .zz{position:absolute;top:0;right:10px;font:700 11px Rubik,sans-serif;color:#fff;opacity:0;text-shadow:0 1px 2px #000;z-index:3}
+.desk.sleep .zz{animation:zz 2.4s infinite}
+.desk.away .zz{opacity:0!important;animation:none!important}
+@keyframes zz{0%{transform:translateY(6px);opacity:0}50%{opacity:1}100%{transform:translateY(-8px);opacity:0}}
+.desk:hover .name{outline:2px solid #fff}
+.desk .bubble{position:absolute;top:-14px;left:50%;transform:translateX(-50%);background:#fff;color:#000;border:2px solid #000;
+  font:700 11px Rubik,sans-serif;padding:1px 6px;border-radius:8px;white-space:nowrap;z-index:5}
+.desk.plus .add{position:absolute;top:8px;left:50%;margin-left:-19px;width:38px;height:38px;border:3px dashed #fff;border-radius:50%;
+  color:#fff;font:700 24px/31px Rubik;text-align:center;z-index:1}
+/* ---- производственные цеха */
+.hall{flex:1 1 0}
+.hall .fl{flex:1;height:auto}
+.hall .panel{flex:none}
+.hall .desks{zoom:1.14}
+.hall .desks{bottom:10px}
+.hall .desk{max-width:132px}
+.hall .plate{font-size:12px;top:10px}
+.hall .plate a{color:#a8d8ff;font-weight:500;text-decoration:none;letter-spacing:0}
+.hall .state{position:absolute;right:10px;top:10px;z-index:6;font:600 11px Rubik;background:#22232ecc;color:#fff;padding:4px 8px;border-radius:3px}
+.offline{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#05060acc;
+  font:700 14px Rubik;letter-spacing:2px;color:#fff;z-index:7;pointer-events:none}
+.alert{position:absolute;top:40px;right:10px;background:var(--err);color:#fff;font:700 11px Rubik;padding:5px 8px;border:2px solid #000;z-index:7;animation:blink .8s infinite}
+.panel{background:#262838;border-top:3px solid #191a24;display:flex;flex-direction:column;flex:1;min-height:0}
+.stats{display:grid;grid-template-columns:repeat(4,1fr)}
+.stat{padding:5px 10px;border-right:2px solid #191a24;background:#2f3247}
+.stat:last-child{border-right:0}
+.stat .v{font:700 17px Rubik;color:#fff}
+.stat .l{font-size:11px;color:var(--muted);margin-top:1px}
+.activity{padding:5px 10px;font-size:12px;color:#d6d4ff;border-top:2px solid #191a24;height:42px;overflow:hidden}
+.activity time{color:var(--glow);margin-right:8px}
+.actions{display:flex;gap:6px;flex-wrap:wrap;padding:6px 10px;border-top:2px solid #191a24}
+.actions .btn,.actions select.btn{padding:4px 8px;font-size:12px;box-shadow:2px 2px 0 var(--ink);border-width:2px}
+.err-list{color:#ffb3b3;font-size:11px;margin:2px 0 0;padding-left:18px}
+/* ---- коридор: кухня, туалет, проход, школа, вход */
+#campus{display:flex;gap:8px;min-height:0;position:relative}
+#campus .zonebox{position:relative;overflow:hidden;box-shadow:inset 0 0 0 1px #0003,inset 0 8px 16px -8px #0006}
+#campus .z-kitchen{flex:0 0 300px}
+#campus .z-wc{flex:0 0 118px}
+#campus .z-hall{flex:1;overflow:visible}
+#campus .z-school{flex:0 0 420px}
+#campus .z-entry{flex:0 0 62px}
+.board{position:absolute;left:50%;top:10px;transform:translateX(-50%);max-width:70%;background:#101418;color:#ffbe3d;
+  font:600 12px/22px ui-monospace,Consolas,monospace;padding:0 12px;border:3px solid #444;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:3;
+  text-shadow:0 0 6px #ff9f1a}
+.ticker{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);background:#22232ecc;color:#fff;font:12px Rubik;padding:4px 12px;
+  border-radius:12px;white-space:nowrap;max-width:94%;overflow:hidden;text-overflow:ellipsis;z-index:3}
+.chalk{position:absolute;left:12px;right:12px;top:8px;height:26px;background:#24452f;border:3px solid #8d6e63;color:#e8f5e9;
+  font:600 11px/20px Rubik;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 8px}
+.school{position:absolute;left:8px;right:8px;bottom:8px;display:flex;gap:5px;align-items:center;z-index:6}
+.school select{flex:1;min-width:0;font-size:11px;padding:3px 4px;border-width:2px;box-shadow:none}
+.school .btn{font-size:11px;padding:4px 8px;border-width:2px;box-shadow:2px 2px 0 var(--ink);white-space:nowrap}
+.sdesk{position:absolute;width:36px;height:16px;background:#b98552;border:2px solid #5e3b1e;border-radius:2px}
+#walkers{position:absolute;inset:0;pointer-events:none;z-index:8}
+.walker{position:absolute;width:34px;height:40px;margin-left:-17px;transition:left 3s linear,top 3s linear}
+.walker .sprite{width:34px;height:34px;margin:0;animation:walk .32s infinite alternate}
+.walker .tag{position:absolute;top:-14px;left:50%;transform:translateX(-50%);font-size:13px}
+.walker.still .sprite{animation:none}
+@keyframes walk{to{transform:translateY(-3px) rotate(5deg)}}
+.zlabel{position:absolute;left:8px;top:6px;font:700 10px Rubik;letter-spacing:.6px;color:#2d3436;background:#ffffffcc;padding:2px 6px;border-radius:3px;z-index:4}
+
+/* панели */
+.drawer{position:fixed;top:0;right:0;width:min(640px,100%);height:100vh;background:#1f2033;border-left:6px solid #000;
+  transform:translateX(105%);transition:transform .25s;z-index:20;display:flex;flex-direction:column}
+.drawer.open{transform:none}
+.drawer-head{display:flex;align-items:center;gap:10px;padding:14px;background:var(--wall);border-bottom:4px solid #000}
+.drawer-body{padding:14px;overflow:auto;flex:1}
+.tabs{display:flex;gap:6px;padding:10px 14px;background:#26283f;flex-wrap:wrap}
+.tab{font-size:13px;padding:8px 10px;cursor:pointer;background:var(--chip);border:2px solid #000;color:var(--text)}
+.tab.on{background:var(--paper);color:var(--ink)}
+.log{font:12px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;color:#cfe;background:#111;padding:10px;border:3px solid #000}
+.vids{display:flex;flex-direction:column;gap:14px}
+.vid{background:#2b2d42;border:3px solid #000;padding:10px;display:grid;grid-template-columns:170px 1fr;gap:12px}
+@media (max-width:560px){.vid{grid-template-columns:1fr}}
+.vid video{width:100%;aspect-ratio:9/16;background:#000;display:block}
+.vid textarea{width:100%;min-height:210px;resize:vertical;font-size:13px;line-height:1.4}
+.vid .meta{font-size:11px;color:var(--muted);margin-bottom:6px}
+.vid .bar{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.vid .bar .btn{padding:6px 10px;font-size:13px}
+.form-row{display:flex;flex-direction:column;gap:4px;margin-bottom:12px}
+.form-row label{font-size:12px;color:var(--muted)}
+input,textarea{font:14px Rubik,sans-serif;padding:8px;border:3px solid #000;background:var(--paper);color:var(--ink);width:100%}
+.modal{position:fixed;inset:0;background:#000b;display:none;align-items:flex-start;justify-content:center;z-index:30;padding:40px 16px;overflow:auto}
+.modal.open{display:flex}
+.card{background:#1f2033;border:6px solid #000;box-shadow:8px 8px 0 #000;width:min(980px,100%)}
+.kanban{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:14px}
+@media (max-width:700px){.kanban{grid-template-columns:1fr}}
+.col{background:#2b2d42;border:3px solid #000;min-height:200px;padding:10px}
+.col h3{margin:0 0 10px;font-size:10px}
+.task{background:var(--paper);color:var(--ink);border:3px solid #000;padding:8px;margin-bottom:8px;font-size:14px}
+.task .row{display:flex;gap:6px;margin-top:6px}
+.task button{font-size:11px;padding:3px 6px;border:2px solid #000;background:#fff;cursor:pointer}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--paper);color:var(--ink);border:4px solid #000;
+  box-shadow:4px 4px 0 #000;padding:12px 16px;z-index:40;display:none;max-width:90%}
+.empty{color:var(--muted);font-size:14px}
+.jobitem{background:#2b2d42;border:3px solid #000;padding:8px;margin-bottom:8px;cursor:pointer;font-size:13px}
+.jobitem.on{background:var(--paper);color:var(--ink)}
+.jobitem small{display:block;opacity:.7;margin-top:3px}
+@media (max-width:700px){#jobsBody{grid-template-columns:1fr!important}}
+.bubbles .msg{display:grid;grid-template-columns:44px 1fr;gap:8px;margin-bottom:10px;align-items:start}
+.bubbles .msg .who{font-size:11px;color:var(--glow);margin-bottom:3px}
+.bubbles .msg .txt{background:var(--paper);color:var(--ink);border:3px solid #000;padding:8px;font-size:13px;line-height:1.4}
+.bubbles .sprite{width:40px;height:40px;margin:0}
+.badge{display:inline-block;background:var(--err);color:#fff;border:2px solid #000;font-size:11px;padding:1px 6px;margin-left:4px}
+.badge.ok{background:var(--ok);color:#000}
+.prop{background:#2b2d42;border:3px solid #000;padding:10px;margin-bottom:10px}
+.prop b{color:var(--glow)}
+.note{margin:0 0 8px;color:#d6d4ff;font-size:14px}
+</style>
+</head>
+<body>
+<header>
+  <div class="sign pix">ИИ-ОФИС</div>
+  <div class="clock pix" id="clock">--:--</div>
+  <span class="chip" id="botchip">Telegram: …</span><span class="chip" id="updchip" style="display:none"></span>
+  <div class="spacer"></div>
+  <button class="btn" onclick="openJobs()">🧾 Результаты <span id="jobrun"></span></button>
+  <button class="btn" onclick="openTasks()">📋 Задачи <span id="taskcount"></span></button>
+  <select class="btn dark" id="winmode" title="Окна агентов" onchange="setWin(this.value)">
+    <option value="hidden">🙈 Окна агентов: скрыты</option>
+    <option value="minimized">🗕 Окна агентов: свёрнуты</option>
+    <option value="normal">🗔 Окна агентов: открыты</option>
+  </select>
+  <a class="btn to3d" href="/" style="text-decoration:none">🧊 3D</a>
+  <button class="btn" onclick="openHire()">➕ Нанять агента</button>
+  <button class="btn" onclick="restartOfficeTop()" title="Перезапустить офис (агенты продолжат работать)">↻</button>
+  <button class="btn stop" onclick="shutdown()" title="Выключить офис">⏻</button>
+</header>
+<style>
+  body.embed #stage, body.embed .to3d { display:none !important; }
+  /* внутри 3D панель уже узкая — карточки открываются на всю её ширину, без «окна в окне» */
+  body.embed .drawer { width:100% !important; border-left:0; }
+  body.embed .modal { padding:0; background:#1f2033; }
+  body.embed .modal .card { max-width:none !important; width:100%; min-height:100vh; border-radius:0; margin:0; }
+  #launch { display:none; padding:14px; gap:12px; flex-wrap:wrap; }
+  body.embed #launch { display:flex; }
+  #launch .lc { background:#fff; border-radius:12px; padding:12px; min-width:230px; flex:1; box-shadow:0 2px 6px #0002; color:#1e1e2a; }
+  #launch .lc b { display:block; margin-bottom:8px; }
+  #launch .lc button { margin:3px 4px 3px 0; }
+
+  /* ===== Тёмная тема офиса для управления старыми каналами (встроенный пульт) ===== */
+  body.embed { background:#15131d; color:#ececf6; font-family:"Segoe UI",system-ui,sans-serif; }
+  body.embed .drawer { background:#15131d; }
+  body.embed .drawer-head { background:#120f1a; border-bottom:1px solid #2e2a40; }
+  body.embed .drawer-head b.pix { font-family:"Segoe UI",system-ui,sans-serif !important; font-size:16px !important; letter-spacing:0; }
+  body.embed .drawer-body { padding:16px; }
+  body.embed .tabs { background:transparent; padding:12px 16px 4px; gap:8px; }
+  body.embed .tab { font:600 13px "Segoe UI",system-ui,sans-serif; padding:8px 13px; border:0 !important; border-radius:10px; background:#262236; color:#cfc9ee; box-shadow:none; }
+  body.embed .tab.on { background:#6c5ce7; color:#fff; }
+  body.embed .log { font:12px/1.55 ui-monospace,Consolas,monospace; color:#c7e7d8; background:#16131f; border:1px solid #2e2a40 !important; border-radius:12px; padding:12px; }
+  body.embed .panel { background:#1f1c2b; border-top:1px solid #2e2a40; }
+  body.embed .card { background:#1f1c2b; border:1px solid #2e2a40; border-radius:14px; color:#ececf6; box-shadow:none; }
+  body.embed .btn { border:0 !important; border-radius:10px; background:#262236; color:#ececf6; box-shadow:none !important; font:700 13px "Segoe UI",system-ui,sans-serif; padding:8px 13px; }
+  body.embed .btn:active { transform:none; }
+  body.embed .btn.go { background:linear-gradient(90deg,#8b7cff,#6c5ce7); color:#fff; }
+  body.embed .btn.stop { background:#3a2130; color:#ff8da3; }
+  body.embed .btn.dark { background:#262236; color:#ececf6; }
+  body.embed .chip { background:#262236; color:#9a96b0; border-radius:8px; }
+  body.embed .chip b { color:#ececf6; }
+  body.embed input, body.embed select, body.embed textarea { background:#16131f !important; color:#ececf6 !important; border:1px solid #2e2a40 !important; border-radius:9px !important; box-shadow:none !important; padding:8px 10px; }
+  body.embed select.btn { color:#ececf6; }
+  body.embed label { color:#cfc9ee; }
+  body.embed a, body.embed .ig { color:#8b7cff; }
+  body.embed .modal { background:#000a; }
+  body.embed .modal .card { background:#1f1c2b; }
+  body.embed h1, body.embed h2, body.embed h3, body.embed b { color:#ececf6; }
+  body.embed ::-webkit-scrollbar { height:10px; width:10px; }
+  body.embed ::-webkit-scrollbar-thumb { background:#3a3550; border-radius:6px; }
+  /* обзор канала */
+  body.embed .pill { display:inline-block; padding:3px 10px; border-radius:20px; font-size:11px; font-weight:700; background:#34304a; color:#cfc9ee; margin-left:6px; vertical-align:middle; }
+  body.embed .pill.working { background:#2f6fd0; color:#fff; } body.embed .pill.done { background:#1dd1a1; color:#06281f; }
+  body.embed .pill.failed { background:#c0392b; color:#fff; } body.embed .pill.paused { background:#4a4660; color:#fff; }
+  body.embed .ovhead { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-bottom:14px; }
+  body.embed .ovgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; }
+  body.embed .ovt { background:#1f1c2b; border:1px solid #2e2a40; border-radius:13px; padding:13px 15px; }
+  body.embed .ovt .ovn { font-size:20px; font-weight:800; color:#fff; }
+  body.embed .ovt .ovl { font-size:12px; color:#9a96b0; margin-top:2px; }
+  body.embed .ovcard { background:#1f1c2b; border:1px solid #2e2a40; border-radius:13px; padding:12px 15px; margin-top:12px; }
+  body.embed .vid { background:#1f1c2b !important; border:1px solid #2e2a40 !important; border-radius:13px; }
+  body.embed .vid video { border-radius:9px; }
+  body.embed .meta { color:#9a96b0; }
+  body.embed .empty { color:#9a96b0; }
+</style>
+<div id="launch"></div>
+<main id="stage"><div id="office"><div class="wing" id="wingTop"></div><section id="campus"></section><div class="wing" id="wingBottom"></div></div></main>
+
+<aside class="drawer" id="drawer">
+  <div class="drawer-head"><b id="dtitle" class="pix" style="font-size:12px"></b><div class="spacer"></div>
+    <button class="btn" onclick="closeDrawer()">✕</button></div>
+  <div class="tabs" id="dtabs"></div>
+  <div class="drawer-body" id="dbody"></div>
+</aside>
+
+<div class="modal" id="tasksModal"><div class="card">
+  <div class="drawer-head"><b class="pix" style="font-size:12px">📋 ДОСКА ЗАДАЧ</b><div class="spacer"></div>
+    <button class="btn" onclick="closeModal('tasksModal')">✕</button></div>
+  <div style="padding:14px;display:flex;gap:8px;flex-wrap:wrap">
+    <input id="newtask" autocomplete="off" placeholder="Задача. Для агента: «у канала Авто-угар убрать хэштег #старое» — потом 🤖 Выполнить" style="flex:1;min-width:220px"
+      onkeydown="if(event.key==='Enter')addTask()">
+    <select class="btn" id="newtaskagent"></select>
+    <button class="btn go" onclick="addTask()">Добавить</button>
+  </div>
+  <div class="kanban" id="kanban"></div>
+</div></div>
+
+<div class="modal" id="hireModal"><div class="card" style="max-width:560px">
+  <div class="drawer-head"><b class="pix" style="font-size:12px">➕ НАНЯТЬ АГЕНТА</b><div class="spacer"></div>
+    <button class="btn" onclick="closeModal('hireModal')">✕</button></div>
+  <div style="padding:16px">
+    <p class="empty">Новый агент — это программа в своей папке на ПК (например, канал-нарезчик). Офис будет показывать её за столом,
+      запускать и останавливать, присылать уведомления из её журнала.</p>
+    <div class="form-row"><label>Имя</label><input id="h_name" placeholder="Например: Авто-канал"></div>
+    <div class="form-row"><label>id (латиницей)</label><input id="h_id" placeholder="auto"></div>
+    <div class="form-row"><label>Папка агента</label><input id="h_folder" placeholder="F:\auto_agent"></div>
+    <div class="form-row"><label>Скрипт</label><input id="h_script" placeholder="agent.py"></div>
+    <div class="form-row"><label>Параметры запуска</label><input id="h_args" placeholder="например --new-only"></div>
+    <div class="form-row"><label>Журнал (относительно папки)</label><input id="h_log" value="data\agent.log"></div>
+    <div class="form-row"><label>Instagram (ник, необязательно)</label><input id="h_ig"></div>
+    <button class="btn go" onclick="hire()">Нанять</button>
+  </div>
+</div></div>
+
+<div class="modal" id="jobsModal"><div class="card">
+  <div class="drawer-head"><b class="pix" style="font-size:12px">🧾 РЕЗУЛЬТАТЫ КОМАНД</b><div class="spacer"></div>
+    <button class="btn" onclick="closeModal('jobsModal');JOB=null">✕</button></div>
+  <div style="display:grid;grid-template-columns:240px 1fr;gap:12px;padding:14px" id="jobsBody">
+    <div id="joblist"></div>
+    <div><div id="jobhead" class="empty" style="margin-bottom:8px"></div><div class="log" id="jobout" style="max-height:65vh;overflow:auto">Здесь будет отчёт выбранной команды</div></div>
+  </div>
+</div></div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// 2D-офис выключен: эта страница — только «пульт» внутри 3D-офиса (/classic?embed=1#go=…)
+const EMBED = new URLSearchParams(location.search).has('embed');
+if (!EMBED) location.replace('/');
+document.body.classList.toggle('embed', EMBED);
+let STATE = null, CUR = null, CURTAB = 'log';
+function goPanel(){
+  const m = location.hash.match(/go=([^&]+)/); if (!m || !STATE) return;
+  const [k, a, b] = decodeURIComponent(m[1]).split(':');
+  history.replaceState(null, '', location.pathname + location.search);
+  ({ tiktok: () => openTikTok(a), youtube: () => openYouTube(a), campaign: () => openCampaign(a), agent: () => openDrawer(a, b || 'overview'),
+     staff: () => openStaff(a), role: () => openRole(a), brain: () => openBrain(), studio: () => openStudio(), tasks: () => openTasks(),
+     jobs: () => openJobs(), hire: () => openHire() }[k] || (() => {}))();
+}
+window.addEventListener('hashchange', goPanel);
+function drawLaunch(){
+  const L = document.getElementById('launch'); if (!EMBED || !STATE || L.dataset.n === String(STATE.agents.length + (STATE.roles||[]).length)) return;
+  L.dataset.n = String(STATE.agents.length + (STATE.roles||[]).length);
+  const B = (t, g) => `<button class="btn" onclick="location.hash='go=${g}'">${t}</button>`;
+  L.innerHTML = STATE.agents.map(a => `<div class="lc"><b>${a.name}</b>${B('📋 Цех', 'agent:' + a.id + ':log')}${B('⚙ Настройки', 'agent:' + a.id + ':settings')}${B('🎵 TikTok', 'tiktok:' + a.id)}${B('▶ YouTube', 'youtube:' + a.id)}${B('✂ Кампании', 'campaign:' + a.id)}</div>`).join('')
+    + `<div class="lc"><b>Офис</b>${B('🧠 Мозг', 'brain')}${B('🎬 Видеостудия', 'studio')}${B('📋 Задачи', 'tasks')}${B('🧾 Результаты', 'jobs')}${B('➕ Нанять', 'hire')}</div>`
+    + `<div class="lc"><b>Сотрудники</b>${[['director','Директор'],['deputy','Зам'],['manager','Менеджер'],['accountant','Бухгалтер'],['lawyer','Юрист'],['secretary','Секретарь'],['hr','HR'],['cleaner','Уборщик'],['guard','Охранник']].map(([k,n]) => B(n, 'staff:' + k)).join('')}${(STATE.roles||[]).map(r => B(r.name, 'role:' + r.id)).join('')}</div>`;
+}
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+// ---- пиксельные сотрудники: свои круглые роботы-«капли», у каждой должности свой цвет
+const SPR = [
+"....a......a....",
+"....a......a....",
+".....bbbbbb.....",
+"...bbbbbbbbbb...",
+"..bbbbbbbbbbbb..",
+"..bbwwbbbbwwbb..",
+"..bbwkbbbbwkbb..",
+"..bbbbbbbbbbbb..",
+"..bbbbmmmmbbbb..",
+"...bbbbbbbbbb...",
+"....bbbbbbbb....",
+"..hhbbbbbbbbhh..",
+"....bbbbbbbb....",
+".....bbbbbb.....",
+".....ff..ff.....",
+"....fff..fff...."];
+const COLORS = ['#ff7675','#74b9ff','#55efc4','#ffeaa7','#a29bfe','#fd79a8','#fab1a0','#81ecec','#e17055','#00cec9','#fdcb6e','#6c5ce7'];
+function shade(hex, k){ const n=parseInt(hex.slice(1),16); const f=c=>Math.max(0,Math.min(255,Math.round(c*k)));
+  return '#'+[f(n>>16),f((n>>8)&255),f(n&255)].map(x=>x.toString(16).padStart(2,'0')).join(''); }
+function sprite(i){
+  const c = COLORS[i % COLORS.length];
+  const pal = {a:'#2d3436', b:c, h:shade(c,.75), f:shade(c,.6), w:'#fff', k:'#1e1e2a', m:'#1e1e2a'};
+  let r = '';
+  SPR.forEach((row,y)=>[...row].forEach((ch,x)=>{ if(pal[ch]) r += `<rect x="${x}" y="${y}" width="1" height="1" fill="${pal[ch]}"/>`; }));
+  r += '<rect x="4" y="0" width="1" height="1" fill="#ffeaa7"/><rect x="11" y="0" width="1" height="1" fill="#ffeaa7"/>';
+  return `<svg class="sprite" viewBox="0 0 16 16" shape-rendering="crispEdges">${r}</svg>`;
+}
+
+const DEPTS = [
+  {key:'lead', floor:'f-parquet', name:'РУКОВОДСТВО', color:'#b2bec3', staff:[['director','Директор',0],['deputy','Зам директора',4],['secretary','Секретарь',5]]},
+  {key:'ops', floor:'f-carpet', name:'ОПЕРАЦИОННЫЙ ОТДЕЛ', color:'#0984e3', staff:[['manager','Менеджер агентов',1],['guard','Охранник',8],['cleaner','Уборщик',7]]},
+  {key:'fin', floor:'f-carpet2', name:'ФИНАНСЫ И ПРАВО', color:'#00b894', staff:[['accountant','Бухгалтер',3],['lawyer','Юрист',6]]},
+  {key:'hr', floor:'f-parquet2', name:'ОТДЕЛ КАДРОВ', color:'#e17055', staff:[['hr','HR-менеджер',10]]},
+  {key:'dev', floor:'f-carpet3', name:'ОТДЕЛ РАЗВИТИЯ (ИИ)', color:'#a29bfe', brain:true, staff:[['brain','Исследователь',9],['brain','Сценарист',11],['brain','Наставник',2]]},
+  {key:'studio', floor:'f-studio', name:'ВИДЕОСТУДИЯ', color:'#d63031', studio:true, staff:[['studio','Режиссёр',0],['studio','Монтажёр',8],['studio','Диктор',4]]},
+];
+const STAFF_INFO = {
+  director:['Директор','Каждое утро (8:00) — сводка по всем отделам. В Telegram, если бот подключён.','director'],
+  deputy:['Зам директора','Вечером (21:30) — итоги дня и готовность на завтра.','deputy'],
+  secretary:['Секретарь','Ведёт доску задач и вечером напоминает об открытых.','secretary'],
+  manager:['Менеджер по работе агентов','Каждые 5 минут проверяет конвейер: запас, очередь, зависания, долгую тишину без публикаций.','manager'],
+  guard:['Охранник','Поднимает упавших агентов (не больше 3 раз в час).',null],
+  accountant:['Бухгалтер','Публикации и просмотры за неделю, подписчики, место на диске, расходы.','accountant'],
+  lawyer:['Юрист','Лицензии исходников, указание авторов, чужие ники, реклама и ссылки в подписях.','lawyer'],
+  hr:['HR-менеджер','Нанимает новых агентов: копию юмор-агента под новую нишу.',null],
+  studio:['Видеостудия','Делает ИИ-ролики через MoneyPrinterTurbo: сценарий → сток + озвучка → в «мои_ролики» канала.',null],
+  cleaner:['Уборщик','Раз в 6 часов убирает временные файлы агентов (рабочие и старые превью). Готовые ролики, TikTok-папку и базы не трогает.','cleaner'],
+};
+// ---- план здания: комнаты отделов (верхнее крыло), коридор, цеха агентов (нижнее крыло)
+const DECOR = {
+  lead:  `<i class="dec rug" style="left:7%;right:7%;top:62px;height:150px"></i><i class="dec shelf" style="right:10px;top:4px;width:96px"></i>
+          <i class="dec plant" style="left:10px;top:40px"></i><i class="dec plant" style="right:10px;top:40px"></i>`,
+  ops:   `<i class="dec wboard" style="right:10px;top:4px;width:110px"></i><i class="dec cab" style="left:12px;top:44px"></i>
+          <i class="dec plant" style="right:12px;top:40px"></i><i class="dec cooler" style="left:68px;top:48px"></i>`,
+  fin:   `<i class="dec safe" style="right:14px;top:40px"></i><i class="dec cab" style="left:12px;top:44px"></i>
+          <i class="dec shelf" style="right:60px;top:4px;width:70px"></i><i class="dec plant" style="left:66px;top:40px"></i>`,
+  hr:    `<i class="dec sofa" style="right:12px;top:40px"></i><i class="dec plant" style="left:12px;top:40px"></i>
+          <i class="dec shelf" style="right:12px;top:4px;width:70px"></i>`,
+  dev:   `<i class="dec wboard" style="left:30%;right:10px;top:4px"></i><i class="dec ctable" style="left:50%;top:44px;width:64px;height:40px;margin-left:-32px"></i>
+          <i class="dec plant" style="left:10px;top:40px"></i><i class="dec plant" style="right:10px;top:40px"></i>`,
+  studio:`<i class="dec green" style="left:40%;right:8px;top:0;height:22px"></i><i class="dec softbox" style="right:10px;top:34px"></i>
+          <i class="dec softbox" style="left:12px;top:40px"></i><i class="dec tripod" style="left:50%;top:44px;margin-left:-20px"></i>
+          <i class="dec camera" style="left:50%;top:56px;margin-left:-14px"></i>`,
+  roles: `<i class="dec printer" style="right:12px;top:40px"></i><i class="dec plant" style="left:12px;top:40px"></i>
+          <i class="dec wboard" style="right:12px;top:4px;width:80px"></i>`,
+};
+const STUDIO_SUB = ['сценарий','монтаж','озвучка'], BRAIN_SUB = ['ищет тренды','пишет идеи','база знаний'];
+function deskHTML(o){
+  const prop = ['<i class="papers"></i>','<i class="mug"></i>',''][(o.i||0)%3];
+  const life = o.life ? ` data-life="${esc(o.life)}" data-ci="${o.ci}" data-busy="${o.busy?1:0}"` : '';
+  return `<div class="desk ${o.cls||''}"${life} onclick="${o.click}" title="${esc(o.title||'')}">
+    <div class="chair"></div>${o.empty ? '' : sprite(o.ci)}${o.add||''}
+    <div class="table"><div class="monitor"></div><i class="kb"></i>${prop}</div>
+    <div class="name">${esc(o.name)}</div>${o.sub ? `<div class="sub">${esc(o.sub)}</div>` : ''}${o.badge||''}<div class="zz">z z</div></div>`;
+}
+function wins(){ return '<i class="win" style="left:14%;width:24%"></i><i class="win" style="left:62%;width:24%"></i>'; }
+function deptRoom(d){
+  const st = STATE.staff || {}, xp = STATE.xp || {};
+  const desks = d.staff.map(([k,n,ci],i)=>{ const s = st[k] || {}, busy = !!s.busy;
+    let sub = s.last || (k==='studio' ? STUDIO_SUB[i] : k==='brain' ? BRAIN_SUB[i] : 'ждёт');
+    if ((k==='studio' || k==='brain') && i>0) sub = (k==='studio' ? STUDIO_SUB : BRAIN_SUB)[i];
+    return deskHTML({cls: busy?'active':'sleep', life:n, ci, busy, i, name:n, sub:`ур. ${xp[k]||1} · ${sub}`,
+      click: k==='brain' ? 'openBrain()' : k==='studio' ? 'openStudio()' : `openStaff('${k}')`, title:(STAFF_INFO[k]||['',''])[1]}); }).join('');
+  return `<section class="room" style="flex:${Math.max(3,d.staff.length)} 1 0">${wins()}<i class="door d"></i>
+    <div class="fl ${d.floor}"><div class="plate" style="--c:${d.color}"><span class="lamp busy"></span>${d.name}</div>${DECOR[d.key]||''}
+      <div class="desks">${desks}</div></div></section>`;
+}
+function rolesRoom(){
+  const R = STATE.roles || [];
+  const all = R.map((r,i)=>deskHTML({cls:r.busy?'active':'sleep', life:'r:'+r.id, ci:r.color, busy:r.busy, i,
+      name:r.name, sub:r.title, click:`openRole('${r.id}')`, title:`${r.name} — ${r.title} · ур. ${r.level}`+(r.last?' — '+r.last:'')}))
+    .concat([deskHTML({cls:'plus', empty:true, add:'<div class="add">+</div>', i:2, name:'нанять', sub:'свободное место',
+      click:"openStaff('hr')", title:'Нанять нового сотрудника'})]);
+  // много сотрудников — два ряда столов (как в опенспейсе), чтобы каждого было видно
+  const rows = all.length > 6 ? 2 : 1, per = Math.ceil(all.length / rows);
+  const z = rows > 1 ? 0.84 : 1;
+  const rowsHTML = [...Array(rows)].map((_, k) =>
+    `<div class="desks" style="zoom:${z};bottom:${Math.round((6 + (rows - 1 - k) * 128) / z)}px">${all.slice(k*per, (k+1)*per).join('')}</div>`).join('');
+  return `<section class="room roles" style="flex:${rows > 1 ? 8 : Math.max(3,R.length+1)} 1 0">${wins()}<i class="door d"></i>
+    <div class="fl f-tile2"><div class="plate" style="--c:#fd79a8"><span class="lamp busy"></span>${R.length > 4 ? 'МАРКЕТИНГ И КОНТЕНТ' : 'НОВЫЕ СОТРУДНИКИ'}</div>${DECOR.roles}
+      ${rowsHTML}</div></section>`;
+}
+function hallRoom(a){
+  const s = a.stats || {};
+  const desks = a.roles.map((r,i) => {
+    const staff = r==='Оптимизатор' || r==='Контролёр';
+    const active = a.active_role === r || (a.staff_busy||[]).includes(r);
+    const present = a.running || staff;
+    const tab = r==='Оптимизатор' ? 'opt' : r==='Контролёр' ? 'qa' : 'role:'+r;
+    const badge = r==='Контролёр' && a.qa.length ? `<div class="bubble">⚠ ${a.qa.length}</div>` :
+                  r==='Оптимизатор' && a.proposals ? `<div class="bubble">💡 ${a.proposals}</div>` : '';
+    return deskHTML({cls: !present ? '' : active ? 'active' : 'sleep', empty:!present, i, ci:i, name:r, badge,
+      life: present ? a.id+':'+r : null, busy: active,
+      sub: !present ? 'нет на месте' : active ? '⌨ в работе' : 'ждёт', click:`openDrawer('${a.id}','${tab}')`});
+  }).join('');
+  const last = s.last_post ? `<a class="ig" href="${s.last_post.url}" target="_blank">${s.last_post.at.slice(11,16)} ↗</a>` : '—';
+  const cmds = a.commands.map(c => `<option>${esc(c)}</option>`).join('');
+  return `<section class="room hall"><i class="door u"></i>
+    <div class="fl f-open">
+      <div class="plate" style="--c:${a.color}"><span class="lamp ${a.status}" title="${a.status}"></span>ЦЕХ «${esc(a.name)}»
+        ${a.instagram ? `<a target="_blank" href="https://www.instagram.com/${esc(a.instagram)}/">@${esc(a.instagram)}</a>` : ''}</div>
+      <span class="state">${a.running ? '🟢 работает' : '⚫ остановлен'}</span>
+      <i class="dec rack" style="left:12px;top:44px"></i><i class="dec rack" style="left:50px;top:44px"></i>
+      <i class="dec printer" style="right:14px;top:46px"></i><i class="dec plant" style="right:64px;top:44px"></i>
+      <i class="dec wboard" style="left:30%;width:18%;top:4px"></i><i class="dec wboard" style="right:24%;width:14%;top:4px"></i>
+      <div class="desks">${desks}</div>
+      ${!a.running ? `<div class="offline">ЦЕХ ЗАКРЫТ · СВЕТ ВЫКЛЮЧЕН</div>` : ''}
+      ${a.status === 'error' ? `<div class="alert">ОШИБКА!</div>` : ''}
+    </div>
+    <div class="panel">
+      <div class="stats">${stat(s.today,'вышло сегодня')}${stat(s.ready,'готово впрок')}${stat(s.queue,'в очереди')}${stat(last,'последний пост')}</div>
+      <div class="activity">${a.phone && a.phone.mode ? `<div style="color:#7bed9f">📱 Публикуешь через Edits · в очереди ${a.phone.scheduled}${a.phone.next ? ' (ближайший ' + a.phone.next.slice(11,16) + ')' : ''} · ждут подтверждения ${a.phone.waiting}${!a.phone.bot ? ' · ⚠ нет бота (токен TG_BOT_' + a.id.toUpperCase() + ')' : !a.phone.owner ? ' · ⚠ напиши боту /start' : ''}</div>` : ''}
+        ${a.activity ? `<time>${esc(a.activity_at)}</time>${esc(a.activity)}` : '<span class="empty">журнал пуст</span>'}
+        ${a.errors.length ? `<ul class="err-list">${a.errors.slice(-1).map(e=>`<li>${esc(e)}</li>`).join('')}</ul>` : ''}</div>
+      <div class="actions">
+        ${a.running ? `<button class="btn stop" onclick="act('${a.id}','stop')">⏹ Стоп</button>
+                       <button class="btn" onclick="act('${a.id}','restart')">↻ Перезапуск</button>`
+                    : `<button class="btn go" onclick="act('${a.id}','start')">▶ Запустить</button>`}
+        ${a.phone ? (a.phone.mode
+          ? `<button class="btn go" onclick="phoneSend('${a.id}')" title="Прислать готовые ролики в Telegram-бота канала">📱 На телефон</button>
+             <button class="btn dark" onclick="phoneMode('${a.id}',0)" title="Агент снова публикует сам">🤖 Авто</button>`
+          : `<button class="btn dark" onclick="phoneMode('${a.id}',1)" title="Публикую сам через Edits: бот присылает ролики, время и подпись">📱 Через телефон</button>`) : ''}
+        ${a.phone ? `<button class="btn dark" onclick="openTikTok('${a.id}')" title="TikTok: вход и отложенная публикация через TikTok Studio">🎵 TikTok</button>` : ''}
+        ${a.id === 'rehab' ? `<button class="btn dark" onclick="openYouTube('${a.id}')" title="YouTube: Shorts и длинные ролики-сборники">▶️ YouTube</button>` : ''}
+        ${a.phone ? `<button class="btn dark" onclick="openCampaign('${a.id}')" title="Вставь ссылку на YouTube — офис сам нарежет клипы для кампании и поставит в TikTok">🎬 Нарезки</button>` : ''}
+        <button class="btn dark" onclick="openDrawer('${a.id}','videos')">🎞 Готовые</button>
+        <button class="btn dark" onclick="openDrawer('${a.id}','settings')">⚙ Настройки</button>
+        <button class="btn dark" onclick="openDrawer('${a.id}','log')">📜 Журнал</button>
+        ${cmds ? `<select class="btn dark" onchange="if(this.value){cmd('${a.id}',this.value);this.selectedIndex=0}">
+          <option value="">⚡ Команда…</option>${cmds}</select>` : ''}
+      </div></div></section>`;
+}
+function fitOffice(){
+  const o = $('#office'); if (!o) return;
+  const hh = document.querySelector('header').offsetHeight;
+  const k = Math.min((innerWidth - 12) / 1900, (innerHeight - hh - 16) / 900);
+  o.style.zoom = Math.max(.5, Math.min(k, 1.5));
+}
+addEventListener('resize', fitOffice);
+
+async function openRole(id){
+  CUR = null; $('#drawer').classList.add('open'); $('#dtabs').innerHTML='';
+  const r = await (await fetch('/api/roles?id='+id)).json();
+  if (!r.id){ closeDrawer(); return; }
+  $('#dtitle').textContent = `${r.name.toUpperCase()} · ${r.title}`;
+  $('#dbody').innerHTML = `<div style="display:flex;gap:12px;align-items:center">${sprite(r.color)}<div><p class="note"><b>${esc(r.title)}</b> · отдел «${esc(r.dept)}» · нанят ${esc(r.hired_at)} · опыт ${r.xp||0}</p>
+      <p class="note">${esc(r.about)}</p><p class="note">${r.busy?'⏳ ':''}${esc(r.last||'')}</p></div></div>
+    <div id="rmkt"></div>
+    <h4>📋 Дать задачу</h4>
+    <div style="display:flex;gap:6px"><input id="rtask" placeholder="Что сделать? Например: придумай 3 обложки для Топ-5" style="flex:1"><button class="btn go" onclick="roleTask('${r.id}','${esc(r.name)}')">Поручить</button></div>
+    <h4>🎓 Обучение и развитие</h4>
+    <div style="display:flex;gap:6px;flex-wrap:wrap"><input id="rtopic" placeholder="Тема обучения (пусто — по плану HR)" style="flex:1;min-width:200px">
+      <button class="btn" onclick="roleTrain('${r.id}', $('#rtopic').value)">🎓 На обучение</button>
+      <button class="btn" onclick="roleTrain('${r.id}','self')" title="Сам выберет, чему учиться">🌱 Саморазвитие</button></div>
+    <p class="empty" style="font-size:12px">Каждый день в 14:00 один из сотрудников сам уходит на саморазвитие (по очереди). После каждой задачи записывает урок.</p>
+    <h4>⚙ Права и рабочее место</h4>
+    <label class="note"><input type="checkbox" style="width:auto" ${r.web?'checked':''} onchange="roleUpd('${r.id}',{web:this.checked})"> может искать в интернете</label><br>
+    <label class="note"><input type="checkbox" style="width:auto" ${r.allow_bash?'checked':''} onchange="roleUpd('${r.id}',{allow_bash:this.checked})"> может запускать программы на ПК (нужно, например, дизайнеру для картинок — осторожно)</label>
+    <div class="form-row" style="margin-top:8px"><label>Рабочая папка</label><select class="btn" onchange="roleUpd('${r.id}',{workdir:this.value})">${r.workdirs.map(w=>`<option ${w===r.workdir?'selected':''} value="${w}">${w==='workspace'?'своя папка (workspace)':w==='office'?'ИИ-офис':w}</option>`).join('')}</select></div>
+    <div class="form-row"><label>Инструкция (как он работает — можно поправить)</label><textarea id="rinstr" style="min-height:160px">${esc(r.instructions)}</textarea>
+      <button class="btn" onclick="roleUpd('${r.id}',{instructions:$('#rinstr').value})">💾 Сохранить инструкцию</button></div>
+    <h4>📚 Чему научился</h4><div class="log">${esc(r.knowledge || 'Пока пусто — появится после обучения.')}</div>
+    <div style="height:12px"></div><button class="btn stop" onclick="roleFire('${r.id}')">🚪 Уволить</button>`;
+  roleMkt(r);
+}
+const WD = ['понедельник','вторник','среду','четверг','пятницу','субботу','воскресенье'];
+async function roleMkt(r){
+  const m = await (await fetch('/api/marketing')).json();
+  const sch = (m.schedule||[]).find(x=>x.id===r.id); if (!sch || !$('#rmkt')) return;
+  const mine = (m.history||[]).filter(h=>h.who===r.name).slice(0,3);
+  const plan = (m.plan||[]).filter(p=>p.author===r.name).slice(0,8);
+  $('#rmkt').innerHTML = `<h4>📈 Работа по каналам</h4>
+    <p class="note">Сам проводит планёрку по каналам раз в неделю — в ${WD[sch.day]} (если ПК был выключен — при следующем запуске). Его правила сразу применяют сценарист, публикаторы и совещания; сценарии идут в план видеостудии, задачи для тебя — на доску.</p>
+    <button class="btn go" onclick="mktRun('${r.id}')">▶ Провести планёрку сейчас</button>
+    ${mine.length ? mine.map(h=>`<div class="log" style="margin-top:8px"><b>${esc(h.at)}</b> · правил ${h.rules.length} · сценариев ${h.scripts}\n${esc(h.report)}${h.rules.length?'\n\nПравила:\n'+h.rules.map(x=>'• '+esc(x)).join('\n'):''}</div>`).join('') : '<p class="empty">Отчётов пока нет.</p>'}
+    ${plan.length ? `<p class="note" style="margin-top:8px"><b>Его сценарии в плане видеостудии:</b><br>${plan.map(p=>`${p.status==='planned'?'🕓':'🎬'} ${esc(p.title)}`).join('<br>')}</p>` : ''}`;
+}
+async function mktRun(id){ const r = await post('/api/marketing/run',{id}); toast(r.msg); }
+async function roleTask(id, name){ const title=$('#rtask').value.trim(); if(!title) return;
+  const t = await post('/api/tasks',{title, agent_name:name}); const r = await post('/api/tasks/run',{id:t.id}); toast(r.msg); refresh(); }
+async function roleTrain(id, topic){ const r = await post('/api/roles/train',{id, topic}); toast(r.msg); setTimeout(()=>openRole(id), 1500); }
+async function roleUpd(id, f){ const r = await post('/api/roles/update', Object.assign({id}, f)); toast(r.msg); }
+async function roleFire(id){ if(!confirm('Уволить сотрудника?')) return; const r = await post('/api/roles/fire',{id}); toast(r.msg); closeDrawer(); refresh(); }
+async function hireAI(){ const req=$('#hr_req').value.trim(); if(!req) return; const r = await post('/api/roles/hire',{request:req}); toast(r.msg); }
+function stat(v,l){ return `<div class="stat"><div class="v pix">${v ?? '—'}</div><div class="l">${l}</div></div>`; }
+
+function render(){
+  if (!$('#wingTop')) return;
+  $('#wingTop').innerHTML = DEPTS.map(deptRoom).join('') + rolesRoom();
+  $('#wingBottom').innerHTML = STATE.agents.map(hallRoom).join('');
+  fitOffice();
+  const open = STATE.tasks.filter(t => t.status !== 'done').length;
+  $('#taskcount').textContent = open ? `(${open})` : '';
+  $('#botchip').innerHTML = STATE.bot ? (STATE.bot_owner ? 'Telegram: <b>подключён</b>' : 'Telegram: напиши боту <b>/start</b>')
+                                      : 'Telegram: <b>не настроен</b>';
+  const sel = $('#newtaskagent'), keep = sel.value;
+  if (document.activeElement !== sel){
+    sel.innerHTML = '<option value="">общая (для меня)</option>' + STATE.agents.map(a=>`<option>${esc(a.name)}</option>`).join('') + '<option>ИИ-офис</option>'
+      + (STATE.roles||[]).map(r=>`<option value="${esc(r.name)}">👤 ${esc(r.name)} (${esc(r.title)})</option>`).join('');
+    sel.value = keep;
+  }
+  if ($('#tasksModal').classList.contains('open')) renderTasks();
+  if (document.activeElement !== $('#winmode')) $('#winmode').value = STATE.windows || 'hidden';
+  lifeSync();
+  const rl = STATE.reload || {}, uc = $('#updchip');
+  uc.style.display = (rl.pending || rl.error || PAGE_OLD) ? '' : 'none';
+  uc.style.cursor = PAGE_OLD ? 'pointer' : ''; uc.onclick = PAGE_OLD ? ()=>location.reload() : null;
+  uc.style.background = PAGE_OLD ? '#fdcb6e' : ''; uc.style.color = PAGE_OLD ? '#1d1d2b' : '';
+  uc.innerHTML = PAGE_OLD ? '🔄 <b>Офис обновлён — нажми здесь, чтобы обновить страницу</b>' : rl.error ? `⚠ <b>${esc(rl.error)}</b> — офис работает на старой версии`
+    : rl.pending ? `🔄 Новая версия офиса установится, когда закончится работа (${STATE.work})` : '';
+  if (PAGE_VER === null) PAGE_VER = STATE.ver;
+  else if (STATE.ver !== PAGE_VER) pageUpdate();
+}
+let PAGE_VER = null, UPD_TOLD = false, PAGE_OLD = false;
+function pageUpdate(){
+  const a = document.activeElement, typing = a && /INPUT|TEXTAREA|SELECT/.test(a.tagName);
+  const busy = $('#drawer').classList.contains('open') || document.querySelector('.modal.open') || typing;
+  if (!busy){ location.reload(); return; }
+  PAGE_OLD = true;
+  if (!UPD_TOLD){ UPD_TOLD = true; toast('Страница офиса обновилась — перезагрузится сама, когда закроешь окно'); }
+}
+let TT_TIMER = null;
+async function openTikTok(id){
+  CUR = null; $('#drawer').classList.add('open'); $('#dtabs').innerHTML='';
+  const m = await (await fetch('/api/tiktok')).json();
+  const t = (m.agents||[]).find(x=>x.id===id); if (!t){ closeDrawer(); return; }
+  $('#dtitle').textContent = `🎵 TIKTOK · ${t.name}`;
+  const st = t.stats||{}; const fmt = s => s ? `${s.slice(8,10)}.${s.slice(5,7)} ${s.slice(11,16)}` : '';
+  const icon = {scheduled:'🗓 запланирован', check:'❓ проверь в Studio', done:'✅ вышел', sent:'📱 в боте', skipped:'⏭ пропущен', failed:'⚠️ ошибка'};
+  $('#dbody').innerHTML = `
+    <label class="note"><input type="checkbox" style="width:auto" ${t.on?'checked':''} onchange="ttSet('${id}',{on:this.checked})"> TikTok для этого канала включён</label>
+    <h4>1. Загрузчик</h4>
+    ${m.installed ? '<p class="note">✅ установлен</p>' : `<p class="note">Нужен один раз (~100 МБ): программа, которая загружает ролики в TikTok Studio через браузер.</p>
+      <button class="btn go" onclick="ttInstall('${id}')" ${m.installing?'disabled':''}>⬇ Установить загрузчик TikTok</button>`}
+    ${m.msg ? `<p class="note">${esc(m.msg)}</p>` : ''}
+    <h4>2. Вход в аккаунт</h4>
+    <p class="note">${t.logged ? '✅ вход выполнен — сессия сохранена (как у Instagram)' : 'Не выполнен.'} Откроется окно браузера с TikTok — входишь сам (логин, пароль, код из SMS/почты). Офис пароль не видит и не хранит, только сессию.</p>
+    <button class="btn ${t.logged?'':'go'}" onclick="ttLogin('${id}')" ${m.installed?'':'disabled'}>🔑 ${t.logged?'Войти заново':'Войти в TikTok'}</button>
+    ${t.login ? `<p class="note">${esc(t.login)}</p>` : ''}
+    <h4>3. Публикация</h4>
+    <div class="form-row"><select class="btn" onchange="ttSet('${id}',{mode:this.value})">
+      <option value="auto" ${t.mode==='auto'?'selected':''}>🤖 Офис сам загружает в TikTok Studio с отложенной публикацией</option>
+      <option value="bot" ${t.mode==='bot'?'selected':''}>📱 Присылать в Telegram-бота, выкладываю сам</option></select></div>
+    <p class="note">${t.auto ? (t.live ? `⚠️ Запасной режим: отложенная публикация не получилась, офис публикует сам, когда подходит время (только пока ПК включён). «Загрузить сейчас» — снова попробовать отложенную.${t.pause?' ⏸ Пауза.':''}` : `Работает: офис заранее ставит ролики в TikTok Studio на нужные часы — даже если потом ПК выключен, они выйдут сами.${t.pause?' ⏸ Сейчас пауза.':''}`) : (t.mode==='auto' ? 'Пока не установлен загрузчик или нет входа — ролики идут в Telegram-бота.' : 'Ролики идут в Telegram-бота канала.')}</p>
+    ${t.auto ? `<button class="btn go" onclick="ttRun('${id}')" ${m.busy?'disabled':''}>▶ Загрузить сейчас</button>` : ''}
+    ${t.auto ? `<button class="btn dark" onclick="ttStats('${id}')" title="Посмотреть просмотры роликов в TikTok">👁 Просмотры</button>` : ''}
+    <button class="btn dark" onclick="ttReset('${id}')" title="Удалил ролики в TikTok и хочешь начать с чистого листа">🧹 Начать заново</button>
+    <p class="note">Свободные времена: ${t.next.map(fmt).join(', ') || 'всё занято'}</p>
+    <p class="note">Всего: запланировано ${st.scheduled||0} · вышло ${st.done||0} · в боте ${st.sent||0} · ошибок ${st.failed||0}</p>
+    <div id="campBox"></div>
+    <h4>Последние</h4>
+    ${t.posts.length ? `<div class="log">${t.posts.map(p=>`${icon[p.status]||p.status} ${fmt(p.slot||p.sent_at)}${p.views!=null?` · 👁 ${p.views}`:''} · ${esc(Array.from((p.caption||'').split('\n')[0]).slice(0,60).join(''))}${p.status==='failed'?'\n   '+esc(p.note||''):''}`).join('\n')}</div>` : '<p class="empty">Пока ничего.</p>'}
+    <p class="empty" style="font-size:12px">Время, хэштеги и количество: settings.txt офиса — TIKTOK_TIMES_${id.toUpperCase()} (часы через запятую) · TIKTOK_TAGS_${id.toUpperCase()} · TIKTOK_PER_DAY. Автозагрузка — неофициальный способ (как и у Instagram), TikTok может попросить проверку «я не робот» — тогда офис пришлёт ролики в бота.</p>`;
+  campLoad(id);
+  clearTimeout(TT_TIMER); TT_TIMER = setTimeout(()=>{ if ($('#drawer').classList.contains('open') && $('#dtitle').textContent.startsWith('🎵')) openTikTok(id); }, 8000);
+}
+async function openYouTube(id){
+  CUR = null; $('#drawer').classList.add('open'); $('#dtabs').innerHTML='';
+  const a = (STATE.agents||[]).find(x=>x.id===id) || {name:id};
+  $('#dtitle').textContent = `▶️ YOUTUBE · ${a.name}`;
+  if (!$('#ytBox')) $('#dbody').innerHTML = '<div id="ytBox"><p class="empty">Загружаю…</p></div>';
+  await ytLoad(id);
+  clearTimeout(TT_TIMER); TT_TIMER = setTimeout(()=>{ if ($('#drawer').classList.contains('open') && $('#dtitle').textContent.startsWith('▶️ YOUTUBE')) openYouTube(id); }, 8000);
+}
+async function ytLoad(id, force){
+  if (id !== 'rehab') return;
+  if (!force && document.querySelector('#ytBox details[open]')) return;   // не мешаем копировать промт / качать кадры
+  const y = await (await fetch('/api/youtube?agent='+id)).json(); if(!$('#ytBox')) return;
+  const fmt = s => s ? `${s.slice(8,10)}.${s.slice(5,7)} ${s.slice(11,16)}` : '';
+  const icon = {scheduled:'🗓 запланирован', done:'✅ вышел', skipped:'⏭ пропущен', failed:'⚠️ ошибка'};
+  const st = y.stats||{};
+  $('#ytBox').innerHTML = `<h4>▶️ YouTube Shorts (кружки 3:4 и видео из Telegram, без баннера)</h4>
+    <label class="note"><input type="checkbox" style="width:auto" ${y.on?'checked':''} onchange="ytSet('${id}',{on:this.checked})"> YouTube для этого канала включён</label>
+    <p class="note">${y.logged&&y.logged.channel ? `✅ вход выполнен: ${esc(y.logged.name||y.logged.channel)}` : 'Вход не выполнен.'} Откроется обычное окно Chrome — входишь в Google сам, открываешь YouTube Studio нужного канала и закрываешь окно. Пароль офис не видит.</p>
+    <button class="btn ${y.logged&&y.logged.channel?'':'go'}" onclick="ytLogin('${id}')" ${y.ready?'':'disabled'}>🔑 ${y.logged&&y.logged.channel?'Войти заново':'Войти в YouTube'}</button>
+    ${y.logged&&y.logged.channel ? `<button class="btn go" onclick="ytRun('${id}')">▶ Загрузить сейчас</button>` : ''}
+    ${y.logged&&y.logged.channel ? `<button class="btn dark" onclick="ytVerify('${id}')" title="Подтверждение по телефону: больше загрузок в день и свои обложки">📱 Подтвердить канал</button>` : ''}
+    ${y.login ? `<p class="note">${esc(y.login)}</p>` : ''}${y.pause?'<p class="note">⏸ Пауза после ошибок.</p>':''}
+    <p class="note">Свободные времена: ${y.next.map(fmt).join(', ') || 'всё занято'} · запланировано ${st.scheduled||0} · ошибок ${st.failed||0}</p>
+    ${y.posts.length ? `<div class="log">${y.posts.map(p=>`${icon[p.status]||p.status} ${fmt(p.slot||p.sent_at)} · ${esc(Array.from(p.title||'').slice(0,60).join(''))}${p.video_id?` · <a href="https://youtube.com/shorts/${esc(p.video_id)}" target="_blank">ссылка</a>`:''}${p.status==='failed'?'\n   '+esc(p.note||''):''}`).join('\n')}</div>` : ''}
+    <p class="empty" style="font-size:12px">Время: settings.txt — YT_TIMES_REHAB · хэштеги: YT_TAGS_REHAB.</p>
+    ${longHtml(id, y.long)}`;
+}
+function longHtml(id, L){
+  if (!L) return '';
+  const st = {building:'⏳ собирается', built:'✅ готов', uploading:'⬆ загружается', published:'▶️ опубликован',
+              scheduled:'🗓 запланирован', failed:'⚠️ не собрался'};
+  const dn = ['пн','вт','ср','чт','пт','сб','вс'];
+  const days = (L.days||'').split(/[^0-9]+/).filter(x=>x!=='').map(x=>dn[+x]||x).join(', ');
+  const fmt = s => s ? `${s.slice(8,10)}.${s.slice(5,7)} ${s.slice(11,16)}` : '';
+  const q = x => `/api/youtube/long/file?agent=${id}&id=${encodeURIComponent(x.id)}`;
+  return `<h4 style="margin-top:16px">🎬 Длинные ролики — сборник 20–30 мин (16:9, знак REHAB FAN LIVE)</h4>
+    <p class="note">${L.on ? `Агент собирает сам: ${esc(days)}. ${L.auto ? 'Публикует сам.' : 'Выходит после кнопки «Опубликовать».'}` : 'Автосборка выключена (YT_LONG_REHAB=0).'}</p>
+    <button class="btn" onclick="longBuild('${id}')" ${L.busy?'disabled':''}>🎬 ${L.busy?'Собирается…':'Собрать сейчас'}</button>
+    ${(L.items||[]).map(x=>`<div class="note" style="margin-top:10px">${st[x.status]||esc(x.status)} · ${fmt(x.created)}${x.total?` · ${Math.round(x.total/60)} мин`:''}${x.title?`<br><b>${esc(x.title)}</b>`:''}<br>${esc(x.msg||'')}
+      ${x.status==='built' ? `<br><img src="${q(x)}&f=thumb&v=${x.own_cover?'own':'ai'}" style="max-width:320px;width:100%;border-radius:8px;margin:6px 0" onerror="this.remove()">
+        <br><span class="note">${x.own_cover ? '🖼 Обложка — твоя' : '🖼 Обложка — от агента'}</span><br>
+        <a href="${q(x)}&f=video" target="_blank">▶ посмотреть ролик</a>&nbsp;
+        <button class="btn go" onclick="longPub('${id}','${esc(x.id)}')">⬆ Опубликовать</button>
+        ${x.frames ? `<details style="margin-top:8px"><summary>🎨 Сделать обложку самому (ChatGPT): кадры и промт</summary>
+          <p class="note">1) Скачай кадры (клик → сохранить), 2) приложи их в ChatGPT вместе с промтом, 3) загрузи готовую обложку сюда.</p>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">${[1,2,3,4].slice(0,x.frames).map(n=>`<a href="${q(x)}&f=frame${n}" download="kadr_${n}.jpg" target="_blank"><img src="${q(x)}&f=frame${n}" style="height:110px;border-radius:6px"></a>`).join('')}</div>
+          <textarea id="lp_${esc(x.id)}" readonly style="width:100%;height:150px;margin-top:6px">${esc(x.prompt||'')}</textarea>
+          <button class="btn dark" onclick="navigator.clipboard.writeText($('#lp_${esc(x.id)}').value).then(()=>toast('Промт скопирован'))">📋 Скопировать промт</button>
+          <label class="btn dark" style="cursor:pointer">⬆ Загрузить свою обложку<input type="file" accept="image/*" style="display:none" onchange="longCover('${id}','${esc(x.id)}',this.files[0])"></label>
+        </details>` : ''}` : ''}
+      ${x.video_id ? ` · <a href="https://youtu.be/${esc(x.video_id)}" target="_blank">открыть на YouTube</a>` : ''}</div>`).join('')}`;
+}
+async function longCover(id, bid, file){
+  if (!file) return;
+  const data = await new Promise(r=>{ const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(file); });
+  toast('Загружаю обложку…');
+  const r = await post('/api/youtube/long/cover',{agent:id, id:bid, data}); toast(r.msg); setTimeout(()=>ytLoad(id,true),800);
+}
+async function longBuild(id){ const r = await post('/api/youtube/long/build',{agent:id}); toast(r.msg); setTimeout(()=>ytLoad(id),1500); }
+async function longPub(id, bid){ if(!confirm('Загрузить длинный ролик на YouTube? Он выйдет по расписанию (YT_LONG_TIME в settings.txt, сейчас 09:00).')) return; const r = await post('/api/youtube/long/publish',{agent:id, id:bid}); toast(r.msg); setTimeout(()=>ytLoad(id),1500); }
+async function ytLogin(id){ const r = await post('/api/youtube/login',{agent:id}); toast(r.msg); setTimeout(()=>ytLoad(id),1500); }
+async function ytVerify(id){ const r = await post('/api/youtube/verify',{agent:id}); toast(r.msg); setTimeout(()=>ytLoad(id,true),1500); }
+async function ytRun(id){ const r = await post('/api/youtube/run',{agent:id}); toast(r.msg); }
+async function ytSet(id, o){ const r = await post('/api/youtube/set',{agent:id, ...o}); toast(r.msg); ytLoad(id); }
+async function campLoad(id){
+  if (document.querySelector('#campBox details[open]')) return;   // не мешаем заполнять форму
+  const m = await (await fetch('/api/campaigns?agent='+id)).json(); if(!$('#campBox')) return;
+  const st = {new:'⏳ в очереди', download:'⬇ скачиваю', transcribe:'📝 расшифровка', pick:'🧠 выбираю моменты', cut:'✂ режу',
+    ready:'✅ готово', failed:'⚠️ ошибка'};
+  const mm = s => `${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
+  const fmt = s => s ? `${s.slice(8,10)}.${s.slice(5,7)} ${s.slice(11,16)}` : '';
+  $('#campBox').innerHTML = `<h4>🎬 Нарезки для кампаний (без логотипа канала)</h4>` +
+    (m.items.map(c=>`<div class="log" style="margin-bottom:8px"><b>${esc(c.name)}</b> · ${st[c.status]||c.status} ${c.status!=='ready'&&c.note?'— '+esc(c.note):''}${c.ends?` · до ${esc(c.ends)}`:''}
+${c.clips.map((k,i)=>`${String(i+1).padStart(2)}. ${mm(k.start)}–${mm(k.end)} ${esc(k.title)} · ${k.tt==='done'&&k.tt_id?`✅ <a href="https://www.tiktok.com/@${esc(m.user)}/video/${k.tt_id}" target="_blank">ссылка</a>${k.views!=null?' 👁 '+k.views:''}`:k.tt==='scheduled'?'🗓 '+fmt(k.slot):'⏳ ждёт очереди'}`).join('\n')}</div>
+      ${c.status==='failed'?`<button class="btn" onclick="campRetry(${c.id},'${id}')">↻ Попробовать снова</button>`:''}
+      ${c.status==='ready'?`<button class="btn" onclick="campMore(${c.id},'${id}')">➕ Ещё 12 нарезок из этого выпуска</button>`:''}`).join('') || '<p class="empty">Пока нет.</p>') +
+    `<div class="log" style="margin-bottom:8px"><b>👀 Слежу за каналами YouTube</b> — новый выпуск офис сам нарежет и поставит в TikTok<br>
+      ${(m.watch||[]).map(w=>`${esc(w.url)} · проверено ${fmt(w.checked)} <button class="btn" onclick="watchDel(${w.id},'${id}')">✕</button>`).join('<br>') || 'пока ни за кем'}
+      <div class="form-row" style="display:flex;gap:6px;margin-top:6px"><input id="wt_url" placeholder="Ссылка на канал YouTube (youtube.com/@…)"><button class="btn" onclick="watchAdd('${id}')">＋ Следить</button></div></div>` +
+    `<details><summary class="note" style="cursor:pointer">＋ Новая кампания</summary>
+      <p class="note">Вставь ссылку на видео YouTube и правила кампании (можно скопировать прямо со страницы Prime Oracles). Офис скачает видео, выберет лучшие моменты (без финала и спойлеров), смонтирует вертикальные клипы без нашего логотипа и поставит их в TikTok каждые 2 часа.</p>
+      <div class="form-row"><input id="cp_url" placeholder="Ссылка на видео YouTube"></div>
+      <div class="form-row"><input id="cp_name" placeholder="Название (для себя)"></div>
+      <div class="form-row"><input id="cp_tags" placeholder="Хэштеги, например #городкрыс #шоу"></div>
+      <div class="form-row"><input id="cp_mention" placeholder="Упоминание в описании, например «Полный выпуск — на канале …»"></div>
+      <div class="form-row"><input id="cp_rules" placeholder="Правила кампании: что брать, что нельзя (финал, спойлеры…)"></div>
+      <div class="form-row" style="display:flex;gap:6px"><input id="cp_count" type="number" value="12" style="width:90px" title="Сколько клипов"><input id="cp_ends" type="date" title="Конец кампании"></div>
+      <button class="btn go" onclick="campStart('${id}')">▶ Нарезать и поставить в TikTok</button></details>`;
+}
+async function openCampaign(id){
+  await openTikTok(id);
+  setTimeout(()=>{ const d = document.querySelector('#campBox details'); if (d) { d.open = true; d.scrollIntoView({behavior:'smooth'}); $('#cp_url') && $('#cp_url').focus(); } }, 700);
+}
+async function campStart(id){ const r = await post('/api/campaign/start',{agent:id,url:$('#cp_url').value,name:$('#cp_name').value||'',
+  tags:$('#cp_tags').value,mention:$('#cp_mention').value,rules:$('#cp_rules').value,count:$('#cp_count').value,ends:$('#cp_ends').value}); toast(r.msg); setTimeout(()=>campLoad(id),1500); }
+async function watchAdd(id){ const r = await post('/api/watch/add',{agent:id,url:$('#wt_url').value}); toast(r.msg); setTimeout(()=>campLoad(id),1500); }
+async function watchDel(wid,id){ const r = await post('/api/watch/del',{id:wid}); toast(r.msg); setTimeout(()=>campLoad(id),800); }
+async function campMore(cid,id){ const r = await post('/api/campaign/more',{id:cid,count:12}); toast(r.msg); setTimeout(()=>campLoad(id),1500); }
+async function campRetry(cid,id){ const r = await post('/api/campaign/retry',{id:cid}); toast(r.msg); setTimeout(()=>campLoad(id),1500); }
+async function ttInstall(id){ const r = await post('/api/tiktok/install',{}); toast(r.msg); setTimeout(()=>openTikTok(id),1000); }
+async function ttLogin(id){ const r = await post('/api/tiktok/login',{agent:id}); toast(r.msg); setTimeout(()=>openTikTok(id),1000); }
+async function ttRun(id){ const r = await post('/api/tiktok/run',{agent:id}); toast(r.msg); setTimeout(()=>openTikTok(id),1000); }
+async function ttReset(id){ if(!confirm('Забыть всё, что уже загружалось в TikTok, и начать заново? (сами ролики в TikTok удаляешь ты)')) return;
+  const r = await post('/api/tiktok/reset',{agent:id}); toast(r.msg); setTimeout(()=>openTikTok(id),500); }
+async function ttStats(id){ const r = await post('/api/tiktok/stats',{agent:id}); toast(r.msg); }
+async function ttSet(id,f){ const r = await post('/api/tiktok/set', Object.assign({agent:id}, f)); toast(r.msg); setTimeout(()=>openTikTok(id),500); }
+async function phoneSend(id){ const r = await post('/api/phone/send',{agent:id}); toast(r.msg); }
+async function phoneMode(id,on){
+  if (on && !confirm('Включить публикацию через телефон?\n\nАгент перестанет выкладывать сам: бот канала будет присылать ролики, время и подпись, ты ставишь их в очередь в Edits.')) return;
+  const r = await post('/api/phone/mode',{agent:id,on}); toast(r.msg); setTimeout(refresh,1500); }
+async function setWin(mode){ const r = await post('/api/windows',{mode}); toast(r.msg); }
+async function restartOfficeTop(){
+  if(!confirm('Перезапустить офис?\n\nАгенты каналов продолжат работать. Текущая нарезка/рендер в офисе прервётся и продолжится после запуска.')) return;
+  const r = await post('/api/office/restart',{}); toast(r.msg);
+  const t0 = Date.now();
+  const wait = async () => { try { await fetch('/api/state',{cache:'no-store'}); if (Date.now()-t0 > 3000) return location.reload(); } catch(e) {}
+    if (Date.now()-t0 < 60000) setTimeout(wait, 1500); else location.reload(); };
+  setTimeout(wait, 2500);
+}
+async function shutdown(){
+  if(!confirm('Выключить офис и всех агентов?\n\nЗапустить снова — start_office.bat (агенты включатся вместе с офисом).')) return;
+  const r = await post('/api/shutdown',{agents:true}); toast(r.msg);
+  setTimeout(()=>document.body.innerHTML='<p style="padding:40px;font:16px Rubik">Офис выключен. Запустить снова — start_office.bat</p>',800);
+}
+
+async function refresh(){
+  try{
+    const r = await fetch('/api/state'); STATE = await r.json();
+    $('#clock').textContent = STATE.time.slice(0,5);
+    try { drawLaunch(); if (!refresh._go) { refresh._go = 1; setTimeout(goPanel, 50); } } catch (e) {}
+    render();
+  }catch(e){ $('#clock').textContent = 'нет связи'; }
+}
+async function post(url, body){
+  const r = await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  return r.json();
+}
+function toast(msg){ const t=$('#toast'); t.textContent=msg; t.style.display='block'; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display='none',4500); }
+async function act(agent, action){
+  if (action==='stop' && !confirm('Остановить агента?')) return;
+  toast('…'); const r = await post('/api/action',{agent,action}); toast(r.msg); setTimeout(refresh,1500);
+}
+let JOB = null, JOBS = [], SEEN_DONE = new Set(), JOBS_INIT = false;
+async function cmd(agent, command){
+  const r = await post('/api/action',{agent,action:'command',command});
+  if (r.error){ toast(r.error); return; }
+  toast(r.msg); JOB = r.job.id; openJobs();
+}
+function openJobs(){ $('#jobsModal').classList.add('open'); loadJobs(); }
+async function loadJobs(){
+  const r = await (await fetch('/api/jobs')).json(); JOBS = r.jobs;
+  const running = JOBS.filter(j=>j.rc===null).length;
+  $('#jobrun').textContent = running ? `(${running} ⏳)` : '';
+  JOBS.filter(j=>j.rc!==null && !SEEN_DONE.has(j.id)).forEach(j=>{
+    if (JOBS_INIT) toast(`${j.rc===0?'✅':'⚠️'} ${j.agent_name}: «${j.name}» — готово, смотри 🧾 Результаты`);
+    SEEN_DONE.add(j.id); });
+  JOBS_INIT = true;
+  if (!$('#jobsModal').classList.contains('open')) return;
+  if (!JOB && JOBS.length) JOB = JOBS[0].id;
+  $('#joblist').innerHTML = JOBS.map(j=>`<div class="jobitem ${j.id===JOB?'on':''}" onclick="JOB='${j.id}';loadJobs()">
+     ${j.rc===null?'⏳':j.rc===0?'✅':'⚠️'} ${esc(j.name)}<small>${esc(j.agent_name)} · ${j.started}${j.finished?' → '+j.finished:''}</small></div>`).join('')
+     || '<p class="empty">Это окно — для отчётов разовых команд: «Анализ канала», «Идеи для съёмки», «Собрать Топ-5» и т.д. Их запускают в списке «⚡ Команда…» под каждым агентом. Пока ты ничего не запускал — поэтому пусто.</p>';
+  if (JOB){
+    const o = await (await fetch('/api/job?id='+JOB)).json();
+    const j = o.job || {};
+    $('#jobhead').textContent = j.name ? `${j.agent_name}: «${j.name}» — ${j.rc===null?'выполняется…':j.rc===0?'готово':'завершилось с ошибкой'}` : '';
+    const box = $('#jobout'); const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+    box.textContent = o.output || (j.rc===null ? 'Запускаю… (первые строки появятся через несколько секунд)' : '(пусто)');
+    if (atEnd) box.scrollTop = box.scrollHeight;
+  }
+}
+
+// ---- боковая панель
+let CURROLE = null;
+function openDrawer(id, tab){ CUR=id; if (tab.startsWith('role:')){ CURROLE = tab.slice(5); tab='role'; } else CURROLE = null; CURTAB=tab; const a=STATE.agents.find(x=>x.id===id);
+  $('#dtitle').textContent = a.name.toUpperCase(); $('#drawer').classList.add('open'); drawTab(); }
+function closeDrawer(){ $('#drawer').classList.remove('open'); CUR=null; }
+function drawTab(){
+  $('#dtabs').innerHTML = (CURROLE ? [['role','👤 '+CURROLE]] : []).concat([['overview','📊 Обзор'],['videos','🎞 Готовые'],['settings','⚙ Настройки'],['qa','🔍 Контролёр'],['opt','📈 Оптимизатор'],['log','📜 Журнал']])
+    .map(([k,l])=>`<div class="tab ${k===CURTAB?'on':''}" onclick="CURTAB='${k}';drawTab()">${l}</div>`).join('');
+  ({overview:loadOverview, log:loadLog, videos:loadVideos, settings:loadSettings, qa:loadQA, opt:loadOpt, role:loadRole})[CURTAB]();
+}
+async function loadOverview(){
+  const a = (STATE.agents || []).find(x => x.id === CUR) || {};
+  const s = a.stats || {};
+  let rep = {}; try { const d = await (await fetch('/api/jarvis/report?days=7&agent=' + CUR, {cache:'no-store'})).json(); rep = (d.agents || [])[0] || {}; } catch {}
+  const badge = a.status === 'off' ? '<span class="pill paused">⏸ остановлен</span>'
+    : a.status === 'error' ? '<span class="pill failed">⚠️ ошибка</span>'
+    : a.status === 'busy' ? '<span class="pill working">⚙️ в работе</span>' : '<span class="pill done">🟢 работает</span>';
+  const fol = (rep.followers && (rep.followers.followers ?? rep.followers.growth_followers)) ?? '—';
+  const tt = rep.tiktok || {}, ig = rep.instagram_reels || {};
+  const tile = (ic, n, lbl) => `<div class="ovt"><div class="ovn">${ic} ${n ?? '—'}</div><div class="ovl">${lbl}</div></div>`;
+  const act = a.running && a.activity ? a.activity : (a.running ? 'ждёт своего времени по расписанию' : 'остановлен — нажми «Запустить»');
+  $('#dbody').innerHTML = `
+    <div class="ovhead">
+      <div><div style="font-size:20px;font-weight:800">${esc(a.name || CUR)} ${badge}</div>
+        <div class="muted">${a.instagram ? '@' + esc(a.instagram) : 'канал'} · публикует в Instagram, TikTok, YouTube</div></div>
+      <div class="row">
+        <button class="btn ${a.running ? '' : 'go'}" onclick="agentAct('${a.running ? 'stop' : 'start'}')">${a.running ? '⏸ Остановить' : '▶ Запустить'}</button>
+      </div>
+    </div>
+    <div class="ovgrid">
+      ${tile('👥', fol, 'подписчиков')}
+      ${tile('📅', s.today, 'опубликовано сегодня')}
+      ${tile('🎬', s.ready, 'готовых роликов')}
+      ${tile('📥', s.queue, 'в очереди на нарезку')}
+      ${tile('👁', (tt.views || 0) + (ig.views || 0) || '—', 'просмотров за 7 дней')}
+      ${tile('📈', tt.posted ?? s.posts_total, 'всего опубликовано')}
+    </div>
+    <div class="ovcard"><b>⚙️ Чем занят сейчас</b><div style="margin-top:6px">${esc(act)}${a.active_role ? ` <span class="pill working">${esc(a.active_role)}</span>` : ''}</div>
+      ${a.activity_at ? `<div class="muted" style="margin-top:4px">последняя запись в ${esc(a.activity_at)}</div>` : ''}</div>
+    ${(a.errors && a.errors.length) ? `<div class="ovcard" style="border-color:#c0392b"><b style="color:#ff8da3">⚠️ Проблемы</b>${a.errors.map(e => `<div class="muted" style="margin-top:4px">${esc(e)}</div>`).join('')}</div>` : ''}
+    <div class="row" style="margin-top:14px">
+      <button class="btn go" onclick="CURTAB='videos';drawTab()">🎬 Готовые ролики${s.ready ? ' (' + s.ready + ')' : ''}</button>
+      <button class="btn" onclick="CURTAB='settings';drawTab()">⚙ Настройки канала</button>
+      <button class="btn dark" onclick="CURTAB='log';drawTab()">📜 Подробный журнал</button>
+    </div>
+    ${s.last_post && s.last_post.url ? `<div class="muted" style="margin-top:10px">Последняя публикация: <a href="${esc(s.last_post.url)}" target="_blank">открыть</a></div>` : ''}`;
+}
+async function agentAct(action){ const r = await post('/api/action', { agent: CUR, action }); toast(r.msg); setTimeout(() => { if (CURTAB === 'overview') loadOverview(); }, 1500); }
+async function loadLog(){
+  const r = await (await fetch('/api/log?agent='+CUR)).json();
+  $('#dbody').innerHTML = `<div class="log">${esc(r.lines.slice(-150).join('\n')) || 'пусто'}</div>`;
+  const b=$('#dbody'); b.scrollTop=b.scrollHeight;
+}
+async function loadVideos(){
+  const r = await (await fetch('/api/prepared?agent='+CUR)).json();
+  $('#dbody').innerHTML = r.items.length ? `<p class="empty">Ролики, которые ждут публикации. Не нравится — удали, агент подготовит замену.</p>
+   <div class="vids">${r.items.map((v,i)=>`<div class="vid">
+     <video src="/video?agent=${CUR}&name=${encodeURIComponent(v.name)}" controls preload="metadata"></video>
+     <div><div class="meta">${esc(v.name)} · ${v.made}${v.dur?` · ${v.dur} сек`:''} · ${v.size_mb} МБ</div>
+       <textarea id="cap_${i}" placeholder="Подпись под постом">${esc(v.caption)}</textarea>
+       <div class="bar">
+         <button class="btn" onclick="saveCap('${esc(v.name)}',${i})">💾 Сохранить подпись</button>
+         <button class="btn dark" onclick="aiCap('${esc(v.name)}',${i})">✨ Улучшить (ИИ)</button>
+         <button class="btn go" onclick="pubNow('${esc(v.name)}',${i})">🚀 Опубликовать сейчас</button>
+         <button class="btn stop" onclick="delVid('${esc(v.name)}')">🗑 Удалить</button>
+       </div></div></div>`).join('')}</div>`
+   : '<p class="empty">Готовых роликов сейчас нет.</p>';
+}
+async function saveCap(name,i){ const r = await post('/api/prepared/caption',{agent:CUR,name,caption:$('#cap_'+i).value}); toast(r.msg); }
+async function pubNow(name,i){
+  if(!confirm('Опубликовать этот ролик прямо сейчас?')) return;
+  await post('/api/prepared/caption',{agent:CUR,name,caption:$('#cap_'+i).value});   // сначала сохраняем подпись
+  const r = await post('/api/prepared/publish',{agent:CUR,name}); toast(r.msg);
+}
+async function delVid(name){ if(!confirm('Удалить этот ролик? Он не будет опубликован.')) return;
+  const r = await post('/api/prepared/delete',{agent:CUR,name}); toast(r.msg); loadVideos(); }
+async function loadSettings(){
+  const r = await (await fetch('/api/settings?agent='+CUR)).json();
+  const ch = await (await fetch('/api/channels?agent='+CUR)).json();
+  const st = {ok:'✅', missing:'⚠️ не найден', unknown:'⏳ проверится при запуске'};
+  const chHTML = ch.ok ? `<h4>📡 Telegram-каналы, откуда беру видео</h4>
+    ${ch.items.map(c=>`<div class="form-row" style="display:flex;gap:6px;align-items:center">
+      <span style="flex:1">${st[c.status]} ${c.title?`<b>${esc(c.title)}</b> · `:''}<code style="opacity:.7">${esc(c.raw)}</code></span>
+      <button class="btn stop" onclick="chDel('${esc(c.raw)}')" title="Убрать канал">✕</button></div>`).join('')}
+    <div style="display:flex;gap:6px;margin:6px 0 4px"><input id="ch_new" placeholder="t.me/имя, @имя или номер -100…">
+      <button class="btn go" onclick="chAdd()">＋ Добавить</button></div>
+    <p class="note">Аккаунт агента в Telegram должен быть подписан на канал. Приватный канал — впиши его номер (-100…). После изменения агент перезапустится сам.</p><hr>` : '';
+  $('#dbody').innerHTML = chHTML + `<p class="empty">Ключи и пароли здесь не показываются и не меняются. После сохранения перезапусти агента.</p>` +
+   r.items.map(s=>`<div class="form-row"><label>${esc(s.label)} <code style="opacity:.6">${s.key}</code></label>
+     <div style="display:flex;gap:6px"><input value="${esc(s.value)}" id="set_${s.key}"><button class="btn go" onclick="saveSet('${s.key}')">💾</button></div></div>`).join('');
+}
+async function loadRole(){
+  const r = await (await fetch(`/api/role?agent=${CUR}&role=${encodeURIComponent(CURROLE)}`)).json();
+  const s = r.stats || {};
+  const facts = {'Разведчик':`В очереди на монтаж: <b>${s.queue ?? '—'}</b>`, 'Монтажёр':`Готово впрок: <b>${s.ready ?? '—'}</b>`,
+    'Публикатор':`Сегодня вышло: <b>${s.today ?? '—'}</b>, всего постов: <b>${s.posts_total ?? '—'}</b>`, 'Аналитик':`Постов всего: <b>${s.posts_total ?? '—'}</b>`}[CURROLE] || '';
+  const titles = {'Разведчик':'Лучшее в очереди','Публикатор':'Последние публикации','Аналитик':'Самые просматриваемые'}[CURROLE];
+  $('#dbody').innerHTML = `<p class="note">${esc(r.about)}</p><p class="note">${facts}</p>
+    ${r.commands.length ? `<div class="bar" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">${r.commands.map(c=>`<button class="btn go" onclick="cmd('${CUR}','${esc(c)}')">⚡ ${esc(c)}</button>`).join('')}</div>` : ''}
+    ${CURROLE==='Монтажёр' ? `<button class="btn" onclick="CURTAB='videos';CURROLE=CURROLE;drawTab()">🎞 Открыть готовые ролики</button><div style="height:10px"></div>` : ''}
+    ${r.items.length ? `<h4>${titles}</h4>${r.items.map(i=>`<div class="prop" style="padding:8px"><a class="ig" href="${i.url}" target="_blank">${esc(i.at)} ↗</a> ${esc(i.caption)}</div>`).join('')}` : ''}
+    <h4>Что делал (${r.lines.length})</h4><div class="log">${esc(r.lines.slice().reverse().join('\n')) || 'Пока ничего — в журнале нет его записей.'}</div>`;
+}
+async function staffGet(key){ return (await fetch('/api/staff?key='+key)).json(); }
+async function loadQA(){
+  const r = await staffGet('qa:'+CUR);
+  $('#dbody').innerHTML = `<p class="note">🔍 Контролёр качества каждые 10 минут проверяет готовые ролики: подпись, мат, ссылки, длину, повторы.</p>
+   <button class="btn" onclick="staffRun('qa')">Проверить сейчас</button><div style="height:12px"></div>` +
+   (r.issues.length ? r.issues.map(i=>`<div class="prop"><b>${esc(i.name)}</b><ul>${i.problems.map(p=>`<li>${esc(p)}</li>`).join('')}</ul>
+     <button class="btn" onclick="CURTAB='videos';drawTab()">Открыть готовые ролики</button></div>`).join('')
+     : `<p class="note">${r.last ? '✅ Замечаний нет. ' + esc(r.last) : 'Ещё не проверял — нажми «Проверить сейчас».'}</p>`);
+}
+async function loadOpt(){
+  const r = await staffGet('opt:'+CUR);
+  $('#dbody').innerHTML = `<p class="note">📈 Оптимизатор раз в 6 часов разбирает статистику Instagram и предлагает, что поменять.</p>
+   <button class="btn" onclick="staffRun('opt')">Проанализировать сейчас</button><div style="height:12px"></div>` +
+   (r.notes.length ? r.notes.map(n=>`<p class="note">${esc(n)}</p>`).join('') : '<p class="note">Ещё не анализировал.</p>') +
+   r.proposals.map(p=>`<div class="prop">💡 <b>${esc(p.key)} → ${esc(p.value)}</b><div class="note">${esc(p.why)}</div>
+     <button class="btn go" onclick="applyProp('${esc(p.key)}','${esc(p.value)}')">Применить</button></div>`).join('');
+}
+async function staffRun(what){ toast('…'); const r = await post('/api/staff/run',{what,agent:CUR}); toast(r.msg); drawTab(); }
+async function applyProp(key,value){ const r = await post('/api/staff/run',{what:'apply',agent:CUR,key,value}); toast(r.msg); }
+
+// ---- сотрудники администрации
+async function openStaff(key){
+  CUR = null; $('#drawer').classList.add('open'); $('#dtabs').innerHTML='';
+  const r = await staffGet(key);
+  const [title, about, run] = STAFF_INFO[key];
+  $('#dtitle').textContent = title.toUpperCase() + `  · ур. ${r.level||1}`;
+  const hist = r.reports.length ? `<h4>Журнал работы (опыт: ${r.xp||0})</h4><div class="log">${esc(r.reports.join('\n'))}</div>` : '';
+  const body = (r.text ? `<div class="log" id="stafftext">${esc(r.text)}</div>` : '') +
+    (r.notes||[]).map(n=>`<p class="note">${esc(n)}</p>`).join('') +
+    ((r.issues||[]).length ? `<div class="prop"><b>Замечания</b><ul>${r.issues.map(i=>`<li>${esc(typeof i==='string'?i:i.name+': '+i.problems.join(', '))}</li>`).join('')}</ul></div>` : '');
+  let extra = '';
+  if (key==='guard') extra = `<label class="note"><input type="checkbox" style="width:auto" ${r.autorestart?'checked':''} onchange="guardToggle(this.checked)"> Охранник на посту</label>`;
+  if (key==='hr') extra = `<h4>👤 Нанять ИИ-сотрудника (любая должность)</h4>
+      <div class="form-row"><label>Кто нужен и для чего</label><textarea id="hr_req" style="min-height:80px" placeholder="Например: найми дизайнера — делать обложки для Reels и улучшать вид офиса"></textarea></div>
+      <button class="btn go" onclick="hireAI()">🔎 Найти и нанять</button>
+      <p class="note">HR сам придумает сотрудника (имя, должность, инструкцию), посадит в «Новые сотрудники» и сразу отправит на обучение.</p>
+      <h4 style="margin-top:20px">📺 Нанять новый канал (копия юмор-агента)</h4><div class="form-row"><label>Имя отдела</label><input id="hr_name" placeholder="Например: Авто-угар"></div>
+      <div class="form-row"><label>id латиницей (папка будет F:\\id_agent)</label><input id="hr_id" placeholder="auto"></div>
+      <div class="form-row"><label>Ниша</label><select class="btn" id="hr_niche">${r.niches.map(n=>`<option>${n}</option>`).join('')}<option value="">своя (впишу запросы)</option></select></div>
+      <div class="form-row"><label>Свои поисковые запросы через | (для своей ниши)</label><input id="hr_q" placeholder="приколы на рыбалке|рыбаки смешно"></div>
+      <div class="form-row"><label>Название канала (водяной знак)</label><input id="hr_ch" placeholder="АВТО-УГАР"></div>
+      <button class="btn go" onclick="hireClone()">Нанять</button>
+      <p class="note" style="margin-top:12px">Своего агента (не копию) можно подключить кнопкой «➕ Нанять агента» в шапке.</p>`;
+  $('#dbody').innerHTML = `<p class="note">${esc(about)}</p>` +
+    (run ? `<button class="btn go" onclick="staffNow('${key}')">Выполнить сейчас</button><div style="height:12px"></div>` : '') +
+    extra + `<div id="staffbody">${body}</div>` + hist + `<div id="staffedu"></div>`;
+  if (key!=='brain' && key!=='studio') staffEdu('staff_'+key);
+}
+async function staffEdu(rid){
+  const r = await (await fetch('/api/roles?id='+rid)).json(); const box=$('#staffedu'); if(!box) return;
+  box.innerHTML = `<h4>🎓 Обучение</h4><div style="display:flex;gap:6px"><input id="edu_t" autocomplete="off" placeholder="Тема (пусто — сам выберет, чему учиться)">
+    <button class="btn go" onclick="eduGo('${rid}')">Отправить</button></div>
+    <h4>📚 Чему научился</h4><div class="log">${esc(r.knowledge || 'Пока не учился.')}</div>`;
+}
+async function eduGo(rid){ const t=$('#edu_t').value.trim(); const r = await post('/api/roles/train',{id:rid, topic:t||'self'}); toast(r.msg); }
+const WHO_COLOR = {'Директор':0,'Аналитик':3,'Сценарист':11,'Исследователь трендов':9,'Исследователь':9,'Юрист':6,'Наставник':2};
+async function openBrain(){
+  CUR = null; $('#drawer').classList.add('open'); $('#dtabs').innerHTML=''; $('#dtitle').textContent='ОТДЕЛ РАЗВИТИЯ (ИИ)';
+  const r = await (await fetch('/api/brain')).json();
+  const m = r.meetings[0];
+  $('#dbody').innerHTML = `<p class="note">Мозг офиса — Claude Code на твоём ПК (подписка Claude, без отдельной оплаты). Каждый день в ${esc(r.meeting_at)}
+    сотрудники проводят совещание: смотрят цифры обоих каналов, ищут тренды в интернете, спорят и выдают идеи. Выводы копятся в базе знаний — так офис учится.</p>
+    <p class="note">${r.found ? '🟢 Claude Code найден' : '🔴 Claude Code не найден — должен запускаться командой «claude»'} · ${esc(r.last||'')}</p>
+    <button class="btn go" onclick="meetNow()" ${r.busy?'disabled':''}>${r.busy?'⏳ Совещание идёт…':'🧠 Провести совещание сейчас'}</button>
+    ${m ? `<h4>Совещание ${esc(m.at)}</h4><div class="bubbles">${(m.discussion||[]).map(d=>`<div class="msg">${sprite(WHO_COLOR[d.who]??1)}
+       <div><div class="who pix">${esc(d.who)}</div><div class="txt">${esc(d.text)}</div></div></div>`).join('')}</div>
+     <h4>💡 Идеи</h4>${(m.ideas||[]).map(i=>`<div class="prop"><b>${esc(i.title)}</b> <span class="empty">· ${esc(i.for||'')}</span>
+       <div class="note" style="white-space:pre-wrap">${esc(i.script||'')}</div>
+       ${i.caption?`<div class="note"><i>Подпись:</i> ${esc(i.caption)}</div>`:''}<div class="note"><i>Почему:</i> ${esc(i.why||'')}</div>
+       <button class="btn go" onclick='studioIdea(${JSON.stringify(i.title).replace(/'/g,"&#39;")}, ${JSON.stringify(i.script||"").replace(/'/g,"&#39;")})'>🎬 Сделать ИИ-роликом</button>
+       <button class="btn" onclick='ideaTask(${JSON.stringify(i.title+" — "+(i.script||"")).replace(/'/g,"&#39;")}, ${JSON.stringify(i.for||"")})'>📋 В задачи</button></div>`).join('')}
+     ${(m.tasks||[]).length?`<h4>Задачи от совещания</h4><ul>${m.tasks.map(t=>`<li class="note">${esc(t)}</li>`).join('')}</ul>`:''}` : '<p class="note">Совещаний ещё не было.</p>'}
+    <h4>📚 База знаний (чему офис научился)</h4><div class="log">${esc(r.knowledge || 'Пока пусто — появится после первого совещания.')}</div>`;
+  if (r.busy) setTimeout(()=>{ if($('#dtitle').textContent.startsWith('ОТДЕЛ РАЗВИТИЯ')) openBrain(); }, 8000);
+}
+// ---- видеостудия (MoneyPrinterTurbo)
+async function openStudio(){
+  CUR = null; $('#drawer').classList.add('open'); $('#dtabs').innerHTML=''; $('#dtitle').textContent='ВИДЕОСТУДИЯ';
+  const r = await (await fetch('/api/studio')).json();
+  const keep = id => { const e=$('#'+id); return e ? e.value : ''; };
+  const topic = keep('st_topic'), script = keep('st_script'), ch = keep('st_ch');
+  const jobs = r.jobs.length ? r.jobs.map(j=>`<div class="prop"><b>${esc(j.topic)}</b> <span class="empty">· ${esc(j.agent)} · ${esc(j.at)}</span>
+      <div class="note">${esc(j.status)}</div>${j.progress>0&&j.progress<100?`<div style="height:8px;background:#dfe6e9;border:2px solid #1e1e2a"><div style="height:100%;width:${j.progress}%;background:#d63031"></div></div>`:''}
+      ${j.status.startsWith('⚠') && j.data ? `<button class="btn" style="margin-top:6px" onclick="studioRetry(${j.id})">🔁 Повторить (тот же сценарий)</button>` : ''}</div>`).join('')
+    : '<p class="note">Роликов ещё не делали.</p>';
+  $('#dbody').innerHTML = `<p class="note">Сценарист (Claude Code) пишет сценарий → MoneyPrinterTurbo собирает вертикальный ролик из стоковых видео Pixabay
+    и озвучивает его бесплатным голосом → ролик уходит в «мои_ролики» выбранного канала. Агент добавит фирменные субтитры, «Подпишись» и выложит его следующим.</p>
+    <p class="note">${r.running ? '🟢 MoneyPrinterTurbo работает' : '⚪ MoneyPrinterTurbo выключен — офис запустит его сам при заказе ролика'} · ${esc(r.dir)}</p>
+    ${r.running ? '' : '<button class="btn" onclick="studioStart()">▶ Запустить MoneyPrinterTurbo</button><div style="height:12px"></div>'}
+    <div class="prop" style="${r.voice.ready?'':'border-color:#fdcb6e;box-shadow:0 0 0 2px #fdcb6e'}"><b>🎙 Голос</b>
+      <div class="note">${r.voice.ready ? `🟢 Офлайн-голос <b>${esc(r.voice.name)}</b> установлен — работает без интернета. Если голос Microsoft не отвечает, диктор озвучит им.`
+        : '⚪ Офлайн-голос не установлен. Сейчас озвучка идёт только через бесплатный сервер Microsoft, а он часто не отвечает.'}</div>
+      ${r.voice.msg ? `<div class="note">${esc(r.voice.msg)}</div>` : ''}
+      ${r.voice.ready ? '' : `<button class="btn go" onclick="studioVoice()" ${r.voice.installing?'disabled':''}>${r.voice.installing?'⏳ Устанавливаю…':'⬇ Установить офлайн-голос (бесплатно, ~70 МБ)'}</button>`}</div>
+    ${remotionBlock(r.remotion)}
+    <h4>🎬 Заказать ролик</h4>
+    <div class="form-row"><label>Канал</label><select class="btn" id="st_ch">${r.channels.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select></div>
+    <div class="form-row"><label>Тема (можно пусто — сценарист выберет сам по базе знаний)</label><input id="st_topic" autocomplete="off" placeholder="Например: 5 вещей, которые делает каждый кот в 3 часа ночи"></div>
+    <div class="form-row"><label>Свой сценарий или идея (необязательно)</label><textarea id="st_script" style="min-height:70px" placeholder="Если есть готовый текст — сценарист его доработает"></textarea></div>
+    <button class="btn go" onclick="studioMake()">🎬 Сделать ролик</button>
+    <p class="note">Сборка занимает 3–10 минут. Фоновой музыки нет специально — чтобы Instagram не глушил звук из-за прав.</p>
+    <h4>Последние заказы</h4>${jobs}`;
+  if (ch) $('#st_ch').value = ch; $('#st_topic').value = topic; $('#st_script').value = script;
+  if ((r.remotion && r.remotion.installing) || r.voice.installing || r.jobs.some(j=>j.progress<100 && !j.status.startsWith('⚠')))
+    setTimeout(()=>{ if($('#dtitle').textContent==='ВИДЕОСТУДИЯ' && $('#drawer').classList.contains('open') && document.activeElement.tagName!=='TEXTAREA' && document.activeElement.tagName!=='INPUT') openStudio(); }, 8000);
+}
+async function studioStart(){ toast('Запускаю MoneyPrinterTurbo… (до 2 минут)'); const r = await post('/api/studio/start',{}); toast(r.msg); openStudio(); }
+async function studioMake(){
+  const r = await post('/api/studio/make',{agent:$('#st_ch').value, topic:$('#st_topic').value, script:$('#st_script').value});
+  toast(r.msg); $('#st_topic').value=''; $('#st_script').value=''; setTimeout(openStudio, 1200); refresh();
+}
+function remotionBlock(m){
+  if (!m) return '';
+  const st = !m.found ? `⚪ Студии нет в ${esc(m.dir)}` : m.ready ? '🟢 Remotion установлен' : m.node ? '⚪ Remotion не установлен' : '🔴 Нет Node.js — поставь его с nodejs.org (LTS) и перезапусти офис';
+  const chans = m.channels.map(c=>`<div class="note" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" style="width:auto" ${c.on?'checked':''} ${m.ready?'':'disabled'}
+        onchange="rmtSet({agent:'${c.id}',on:this.checked})"> монтаж <b>${esc(c.name)}</b> через Remotion</label>
+      <select class="btn" style="padding:3px 6px;font-size:12px" ${m.ready?'':'disabled'} onchange="rmtSet({agent:'${c.id}',style:this.value})">
+        ${[['pop','субтитры: «поп»'],['karaoke','субтитры: караоке'],['box','субтитры: в плашке']].map(([v,t])=>`<option value="${v}" ${c.style===v?'selected':''}>${t}</option>`).join('')}
+      </select></div>`).join('');
+  return `<div class="prop" style="${m.ready?'':'border-color:#a29bfe;box-shadow:0 0 0 2px #a29bfe'}"><b>🎞 Свой монтаж: Remotion</b>
+    <div class="note">Анимированные субтитры по словам, плашка-крючок, знак канала, концовка с кнопкой «Подпишись», подборки «Топ-5» и ролики с нуля из стока.</div>
+    <div class="note">${st}${m.msg ? ' · ' + esc(m.msg) : ''}</div>
+    ${m.found && !m.ready && m.node ? `<button class="btn go" onclick="rmtInstall()" ${m.installing?'disabled':''}>${m.installing?'⏳ Устанавливаю…':'⬇ Установить Remotion (~400 МБ, 3–10 мин)'}</button>` : ''}
+    ${m.ready ? `<div class="note" style="margin-top:6px">Ролики с нуля делает: <select class="btn" style="padding:3px 6px;font-size:12px" onchange="rmtSet({engine:this.value})">
+        <option value="mpt" ${m.engine!=='remotion'?'selected':''}>MoneyPrinterTurbo</option><option value="remotion" ${m.engine==='remotion'?'selected':''}>Remotion (свой монтаж)</option></select></div>${chans}` : ''}
+  </div>`;
+}
+async function rmtInstall(){ const r = await post('/api/remotion/install',{}); toast(r.msg); setTimeout(openStudio, 1000); }
+async function rmtSet(b){ const r = await post('/api/remotion/set', b); toast(r.msg); setTimeout(openStudio, 800); }
+async function studioVoice(){ const r = await post('/api/studio/voice',{}); toast(r.msg); setTimeout(openStudio, 1000); }
+async function studioRetry(id){ const r = await post('/api/studio/make',{retry:id}); toast(r.msg); setTimeout(openStudio, 1200); }
+async function studioIdea(title, script){
+  const r = await (await fetch('/api/studio')).json();
+  if (!r.channels.length){ toast('Нет юмор-канала'); return; }
+  const res = await post('/api/studio/make',{agent:r.channels[0].id, topic:title, script});
+  toast(res.msg + ' → ' + r.channels[0].name);
+}
+async function meetNow(){ const r = await post('/api/brain/meeting',{}); toast(r.msg); setTimeout(openBrain, 1500); }
+async function ideaTask(title, forr){ await post('/api/brain/idea_task',{title, for:forr}); toast('Добавлено в задачи'); refresh(); }
+async function aiCap(name,i){
+  toast('✨ ИИ переписывает подпись… (до минуты)');
+  const r = await post('/api/brain/caption',{agent:CUR,name,caption:$('#cap_'+i).value});
+  if (r.caption){ $('#cap_'+i).value = r.caption; toast('Готово — проверь и нажми «Сохранить подпись»'); } else toast(r.msg);
+}
+async function staffNow(key){ toast('…'); const r = await post('/api/staff/run',{what:key}); toast(r.msg); openStaff(key); refresh(); }
+async function guardToggle(on){ const r = await post('/api/staff/run',{what:'autorestart',on}); toast(r.msg); }
+async function hireClone(){
+  const r = await post('/api/staff/run',{what:'hire',name:$('#hr_name').value,id:$('#hr_id').value,niche:$('#hr_niche').value,
+    queries:$('#hr_q').value,channel:$('#hr_ch').value});
+  alert(r.msg); refresh();
+}
+async function chAdd(){ const r = await post('/api/channels',{agent:CUR,action:'add',value:$('#ch_new').value}); toast(r.msg); setTimeout(loadSettings,800); setTimeout(()=>{ if(CURTAB==='settings') loadSettings(); },60000); }
+async function chDel(v){ if(!confirm('Убрать канал '+v+'? Агент перестанет брать из него видео.')) return;
+  const r = await post('/api/channels',{agent:CUR,action:'remove',value:v}); toast(r.msg); setTimeout(loadSettings,800); }
+async function saveSet(key){ const r = await post('/api/settings',{agent:CUR,key,value:$('#set_'+key).value}); toast(r.msg); }
+
+// ---- задачи
+function openTasks(){ $('#tasksModal').classList.add('open'); renderTasks(); }
+function closeModal(id){ $('#'+id).classList.remove('open'); }
+const OPENREP = new Set();   // открытые отчёты не закрываются при автообновлении
+function renderTasks(){
+  const cols = [['todo','НУЖНО СДЕЛАТЬ'],['doing','В РАБОТЕ'],['done','ГОТОВО']];
+  $('#kanban').innerHTML = cols.map(([k,l])=>`<div class="col"><h3 class="pix">${l}</h3>${
+    STATE.tasks.filter(t=>t.status===k).map(t=>`<div class="task"><b>#${t.id}</b> ${esc(t.title)}
+      ${t.agent?`<div style="font-size:11px;opacity:.6">для: ${esc(t.agent)}</div>`
+        : (k!=='done' ? `<select style="font-size:11px;margin-top:4px" onchange="assignTask(${t.id},this.value)"><option value="">назначить…</option>${STATE.agents.map(a=>`<option>${esc(a.name)}</option>`).join('')}<option>ИИ-офис</option>${(STATE.roles||[]).map(r=>`<option value="${esc(r.name)}">👤 ${esc(r.name)} (${esc(r.title)})</option>`).join('')}</select>` : '')}
+      ${t.result?`<details style="margin-top:6px" ${OPENREP.has(t.id)?'open':''} ontoggle="this.open?OPENREP.add(${t.id}):OPENREP.delete(${t.id})"><summary style="cursor:pointer;font-size:12px">${t.result.startsWith('🤖')?'⏳ ':''}отчёт</summary><div style="white-space:pre-wrap;font-size:12px;margin-top:4px">${esc(t.result)}</div></details>`:''}
+      <div class="row">${k!=='todo'?`<button onclick="setTask(${t.id},'${k==='done'?'doing':'todo'}')">←</button>`:''}
+      ${k!=='done'?`<button onclick="setTask(${t.id},'${k==='todo'?'doing':'done'}')">→</button>`:''}
+      ${t.title.startsWith('💡') && k!=='done' ? `<button onclick="answerTask(${t.id})" title="Ответить сотрудникам — они запомнят и больше не спросят">💬 Ответить</button>`:''}
+      ${t.agent && k!=='done' && !(t.result||'').startsWith('🤖') ? `<button onclick="runTask(${t.id})" title="ИИ-программист внесёт правку в агента">🤖 Выполнить</button>`:''}
+      ${t.backup && k==='done' ? `<button onclick="undoTask(${t.id})">↩ Откатить</button>`:''}
+      ${t.backup && k==='done' ? (t.agent==='ИИ-офис' ? `<button onclick="restartOffice()">↻ Перезапустить офис</button>` : `<button onclick="restartFor('${esc(t.agent)}')">↻ Перезапустить агента</button>`):''}
+      <button onclick="setTask(${t.id},'delete')">✕</button></div></div>`).join('') || '<p class="empty">—</p>'}</div>`).join('');
+}
+async function addTask(){ const title=$('#newtask').value.trim(); if(!title) return;
+  await post('/api/tasks',{title,agent_name:$('#newtaskagent').value}); $('#newtask').value=''; await refresh(); renderTasks(); }
+async function runTask(id){ if(!confirm('Отдать задачу ИИ-программисту? Он сделает копию файлов агента и внесёт правку.')) return;
+  const r = await post('/api/tasks/run',{id}); toast(r.msg); await refresh(); renderTasks(); }
+async function undoTask(id){ if(!confirm('Вернуть файлы агента как были до этой задачи?')) return; const r = await post('/api/tasks/undo',{id}); toast(r.msg); await refresh(); renderTasks(); }
+async function assignTask(id, agent){ if(!agent) return; await post('/api/tasks/assign',{id,agent}); await refresh(); renderTasks(); toast('Назначено — теперь можно нажать 🤖 Выполнить'); }
+async function restartOffice(){ const r = await post('/api/office/restart',{}); toast(r.msg); setTimeout(()=>location.reload(), 6000); }
+async function restartFor(name){ const a = STATE.agents.find(x=>x.name===name); if(a) act(a.id,'restart'); }
+async function answerTask(id){ const a = prompt('Твой ответ сотрудникам (например: «ограничения нет», «снимать не буду — делайте озвучкой в студии»):'); if(!a) return;
+  const r = await post('/api/tasks/answer',{id,answer:a}); toast(r.msg); await refresh(); renderTasks(); }
+async function setTask(id,status){ await post('/api/tasks',{id,status}); await refresh(); renderTasks(); }
+
+// ---- найм
+function openHire(){ $('#hireModal').classList.add('open'); }
+async function hire(){
+  const r = await post('/api/agents/add',{name:$('#h_name').value,id:$('#h_id').value,folder:$('#h_folder').value,
+    script:$('#h_script').value,args:$('#h_args').value,log:$('#h_log').value,instagram:$('#h_ig').value});
+  toast(r.msg); closeModal('hireModal'); refresh();
+}
+
+/* ===== жизнь офиса: сотрудники ходят, обедают, учатся; приём и увольнение ===== */
+const ZONES = {
+  lunch:{x:6, tag:'🍽', away:'🍽', secs:25, w:.8}, wc:{x:18, tag:'🚻', away:'🚻', secs:12, w:1},
+  water:{x:25, tag:'💧', away:'💧', secs:8, w:1.3}, school:{x:82, tag:'📖', away:'🎓', secs:30, w:.8}};
+const ZONE_MSG = {wc:'🚻 вышел в туалет', water:'💧 пошёл попить воды', lunch:'🍽 ушёл на обед', school:'🎓 отправился на занятия в школу'};
+const COURSES = ['Основы сценария и хука','Тренды и аналитика','Монтаж и ритм','Копирайтинг и подписи','Работа с аудиторией','Авторское право и этика','Работа с ИИ-инструментами'];
+const LIFE = {away:{}, walkers:{}, rolesSeen:null};
+function lifeInit(){
+  const sec = $('#campus'); if (!sec || sec.dataset.ready) return; sec.dataset.ready = 1;
+  const chairs = (x,y)=>`<i class="dec" style="left:${x-10}px;top:${y+12}px;width:12px;height:12px;border-radius:50%;background:#2d3142"></i>
+    <i class="dec" style="left:${x+44}px;top:${y+12}px;width:12px;height:12px;border-radius:50%;background:#2d3142"></i>
+    <i class="dec ctable" style="left:${x}px;top:${y}px;width:46px;height:36px"></i>`;
+  const sdesks = [0,1,2,3,4,5,6,7].map(k=>`<i class="sdesk" style="left:${30+(k%4)*92}px;top:${44+Math.floor(k/4)*28}px"></i>`).join('');
+  sec.innerHTML = `
+   <div class="zonebox z-kitchen f-tile"><span class="zlabel">КУХНЯ · СТОЛОВАЯ</span>
+     <i class="dec counter" style="left:150px;right:0;top:0"></i><i class="dec coffee" style="left:170px;top:3px"></i>
+     <i class="dec coffee" style="left:196px;top:3px;background:#636e72"></i><i class="dec fridge" style="right:6px;top:30px"></i>
+     ${chairs(30,60)}${chairs(130,70)}<i class="dec plant" style="left:8px;top:94px"></i></div>
+   <div class="zonebox z-wc f-tile2"><span class="zlabel">WC</span>
+     <i class="dec wcstall" style="left:10px;top:24px"></i><i class="dec wcstall" style="left:62px;top:24px"></i>
+     <i class="dec sink" style="left:20px;bottom:10px"></i><i class="dec sink" style="left:70px;bottom:10px"></i></div>
+   <div class="zonebox z-hall f-tile">
+     <div class="board" id="ticker">Все на местах…</div>
+     <i class="dec cooler" style="left:28px;top:20px"></i><i class="dec plant" style="left:24px;bottom:10px"></i>
+     <i class="dec plant" style="right:24px;top:12px"></i><i class="dec plant" style="right:24px;bottom:10px"></i>
+     <i class="dec sofa" style="left:42%;bottom:6px;width:120px;height:24px"></i></div>
+   <div class="zonebox z-school f-parquet2"><span class="zlabel">ШКОЛА</span><div class="chalk" id="board" style="left:70px">ШКОЛА ИИ-ОФИСА</div>
+     ${sdesks}
+     <div class="school"><select class="btn" id="schRole"></select><select class="btn" id="schCourse">${COURSES.map(c=>`<option>${c}</option>`).join('')}</select>
+       <button class="btn go" onclick="schoolEnroll()">🎓 Записать</button></div></div>
+   <div class="zonebox z-entry f-tile"><div class="glassdoor"></div><span class="zlabel" style="left:4px;top:auto;bottom:6px;font-size:9px">ВХОД</span></div>
+   <div id="walkers"></div>`;
+}
+function lifeSay(t){ const e=$('#ticker'); if(e) e.textContent = t; }
+function lifeWalker(key, ci, zone, secs, opt){
+  opt = opt||{}; const box=$('#walkers'); if(!box) return;
+  const z = ZONES[zone]; const n=Object.keys(LIFE.walkers).length;
+  const el = document.createElement('div'); el.className='walker';
+  el.innerHTML = sprite(ci)+`<div class="tag">${opt.tag||z.tag}</div>`;
+  el.style.left=(opt.from!=null?opt.from:50)+'%'; el.style.top='58%'; box.appendChild(el);
+  LIFE.walkers[key]=el;
+  const tx = (opt.x!=null?opt.x:z.x-3+(n%4)*2)+'%', ty=(opt.y!=null?opt.y:30+(n%3)*14)+'%';
+  setTimeout(()=>{ el.style.left=tx; el.style.top=ty; },60);
+  setTimeout(()=>el.classList.add('still'),3100);
+  setTimeout(()=>{ el.classList.remove('still'); el.style.left=(opt.exit!=null?opt.exit:50)+'%'; el.style.top='58%'; },3000+secs*1000);
+  setTimeout(()=>{ el.remove(); delete LIFE.walkers[key]; if(opt.done) opt.done(); },6200+secs*1000);
+}
+function lifeGo(key, ci, label, zone){
+  const z=ZONES[zone]; LIFE.away[key]=z.away;
+  applyAway(); lifeSay(label+' '+ZONE_MSG[zone]);
+  lifeWalker(key, ci, zone, z.secs, {done:()=>{ delete LIFE.away[key]; applyAway(); }});
+}
+function applyAway(){
+  document.querySelectorAll('[data-life]').forEach(d=>{
+    const a = LIFE.away[d.dataset.life]; d.classList.toggle('away', !!a);
+    const nm = d.querySelector('.name'); if (nm) nm.dataset.away = a||'';
+  });
+}
+function lifeTick(){
+  if (!STATE || !$('#campus') || document.hidden) return;
+  const desks=[...document.querySelectorAll('[data-life]')].filter(d=>!LIFE.away[d.dataset.life] && d.dataset.busy!=='1');
+  const h=new Date().getHours();
+  desks.forEach(d=>{
+    if (Object.keys(LIFE.away).length >= 4 || Math.random() > 1/200) return;
+    const w = Object.entries(ZONES).map(([k,z])=>[k, z.w*(k==='lunch'&&h>=12&&h<15?4:1)]);
+    let r=Math.random()*w.reduce((a,b)=>a+b[1],0), zone=w[0][0];
+    for (const [k,v] of w){ if((r-=v)<=0){zone=k;break;} }
+    const nm = d.querySelector('.name');
+    lifeGo(d.dataset.life, +d.dataset.ci, nm ? nm.textContent.trim() : '?', zone);
+  });
+}
+function lifeSync(){
+  lifeInit(); applyAway();
+  const R = STATE.roles||[], ids = R.map(r=>r.id).join(',');
+  const cur = Object.fromEntries(R.map(r=>[r.id,r]));
+  if (LIFE.rolesSeen!==null){
+    for (const id in cur) if(!LIFE.rolesSeen[id]){ LIFE.away['r:'+id]='👋';
+      lifeSay(`🎉 В офисе новый сотрудник: ${cur[id].name} (${cur[id].title})! Знакомится с коллективом и идёт в школу`);
+      lifeWalker('new'+id, cur[id].color, 'school', 10, {tag:'🎉', from:101, done:()=>{ delete LIFE.away['r:'+id]; applyAway(); }}); applyAway(); }
+    for (const id in LIFE.rolesSeen) if(!cur[id]){ const o=LIFE.rolesSeen[id];
+      lifeSay(`🚪 ${o.name} (${o.title}) уволился и ушёл с коробкой вещей. Нужен новый — нажми ➕ нанять`);
+      lifeWalker('quit'+id, o.color, 'wc', 1, {tag:'📦', x:96, y:44, exit:104}); }
+  }
+  LIFE.rolesSeen=cur;
+  const L = STATE.learners||[], lids = ids+'|'+L.map(x=>x.id).join(',');
+  const sel=$('#schRole'); if (sel && sel.dataset.ids!==lids && document.activeElement!==sel){ const keep=sel.value; sel.dataset.ids=lids;
+    const groups = {}; L.forEach(x=>(groups[x.group]=groups[x.group]||[]).push(x));
+    sel.innerHTML = (R.length ? `<optgroup label="Нанятые">${R.map(r=>`<option value="${esc(r.id)}">${esc(r.name)} (${esc(r.title)})</option>`).join('')}</optgroup>` : '')
+      + Object.entries(groups).map(([g,xs])=>`<optgroup label="${esc(g)}">${xs.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</optgroup>`).join('');
+    if (keep) sel.value = keep; }
+  const b=$('#board'); if (b) b.textContent='ШКОЛА: '+COURSES[Math.floor(Date.now()/20000)%COURSES.length];
+}
+async function schoolEnroll(){
+  const id=$('#schRole').value, c=$('#schCourse').value; if(!id){ toast('Выбери сотрудника'); return; }
+  const hired=(STATE.roles||[]).find(x=>x.id===id), b=(STATE.learners||[]).find(x=>x.id===id);
+  const life = hired ? 'r:'+id : b ? b.life : null, nm = hired ? hired.name : b ? b.name : '?';
+  const res=await post('/api/roles/train',{id, topic:c}); toast(nm+': '+res.msg);
+  const d = life && [...document.querySelectorAll('[data-life]')].find(x=>x.dataset.life===life);
+  if (d && !LIFE.away[life]) lifeGo(life, +d.dataset.ci, nm, 'school');
+}
+setInterval(lifeTick, 1000);
+
+lifeInit(); fitOffice(); refresh(); setInterval(refresh, 4000); loadJobs(); setInterval(loadJobs, 2500);
+setInterval(()=>{ if(CUR && CURTAB==='log') loadLog(); }, 6000);
+</script>
+</body>
+</html>

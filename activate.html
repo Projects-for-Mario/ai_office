@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ИИ-офис — активация</title>
+<style>
+  :root { --bg:#17151f; --card:#fff; --ink:#1e1e2a; --muted:#6b6b80; --accent:#6c5ce7; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; min-height:100%; background:var(--bg); color:var(--ink); font:15px/1.5 "Segoe UI", system-ui, sans-serif; }
+  body { display:grid; place-items:center; padding:24px 16px; }
+  .card { background:var(--card); border-radius:18px; padding:26px; width:min(560px, 100%); box-shadow:0 20px 60px #0008; }
+  .logo { display:inline-block; background:var(--accent); color:#fff; font-weight:900; letter-spacing:1px; padding:6px 12px; border-radius:9px; }
+  h1 { font-size:22px; margin:14px 0 6px; }
+  .muted { color:var(--muted); font-size:13.5px; }
+  .code { display:flex; gap:8px; align-items:center; margin:8px 0 16px; }
+  .code b { font:800 22px ui-monospace, monospace; letter-spacing:2px; background:#f1eef9; padding:8px 12px; border-radius:10px; flex:1; text-align:center; }
+  button { border:0; border-radius:10px; padding:10px 16px; font-weight:700; cursor:pointer; background:#f1eef9; color:var(--ink); font-size:14px; }
+  button.go { background:var(--accent); color:#fff; width:100%; margin-top:10px; padding:12px; }
+  textarea { width:100%; min-height:90px; border:1px solid #ddd; border-radius:10px; padding:10px; font:13px ui-monospace, monospace; }
+  .contacts { background:#faf8f4; border-radius:12px; padding:12px 14px; margin:12px 0; }
+  .contacts a { color:var(--accent); font-weight:700; text-decoration:none; }
+  .msg { margin-top:10px; font-weight:700; }
+  .ok { color:#00b894; } .bad { color:#d63031; }
+</style>
+</head>
+<body>
+<div class="card">
+  <img src="/logo.png" alt="" style="width:64px;height:64px;vertical-align:middle"> <span class="logo">ИИ-ОФИС</span>
+  <h1>Активация программы</h1>
+  <p class="muted" id="why">Чтобы начать работу, нужен ключ активации. Он привязывается к этому компьютеру.</p>
+  <div id="online" style="display:none">
+    <div class="muted">1. Открой нашего бота в Telegram:</div>
+    <button class="go" onclick="openBot()" id="botBtn">✈️ Открыть бота</button>
+    <div class="muted" style="margin-top:12px">2. Отправь боту этот код компьютера одним сообщением:</div>
+    <div class="code"><b id="code2">…</b><button onclick="copyCode()">Копировать</button></div>
+    <div class="muted">3. Когда автор выдаст доступ, программа активируется сама — ничего вводить не нужно.</div>
+    <div class="msg" id="omsg"></div>
+    <p class="muted" style="margin-top:14px">Если ключ пришёл текстом — вставь его ниже.</p>
+  </div>
+  <div id="manual">
+  <div class="muted">1. Отправь автору код этого компьютера:</div>
+  <div class="code"><b id="code">…</b><button onclick="copyCode()">Копировать</button></div>
+  <div class="contacts" id="contacts"></div>
+  <div class="muted">2. Вставь полученный ключ:</div>
+  </div>
+  <textarea id="key" placeholder="AIO-XXXXXX-XXXXXX-…"></textarea>
+  <button class="go" onclick="act()">Активировать</button>
+  <div class="msg" id="msg"></div>
+</div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function load(){
+  const s = await (await fetch('/api/license', {cache:'no-store'})).json();
+  if (s.active) { location.href = '/'; return; }
+  $('#code').textContent = s.code;
+  if (s.online) {
+    $('#online').style.display = 'block'; $('#manual').style.display = 'none'; $('#code2').textContent = s.code;
+    fetch('/api/license/bot', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}).then(r => r.json()).then(r => { if (r.bot) $('#botBtn').textContent = '✈️ Открыть @' + r.bot; });
+    poll();
+  }
+  if (s.msg && s.msg !== 'офис ещё не активирован') $('#why').textContent = s.msg[0].toUpperCase() + s.msg.slice(1) + '. Нужен новый ключ.';
+  const c = s.contacts || {}, rows = [];
+  if (c.text) rows.push(`<div>${esc(c.text)}</div>`);
+  if (c.price) rows.push(`<div style="margin-top:4px">💳 ${esc(c.price)}</div>`);
+  if (c.telegram) rows.push(`<div>✈️ Telegram: <a href="https://t.me/${esc(c.telegram.replace(/^@/, ''))}" target="_blank">${esc(c.telegram)}</a></div>`);
+  if (c.discord) rows.push(`<div>💬 Discord: <b>${esc(c.discord)}</b></div>`);
+  if (c.email) rows.push(`<div>✉️ Почта: <a href="mailto:${esc(c.email)}">${esc(c.email)}</a></div>`);
+  if (c.site) rows.push(`<div>🌐 <a href="${esc(c.site)}" target="_blank">${esc(c.site)}</a></div>`);
+  $('#contacts').innerHTML = rows.join('') || 'Свяжись с автором программы, чтобы получить ключ.';
+}
+function copyCode(){ navigator.clipboard.writeText($('#code').textContent || $('#code2').textContent).then(() => { $('#msg').className = 'msg ok'; $('#msg').textContent = 'Код скопирован'; }); }
+let polling = false;
+async function login(){
+  const r = await (await fetch('/api/license/online_start', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})).json();
+  $('#omsg').className = 'msg ' + (r.ok ? 'ok' : 'bad');
+  if (r.ok) $('#omsg').innerHTML = 'Открыл Telegram. Нажми там «Запустить» (Start) — заявка уйдёт автору, а программа активируется сама, как только он одобрит.<br><span style="font-weight:400">Не открылось? Открой ссылку на телефоне: <a href="' + r.url + '" target="_blank">' + r.url + '</a></span>';
+  else $('#omsg').textContent = r.msg;
+  if (r.ok) poll();
+}
+async function openBot(){ const r = await (await fetch('/api/license/bot', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({open: true})})).json();
+  $('#omsg').className = 'msg'; $('#omsg').innerHTML = r.bot ? 'Открыл Telegram. Не открылось? На телефоне найди <b>@' + r.bot + '</b>' : 'Бот пока не настроен — свяжись с автором.'; }
+async function poll(){
+  if (polling) return; polling = true;
+  while (true) {
+    await new Promise(r => setTimeout(r, 4000));
+    const r = await (await fetch('/api/license/online_poll', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})).json().catch(() => ({}));
+    if (r.status === 'approved' && r.ok) { $('#omsg').className = 'msg ok'; $('#omsg').textContent = '✅ Доступ выдан — запускаю офис…'; setTimeout(() => location.href = '/', 6000); return; }
+    if (r.status === 'pending') { $('#omsg').className = 'msg'; $('#omsg').textContent = '⏳ Код получен, заявка у автора — ждём одобрения…'; }
+    if (r.status === 'rejected') { $('#omsg').className = 'msg bad'; $('#omsg').textContent = 'Автор отклонил заявку — свяжись с ним.'; polling = false; return; }
+  }
+}
+async function act(){
+  const r = await (await fetch('/api/license/activate', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ key: $('#key').value })})).json();
+  $('#msg').className = 'msg ' + (r.ok ? 'ok' : 'bad'); $('#msg').textContent = r.msg;
+  if (r.ok) setTimeout(() => location.href = '/', 6000);
+}
+load();
+</script>
+</body>
+</html>

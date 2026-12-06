@@ -1,0 +1,1471 @@
+"""ИИ-студия: цеха-конвейеры из любых этапов.
+
+Цех (workshops/<id>/workshop.json) — что делаем, для каких площадок и по каким этапам. Каждый ролик — карточка
+(workshops/<id>/items/<item>/item.json), которая идёт по этапам. ИИ-этап делает сотрудник (Claude Code) прямо в папке
+ролика, пользуясь складом инструментов (workshops/_tools). Этап с «одобрением» ждёт владельца. Этап «публикация»
+выкладывает final.mp4 в TikTok / YouTube в ближайшее время из расписания цеха.
+
+Подключается из office.py: studio_ws.setup(globals()); studio_ws.start()."""
+import datetime as dt
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+import uuid
+from pathlib import Path
+
+O: dict = {}                    # глобальные имена office.py (log, tt_run, yt_run, TT_LOCK, read_settings …)
+BASE = Path(__file__).resolve().parent
+WS = BASE / "workshops"
+TOOLS = WS / "_tools"
+P5B = BASE / "tools" / "p5brush"          # p5.brush: рисунок «от руки» → PNG/MP4
+CSK = BASE / "tools" / "contentskills"   # ContentSkills (blotato): видеоредактор для агентов, темы, эффекты, субтитры
+LOCK = threading.RLock()
+NOWIN = 0x08000000 if os.name == "nt" else 0
+DETACH = (0x00000008 | 0x00000200 | NOWIN) if os.name == "nt" else 0     # DETACHED_PROCESS | NEW_PROCESS_GROUP
+STATE = {"started": False, "msg": "", "setup": "", "designs": {}, "publishing": set()}
+STAGE_TIMEOUT = 100 * 60
+ID_RE = re.compile(r"^[a-z0-9_]{2,30}$")
+ITEM_RE = re.compile(r"^[0-9a-z\-]{6,40}$")
+
+
+def log(msg: str):
+    try:
+        O["log"]("🏭 " + msg)
+    except Exception:
+        pass
+
+
+def now() -> str:
+    return dt.datetime.now().isoformat(timespec="seconds")
+
+
+def cfg() -> dict:
+    try:
+        return O["read_settings"](O["SETTINGS"])
+    except Exception:
+        return {}
+
+
+def rj(p: Path, default=None):
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return default
+
+
+def wj(p: Path, data):
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def pid_alive(pid: int) -> bool:
+    if not pid:
+        return False
+    if os.name == "nt":
+        r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True,
+                           creationflags=NOWIN, errors="replace")
+        return str(pid) in (r.stdout or "")
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def kill_tree(pid: int):
+    if not pid:
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=NOWIN)
+    else:
+        try:
+            os.kill(pid, 9)
+        except OSError:
+            pass
+
+
+# ======================================================================= склад инструментов
+
+def studio_py() -> Path:
+    return TOOLS / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def tts_py() -> Path:
+    return BASE / "tts" / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def remotion_dir() -> Path:
+    return Path(cfg().get("REMOTION_DIR", str(BASE / "remotion_studio")))
+
+
+def builtin_tools() -> list[dict]:
+    sp, tp, rd = studio_py(), tts_py(), remotion_dir()
+    ytpy = ""
+    try:
+        ytpy = str(O["_ytdlp_py"]())
+    except Exception:
+        pass
+    return [
+        {"id": "ffmpeg", "emoji": "🎞", "name": "Монтаж ffmpeg", "ok": bool(shutil.which("ffmpeg")),
+         "what": "резка, склейка, масштаб 9:16, наложение звука/музыки/субтитров/картинок, ускорение, кадры",
+         "how": "ffmpeg и ffprobe есть в PATH."},
+        {"id": "python_media", "emoji": "🐍", "name": "Python для медиа", "ok": sp.exists(),
+         "what": "рисование кадров (Pillow), анимация кадр за кадром, numpy, moviepy, requests",
+         "how": f'"{sp}" — Python 3.11 студии с pillow, numpy, moviepy, requests, edge-tts, faster-whisper. '
+                f"Свои пакеты ставь только туда: \"{sp}\" -m pip install <пакет>."},
+        {"id": "voice", "emoji": "🎙", "name": "Озвучка edge-tts", "ok": sp.exists(),
+         "what": "живые голоса Microsoft (нужен интернет): ru-RU-DmitryNeural, ru-RU-SvetlanaNeural, ru-RU-DariyaNeural, "
+                 "uk-UA-OstapNeural, en-US-GuyNeural и др.; скорость и тон настраиваются",
+         "how": f'"{sp}" "{TOOLS / "tts.py"}" --text-file реплика.txt --voice ru-RU-DmitryNeural --rate +5% '
+                f"--pitch +0Hz --out реплика.mp3   (разные голоса = разные персонажи)"},
+        {"id": "voice_clone", "emoji": "🧬", "name": "Клон голоса Chatterbox", "ok": tp.exists(),
+         "what": "озвучка голосом из образца (5–15 сек wav), офлайн на видеокарте, медленно (~20 сек на 1 сек речи)",
+         "how": f'"{tp}" "{TOOLS / "tts.py"}" --engine chatterbox --ref образец.wav --text-file t.txt --out t.wav'},
+        {"id": "subs", "emoji": "💬", "name": "Распознавание речи (субтитры)", "ok": sp.exists(),
+         "what": "текст и тайминги слов из видео/аудио → .srt/.json (faster-whisper, модель small)",
+         "how": f'"{sp}" "{TOOLS / "transcribe.py"}" входное.mp4 --out subs.json --srt subs.srt --lang ru'},
+        {"id": "remotion", "emoji": "🎬", "name": "Remotion (анимация на React)", "ok": (rd / "node_modules").exists(),
+         "what": "анимированная графика, 2D-сцены, титры; рендер в mp4",
+         "how": f"Проект: {rd} (там есть node_modules). Свою композицию делай в отдельной папке ролика, не ломая проект студии: "
+                f"скопируй package.json/remotion.config, сделай ссылку node_modules → {rd}\\node_modules "
+                f"(cmd /c mklink /J node_modules \"{rd}\\node_modules\"), рендер: npx remotion render <id> out.mp4."},
+        {"id": "stock", "emoji": "🗂", "name": "Стоковые видео и фото Pixabay", "ok": bool(_pixabay()),
+         "what": "бесплатные футажи/фото по ключевым словам (лицензия Pixabay — можно в соцсетях)",
+         "how": "Ключ в переменной окружения PIXABAY_KEY (не выводи его). API: https://pixabay.com/api/videos/?key=…&q=…"},
+        {"id": "download", "emoji": "⬇", "name": "Скачивание видео (yt-dlp)", "ok": bool(ytpy),
+         "what": "скачать видео по ссылке (YouTube и др.) для нарезки/разбора — только то, что можно использовать",
+         "how": f'"{ytpy}" -m yt_dlp -f "bv*[height<=1080]+ba/b" -o src.mp4 <ссылка>' if ytpy else "не найден"},
+        {"id": "web", "emoji": "🌐", "name": "Поиск в интернете", "ok": True,
+         "what": "тренды, факты, референсы, проверка идей", "how": "инструменты WebSearch и WebFetch."},
+        {"id": "skills", "emoji": "🧠", "name": "Навыки Claude Code на этом ПК", "ok": bool(_skills()),
+         "what": "готовые методики: " + (", ".join(_skills()[:40]) or "нет"),
+         "how": "навыки подключаются сами по смыслу задачи; можно вызвать явно: /имя-навыка",
+         "source": "https://github.com/Jakeschincariol/youtube-agent-skill"},
+        {"id": "openmontage", "emoji": "🎥", "name": "OpenMontage (видеостудия для Claude Code)", "ok": _om().exists(),
+         "what": "полный цикл видео по этапам: разбор референса, сценарий, озвучка (ElevenLabs/Piper), субтитры по словам, "
+                 "Remotion-сборка, нарезка длинных видео, перевод и дубляж",
+         "how": f"папка {_om()} — свои инструкции в README/AGENTS.md, venv внутри; ключи в его .env (не читать)",
+         "source": "https://github.com/calesthio/OpenMontage"},
+        {"id": "mpt", "emoji": "🖨", "name": "MoneyPrinterTurbo", "ok": _mpt().exists(),
+         "what": "ролик «текст → стоковые кадры + озвучка + субтитры» одной командой (API на 127.0.0.1)",
+         "how": f"папка {_mpt()}, офис запускает его сам (видеостудия)", "source": "https://github.com/harry0703/MoneyPrinterTurbo"},
+        {"id": "agency", "emoji": "👥", "name": "Библиотека специалистов The Agency", "ok": bool(agency_index()),
+         "what": f"{len(agency_index())} готовых ролей-экспертов (TikTok-стратег, монтажёр коротких видео, сторителлер, "
+                 "бренд-дизайнер, гейм-дизайнер…) — сотрудник этапа может работать «в роли» специалиста",
+         "how": "в настройках этапа выбери «специалиста» — его методика добавится в инструкцию сотрудника",
+         "source": "https://github.com/msitarzewski/agency-agents"},
+        {"id": "contentskills", "emoji": "🎬", "name": "ContentSkills — видеоредактор для ИИ (темы, эффекты, субтитры, раскадровка)",
+         "ok": (CSK / ".tools").exists() and (CSK / "package.json").exists(),
+         "what": "полноценный монтаж шортсов агентом: 17 тем (comic, gta6, tech, horror, chalkboard…), десятки эффектов, 6 стилей "
+                 "субтитров, 3D, графики, переходы, 29 звуков, раскадровка с одобрением, проверка качества готового ролика, "
+                 "ролики без лица с локальной озвучкой (английский). Скиллы: make-video, quality-check, viral-hooks, post-writer и др.",
+         "how": f'работай в папке {CSK}: сначала прочитай {CSK / "AGENTS.md"} и нужный скилл в {CSK / "skills"} (make-video — главный); '
+                f'команды — npm run … в этой папке (make, cut, transcribe, check, qa, dashboard). Готовые ролики копируй в папку ролика цеха. '
+                f'Платные части (generate через kie.ai, публикация через Blotato) НЕ используй. Озвучка встроенным голосом — только английский: '
+                f'для русской речи бери edge-tts/свой голос со склада и подавай как свою озвучку. Если ok=false — установку запускают со склада.',
+         "source": "https://github.com/blotato/contentskills"},
+        {"id": "p5brush", "emoji": "🖌", "name": "p5.brush — рисунок «от руки» (акварель, карандаш, тушь, штриховка)",
+         "ok": (P5B / "node_modules" / "puppeteer-core").exists(),
+         "what": "живая рисованная графика и анимация: карандаши, уголь, маркеры, акварельные заливки с растёканием, штриховка, "
+                 "векторные поля; фоны, заставки, «рисуется на глазах», иллюстрации для мультиков и шортсов → PNG или MP4",
+         "how": f'node "{P5B / "render.mjs"}" скетч.js out.mp4 --w 1080 --h 1920 --fps 30 --seconds 6   (out.png — одна картинка, финальный кадр). '
+                f'Скетч: const CONFIG={{w,h,fps,seconds,seed,bg,accumulate}}; function draw(brush,t,i,W,H){{…}} (+ необязательный setup(brush,W,H)); '
+                f'кадр очищается сам (accumulate:true — рисунок копится). API — {P5B / "API.md"} (раздел Standalone + Shared API), '
+                f'пример — {P5B / "examples" / "watercolor_sun.js"}. Рендер ~0.5 сек на кадр 1080×1920 — для длинных сцен делай короткие петли или PNG + ffmpeg. '
+                f'Если ok=false: в папке {P5B} выполни npm install.',
+         "source": "https://github.com/acamposuribe/p5.brush"},
+        {"id": "hyperframes", "emoji": "🧩", "name": "HyperFrames (графика и анимация из HTML → видео)",
+         "ok": any("hyperframes" in x for x in _skills()) or (BASE / "skills" / "install_hyperframes.bat").exists(),
+         "what": "анимированные титры, инфографика, моушн-дизайн на HTML/CSS/JS с рендером в mp4",
+         "how": "npx --yes hyperframes@latest (команды: --help); проекты — в папке ролика"},
+        {"id": "publish", "emoji": "📤", "name": "Публикация TikTok / YouTube", "ok": True,
+         "what": "этап «Публикация» сам выкладывает final.mp4 по расписанию цеха (вход в аккаунты — в настройках цеха)",
+         "how": "ничего делать не нужно: положи final.mp4 и publish.json {title, description, hashtags}."},
+    ]
+
+
+AGENCY = {"index": None}
+
+
+def agency_index() -> list[dict]:
+    """Библиотека ролей The Agency (github.com/msitarzewski/agency-agents, MIT): 283 специалиста-персоны."""
+    if AGENCY["index"] is not None:
+        return AGENCY["index"]
+    d = TOOLS / "agency"
+    z = BASE / "agency-agents" / "agents.zip"
+    if not d.exists() and z.exists():
+        import zipfile
+        d.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(z) as zf:
+            for n in zf.namelist():
+                if n.endswith(".md") and "/" not in n.strip("/"):
+                    (d / Path(n).name).write_bytes(zf.read(n))
+    out = []
+    if d.exists():
+        for f in sorted(d.glob("*.md")):
+            head = f.read_text(encoding="utf-8", errors="replace")[:1500]
+            m = re.search(r"^name:\s*(.+)$", head, re.M)
+            ds = re.search(r"^description:\s*(.+)$", head, re.M)
+            em = re.search(r"^emoji:\s*(.+)$", head, re.M)
+            out.append({"id": f.stem, "name": (m.group(1).strip() if m else f.stem),
+                        "description": (ds.group(1).strip() if ds else "")[:220], "emoji": (em.group(1).strip() if em else "👤")})
+    AGENCY["index"] = out
+    return out
+
+
+def persona_text(pid: str) -> str:
+    if not pid or not re.fullmatch(r"[\w\-]+", pid):
+        return ""
+    f = TOOLS / "agency" / f"{pid}.md"
+    if not f.exists():
+        return ""
+    t = f.read_text(encoding="utf-8", errors="replace")
+    t = re.sub(r"^---.*?---\s*", "", t, flags=re.S)
+    return t[:3500]
+
+
+def _skills() -> list[str]:
+    d = Path.home() / ".claude" / "skills"
+    try:
+        return sorted(x.name for x in d.iterdir() if x.is_dir() and (x / "SKILL.md").exists())
+    except Exception:
+        return []
+
+
+def _om() -> Path:
+    return Path(cfg().get("OPENMONTAGE_DIR", r"F:\YouTube Cloud\OpenMontage"))
+
+
+def _mpt() -> Path:
+    try:
+        return O["mpt_dir"]()
+    except Exception:
+        return BASE / "tools" / "MPT"
+
+
+def _pixabay() -> str:
+    try:
+        return O["pixabay_key"]() or ""
+    except Exception:
+        return ""
+
+
+def tools_all() -> list[dict]:
+    extra = rj(TOOLS / "tools.json", []) or []
+    for t in extra:
+        t.setdefault("emoji", "🧩")
+        t["ok"] = bool(t.get("ok", True)) and (not t.get("path") or Path(t["path"]).exists())
+        t["custom"] = True
+    return builtin_tools() + extra
+
+
+def tools_text() -> str:
+    return "\n".join(f"- {t['emoji']} {t['name']}: {t['what']}. Как: {t['how']}" for t in tools_all() if t.get("ok"))
+
+
+TTS_PY = r'''"""Озвучка для цехов: edge-tts (по умолчанию) или chatterbox (клон голоса)."""
+import argparse, asyncio, sys
+from pathlib import Path
+p = argparse.ArgumentParser()
+p.add_argument("--text"); p.add_argument("--text-file"); p.add_argument("--out", required=True)
+p.add_argument("--voice", default="ru-RU-DmitryNeural"); p.add_argument("--rate", default="+0%"); p.add_argument("--pitch", default="+0Hz")
+p.add_argument("--engine", default="edge"); p.add_argument("--ref"); p.add_argument("--lang", default="ru")
+a = p.parse_args()
+text = a.text or Path(a.text_file).read_text(encoding="utf-8")
+if a.engine == "edge":
+    import edge_tts
+    asyncio.run(edge_tts.Communicate(text, a.voice, rate=a.rate, pitch=a.pitch).save(a.out))
+else:
+    import torchaudio, perth
+    if getattr(perth, "PerthImplicitWatermarker", None) is None:
+        perth.PerthImplicitWatermarker = perth.DummyWatermarker
+    import torch
+    from chatterbox.mtl_tts import ChatterboxMultilingualTTS
+    m = ChatterboxMultilingualTTS.from_pretrained(device="cuda" if torch.cuda.is_available() else "cpu")
+    wav = m.generate(text, language_id=a.lang, audio_prompt_path=a.ref) if a.ref else m.generate(text, language_id=a.lang)
+    torchaudio.save(a.out, wav, m.sr)
+print("ok", a.out)
+'''
+
+TRANSCRIBE_PY = r'''"""Речь → слова с таймингами (faster-whisper). Пример: transcribe.py in.mp4 --out s.json --srt s.srt --lang ru"""
+import argparse, json
+p = argparse.ArgumentParser(); p.add_argument("src"); p.add_argument("--out", default="subs.json"); p.add_argument("--srt")
+p.add_argument("--lang", default=None); p.add_argument("--model", default="small")
+a = p.parse_args()
+from faster_whisper import WhisperModel
+try:
+    m = WhisperModel(a.model, device="cuda", compute_type="int8_float16")
+except Exception:
+    m = WhisperModel(a.model, device="cpu", compute_type="int8")
+segs, info = m.transcribe(a.src, language=a.lang, word_timestamps=True, vad_filter=True)
+out = []
+for s in segs:
+    out.append({"start": s.start, "end": s.end, "text": s.text.strip(),
+                "words": [{"w": w.word.strip(), "s": w.start, "e": w.end} for w in (s.words or [])]})
+json.dump({"lang": info.language, "segments": out}, open(a.out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+if a.srt:
+    f = lambda t: f"{int(t//3600):02d}:{int(t%3600//60):02d}:{int(t%60):02d},{int(t*1000%1000):03d}"
+    with open(a.srt, "w", encoding="utf-8") as fh:
+        for i, s in enumerate(out, 1):
+            fh.write(f"{i}\n{f(s['start'])} --> {f(s['end'])}\n{s['text']}\n\n")
+print("ok", len(out))
+'''
+
+RUNNER_PY = r'''"""Запускает один ИИ-этап цеха (выбранный ИИ-агент) отдельно от офиса — перезапуск офиса работу не прерывает."""
+import json, subprocess, sys, time, os
+from pathlib import Path
+job = Path(sys.argv[1])
+j = json.loads((job / "job.json").read_text(encoding="utf-8"))
+res = {"ok": False, "text": "", "started": time.time()}
+try:
+    cmd = j["cmd"]
+    r = subprocess.run(cmd, input=(job / "prompt.txt").read_text(encoding="utf-8"), capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=j.get("timeout", 6000), cwd=j["cwd"],
+                       creationflags=0x08000000 if os.name == "nt" else 0)
+    parse = j.get("parse", "claude_json")      # какой ИИ работал: claude_json | gemini_json | file:<путь> | text
+    try:
+        if parse == "claude_json":
+            d = json.loads(r.stdout)
+            res["text"] = str(d.get("result", ""))
+            res["ok"] = not d.get("is_error")
+            res["cost"] = d.get("total_cost_usd")
+        elif parse == "gemini_json":
+            i = r.stdout.find("{")
+            d = json.loads(r.stdout[i:])
+            res["ok"] = not d.get("error")
+            res["text"] = str(d.get("response", "") if res["ok"] else d["error"])
+        elif parse.startswith("file:"):
+            f = Path(parse[5:])
+            res["text"] = f.read_text(encoding="utf-8", errors="replace") if f.exists() else (r.stdout or r.stderr or "")[-4000:]
+            res["ok"] = r.returncode == 0
+        else:
+            raise ValueError
+    except Exception:
+        res["text"] = (r.stdout or r.stderr or "")[-4000:]
+        res["ok"] = r.returncode == 0
+except subprocess.TimeoutExpired:
+    res["text"] = "Этап не уложился во время и был остановлен"
+except Exception as e:
+    res["text"] = f"{type(e).__name__}: {e}"
+res["ended"] = time.time()
+(job / "result.json").write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
+'''
+
+
+def _node_ok() -> tuple[str, int]:
+    for exe in (shutil.which("node.exe"), shutil.which("node"), r"C:\Program Files\nodejs\node.exe"):
+        if exe and Path(exe).exists():
+            try:
+                v = subprocess.run([exe, "-v"], capture_output=True, text=True, timeout=20, creationflags=NOWIN).stdout.strip()
+                return exe, int(v.lstrip("v").split(".")[0])
+            except Exception:
+                continue
+    return "", 0
+
+
+JRV = BASE / "tools" / "jarvis"            # Джарвис: голосовой помощник офиса (русский, мозг — Claude Code)
+JRV_PATCH = BASE / "tools" / "jarvis_patch"
+
+
+def jarvis_install() -> str:
+    if STATE.get("install_j", "").startswith("⏳"):
+        return STATE["install_j"]
+
+    def run():
+        logf = BASE / "tools" / "jarvis_install.log"
+        lg = open(logf, "a", encoding="utf-8")
+
+        def say(m):
+            STATE["install_j"] = m
+            lg.write(time.strftime("%d.%m %H:%M:%S  ") + m + "\n"); lg.flush()
+        try:
+            node, ver = _node_ok()
+            if ver < 20:
+                say(f"⚠️ Джарвис: нужен Node.js 20+ (сейчас {ver or 'нет'})")
+                return
+            commit = (JRV_PATCH / "COMMIT").read_text().strip() if (JRV_PATCH / "COMMIT").exists() else "main"
+            if not (JRV / "package.json").exists():
+                say("⏳ Джарвис: скачиваю с GitHub…")
+                import zipfile, io
+                data = urllib.request.urlopen(urllib.request.Request(
+                    f"https://codeload.github.com/adewaskar/jarvis/zip/{commit}", headers={"User-Agent": "ai-office"}), timeout=600).read()
+                tmp = JRV.with_name("jarvis_tmp")
+                shutil.rmtree(tmp, ignore_errors=True)
+                zipfile.ZipFile(io.BytesIO(data)).extractall(tmp)
+                shutil.move(str(next(tmp.iterdir())), str(JRV))
+                shutil.rmtree(tmp, ignore_errors=True)
+            say("⏳ Джарвис: ставлю русский язык и связь с офисом…")
+            for f in JRV_PATCH.rglob("*"):
+                if f.is_file() and f.name != "COMMIT":
+                    dst = JRV / f.relative_to(JRV_PATCH)
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(f, dst)
+            say("⏳ Джарвис: npm install (2–5 минут)…")
+            npm = str(Path(node).with_name("npm.cmd")) if os.name == "nt" else "npm"
+            r = subprocess.run(["cmd", "/c", npm, "install", "--no-audit", "--no-fund"] if os.name == "nt" else [npm, "install"],
+                               cwd=str(JRV), stdout=lg, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=1800, creationflags=NOWIN)
+            if r.returncode != 0 or not (JRV / "node_modules" / "@anthropic-ai" / "claude-agent-sdk").exists():
+                say(f"⚠️ Джарвис: npm install не прошёл — лог {logf}")
+                return
+            say("✅ Джарвис установлен — кнопка 🎙 в офисе")
+        except Exception as e:
+            say(f"⚠️ Джарвис: {e}")
+        finally:
+            lg.close()
+    STATE["install_j"] = "⏳ Джарвис: начинаю установку…"
+    threading.Thread(target=run, daemon=True).start()
+    return "Ставлю Джарвиса — 3–6 минут"
+
+
+def tool_install(tid: str) -> str:
+    """Установка большого инструмента склада в фоне: ход — в STATE['install'] и tools/<id>_install.log."""
+    if tid == "jarvis":
+        return jarvis_install()
+    if tid != "contentskills":
+        return "Для этого инструмента установки пока нет"
+    if STATE.get("install", "").startswith("⏳"):
+        return STATE["install"]
+
+    def run():
+        logf = BASE / "tools" / "contentskills_install.log"
+        logf.parent.mkdir(parents=True, exist_ok=True)
+        lg = open(logf, "a", encoding="utf-8")
+
+        def say(m):
+            STATE["install"] = m
+            lg.write(time.strftime("%d.%m %H:%M:%S  ") + m + "\n"); lg.flush()
+
+        def sh(cmd, cwd=None, env=None, timeout=3600):
+            if os.name == "nt" and str(cmd[0]).lower().endswith((".cmd", ".bat")) or cmd[0] in ("npm", "npx"):
+                cmd = ["cmd", "/c", *cmd]
+            r = subprocess.run(cmd, cwd=cwd, env=env, stdout=lg, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                               timeout=timeout, creationflags=NOWIN)
+            return r.returncode
+        try:
+            node, ver = _node_ok()
+            if ver < 22:
+                say(f"⏳ ContentSkills: нужен Node.js 22+ (сейчас {ver or 'нет'}) — ставлю свежий Node.js (winget, без окон)…")
+                sh(["winget", "install", "--id", "OpenJS.NodeJS.LTS", "-e", "--silent", "--accept-package-agreements",
+                    "--accept-source-agreements"], timeout=1800)
+                sh(["winget", "upgrade", "--id", "OpenJS.NodeJS.LTS", "-e", "--silent", "--accept-package-agreements",
+                    "--accept-source-agreements"], timeout=1800)
+                node, ver = _node_ok()
+                if ver < 22:
+                    say(f"⚠️ ContentSkills: не получилось поставить Node.js 22+ (сейчас {ver or 'нет'}). Поставь Node.js LTS с nodejs.org и нажми «Установить» ещё раз")
+                    return
+            if not (CSK / "package.json").exists():
+                git = shutil.which("git")
+                if git:
+                    say("⏳ ContentSkills: скачиваю проект с GitHub (git)…")
+                    sh([git, "clone", "--depth", "1", "https://github.com/blotato/contentskills.git", str(CSK)], timeout=1800)
+                if not (CSK / "package.json").exists():
+                    say("⏳ ContentSkills: скачиваю проект с GitHub (архив)…")
+                    import zipfile, io
+                    req = urllib.request.Request("https://codeload.github.com/blotato/contentskills/zip/refs/heads/main",
+                                                 headers={"User-Agent": "ai-office"})
+                    data = urllib.request.urlopen(req, timeout=600).read()
+                    tmp = CSK.with_name("contentskills_tmp")
+                    shutil.rmtree(tmp, ignore_errors=True)
+                    zipfile.ZipFile(io.BytesIO(data)).extractall(tmp)
+                    inner = next(tmp.iterdir())
+                    shutil.move(str(inner), str(CSK))
+                    shutil.rmtree(tmp, ignore_errors=True)
+                if not (CSK / "package.json").exists():
+                    say("⚠️ ContentSkills: не получилось скачать проект — проверь интернет и нажми ещё раз")
+                    return
+            env = dict(os.environ)
+            extra = [str(BASE / "runtime" / "uv"), str(Path(node).parent)]
+            ff = shutil.which("ffmpeg")
+            env["PATH"] = os.pathsep.join(extra + [env.get("PATH", "")])
+            if not shutil.which("uv", path=env["PATH"]):
+                say("⚠️ ContentSkills: не найден uv (он идёт с офисом в runtime\\uv) — переустанови офис свежим установщиком")
+                return
+            if not ff:
+                say("⏳ ContentSkills: ставлю ffmpeg (winget)…")
+                sh(["winget", "install", "--id", "Gyan.FFmpeg", "-e", "--silent", "--accept-package-agreements", "--accept-source-agreements"])
+            # config.json голоса лежит на huggingface.co — у части провайдеров Node до него не достаёт («fetch failed»).
+            # Качаем сами (Python), с запасным зеркалом; setup.mjs увидит файл с верной суммой и пропустит загрузку.
+            cfgj = CSK / ".tools" / "voice-models" / "config.json"
+            want = "bc333efa5ce4ceff433c8c8e5d027a1eca0166001e4e4a62bea2d26ff7a46890"
+            import hashlib
+            if not (cfgj.exists() and hashlib.sha256(cfgj.read_bytes()).hexdigest() == want):
+                cfgj.parent.mkdir(parents=True, exist_ok=True)
+                for host, url in (("huggingface.co", "https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh/resolve/main/config.json"),
+                                  ("hf-mirror.com", "https://hf-mirror.com/hexgrad/Kokoro-82M-v1.1-zh/resolve/main/config.json"),
+                                  ("GitHub", "https://raw.githubusercontent.com/XinchaoGou/Sonus/HEAD/models/kokoro-v1.1-zh-config.json"),
+                                  ("GitHub-2", "https://raw.githubusercontent.com/x-x-gpu/g1-voice-assistant/HEAD/models/kokoro-v1.1-zh/config.json")):
+                    try:
+                        data = urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "ai-office"}), timeout=60).read()
+                        if hashlib.sha256(data).hexdigest() == want:
+                            cfgj.write_bytes(data)
+                            say(f"✓ config.json голоса скачан ({host})")
+                            break
+                    except Exception as e:
+                        say(f"· config.json с {host} не скачался: {e}")
+            say("⏳ ContentSkills: настраиваю — голос, эффекты, распознавание речи, браузер, примеры (≈1.5 ГБ, 10–30 минут)…")
+            rc = sh([node, str(CSK / "pipeline" / "setup.mjs")], cwd=str(CSK), env=env, timeout=7200)
+            if rc != 0:
+                tail = ""
+                try:
+                    tail = [l for l in logf.read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()][-1][:300]
+                except Exception:
+                    pass
+                say(f"⚠️ ContentSkills: настройка не прошла ({tail}). Лог: {logf}")
+                return
+            say(f"✅ ContentSkills установлен: {CSK}. Цеха видят его на складе.")
+        except Exception as e:
+            say(f"⚠️ ContentSkills: {e}")
+        finally:
+            lg.close()
+    STATE["install"] = "⏳ ContentSkills: начинаю установку…"
+    threading.Thread(target=run, daemon=True).start()
+    return "Ставлю ContentSkills — это 10–30 минут, ход видно на складе"
+
+
+def tool_test(tid: str) -> str:
+    """Проверка инструмента склада на этом ПК: короткий реальный прогон, результат — в STATE["tooltest"]."""
+    if tid != "p5brush":
+        return "Для этого инструмента проверки пока нет"
+    if not (P5B / "node_modules" / "puppeteer-core").exists():
+        return "p5.brush ещё ставится (npm install) — попробуй через минуту"
+    out = TOOLS / "tests"
+    out.mkdir(parents=True, exist_ok=True)
+
+    def run():
+        STATE["tooltest"] = "⏳ p5.brush: рисую тестовую картинку и 2-секундное видео…"
+        node = shutil.which("node.exe") or shutil.which("node") or "node"
+        res = []
+        for args in ([str(out / "p5brush.png")], [str(out / "p5brush.mp4"), "--w", "540", "--h", "960", "--fps", "24", "--seconds", "2"]):
+            try:
+                r = subprocess.run([node, str(P5B / "render.mjs"), str(P5B / "examples" / "watercolor_sun.js"), *args], cwd=str(P5B),
+                                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600, creationflags=NOWIN)
+                ok = r.returncode == 0 and Path(args[0]).exists()
+                res.append(("✅ " if ok else "⚠️ ") + Path(args[0]).name + ("" if ok else ": " + (r.stderr or r.stdout)[-300:]))
+            except Exception as e:
+                res.append(f"⚠️ {Path(args[0]).name}: {e}")
+        STATE["tooltest"] = "p5.brush: " + " · ".join(res) + f" (папка {out})"
+    threading.Thread(target=run, daemon=True).start()
+    return "Проверяю p5.brush — 1–2 минуты"
+
+
+def ensure_tools():
+    """Помощники склада и Python студии (ставится один раз в фоне: ~300 МБ)."""
+    TOOLS.mkdir(parents=True, exist_ok=True)
+    for name, code in (("tts.py", TTS_PY), ("transcribe.py", TRANSCRIBE_PY), ("runner.py", RUNNER_PY)):
+        f = TOOLS / name
+        if not f.exists() or f.read_text(encoding="utf-8") != code:
+            f.write_text(code, encoding="utf-8")
+    if P5B.exists() and not (P5B / "node_modules" / "puppeteer-core").exists() and not STATE.get("p5b"):
+        STATE["p5b"] = True
+        npm = shutil.which("npm.cmd") or shutil.which("npm")
+        if npm:
+            try:
+                subprocess.Popen(["cmd", "/c", npm, "install", "--no-audit", "--no-fund"] if os.name == "nt" else [npm, "install"],
+                                 cwd=str(P5B), stdout=open(P5B / "install.log", "w"), stderr=subprocess.STDOUT,
+                                 stdin=subprocess.DEVNULL, creationflags=NOWIN)
+            except Exception:
+                pass
+    if studio_py().exists() or STATE["setup"].startswith("⏳"):
+        return
+    threading.Thread(target=_setup_venv, daemon=True).start()
+
+
+def _setup_venv():
+    STATE["setup"] = "⏳ ставлю Python студии (pillow, moviepy, edge-tts, faster-whisper)…"
+    lf = TOOLS / "setup.log"
+    try:
+        uv = next((p for p in (BASE / "tts" / "uvpkg").rglob("uv.exe" if os.name == "nt" else "uv") if p.is_file()), None)
+        env = dict(os.environ, UV_PYTHON_INSTALL_DIR=str(BASE / "tts" / "python"), UV_CACHE_DIR=str(BASE / "tts" / "uv_cache"))
+        with open(lf, "a", encoding="utf-8") as fh:
+            if uv:
+                subprocess.run([str(uv), "venv", "--python", "3.11", str(TOOLS / "venv")], stdout=fh, stderr=fh,
+                               env=env, creationflags=NOWIN, timeout=1800)
+                r = subprocess.run([str(uv), "pip", "install", "--python", str(studio_py()), "pillow", "numpy", "moviepy",
+                                    "requests", "edge-tts", "faster-whisper"], stdout=fh, stderr=fh, env=env,
+                                   creationflags=NOWIN, timeout=3600)
+            else:
+                subprocess.run([sys.executable, "-m", "venv", str(TOOLS / "venv")], stdout=fh, stderr=fh,
+                               creationflags=NOWIN, timeout=900)
+                r = subprocess.run([str(studio_py()), "-m", "pip", "install", "pillow", "numpy", "moviepy", "requests",
+                                    "edge-tts", "faster-whisper"], stdout=fh, stderr=fh, creationflags=NOWIN, timeout=3600)
+        STATE["setup"] = "✅ Python студии готов" if r.returncode == 0 else "⚠️ не всё поставилось — см. workshops/_tools/setup.log"
+    except Exception as e:
+        STATE["setup"] = f"⚠️ {str(e)[:200]}"
+    log(STATE["setup"])
+
+
+# ======================================================================= шаблоны цехов
+
+def st(key, name, who, emoji, do, approve=False, kind="ai"):
+    return {"key": key, "name": name, "who": who, "emoji": emoji, "do": do, "approve": approve, "type": kind}
+
+
+PUBLISH = st("publish", "Публикация", "Публикатор", "📤", "Выложить final.mp4 по расписанию.", kind="publish")
+
+TEMPLATES = {
+    "cartoon": {
+        "name": "Мультстудия", "emoji": "🎨", "icon": "🎨", "about": "Свои мультики: идея → сценарий → персонажи → анимация → озвучка → монтаж",
+        "goal": "Короткие 2D-мультики с постоянными персонажами для TikTok/Shorts/Reels.",
+        "format": "9:16", "duration": "40–70 секунд", "auto_per_day": 1,
+        "stages": [
+            st("idea", "Генератор идей", "Идейщик", "💡", "Придумай 5 идей серии в духе цеха (учти, что уже выходило — список в истории цеха), выбери лучшую по силе крючка в первые 2 секунды и пиши её в idea.md: название, логлайн, крючок, поворот, концовка/панчлайн."),
+            st("script", "Сценарий", "Сценарист", "✍", "По idea.md напиши script.md: сцены по 3–8 сек, для каждой — место, действие, реплики с именем персонажа и эмоцией, звуки. Плюс voice.json: [{\"who\":…, \"text\":…, \"emotion\":…}] в порядке звучания."),
+            st("art", "Персонажи и сцены", "Художник", "🖌", "Сделай визуал: если персонажей ещё нет в «Библии цеха» — придумай их (простые, узнаваемые формы, 2–3 цвета) и опиши в bible_update.md. Нарисуй персонажей и фоны кодом (Python/Pillow, SVG или Remotion) в папку art/, сделай storyboard.png — по кадру на сцену."),
+            st("voice", "Озвучка", "Диктор", "🎙", "Озвучь voice.json: каждому персонажу свой голос (edge-tts, разные голоса/тон/скорость), файлы voice/NN_кто.mp3, затем timeline.json с длительностями (ffprobe)."),
+            st("anim", "Анимация и монтаж", "Аниматор", "🎬", "Собери мультик по script.md, art/ и timeline.json: движение персонажей (покачивание, моргание, рот при речи, переходы), фоны, субтитры крупно по центру снизу, звук реплик и тихий фон. Итог — final.mp4 (1080x1920, 30 fps, H.264+AAC). Проверь, что длительность и звук в порядке (ffprobe), сделай cover.jpg — самый яркий кадр.", approve=True),
+            dict(PUBLISH),
+        ]},
+    "facts": {
+        "name": "Ролики на стоках", "emoji": "📚", "icon": "📚", "about": "Факты/истории/топы: сценарий → стоковые кадры → озвучка → монтаж с субтитрами",
+        "goal": "Познавательные короткие ролики с закадровым голосом на стоковых видео.",
+        "format": "9:16", "duration": "30–60 секунд", "auto_per_day": 2,
+        "stages": [
+            st("idea", "Тема и крючок", "Исследователь", "🔎", "Найди в интернете свежую цепляющую тему в нише цеха, проверь факты (2 источника), запиши topic.md: тема, крючок, 5–7 фактов с источниками."),
+            st("script", "Сценарий", "Сценарист", "✍", "script.md: текст для озвучки 90–150 слов, первая фраза — крючок, короткие предложения; для каждой фразы — ключевые слова для поиска кадров (англ.)."),
+            st("footage", "Подбор кадров", "Монтажёр-подборщик", "🗂", "Скачай со стока Pixabay по 1–2 вертикальных/подходящих видео на фразу в footage/, список в footage.json."),
+            st("voice", "Озвучка", "Диктор", "🎙", "Озвучь script.md (edge-tts), voice.mp3; распознай тайминги слов (transcribe) для субтитров."),
+            st("edit", "Монтаж", "Монтажёр", "🎬", "Собери final.mp4 1080x1920: кадры под фразы, субтитры по словам крупно, озвучка, тихая музыка без авторских прав (или без музыки), cover.jpg.", approve=True),
+            dict(PUBLISH),
+        ]},
+    "inbox": {
+        "name": "Мои материалы", "emoji": "📥", "icon": "📥", "about": "Загружаешь своё видео и пишешь, что с ним сделать",
+        "goal": "Обработка видео владельца по его указаниям: нарезка, субтитры, перевод, озвучка, трейлеры.",
+        "format": "9:16", "duration": "как скажет владелец", "auto_per_day": 0,
+        "stages": [
+            st("plan", "Разбор задания", "Продюсер", "🧭", "Посмотри файлы в input/ (ffprobe, при необходимости распознай речь) и задание владельца. Запиши plan.md: что именно сделаешь, сколько роликов получится, какие инструменты."),
+            st("make", "Обработка", "Монтажёр", "🎬", "Сделай по plan.md. Если роликов несколько — final.mp4, final_2.mp4, … Для каждого cover.jpg и publish.json (если роликов несколько — publish.json со списком).", approve=True),
+            dict(PUBLISH),
+        ]},
+    "clips": {
+        "name": "Нарезки длинных видео", "emoji": "✂", "icon": "✂", "about": "Ссылка на длинное видео → лучшие моменты → вертикальные клипы с субтитрами",
+        "goal": "Вертикальные клипы с субтитрами из длинных видео (подкасты, интервью, стримы), на которые есть права.",
+        "format": "9:16", "duration": "20–60 секунд", "auto_per_day": 0,
+        "stages": [
+            st("get", "Скачивание и расшифровка", "Разведчик", "⬇", "Скачай видео по ссылке из задания (yt-dlp) в src.mp4 и распознай речь с таймингами (transcribe) в subs.json."),
+            st("pick", "Поиск моментов", "Редактор", "🎯", "По subs.json выбери 3 самых сильных законченных момента 20–60 сек (крючок в начале, панчлайн в конце), moments.json: [{start,end,title,hook}]."),
+            st("cut", "Монтаж клипов", "Монтажёр", "🎬", "Нарежь моменты в 1080x1920 (лицо/центр в кадре, размытый фон если нужно), субтитры по словам крупно, final.mp4, final_2.mp4, … + publish.json со списком.", approve=True),
+            dict(PUBLISH),
+        ]},
+}
+
+
+for _k, _m in {"cartoon": {"idea": "design-visual-storyteller", "script": "marketing-content-creator",
+                            "anim": "marketing-short-video-editing-coach"},
+               "facts": {"idea": "marketing-tiktok-strategist", "edit": "marketing-short-video-editing-coach"},
+               "clips": {"pick": "marketing-short-video-editing-coach"}}.items():
+    for _s in TEMPLATES[_k]["stages"]:
+        _s["persona"] = _m.get(_s["key"], "")
+
+
+# ======================================================================= цеха
+
+def ws_dir(wid: str) -> Path:
+    return WS / wid
+
+
+def ws_list() -> list[dict]:
+    out = []
+    if WS.exists():
+        for d in sorted(WS.iterdir()):
+            if d.is_dir() and not d.name.startswith("_"):
+                w = rj(d / "workshop.json")
+                if w:
+                    out.append(w)
+    return sorted(out, key=lambda w: w.get("order", 99))
+
+
+def ws_get(wid: str) -> dict | None:
+    return rj(ws_dir(wid) / "workshop.json") if wid and ID_RE.match(wid) else None
+
+
+def ws_save(w: dict):
+    w["updated"] = now()
+    wj(ws_dir(w["id"]) / "workshop.json", w)
+
+
+def slug(name: str) -> str:
+    tr = dict(zip("абвгдеёжзийклмнопрстуфхцчшщъыьэюя", "a b v g d e e zh z i y k l m n o p r s t u f h c ch sh sch - y - e yu ya".split()))
+    tr.update({"ъ": "", "ь": ""})
+    s = "".join(tr.get(c, c) for c in (name or "").lower())
+    s = re.sub(r"[^a-z0-9]+", "_", s).strip("_")[:24] or "ceh"
+    base, i = s, 2
+    while ws_dir(s).exists() or any(a["id"] == s for a in _agents()):
+        s, i = f"{base}_{i}", i + 1
+    return s
+
+
+def _agents() -> list[dict]:
+    try:
+        return O["load_agents"]()
+    except Exception:
+        return []
+
+
+def ws_create(data: dict) -> dict:
+    stages = data.get("stages") or []
+    clean = []
+    for s in stages:
+        if not (s.get("name") or "").strip():
+            continue
+        kind = s.get("type") if s.get("type") in ("ai", "publish", "owner") else "ai"
+        clean.append({"key": re.sub(r"[^a-z0-9_]", "", (s.get("key") or "").lower()) or f"s{len(clean) + 1}",
+                      "name": s["name"].strip()[:60], "who": (s.get("who") or s["name"]).strip()[:40],
+                      "emoji": (s.get("emoji") or "⚙")[:4], "do": (s.get("do") or "").strip()[:3000],
+                      "approve": bool(s.get("approve")), "type": kind,
+                      "persona": re.sub(r"[^\w\-]", "", s.get("persona") or "")[:80]})
+    if not clean:
+        raise ValueError("Нужен хотя бы один этап")
+    wid = data.get("id") if data.get("id") and ID_RE.match(data["id"]) and not ws_dir(data["id"]).exists() else slug(data.get("name", ""))
+    w = {"id": wid, "name": (data.get("name") or "Новый цех").strip()[:40], "emoji": (data.get("emoji") or "🏭")[:4],
+         "kind": "pipeline", "goal": (data.get("goal") or "").strip()[:4000], "style": (data.get("style") or "").strip()[:3000],
+         "format": data.get("format") or "9:16", "duration": data.get("duration") or "",
+         "lang": data.get("lang") or "ru", "auto_per_day": int(data.get("auto_per_day") or 0),
+         "backlog": int(data.get("backlog") or 2), "active": True, "stages": clean,
+         "publish": dict({"tiktok": False, "youtube": False, "times": ["12:00", "19:00"], "hashtags": "", "auto": False},
+                         **(data.get("publish") or {})),
+         "created": now(), "order": len(ws_list()) + 10, "color": data.get("color") or "#74b9ff"}
+    ws_dir(wid).mkdir(parents=True, exist_ok=True)
+    (ws_dir(wid) / "items").mkdir(exist_ok=True)
+    ws_save(w)
+    ws_update(wid, {"publish": data.get("publish") or {}})
+    w = ws_get(wid)
+    if data.get("bible"):
+        (ws_dir(wid) / "bible.md").write_text(str(data["bible"])[:20000], encoding="utf-8")
+    log(f"создан цех «{w['name']}» ({wid}), этапов {len(clean)}")
+    return w
+
+
+def ws_update(wid: str, patch: dict) -> str:
+    w = ws_get(wid)
+    if not w:
+        return "Нет такого цеха"
+    for k in ("name", "emoji", "goal", "style", "format", "duration", "lang", "color"):
+        if k in patch:
+            w[k] = str(patch[k])[:4000]
+    for k in ("auto_per_day", "backlog"):
+        if k in patch:
+            w[k] = max(0, min(20, int(patch[k] or 0)))
+    if "active" in patch:
+        w["active"] = bool(patch["active"])
+    if "publish" in patch and isinstance(patch["publish"], dict):
+        p = w.setdefault("publish", {})
+        for k in ("tiktok", "youtube", "auto"):
+            if k in patch["publish"]:
+                p[k] = bool(patch["publish"][k])
+        if "hashtags" in patch["publish"]:
+            p["hashtags"] = str(patch["publish"]["hashtags"])[:500]
+        if "times" in patch["publish"]:
+            t = patch["publish"]["times"]
+            t = t if isinstance(t, list) else re.split(r"[,\s]+", str(t))
+            p["times"] = sorted({x.zfill(5) for x in t if re.fullmatch(r"\d{1,2}:\d{2}", x or "")})
+    if "stages" in patch and isinstance(patch["stages"], list):
+        new = []
+        for s in patch["stages"]:
+            if not (s.get("name") or "").strip():
+                continue
+            new.append({"key": re.sub(r"[^a-z0-9_]", "", (s.get("key") or "").lower()) or f"s{len(new) + 1}",
+                        "name": s["name"].strip()[:60], "who": (s.get("who") or s["name"]).strip()[:40],
+                        "emoji": (s.get("emoji") or "⚙")[:4], "do": (s.get("do") or "").strip()[:3000],
+                        "approve": bool(s.get("approve")),
+                        "type": s.get("type") if s.get("type") in ("ai", "publish", "owner") else "ai",
+                        "persona": re.sub(r"[^\w\-]", "", s.get("persona") or "")[:80]})
+        if new:
+            w["stages"] = new
+    if "bible" in patch:
+        (ws_dir(wid) / "bible.md").write_text(str(patch["bible"])[:20000], encoding="utf-8")
+    ws_save(w)
+    return "Сохранено"
+
+
+def ws_delete(wid: str) -> str:
+    """Цех не стираем — переносим в workshops/_archive (ролики и файлы остаются)."""
+    w = ws_get(wid)
+    if not w:
+        return "Нет такого цеха"
+    for it in items(wid):
+        if it.get("status") == "working":
+            kill_tree(it.get("pid", 0))
+    dst = WS / "_archive" / f"{wid}_{dt.datetime.now():%Y%m%d_%H%M}"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(ws_dir(wid)), str(dst))
+    log(f"цех «{w['name']}» убран в архив: {dst}")
+    return f"Цех убран в архив ({dst}) — файлы целы"
+
+
+def bible(wid: str) -> str:
+    f = ws_dir(wid) / "bible.md"
+    return f.read_text(encoding="utf-8", errors="replace") if f.exists() else ""
+
+
+def lessons(wid: str) -> str:
+    f = ws_dir(wid) / "lessons.md"
+    return f.read_text(encoding="utf-8", errors="replace") if f.exists() else ""
+
+
+def add_lesson(wid: str, text: str):
+    f = ws_dir(wid) / "lessons.md"
+    lines = [l for l in (lessons(wid).splitlines()) if l.strip()]
+    lines.append(f"- {dt.datetime.now():%d.%m} {text.strip()[:300]}")
+    f.write_text("\n".join(lines[-40:]) + "\n", encoding="utf-8")
+
+
+# ======================================================================= карточки (ролики)
+
+def item_dir(wid: str, iid: str) -> Path:
+    return ws_dir(wid) / "items" / iid
+
+
+def items(wid: str) -> list[dict]:
+    d = ws_dir(wid) / "items"
+    out = []
+    if d.exists():
+        for x in d.iterdir():
+            it = rj(x / "item.json")
+            if it:
+                out.append(it)
+    return sorted(out, key=lambda i: i.get("created", ""), reverse=True)
+
+
+def item_get(wid: str, iid: str) -> dict | None:
+    return rj(item_dir(wid, iid) / "item.json") if iid and ITEM_RE.match(iid) else None
+
+
+def item_save(wid: str, it: dict):
+    it["updated"] = now()
+    wj(item_dir(wid, it["id"]) / "item.json", it)
+
+
+def item_new(wid: str, brief: str = "", source: str = "owner", title: str = "") -> dict:
+    iid = f"{dt.datetime.now():%m%d-%H%M%S}-{uuid.uuid4().hex[:4]}"
+    it = {"id": iid, "ws": wid, "title": title or (brief.strip().split("\n")[0][:60] if brief.strip() else ""),
+          "brief": brief.strip()[:4000], "stage": 0, "status": "queued", "source": source, "created": now(),
+          "history": [], "comments": [], "tries": 0, "pid": 0}
+    d = item_dir(wid, iid)
+    (d / "input").mkdir(parents=True, exist_ok=True)
+    item_save(wid, it)
+    return it
+
+
+def files_of(wid: str, iid: str) -> list[dict]:
+    d = item_dir(wid, iid)
+    out = []
+    if d.exists():
+        for f in sorted(d.rglob("*")):
+            if f.is_file() and ".job" not in f.parts and f.name != "item.json" and "node_modules" not in f.parts:
+                rel = f.relative_to(d).as_posix()
+                if rel.count("/") > 3:
+                    continue
+                out.append({"f": rel, "size": f.stat().st_size, "t": f.stat().st_mtime})
+    return out[:400]
+
+
+def finals(wid: str, iid: str) -> list[Path]:
+    d = item_dir(wid, iid)
+    fs = sorted(d.glob("final*.mp4"), key=lambda p: (len(p.stem), p.stem))
+    return fs
+
+
+# ======================================================================= ИИ-этап
+
+def stage_cmd(tools: list[str], add_dirs: list[Path], cwd: Path, out_file: Path) -> tuple[list[str], str, dict]:
+    """Команда ИИ-этапа цеха для выбранного в мастере 🧠 агента (Claude / Codex / Gemini / Qwen)."""
+    import ai_engines as AI
+    eid = cfg().get("WS_ENGINE") or AI.current()
+    if not eid:
+        raise RuntimeError("ИИ-агент не подключён — нажми 🧠 в офисе")
+    model = ""
+    if eid == "claude":
+        try:
+            model = cfg().get("WS_MODEL") or O["brain_model"](False)
+        except Exception:
+            pass
+    return AI.agent_cmd(eid, tools, cwd, True, model, add_dirs, out_file)
+
+
+def history_text(wid: str, it: dict) -> str:
+    out = []
+    for h in it.get("history", [])[-8:]:
+        out.append(f"[{h.get('stage_name')}] {h.get('who')}: {str(h.get('text', ''))[:900]}")
+    return "\n\n".join(out)
+
+
+def recent_titles(wid: str, n: int = 25) -> str:
+    return "\n".join(f"- {i['title']}" for i in items(wid)[:n] if i.get("title"))
+
+
+def build_prompt(w: dict, it: dict, si: int) -> str:
+    s = w["stages"][si]
+    d = item_dir(w["id"], it["id"])
+    comments = [c for c in it.get("comments", []) if c.get("stage") == si or c.get("stage") is None]
+    nxt = w["stages"][si + 1]["name"] if si + 1 < len(w["stages"]) else "—"
+    return f"""Ты — {s['who']} ({s['emoji']} этап «{s['name']}») в цехе «{w['name']}» ИИ-студии владельца.
+
+# Цех
+Цель: {w.get('goal') or '—'}
+Стиль и правила: {w.get('style') or '—'}
+Формат: {w.get('format', '9:16')}, длительность: {w.get('duration') or 'на твоё усмотрение'}, язык роликов: {w.get('lang', 'ru')}
+
+# Библия цеха (персонажи, стиль, постоянные правила)
+{bible(w['id'])[-5000:] or 'пока пусто — если ты создаёшь что-то постоянное (персонажей, стиль), опиши это в bible_update.md'}
+
+# Уроки цеха (выводы прошлых роликов и замечания владельца — соблюдай)
+{lessons(w['id'])[-3000:] or 'пока нет'}
+
+# Ролик
+Задание владельца: {it.get('brief') or 'нет — придумай сам в рамках цели цеха'}
+Название: {it.get('title') or 'ещё нет'}
+Уже выходило в цехе (не повторяйся):
+{recent_titles(w['id']) or '—'}
+
+# Что сделано на прошлых этапах
+{history_text(w['id'], it) or 'это первый этап'}
+
+# Замечания владельца к этому этапу
+{chr(10).join('- ' + c['text'] for c in comments) or 'нет'}
+
+{('# Твоя экспертиза (методика специалиста — применяй её к задаче этапа)' + chr(10) + persona_text(s.get('persona', ''))) if persona_text(s.get('persona', '')) else ''}
+
+# Твоя задача на этом этапе
+{s['do'] or s['name']}
+Следующий этап: «{nxt}» — оставь ему всё нужное в файлах.
+
+# Склад инструментов на этом ПК (Windows)
+{tools_text()}
+
+# Правила
+- Работай ТОЛЬКО в папке ролика: {d} (входные файлы владельца — input/). Чужие папки, офис и агентов не трогай.
+- Ключи, пароли, токены, .env, settings.txt — не читай и не выводи.
+- Используй только материалы, которые можно публиковать (свои, сток с лицензией, файлы владельца).
+- Итоговое видео — final.mp4 (несколько — final_2.mp4 …), обложка cover.jpg, текст публикации publish.json
+  {{"title": "…", "description": "…", "hashtags": "#… #…"}} — если это твой этап.
+- Если узнал название ролика — запиши его одной строкой в title.txt.
+- Не ставь программы в систему; пакеты Python — только в Python студии.
+- В конце ответа: 3–6 строк по-русски — что сделал и какие файлы. Последней строкой «УРОК: …» — один вывод на будущее.
+"""
+
+
+def start_stage(w: dict, it: dict):
+    si = it["stage"]
+    d = item_dir(w["id"], it["id"])
+    job = d / ".job" / f"s{si}_{int(time.time())}"
+    job.mkdir(parents=True, exist_ok=True)
+    (job / "prompt.txt").write_text(build_prompt(w, it, si), encoding="utf-8")
+    tools = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite"]
+    adds = [TOOLS]
+    if remotion_dir().exists():
+        adds.append(remotion_dir())
+    cmd_, parse_, envx_ = stage_cmd(tools, adds, d, job / "last_message.txt")
+    wj(job / "job.json", {"cmd": cmd_, "parse": parse_, "cwd": str(d), "timeout": STAGE_TIMEOUT})
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", PIXABAY_KEY=_pixabay(), HF_HOME=str(BASE / "tts" / "hf"), **envx_)
+    p = subprocess.Popen([sys.executable, str(TOOLS / "runner.py"), str(job)], cwd=str(d), env=env,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         creationflags=DETACH)
+    it.update(status="working", pid=p.pid, job=str(job), started=time.time(), error="")
+    item_save(w["id"], it)
+    _staff(w, si, f"{it.get('title') or 'новый ролик'}: {w['stages'][si]['name'].lower()}…")
+    log(f"{w['name']}: {w['stages'][si]['who']} взялся за «{it.get('title') or it['id']}» ({w['stages'][si]['name']})")
+
+
+def _staff(w: dict, si: int, msg: str, sec: int = 1800):
+    try:
+        O["staff_set"](f"ws:{w['id']}:{si}", msg, sec)
+    except Exception:
+        pass
+
+
+def finish_stage(w: dict, it: dict, res: dict):
+    si = it["stage"]
+    s = w["stages"][si]
+    d = item_dir(w["id"], it["id"])
+    text = (res.get("text") or "").strip()
+    m = re.search(r"УРОК:\s*(.+)$", text, re.M)
+    if m and res.get("ok"):
+        add_lesson(w["id"], f"[{s['name']}] {m.group(1).strip()}")
+    tf = d / "title.txt"
+    if tf.exists():
+        t = tf.read_text(encoding="utf-8", errors="replace").strip().splitlines()
+        if t:
+            it["title"] = t[0][:80]
+    bu = d / "bible_update.md"
+    if bu.exists() and res.get("ok"):
+        with open(ws_dir(w["id"]) / "bible.md", "a", encoding="utf-8") as fh:
+            fh.write(f"\n\n## {dt.datetime.now():%d.%m.%Y} — {it.get('title') or it['id']}\n" +
+                     bu.read_text(encoding="utf-8", errors="replace").strip()[:6000] + "\n")
+        bu.rename(d / f"bible_update_{si}.md")
+    it["history"].append({"stage": si, "stage_name": s["name"], "who": s["who"], "at": now(), "ok": bool(res.get("ok")),
+                          "text": text[:6000], "sec": int((res.get("ended") or time.time()) - (res.get("started") or time.time())),
+                          "cost": res.get("cost")})
+    it["pid"] = 0
+    if not res.get("ok"):
+        it["tries"] = it.get("tries", 0) + 1
+        it["error"] = text[-600:] or "этап не получился"
+        it["status"] = "queued" if it["tries"] < 2 else "failed"
+        _staff(w, si, f"не получилось: {it['error'][:80]}", 60)
+        log(f"{w['name']}: этап «{s['name']}» не получился ({it['tries']}) — {it['error'][:120]}")
+    else:
+        it["tries"] = 0
+        if s.get("approve"):
+            it["status"] = "review"
+            _notify(f"🏭 {w['name']}: «{it.get('title') or 'ролик'}» — этап «{s['name']}» готов, нужна твоя проверка в офисе.")
+        else:
+            advance(w, it)
+        _staff(w, si, f"готово: {it.get('title') or ''} — {s['name'].lower()}", 90)
+    item_save(w["id"], it)
+
+
+def advance(w: dict, it: dict):
+    it["stage"] += 1
+    it["error"] = ""
+    if it["stage"] >= len(w["stages"]):
+        it["status"] = "done"
+        it["stage"] = len(w["stages"]) - 1
+        it["done_at"] = now()
+    else:
+        nxt = w["stages"][it["stage"]]
+        it["status"] = "owner" if nxt.get("type") == "owner" else "queued"
+
+
+def _notify(text: str):
+    try:
+        b = O["BOT"].get("bot")
+        if b:
+            b.send(text)
+    except Exception:
+        pass
+
+
+# ======================================================================= публикация
+
+def next_slot(w: dict) -> dt.datetime:
+    times = (w.get("publish") or {}).get("times") or ["12:00", "19:00"]
+    taken = set()
+    for it in items(w["id"]):
+        for v in (it.get("pub") or {}).values():
+            if isinstance(v, dict) and v.get("slot"):
+                taken.add(v["slot"][:16])
+        if it.get("pub_at"):
+            taken.add(it["pub_at"][:16])
+    soon = dt.datetime.now() + dt.timedelta(minutes=5)
+    for d in range(0, 30):
+        day = dt.date.today() + dt.timedelta(days=d)
+        for t in sorted(times):
+            try:
+                slot = dt.datetime.combine(day, dt.time.fromisoformat(t))
+            except ValueError:
+                continue
+            if slot >= soon and slot.isoformat(timespec="minutes") not in taken:
+                return slot
+    return soon
+
+
+def publish_meta(w: dict, it: dict, n: int) -> dict:
+    d = item_dir(w["id"], it["id"])
+    pj = rj(d / "publish.json", None)
+    if isinstance(pj, list):
+        pj = pj[n] if n < len(pj) else (pj[0] if pj else {})
+    pj = pj or {}
+    title = (pj.get("title") or it.get("title") or w["name"])[:95]
+    tags = (pj.get("hashtags") or "") + " " + ((w.get("publish") or {}).get("hashtags") or "")
+    tags = " ".join(dict.fromkeys(t for t in tags.split() if t.startswith("#")))
+    desc = (pj.get("description") or "").strip()
+    return {"title": title, "description": f"{desc}\n\n{tags}".strip(), "tags": [t.lstrip("#") for t in tags.split()][:15],
+            "caption": f"{title}\n\n{desc}\n\n{tags}".strip()[:2100],
+            "thumb": str(d / "cover.jpg") if (d / "cover.jpg").exists() else ""}
+
+
+def publish_item(w: dict, it: dict):
+    """Выкладывает все final*.mp4 ролика в выбранные площадки. Вызывается в отдельном потоке."""
+    key = f"{w['id']}/{it['id']}"
+    if key in STATE["publishing"]:
+        return
+    STATE["publishing"].add(key)
+    try:
+        p = w.get("publish") or {}
+        fs = finals(w["id"], it["id"])
+        pub = it.setdefault("pub", {})
+        if not fs:
+            it["status"], it["error"] = "failed", "нет final.mp4 — публиковать нечего"
+            item_save(w["id"], it)
+            return
+        _staff(w, it["stage"], f"публикую «{it.get('title') or ''}»…", 1800)
+        ok_all = True
+        for n, f in enumerate(fs):
+            meta = publish_meta(w, it, n)
+            jd = item_dir(w["id"], it["id"]) / ".job"
+            jd.mkdir(exist_ok=True)
+            if p.get("tiktok") and not (pub.get(f"tiktok:{n}") or {}).get("ok"):
+                cf = jd / f"tt_caption_{n}.txt"
+                cf.write_text(meta["caption"], encoding="utf-8")
+                with O["TT_LOCK"]:
+                    try:
+                        r = O["tt_run"](["upload", w["id"], str(f), str(cf), "now"], 900)
+                    except Exception as e:
+                        r = {"ok": False, "msg": str(e)[:200]}
+                pub[f"tiktok:{n}"] = {"ok": bool(r.get("ok")), "msg": str(r.get("msg", ""))[:300], "at": now()}
+                ok_all &= bool(r.get("ok"))
+            if p.get("youtube") and not (pub.get(f"youtube:{n}") or {}).get("ok"):
+                mf = jd / f"yt_meta_{n}.json"
+                wj(mf, {k: meta[k] for k in ("title", "description", "tags", "thumb")})
+                with O["TT_LOCK"]:
+                    try:
+                        r = O["yt_run"](["upload", w["id"], str(f), str(mf), dt.datetime.now().isoformat(timespec="minutes")], 2400)
+                    except Exception as e:
+                        r = {"ok": False, "msg": str(e)[:200]}
+                pub[f"youtube:{n}"] = {"ok": bool(r.get("ok")), "msg": str(r.get("msg", ""))[:300], "at": now(),
+                                       "url": r.get("url", "")}
+                ok_all &= bool(r.get("ok"))
+        if ok_all:
+            it["status"], it["done_at"] = "done", now()
+            _notify(f"📤 {w['name']}: «{it.get('title') or 'ролик'}» опубликован.")
+        else:
+            it["tries"] = it.get("tries", 0) + 1
+            it["status"] = "pub_wait" if it["tries"] < 3 else "failed"
+            it["pub_at"] = (dt.datetime.now() + dt.timedelta(minutes=40)).isoformat(timespec="minutes")
+            it["error"] = "; ".join(f"{k}: {v['msg']}" for k, v in pub.items() if not v.get("ok"))[:600]
+        item_save(w["id"], it)
+        log(f"{w['name']}: публикация «{it.get('title')}» — {'ок' if ok_all else it['error'][:150]}")
+    finally:
+        STATE["publishing"].discard(key)
+
+
+# ======================================================================= конвейер
+
+OFFLINE = False          # нет интернета — новые этапы не начинаем (офис включит обратно сам)
+
+
+def tick():
+    cfgv = cfg()
+    if cfgv.get("WS_ENGINE", "1") == "0" or OFFLINE:
+        return
+    par = max(1, int(cfgv.get("WS_PARALLEL", "1") or 1))
+    working = 0
+    queue = []
+    for w in ws_list():
+        for it in items(w["id"]):
+            stt = it.get("status")
+            if stt == "working":
+                job = Path(it.get("job") or "")
+                rf = job / "result.json"
+                if rf.exists():
+                    finish_stage(w, it, rj(rf, {}) or {})
+                elif not pid_alive(it.get("pid", 0)):
+                    if time.time() - it.get("started", 0) > 90:
+                        finish_stage(w, it, {"ok": False, "text": "процесс этапа пропал (перезагрузка ПК?) — повторю"})
+                    else:
+                        working += 1
+                elif time.time() - it.get("started", 0) > STAGE_TIMEOUT + 600:
+                    kill_tree(it.get("pid", 0))
+                    finish_stage(w, it, {"ok": False, "text": "этап завис — остановил"})
+                else:
+                    working += 1
+            elif stt == "queued" and w.get("active", True):
+                if w["stages"][it["stage"]].get("type") == "publish":
+                    if not (w.get("publish") or {}).get("tiktok") and not (w.get("publish") or {}).get("youtube"):
+                        it["status"] = "ready"         # площадки не выбраны — лежит готовым, владелец скачает сам
+                        item_save(w["id"], it)
+                    else:
+                        it["status"], it["pub_at"] = "pub_wait", next_slot(w).isoformat(timespec="minutes")
+                        item_save(w["id"], it)
+                else:
+                    queue.append((it.get("prio", 0), it.get("updated", ""), w, it))
+            elif stt == "pub_wait" and w.get("active", True) and it.get("pub_at", "") <= dt.datetime.now().isoformat(timespec="minutes"):
+                threading.Thread(target=publish_item, args=(w, it), daemon=True).start()
+    # автоматические новые ролики (идеи) для цехов своего производства
+    for w in ws_list():
+        n = int(w.get("auto_per_day") or 0)
+        if not n or not w.get("active", True):
+            continue
+        its = items(w["id"])
+        today = dt.date.today().isoformat()
+        made = sum(1 for i in its if i.get("source") == "auto" and i.get("created", "").startswith(today))
+        open_ = sum(1 for i in its if i.get("status") in ("queued", "working", "review", "owner"))
+        if made < n and open_ < int(w.get("backlog") or 2):
+            it = item_new(w["id"], "", "auto")
+            queue.append((0, it["updated"], w, it))
+    queue.sort(key=lambda x: (-x[0], x[1]))
+    for _, _, w, it in queue[:max(0, par - working)]:
+        try:
+            start_stage(w, it)
+        except Exception as e:
+            it["status"], it["error"] = "failed", f"не запустился: {e}"[:400]
+            item_save(w["id"], it)
+            log(f"{w['name']}: этап не запустился — {e}")
+
+
+def loop():
+    ensure_tools()
+    while True:
+        try:
+            with LOCK:
+                tick()
+            STATE["msg"] = ""
+        except Exception as e:
+            STATE["msg"] = f"{type(e).__name__}: {e}"[:300]
+            log(f"конвейер: {STATE['msg']}")
+        time.sleep(15)
+
+
+def setup(ns: dict):
+    O.clear()
+    O.update(ns)
+
+
+def start():
+    if STATE["started"]:
+        return
+    STATE["started"] = True
+    WS.mkdir(exist_ok=True)
+    threading.Thread(target=loop, daemon=True).start()
+
+
+# ======================================================================= действия владельца
+
+def action(wid: str, iid: str, act: str, text: str = "") -> str:
+    with LOCK:
+        w = ws_get(wid)
+        if not w:
+            return "Нет такого цеха"
+        if act == "pause":
+            w["active"] = False
+            ws_save(w)
+            return "Цех на паузе — текущий этап доработает, новые не начнутся"
+        if act == "resume":
+            w["active"] = True
+            ws_save(w)
+            return "Цех работает"
+        if act == "new":
+            it = item_new(wid, text, "owner")
+            it["prio"] = 1
+            item_save(wid, it)
+            return f"Принято в работу — первым этапом займётся {w['stages'][0]['who']}"
+        it = item_get(wid, iid)
+        if not it:
+            return "Нет такого ролика"
+        st_ = it.get("status")
+        if act == "approve":
+            if st_ not in ("review", "owner"):
+                return "Этот ролик сейчас не ждёт одобрения"
+            if text.strip():
+                it["comments"].append({"at": now(), "stage": None, "text": text.strip()[:1000]})
+            advance(w, it)
+            item_save(wid, it)
+            return "Одобрено — дальше по конвейеру"
+        if act == "redo":
+            if st_ == "working":
+                kill_tree(it.get("pid", 0))
+            if text.strip():
+                it["comments"].append({"at": now(), "stage": it["stage"], "text": text.strip()[:1000]})
+                add_lesson(wid, f"Владелец ({w['stages'][it['stage']]['name']}): {text.strip()[:250]}")
+            it.update(status="queued", tries=0, prio=1, error="")
+            item_save(wid, it)
+            return f"Отправил на переделку: {w['stages'][it['stage']]['who']} учтёт замечание"
+        if act == "back":
+            if st_ == "working":
+                kill_tree(it.get("pid", 0))
+            it["stage"] = max(0, it["stage"] - 1)
+            if text.strip():
+                it["comments"].append({"at": now(), "stage": it["stage"], "text": text.strip()[:1000]})
+            it.update(status="queued", tries=0, prio=1, error="")
+            item_save(wid, it)
+            return f"Вернул на этап «{w['stages'][it['stage']]['name']}»"
+        if act == "retry":
+            it.update(status="queued" if w["stages"][it["stage"]].get("type") != "publish" else "pub_wait",
+                      tries=0, error="", pub_at=now()[:16])
+            item_save(wid, it)
+            return "Повторяю"
+        if act == "skip":
+            if st_ == "working":
+                kill_tree(it.get("pid", 0))
+            advance(w, it)
+            item_save(wid, it)
+            return "Этап пропущен"
+        if act == "publish_now":
+            if w["stages"][it["stage"]].get("type") != "publish" and st_ not in ("ready", "done"):
+                return "Ролик ещё не дошёл до публикации"
+            it.update(status="pub_wait", pub_at=now()[:16], tries=0)
+            item_save(wid, it)
+            return "Публикую в ближайшую минуту"
+        if act == "start":
+            if text.strip():
+                it["brief"] = text.strip()[:4000]
+                if not it.get("title"):
+                    it["title"] = it["brief"].split("\n")[0][:60]
+            it.update(status="queued", tries=0, prio=1, error="")
+            item_save(wid, it)
+            return f"Принято в работу — первым этапом займётся {w['stages'][it['stage']]['who']}"
+        if act == "stop":
+            if st_ == "working":
+                kill_tree(it.get("pid", 0))
+            it.update(status="paused", pid=0)
+            item_save(wid, it)
+            return "Остановлено"
+        if act == "delete":
+            if st_ == "working":
+                kill_tree(it.get("pid", 0))
+            dst = ws_dir(wid) / "_trash" / iid
+            dst.parent.mkdir(exist_ok=True)
+            shutil.move(str(item_dir(wid, iid)), str(dst))
+            return "Убрано в корзину цеха"
+        if act == "brief":
+            it["brief"] = text.strip()[:4000]
+            item_save(wid, it)
+            return "Задание обновлено"
+        return "?"
+
+
+def item_upload_path(wid: str, iid: str, name: str) -> Path | None:
+    if not ws_get(wid) or not item_get(wid, iid):
+        return None
+    name = re.sub(r"[^\w\-. ()а-яА-ЯёЁ]", "_", Path(name).name)[:120] or "file.bin"
+    p = item_dir(wid, iid) / "input" / name
+    p.parent.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def file_path(wid: str, iid: str, rel: str) -> Path | None:
+    d = item_dir(wid, iid).resolve()
+    try:
+        p = (d / rel).resolve()
+        p.relative_to(d)
+    except Exception:
+        return None
+    if ".job" in p.parts or not p.is_file():
+        return None
+    return p
+
+
+# ======================================================================= ИИ-архитектор (мастер)
+
+def design(text: str, base: str = "") -> str:
+    jid = uuid.uuid4().hex[:8]
+    STATE["designs"][jid] = {"state": "working", "started": time.time()}
+    threading.Thread(target=_design, args=(jid, text, base), daemon=True).start()
+    return jid
+
+
+def _design(jid: str, text: str, base: str):
+    tpl = TEMPLATES.get(base)
+    example = json.dumps({k: tpl[k] for k in ("name", "emoji", "goal", "format", "duration", "auto_per_day", "stages")},
+                         ensure_ascii=False)[:5000] if tpl else json.dumps(
+        {k: TEMPLATES["cartoon"][k] for k in ("name", "emoji", "goal", "format", "duration", "auto_per_day", "stages")},
+        ensure_ascii=False)[:5000]
+    prompt = f"""Ты — архитектор ИИ-студии. Владелец описал, какой цех (производственный конвейер видео) ему нужен.
+Спроектируй цех: этапы по порядку, у каждого — сотрудник (имя-должность), эмодзи и подробная инструкция «do»
+(что сделать, из каких файлов прошлых этапов, какие файлы оставить следующему; финальный этап монтажа делает final.mp4,
+cover.jpg и publish.json). Этапы выполняет ИИ (Claude Code) на ПК владельца, пользуясь ТОЛЬКО этим складом инструментов:
+{tools_text()}
+
+Нельзя: платные сервисы, которых нет на складе; чужой контент без прав; нейросетевое видео (нет такой видеокарты) —
+анимацию делаем кодом (Pillow-кадры, SVG, Remotion). Если владельцу явно нужен инструмент, которого нет, — укажи его
+в "missing" (название и зачем), но цех спроектируй из того, что есть.
+Где нужен вкус владельца — ставь "approve": true (обычно на этапе перед публикацией и, при желании, на идее/сценарии).
+Каждому ИИ-этапу можно дать "persona" — id специалиста из библиотеки (его методика добавится к инструкции):
+{', '.join(a['id'] for a in agency_index() if a['id'].split('-')[0] in ('marketing', 'design', 'game', 'specialized', 'product', 'paid', 'testing', 'support', 'academic'))[:6000]}
+Последний этап — публикация: {{"key":"publish","name":"Публикация","who":"Публикатор","emoji":"📤","type":"publish"}}.
+"auto_per_day" — сколько роликов в день цех начинает сам (0 — только по заданиям владельца/загрузкам).
+"style" — постоянные правила стиля, "bible" — стартовая библия (персонажи, мир, тон), если уместно.
+
+Пример формата (другой цех):
+{example}
+
+Описание владельца:
+{text[:4000]}
+
+Ответь ТОЛЬКО JSON: {{"name","emoji","goal","style","format","duration","lang","auto_per_day","stages":[…],
+"bible","missing":[{{"name","why"}}],"publish":{{"tiktok":bool,"youtube":bool,"times":["HH:MM"],"hashtags"}}}}"""
+    try:
+        out = O["_claude"](prompt, ["WebSearch"], BASE, 600, light=False)
+        data = O["_json_from"](out)
+        STATE["designs"][jid] = {"state": "ok", "data": data}
+    except Exception as e:
+        STATE["designs"][jid] = {"state": "error", "msg": str(e)[:300]}
+
+
+def design_status(jid: str) -> dict:
+    return STATE["designs"].get(jid) or {"state": "error", "msg": "нет такого задания"}
+
+
+# ======================================================================= склад: инструмент из GitHub
+
+def tool_add_github(url: str, note: str = "") -> str:
+    m = re.match(r"^https://github\.com/([\w.\-]+)/([\w.\-]+)/?$", (url or "").strip().removesuffix(".git"))
+    if not m:
+        return "Нужна ссылка вида https://github.com/автор/репозиторий"
+    name = m.group(2)
+    try:
+        tid = O["task_add"](f"🧩 Подключить инструмент на склад студии: {url}\n"
+                            f"Поставь репозиторий в {TOOLS / 'gh' / name} (git clone, зависимости — в отдельный venv "
+                            f"внутри этой папки, систему не трогать), проверь, что работает, и добавь карточку в "
+                            f"{TOOLS / 'tools.json'} (список объектов: id, emoji, name, what — что умеет, how — точная "
+                            f"команда запуска для ИИ-сотрудников, path — путь к главному файлу, source — ссылка). "
+                            f"{('Зачем: ' + note) if note else ''}", "ИИ-офис")
+        return (f"Задача #{tid} на доске: ИИ-программист изучит и поставит «{name}». Нажми «🤖 Выполнить» у задачи "
+                f"(на доске задач) — это твоё подтверждение установки.")
+    except Exception as e:
+        return f"Не получилось поставить задачу: {e}"
+
+
+# ======================================================================= сводка для страниц
+
+def summary() -> dict:
+    out = []
+    for w in ws_list():
+        its = items(w["id"])
+        per_stage = [0] * len(w["stages"])
+        for i in its:
+            if i.get("status") not in ("done", "failed") and i.get("stage", 0) < len(per_stage):
+                per_stage[i["stage"]] += 1
+        cur = [i for i in its if i.get("status") == "working"]
+        out.append(dict(w, counts={
+            "total": len(its), "done": sum(1 for i in its if i.get("status") == "done"),
+            "review": sum(1 for i in its if i.get("status") in ("review", "owner")),
+            "failed": sum(1 for i in its if i.get("status") == "failed"),
+            "working": len(cur), "per_stage": per_stage},
+            working=[{"id": i["id"], "stage": i["stage"], "title": i.get("title", "")} for i in cur],
+            bible_size=len(bible(w["id"]))))
+    agents = []
+    for a in _agents():
+        agents.append({"id": a["id"], "name": a["name"], "type": a.get("type"), "instagram": a.get("instagram", "")})
+    return {"workshops": out, "agents": agents,
+            "personas": [{"id": a["id"], "name": a["name"], "emoji": a["emoji"]} for a in agency_index()], "templates": {k: {x: v[x] for x in ("name", "emoji", "about")}
+                                                              for k, v in TEMPLATES.items()},
+            "setup": STATE["setup"], "msg": STATE["msg"], "tools": tools_all(),
+            "first_run": not out and not agents}
+
+
+def ws_items_view(wid: str, limit: int = 60) -> list[dict]:
+    out = []
+    for i in items(wid)[:limit]:
+        x = {k: i.get(k) for k in ("id", "title", "brief", "stage", "status", "created", "updated", "error", "source",
+                                   "pub_at", "pub", "done_at")}
+        x["finals"] = [f.name for f in finals(wid, i["id"])]
+        x["cover"] = (item_dir(wid, i["id"]) / "cover.jpg").exists()
+        x["last"] = (i.get("history") or [{}])[-1].get("text", "")[:300] if i.get("history") else ""
+        out.append(x)
+    return out
+
+
+def state_lite() -> list[dict]:
+    """Короткая сводка для 3D-офиса (раз в 4 секунды)."""
+    out = []
+    try:
+        for w in ws_list():
+            its = items(w["id"])
+            out.append({"id": w["id"], "name": w["name"], "emoji": w.get("emoji", "🏭"), "active": w.get("active", True),
+                        "color": w.get("color", "#74b9ff"),
+                        "stages": [{"who": s["who"], "emoji": s.get("emoji", ""), "name": s["name"]} for s in w["stages"]],
+                        "working": [{"stage": i["stage"], "title": i.get("title", "")} for i in its if i.get("status") == "working"],
+                        "review": sum(1 for i in its if i.get("status") in ("review", "owner")),
+                        "queued": sum(1 for i in its if i.get("status") in ("queued", "pub_wait")),
+                        "done": sum(1 for i in its if i.get("status") == "done")})
+    except Exception:
+        pass
+    return out

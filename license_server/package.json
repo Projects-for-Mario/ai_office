@@ -1,0 +1,7 @@
+{
+  "name": "ai-office-license",
+  "private": true,
+  "dependencies": {
+    "wrangler": "^3.114.17"
+  }
+}

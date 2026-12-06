@@ -156,3 +156,43 @@ jobs:
           git add -f ci
           git commit -q -m "Сборка ${{ github.run_number }}: ${{ job.status }}"
           git push -f origin ci-status
+
+  # Проверка ключей без выпуска: коммит, сообщение которого начинается с [check-secrets].
+  # Только читает список ключей хранилища обновлений — ничего не загружает и не меняет. Значения секретов не выводятся.
+  check-secrets:
+    if: github.event_name == 'push' && startsWith(github.event.head_commit.message, '[check-secrets]')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Проверка ключей
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SETUP_KEY: ${{ secrets.SETUP_KEY }}
+        run: |
+          mkdir -p ci
+          has() { [ -n "$1" ] && echo "есть" || echo "НЕТ"; }
+          {
+            echo "CLOUDFLARE_API_TOKEN: $(has "$CLOUDFLARE_API_TOKEN")"
+            echo "CLOUDFLARE_ACCOUNT_ID: $(has "$CLOUDFLARE_ACCOUNT_ID") (длина ${#CLOUDFLARE_ACCOUNT_ID}, должна быть 32)"
+            echo "SETUP_KEY: $(has "$SETUP_KEY") (необязательный)"
+          } > ci/check.txt
+          KV=$(grep -oP '^id = "\K[0-9a-f]+' license_server/wrangler.toml)
+          cd license_server
+          if npx --yes wrangler@3 kv key list --namespace-id "$KV" > /tmp/kv.txt 2>&1; then
+            echo "Хранилище обновлений: ДОСТУП ЕСТЬ. Ключи в нём: $(grep -o '"name": *"[^"]*"' /tmp/kv.txt | cut -d'"' -f4 | tr '\n' ' ')" >> ../ci/check.txt
+          else
+            echo "Хранилище обновлений: НЕТ ДОСТУПА" >> ../ci/check.txt
+            grep -iE "error|authentication|permission|code" /tmp/kv.txt | head -5 >> ../ci/check.txt
+          fi
+          cat ../ci/check.txt
+      - name: Результат → ветка ci-status
+        if: always()
+        run: |
+          git config user.name "ai-office-ci"
+          git config user.email "ci@users.noreply.github.com"
+          git checkout --orphan ci-status
+          git read-tree --empty
+          git add -f ci
+          git commit -q -m "Проверка ключей: ${{ job.status }}"
+          git push -f origin ci-status

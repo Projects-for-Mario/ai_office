@@ -945,6 +945,27 @@ def ws_update(wid: str, patch: dict) -> str:
                         "type": s.get("type") if s.get("type") in ("ai", "publish", "owner") else "ai",
                         "persona": re.sub(r"[^\w\-]", "", s.get("persona") or "")[:80]})
         if new:
+            # ролики в работе держатся за номер этапа — переносим их на тот же этап в новом списке (по key, потом по названию)
+            old = w.get("stages") or []
+            def _map(i):
+                if i >= len(old):
+                    return min(i, len(new) - 1)
+                o = old[i]
+                for j, n in enumerate(new):
+                    if n["key"] == o.get("key"):
+                        return j
+                for j, n in enumerate(new):
+                    if n["name"].lower() == (o.get("name") or "").lower():
+                        return j
+                return min(i, len(new) - 1)
+            if [x.get("key") for x in old] != [x["key"] for x in new]:
+                for it in items(wid):
+                    if it.get("status") in ("done", "ready"):
+                        continue
+                    ns = _map(int(it.get("stage") or 0))
+                    if ns != it.get("stage"):
+                        it["stage"] = ns
+                        item_save(wid, it)
             w["stages"] = new
     if "bible" in patch:
         (ws_dir(wid) / "bible.md").write_text(str(patch["bible"])[:20000], encoding="utf-8")
@@ -1121,6 +1142,10 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 
 def start_stage(w: dict, it: dict):
     si = it["stage"]
+    it.pop("retry_at", None)
+    it.pop("limit_requeued", None)
+    if (it.get("error") or "").startswith("ИИ упёрся в лимит"):
+        it["error"] = ""
     d = item_dir(w["id"], it["id"])
     job = d / ".job" / f"s{si}_{int(time.time())}"
     job.mkdir(parents=True, exist_ok=True)
@@ -1171,7 +1196,14 @@ def finish_stage(w: dict, it: dict, res: dict):
                           "text": text[:6000], "sec": int((res.get("ended") or time.time()) - (res.get("started") or time.time())),
                           "cost": res.get("cost")})
     it["pid"] = 0
-    if not res.get("ok"):
+    lim = None if res.get("ok") else _limit_reset(text)
+    if lim:
+        # ИИ упёрся в лимит подписки — это не ошибка ролика: ждём сброса и продолжаем сами
+        it["status"], it["retry_at"] = "queued", lim.isoformat(timespec="minutes")
+        it["error"] = f"ИИ упёрся в лимит подписки — продолжу сам после {lim:%H:%M}"
+        _staff(w, si, f"жду сброса лимита ИИ до {lim:%H:%M}", 60)
+        log(f"{w['name']}: лимит ИИ — «{s['name']}» продолжится после {lim:%H:%M}")
+    elif not res.get("ok"):
         it["tries"] = it.get("tries", 0) + 1
         it["error"] = text[-600:] or "этап не получился"
         it["status"] = "queued" if it["tries"] < 2 else "failed"
@@ -1186,6 +1218,34 @@ def finish_stage(w: dict, it: dict, res: dict):
             advance(w, it)
         _staff(w, si, f"готово: {it.get('title') or ''} — {s['name'].lower()}", 90)
     item_save(w["id"], it)
+
+
+_LIMIT_RX = re.compile(r"(usage limit|hit your (?:usage |session |weekly )?limit|limit reached|rate.?limit|5-hour limit|out of (?:extra )?usage)", re.I)
+
+
+def _limit_reset(text: str):
+    """Если этап упал из‑за лимита подписки ИИ — вернуть время, когда пробовать снова, иначе None."""
+    if not text or not _LIMIT_RX.search(text):
+        return None
+    nowd = dt.datetime.now()
+    m = re.search(r"resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", text, re.I)
+    if m:
+        h, mi, ap = int(m.group(1)), int(m.group(2) or 0), (m.group(3) or "").lower()
+        if ap == "pm" and h < 12:
+            h += 12
+        if ap == "am" and h == 12:
+            h = 0
+        if h < 24 and mi < 60:
+            t = nowd.replace(hour=h, minute=mi, second=0, microsecond=0)
+            if t <= nowd:
+                t += dt.timedelta(days=1)
+            return t + dt.timedelta(minutes=2)
+    m = re.search(r"\|(\d{10})\b", text)          # формат «limit reached|<unix-время>»
+    if m:
+        t = dt.datetime.fromtimestamp(int(m.group(1)))
+        if t > nowd:
+            return t + dt.timedelta(minutes=2)
+    return nowd + dt.timedelta(minutes=30)
 
 
 def advance(w: dict, it: dict):
@@ -1333,7 +1393,16 @@ def tick():
                     finish_stage(w, it, {"ok": False, "text": "этап завис — остановил"})
                 else:
                     working += 1
+            elif stt == "failed" and not it.get("limit_requeued") and _limit_reset(it.get("error") or ""):
+                lim = _limit_reset(it.get("error") or "")   # упал из‑за лимита ИИ — это не ошибка, вернём в очередь
+                if lim - dt.datetime.now() > dt.timedelta(hours=6):   # старая ошибка — лимит давно сбросился
+                    lim = dt.datetime.now()
+                it.update(status="queued", tries=0, limit_requeued=1, retry_at=lim.isoformat(timespec="minutes"),
+                          error=f"ИИ упёрся в лимит подписки — продолжу сам после {lim:%H:%M}")
+                item_save(w["id"], it)
             elif stt == "queued" and w.get("active", True):
+                if it.get("retry_at") and it["retry_at"] > dt.datetime.now().isoformat(timespec="minutes"):
+                    continue                           # ждём сброса лимита ИИ
                 if w["stages"][it["stage"]].get("type") == "publish":
                     if not (w.get("publish") or {}).get("tiktok") and not (w.get("publish") or {}).get("youtube"):
                         it["status"] = "ready"         # площадки не выбраны — лежит готовым, владелец скачает сам
@@ -1446,6 +1515,7 @@ def action(wid: str, iid: str, act: str, text: str = "") -> str:
         if act == "retry":
             it.update(status="queued" if w["stages"][it["stage"]].get("type") != "publish" else "pub_wait",
                       tries=0, error="", pub_at=now()[:16])
+            it.pop("retry_at", None)
             item_save(wid, it)
             return "Повторяю"
         if act == "skip":
@@ -1511,11 +1581,45 @@ def file_path(wid: str, iid: str, rel: str) -> Path | None:
 
 # ======================================================================= ИИ-архитектор (мастер)
 
-def design(text: str, base: str = "") -> str:
+def design(text: str, base: str = "", ws: str = "") -> str:
     jid = uuid.uuid4().hex[:8]
     STATE["designs"][jid] = {"state": "working", "started": time.time()}
-    threading.Thread(target=_design, args=(jid, text, base), daemon=True).start()
+    w = ws_get(ws) if ws else None
+    threading.Thread(target=_redesign if w else _design, args=(jid, text, w if w else base), daemon=True).start()
     return jid
+
+
+def _redesign(jid: str, text: str, w: dict):
+    """Доработка уже существующего цеха по описанию владельца: меняем только то, о чём просят."""
+    cur = {k: w.get(k) for k in ("name", "emoji", "goal", "style", "format", "duration", "lang", "auto_per_day", "stages", "publish")}
+    prompt = f"""Ты — архитектор ИИ-студии. У владельца уже работает цех (конвейер видео). Он хочет его доработать.
+Внеси ТОЛЬКО те изменения, о которых он просит (и то, что из них неизбежно следует) — остальное оставь как было,
+слово в слово. У существующих этапов сохраняй поле "key". Новым этапам придумай новый key латиницей.
+Этапы выполняет ИИ (Claude Code) на ПК владельца, пользуясь ТОЛЬКО этим складом инструментов:
+{tools_text()}
+Нельзя: платные сервисы, которых нет на складе; чужой контент без прав; нейросетевое видео — анимацию делаем кодом.
+Если нужен инструмент, которого нет, — укажи его в "missing" (название и зачем). Последний этап — публикация (type "publish").
+
+Текущий цех (JSON):
+{json.dumps(cur, ensure_ascii=False)[:9000]}
+
+Текущая библия цеха:
+{bible(w["id"])[:3000]}
+
+Что хочет владелец:
+{text[:4000]}
+
+Ответь ТОЛЬКО JSON того же вида, что текущий цех (все поля, включая неизменённые), плюс
+"bible" (полная, если меняешь; иначе не указывай), "missing":[{{"name","why"}}] и
+"changes": ["коротко по-русски, что именно поменял — 1 строка на изменение"]."""
+    try:
+        out = O["_claude"](prompt, ["WebSearch"], BASE, 600, light=False)
+        data = O["_json_from"](out)
+        if not isinstance(data, dict) or not data.get("stages"):
+            raise ValueError("архитектор вернул пустой ответ — попробуй описать по‑другому")
+        STATE["designs"][jid] = {"state": "ok", "data": data}
+    except Exception as e:
+        STATE["designs"][jid] = {"state": "error", "msg": str(e)[:300]}
 
 
 def _design(jid: str, text: str, base: str):
@@ -1613,7 +1717,7 @@ def ws_items_view(wid: str, limit: int = 60) -> list[dict]:
     out = []
     for i in items(wid)[:limit]:
         x = {k: i.get(k) for k in ("id", "title", "brief", "stage", "status", "created", "updated", "error", "source",
-                                   "pub_at", "pub", "done_at")}
+                                   "pub_at", "pub", "done_at", "retry_at")}
         x["finals"] = [f.name for f in finals(wid, i["id"])]
         x["cover"] = (item_dir(wid, i["id"]) / "cover.jpg").exists()
         x["last"] = (i.get("history") or [{}])[-1].get("text", "")[:300] if i.get("history") else ""

@@ -32,6 +32,31 @@
   .col { min-width:240px; width:240px; background:#1a1726; border:1px solid var(--line); border-radius:14px; padding:10px; flex:none; }
   .col.done-col { background:#15271f; border-color:#1dd1a133; }
   .col h4 { margin:2px 4px 10px; font-size:13px; display:flex; justify-content:space-between; color:#cfc9ee; }
+  .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin:4px 0 14px; } @media (max-width:700px){ .kpis{grid-template-columns:1fr 1fr} }
+  .kpi { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:10px 14px; } .kpi b { display:block; font-size:24px; line-height:1.1; } .kpi span { color:var(--muted); font-size:12.5px; }
+  .kpi.hot { border-color:var(--rev); background:#2c2717; } .kpi.hot b { color:var(--rev); } .kpi.ok b { color:var(--ok); }
+  .pipe { display:flex; flex-wrap:wrap; gap:6px; align-items:center; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:10px; }
+  .pipe .arr { color:#4a4660; font-size:18px; }
+  .pst { display:flex; align-items:center; gap:6px; border:1px solid var(--line); background:var(--card2); color:var(--ink); border-radius:11px; padding:6px 10px; cursor:pointer; font:inherit; font-size:12.5px; }
+  .pst:hover { border-color:var(--accent2); } .pst.sel { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .pst .ct { background:#0003; border-radius:9px; padding:0 7px; font-weight:800; min-width:8px; } .pst .ct:empty { display:none; }
+  .pst.wk .em { animation:pulse 1.4s infinite; } .pst.wt { border-color:var(--rev); }
+  @keyframes pulse { 50% { opacity:.35 } }
+  .agrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(420px,1fr)); gap:12px; } @media (max-width:520px){ .agrid{grid-template-columns:1fr} }
+  .acard { display:flex; gap:12px; background:var(--card); border:1px solid var(--rev); border-radius:14px; padding:12px; cursor:pointer; } .acard.failed { border-color:#c0392b; }
+  .acard:hover { filter:brightness(1.08); } .acov { width:96px; height:150px; object-fit:cover; border-radius:10px; flex:none; background:var(--card2); }
+  .abody { flex:1; min-width:0; } .abody b { font-size:14.5px; } .why { margin-top:6px; font-size:13px; color:#ffeaa7; } .acard.failed .why { color:#ff9f8a; }
+  .nocov { display:grid; place-items:center; font-size:26px; color:#4a4660; }
+  .prog { display:flex; gap:3px; margin-top:6px; max-width:260px; } .prog i { flex:1; height:5px; border-radius:3px; background:#2e2a40; } .prog i.p { background:var(--accent2); } .prog i.c { background:var(--rev); } .prog i.w { background:#4aa3ff; animation:pulse 1.4s infinite; }
+  .flist { display:flex; flex-direction:column; gap:8px; }
+  .frow { display:flex; align-items:center; gap:12px; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:8px 12px; cursor:pointer; } .frow:hover { border-color:var(--accent2); }
+  .frow.working { border-left:4px solid #4aa3ff; } .fcov { width:44px; height:64px; object-fit:cover; border-radius:7px; flex:none; background:var(--card2); font-size:18px; }
+  .fmain { flex:1; min-width:0; } .fmain b { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; } .fst { flex:0 1 300px; text-align:right; font-size:12.5px; color:#cfc9ee; }
+  @media (max-width:700px){ .frow{flex-wrap:wrap} .fst{text-align:left; flex-basis:100%} }
+  .dgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; }
+  .dcard { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:8px; cursor:pointer; } .dcard:hover { border-color:var(--ok); }
+  .dcov { width:100%; aspect-ratio:9/14; object-fit:cover; border-radius:9px; background:var(--card2); } .dcard b { display:block; font-size:12.5px; margin-top:6px; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .empty { background:var(--card); border:1px dashed var(--line); border-radius:12px; padding:16px; color:var(--muted); text-align:center; }
   .it { background:var(--card2); border-radius:11px; padding:10px 12px; margin-bottom:9px; cursor:pointer; border:1px solid transparent; transition:border-color .12s; }
   .it:hover { border-color:var(--accent2); } .it b { display:block; font-size:13px; margin-bottom:3px; }
   .it img { width:100%; border-radius:9px; margin-top:7px; max-height:160px; object-fit:cover; }
@@ -188,30 +213,146 @@ function verStr(n){ n = parseInt(n, 10); if (isNaN(n)) return ''; return '1.' + 
 
 function ago(t){ if (!t) return 'только что'; const m = Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 60000));
   return m < 1 ? 'только что' : m < 60 ? m + ' мин' : Math.floor(m / 60) + ' ч ' + (m % 60) + ' мин'; }
+// понятный текст ошибки вместо сырого вывода ИИ / Python
+function friendlyErr(e){
+  e = String(e || '').trim(); if (!e) return '';
+  if (/^ИИ упёрся в лимит/.test(e)) return '⏳ ' + e;
+  let m = e.match(/resets?\s+(?:at\s+)?(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)/i);
+  if (/usage limit|hit your .*limit|limit reached|rate.?limit|out of .*usage/i.test(e)) {
+    let t = '';
+    if (m) { const p = m[1].toLowerCase().match(/(\d+)(?::(\d+))?\s*(am|pm)?/); let h = +p[1]; if (p[3] === 'pm' && h < 12) h += 12; if (p[3] === 'am' && h === 12) h = 0; t = ' до ' + String(h).padStart(2, '0') + ':' + (p[2] || '00'); }
+    return '⏳ ИИ упёрся в лимит подписки' + t + ' — продолжу сам, ничего делать не нужно';
+  }
+  if (/процесс этапа пропал/.test(e)) return '🔌 Этап прервался (перезагрузка ПК?) — повторю сам';
+  if (/завис/.test(e)) return '🧊 Этап завис и был остановлен — можно нажать «Повторить»';
+  if (/not logged in|login|unauthor|401|403|invalid api key|authentication/i.test(e)) return '🔑 ИИ не авторизован — проверь подключение ИИ в Меню → Подключить ИИ';
+  if (/ffmpeg/i.test(e) && /not found|не найден|No such file/i.test(e)) return '🧰 Не найден ffmpeg — установи его на Складе';
+  if (/timed? ?out|timeout|таймаут/i.test(e)) return '⌛ Этап шёл слишком долго — попробуй «Повторить»';
+  if (/network|connection|getaddrinfo|ECONN|SSL/i.test(e)) return '🌐 Проблема с интернетом — повторю позже или нажми «Повторить»';
+  if (/Traceback|Error:|Exception/.test(e)) return '⚠️ Сотрудник споткнулся на этом этапе — открой ролик, там подробности';
+  return '⚠️ ' + (e.length > 140 ? e.slice(0, 140) + '…' : e);
+}
+const WS_FILTER = {};
 async function viewWs(id){
   const w = S.workshops.find(x => x.id === id);
   if (!w) { $('#view').innerHTML = '<p>Цех не найден</p>'; return; }
   const its = (await api('/api/ws/items?ws=' + id)).items;
-  const cols = w.stages.map((s, i) => ({ s, i, list: its.filter(x => x.stage === i && !['done', 'ready'].includes(x.status)) }));
-  const done = its.filter(x => ['done', 'ready'].includes(x.status));
-  const card = x => `<div class="it" onclick="openItem('${id}','${x.id}')"><b>${esc(x.title || (x.brief || '').slice(0, 50) || 'Новый ролик')}</b>
-      <span class="pill ${x.status}">${ST[x.status] || x.status}</span>${x.pub_at && x.status === 'pub_wait' ? `<span class="muted">${esc(x.pub_at.slice(5).replace('T', ' '))}</span>` : ''}
-      ${x.status === 'working' ? `<div class="muted" style="margin-top:4px">⚙️ ${esc((w.stages[x.stage] || {}).who || 'сотрудник')} работает · ${ago(x.updated)}</div>` : ''}
-      ${x.status === 'queued' ? `<div class="muted" style="margin-top:4px">⏳ ждёт своей очереди</div>` : ''}
-      ${x.error ? `<div class="muted" style="color:var(--warn)">${esc(x.error.slice(0, 90))}</div>` : ''}
-      ${x.cover ? `<img src="/api/ws/file?ws=${id}&id=${x.id}&f=cover.jpg" loading="lazy">` : ''}</div>`;
+  const N = w.stages.length;
+  const title = x => esc(x.title || (x.brief || '').slice(0, 60) || 'Новый ролик');
+  const cover = (x, cls) => x.cover ? `<img class="${cls}" src="/api/ws/file?ws=${id}&id=${x.id}&f=cover.jpg" loading="lazy">` : `<div class="${cls} nocov">🎬</div>`;
+  const stg = x => w.stages[x.stage] || {};
+  const prog = x => `<div class="prog">${w.stages.map((s, i) => `<i class="${i < x.stage ? 'p' : i === x.stage ? (x.status === 'working' ? 'w' : 'c') : ''}" title="${esc(s.name)}"></i>`).join('')}</div>`;
+  const attn = its.filter(x => ['review', 'owner', 'failed'].includes(x.status));
+  const flow = its.filter(x => ['working', 'queued', 'pub_wait', 'paused'].includes(x.status))
+                  .sort((a, b) => (b.status === 'working') - (a.status === 'working') || b.stage - a.stage);
+  const done = its.filter(x => ['done', 'ready'].includes(x.status)).sort((a, b) => String(b.done_at || b.updated || '').localeCompare(String(a.done_at || a.updated || '')));
+  const f = WS_FILTER[id];
+  const inStage = i => its.filter(x => x.stage === i && !['done', 'ready'].includes(x.status));
+  const flowF = f == null ? flow : flow.filter(x => x.stage === f);
+  const attnF = f == null ? attn : attn.filter(x => x.stage === f);
+  const why = x => x.status === 'failed' ? friendlyErr(x.error) : x.status === 'owner' ? `✋ Твой шаг: ${esc(stg(x).name)}` : `👀 Проверь результат этапа «${esc(stg(x).name)}»`;
+  const stTxt = x => {
+    if (x.status === 'working') return `⚙️ ${esc(stg(x).who || 'сотрудник')} работает · ${ago(x.updated)}`;
+    if (x.status === 'queued' && x.retry_at) return friendlyErr(x.error || 'ИИ упёрся в лимит');
+    if (x.status === 'queued') return x.error ? '🔁 Повторит: ' + friendlyErr(x.error).replace(/^\S+\s/, '') : '⏳ ждёт своей очереди';
+    if (x.status === 'pub_wait') return `📅 Опубликуется ${esc((x.pub_at || '').slice(5).replace('T', ' в ').replace('-', '.'))}`;
+    if (x.status === 'paused') return '⏸ остановлен';
+    return ST[x.status] || x.status;
+  };
   $('#view').innerHTML = `
     <div class="row" style="justify-content:space-between"><h2>${esc(w.emoji)} ${esc(w.name)} ${w.active ? '' : '<span class="pill paused">пауза</span>'}</h2>
       <div class="row"><button class="btn go" onclick="newItem('${id}')">➕ Новый ролик / загрузить видео</button>
         <button class="btn" onclick="wsAct('${id}','${w.active ? 'pause' : 'resume'}')">${w.active ? '⏸ Пауза' : '▶ Запустить'}</button>
+        <button class="btn" onclick="tuneBox('${id}')" title="Опиши словами, что добавить или поменять — архитектор перестроит цех">✨ Доработать цех</button>
         <button class="btn" onclick="go('ws/${id}/settings')">⚙ Настройки цеха</button></div></div>
-    <p class="muted">${esc(w.goal)}</p>
+    ${w.goal ? `<p class="muted" style="margin-top:-6px">${esc(w.goal)}</p>` : ''}
+    <div class="kpis">
+      <div class="kpi ${attn.length ? 'hot' : ''}"><b>${attn.length}</b><span>ждут тебя</span></div>
+      <div class="kpi"><b>${flow.filter(x => x.status === 'working').length}</b><span>в работе сейчас</span></div>
+      <div class="kpi"><b>${flow.filter(x => x.status !== 'working').length}</b><span>в очереди</span></div>
+      <div class="kpi ok"><b>${done.length}</b><span>готово</span></div>
+    </div>
     <div id="newBox"></div>
-    <div class="board">${cols.map(c => `<div class="col"><h4><span>${esc(c.s.emoji)} ${esc(c.s.name)}</span><span class="muted">${esc(c.s.who)}${c.s.approve ? ' · ✋' : ''}</span></h4>${c.list.map(card).join('') || '<div class="muted" style="padding:4px">—</div>'}</div>`).join('')}
-      <div class="col done-col"><h4><span>✅ Готово</span><span class="muted">${done.length}</span></h4>${done.slice(0, 30).map(card).join('') || '<div class="muted" style="padding:4px">—</div>'}</div></div>`;
+    <div class="pipe">
+      <button class="pst ${f == null ? 'sel' : ''}" onclick="wsFilter('${id}',null)"><span class="em">🎯</span><span class="nm">Все этапы</span><span class="ct">${attn.length + flow.length}</span></button>
+      ${w.stages.map((s, i) => { const l = inStage(i), wk = l.some(x => x.status === 'working'), wt = l.some(x => ['review', 'owner', 'failed'].includes(x.status));
+        return `<span class="arr">›</span><button class="pst ${f === i ? 'sel' : ''} ${wk ? 'wk' : ''} ${wt ? 'wt' : ''}" onclick="wsFilter('${id}',${i})" title="${esc(s.who)}${s.approve ? ' · после этапа нужна твоя проверка' : ''}">
+          <span class="em">${esc(s.emoji)}</span><span class="nm">${esc(s.name)}${s.approve ? ' ✋' : ''}</span><span class="ct">${l.length || ''}</span></button>`; }).join('')}
+    </div>
+    ${attnF.length ? `<h3>✋ Нужно твоё внимание <span class="muted">${attnF.length}</span></h3>
+      <div class="agrid">${attnF.map(x => `<div class="acard ${x.status}" onclick="openItem('${id}','${x.id}')">${cover(x, 'acov')}
+        <div class="abody"><b>${title(x)}</b><div class="muted">Этап ${x.stage + 1} из ${N}: ${esc(stg(x).emoji)} ${esc(stg(x).name)}</div>${prog(x)}
+          <div class="why">${why(x)}</div>
+          <div class="row" style="margin-top:8px">${['review', 'owner'].includes(x.status) ? `<button class="btn ok" onclick="event.stopPropagation();openItem('${id}','${x.id}')">Посмотреть и одобрить</button>` : `<button class="btn" onclick="event.stopPropagation();wsAct('${id}','retry','${x.id}')">🔁 Повторить</button><button class="btn ghost" onclick="event.stopPropagation();openItem('${id}','${x.id}')">Подробнее</button>`}</div>
+        </div></div>`).join('')}</div>` : ''}
+    <h3>⚙️ В производстве <span class="muted">${flowF.length}</span></h3>
+    ${flowF.length ? `<div class="flist">${flowF.map(x => `<div class="frow ${x.status}" onclick="openItem('${id}','${x.id}')">${cover(x, 'fcov')}
+        <div class="fmain"><b>${title(x)}</b><div class="muted">${esc(stg(x).emoji)} ${esc(stg(x).name)} · этап ${x.stage + 1}/${N}</div>${prog(x)}</div>
+        <div class="fst">${stTxt(x)}</div></div>`).join('')}</div>`
+      : `<div class="empty">${f == null ? 'Сейчас ничего не производится. Нажми «➕ Новый ролик» — или цех сам возьмёт идею по расписанию.' : 'На этом этапе сейчас пусто.'}</div>`}
+    <h3>✅ Готово <span class="muted">${done.length}</span></h3>
+    ${done.length ? `<div class="dgrid">${done.slice(0, WS_FILTER['all_' + id] ? 300 : 12).map(x => `<div class="dcard" onclick="openItem('${id}','${x.id}')">${cover(x, 'dcov')}
+        <b>${title(x)}</b><div class="muted">${x.status === 'ready' ? '📦 готов, без публикации' : '✅ ' + esc(String(x.done_at || x.updated || '').slice(5, 16).replace('T', ' ').replace('-', '.'))}</div></div>`).join('')}</div>
+      ${done.length > 12 && !WS_FILTER['all_' + id] ? `<button class="btn ghost" style="margin-top:10px" onclick="WS_FILTER['all_${id}']=1;viewWs('${id}')">Показать все ${done.length}</button>` : ''}`
+      : '<div class="empty">Готовых роликов пока нет.</div>'}`;
   timer = setInterval(() => { if (location.hash === '#ws/' + id && !document.querySelector('.modal.open') && !$('#newBox').innerHTML) viewWs(id); }, 10000);
 }
+function wsFilter(id, i){ WS_FILTER[id] = WS_FILTER[id] === i ? null : i; clearInterval(timer); viewWs(id); }
 async function wsAct(ws, action, id, text){ const r = await post('/api/ws/action', { ws, id: id || '', action, text: text || '' }); toast(r.msg); await load(); if (CURITEM && id) openItem(ws, id); else route(); }
+
+// ---------------- доработка цеха по описанию
+let TUNE = null;
+function tuneBox(ws){
+  const w = S.workshops.find(x => x.id === ws);
+  $('#newBox').innerHTML = `<div class="card" style="margin-bottom:12px;border-color:var(--accent)"><b>✨ Доработать «${esc(w.name)}»</b>
+    <div class="muted">Напиши своими словами, что добавить, убрать или поменять. Архитектор изменит только это — остальное останется как есть. Перед применением покажу, что именно поменяется.</div>
+    <textarea id="tuText" style="min-height:100px;margin-top:8px" placeholder="Например: «добавь этап с субтитрами крупным жёлтым шрифтом», «перед публикацией показывай мне обложку», «делай ролики короче — до 30 секунд», «добавь озвучку мужским голосом», «публикуй ещё и в 21:00»"></textarea>
+    <div class="row" style="margin-top:6px">${['добавь субтитры', 'ролики короче, до 30 сек', 'показывай мне сценарий перед монтажом', 'добавь музыку на фон', 'делай 2 ролика в день'].map(t => `<button class="btn ghost" style="font-size:12px;padding:5px 9px" onclick="$('#tuText').value += ($('#tuText').value ? ', ' : '') + '${t}'">+ ${t}</button>`).join('')}</div>
+    <div class="row" style="margin-top:10px"><button class="btn go" id="tuGo" onclick="tuneGo('${ws}')">🧠 Перестроить цех</button><button class="btn ghost" onclick="$('#newBox').innerHTML=''">Отмена</button><span class="muted" id="tuMsg"></span></div>
+    <div id="tuRes"></div></div>`;
+  $('#tuText').focus();
+}
+async function tuneGo(ws){
+  const text = $('#tuText').value.trim();
+  if (text.length < 5) { toast('Напиши, что поменять'); return; }
+  $('#tuGo').disabled = true; $('#tuMsg').textContent = '🧠 Архитектор перестраивает цех… (1–3 минуты)';
+  const { job } = await post('/api/ws/design', { text, ws });
+  const t0 = Date.now();
+  const tick = async () => {
+    if (!$('#tuMsg')) return;
+    const r = await api('/api/ws/design?job=' + job);
+    if (r.state === 'working' && Date.now() - t0 < 600000) { $('#tuMsg').textContent = `🧠 Архитектор перестраивает цех… ${Math.round((Date.now() - t0) / 1000)} с`; return setTimeout(tick, 3000); }
+    $('#tuGo').disabled = false;
+    if (r.state !== 'ok') { $('#tuMsg').textContent = '⚠️ ' + (r.msg || 'не получилось'); return; }
+    $('#tuMsg').textContent = '';
+    TUNE = r.data; showTune(ws);
+  };
+  tick();
+}
+function showTune(ws){
+  const w = S.workshops.find(x => x.id === ws), d = TUNE;
+  const oldK = w.stages.map(s => s.key), newK = (d.stages || []).map(s => s.key);
+  const line = (s, cls, tag) => `<div class="step-chip" style="${cls}">${esc(s.emoji || '⚙')} ${esc(s.name)}${tag ? ` <b style="font-size:11px">${tag}</b>` : ''}</div>`;
+  const stages = (d.stages || []).map(s => { const o = w.stages.find(x => x.key === s.key);
+    return !o ? line(s, 'border-color:var(--ok);color:var(--ok)', 'новый') : (o.do !== s.do || o.name !== s.name || !!o.approve !== !!s.approve) ? line(s, 'border-color:var(--rev)', 'изменён') : line(s, '', ''); }).join('<span class="muted">›</span>');
+  const gone = w.stages.filter(s => !newK.includes(s.key));
+  $('#tuRes').innerHTML = `<div style="margin-top:12px;background:var(--card2);border-radius:12px;padding:12px">
+    <b>Что поменяется</b>
+    ${(d.changes || []).length ? d.changes.map(c => `<div style="margin-top:4px">• ${esc(c)}</div>`).join('') : '<div class="muted">Архитектор не перечислил изменения — сверь этапы ниже.</div>'}
+    <div class="steps" style="align-items:center">${stages}</div>
+    ${gone.length ? `<div class="muted" style="color:var(--warn)">Убираются этапы: ${gone.map(s => esc(s.name)).join(', ')}</div>` : ''}
+    ${(d.missing || []).length ? `<div class="muted">Не хватает на складе: ${d.missing.map(m => esc(m.name)).join(', ')} — цех будет работать без них.</div>` : ''}
+    <div class="row" style="margin-top:10px"><button class="btn ok" onclick="tuneApply('${ws}')">✅ Применить</button>
+      <button class="btn" onclick="tuneGo('${ws}')">↻ Предложить по-другому</button><button class="btn ghost" onclick="$('#newBox').innerHTML=''">Не менять</button></div>
+    <div class="muted" style="margin-top:6px">Ролики, которые уже в работе, останутся на своих этапах.</div></div>`;
+}
+async function tuneApply(ws){
+  const d = TUNE, patch = {};
+  for (const k of ['name', 'emoji', 'goal', 'style', 'format', 'duration', 'lang', 'auto_per_day', 'stages', 'publish']) if (d[k] !== undefined && d[k] !== null) patch[k] = d[k];
+  if (d.bible) patch.bible = d.bible;
+  const r = await post('/api/ws/update', { ws, patch });
+  toast(r.msg === 'Сохранено' ? '✅ Цех доработан' : r.msg); $('#newBox').innerHTML = ''; TUNE = null; route();
+}
 
 function newItem(ws){
   const w = S.workshops.find(x => x.id === ws);
@@ -265,7 +406,7 @@ async function openItem(ws, id){
     <h2 style="margin-right:30px">${esc(it.title || 'Новый ролик')}</h2>
     <div><span class="pill ${st}">${ST[st] || st}</span> этап ${it.stage + 1}/${w.stages.length}: <b>${esc(s.emoji)} ${esc(s.name)}</b> · ${esc(s.who)}
       ${it.pub_at && st === 'pub_wait' ? ` · публикация ${esc(it.pub_at.replace('T', ' '))}` : ''}</div>
-    ${it.error ? `<p style="color:var(--warn)">${esc(it.error)}</p>` : ''}
+    ${it.error ? `<p style="color:var(--warn);margin-bottom:4px">${esc(friendlyErr(it.error))}</p>${friendlyErr(it.error).slice(2).trim() !== it.error.trim() ? `<details><summary class="muted" style="cursor:pointer">Технические подробности</summary><pre style="white-space:pre-wrap;font-size:11.5px;color:var(--muted);max-height:200px;overflow:auto">${esc(it.error)}</pre></details>` : ''}` : ''}
     ${it.brief ? `<p class="muted">Задание: ${esc(it.brief)}</p>` : ''}
     ${vids.length ? `<video controls preload="metadata" src="${url(vids[0].f)}"></video><div class="files">${vids.map(v => `<a href="${url(v.f)}" target="_blank">🎞 ${esc(v.f)}</a>`).join('')}</div>`
       : `<p class="muted" style="margin:10px 0">Готового видео пока нет — сотрудник ещё работает над этим этапом.</p>`}
@@ -301,7 +442,7 @@ function closeItem(){ $('#itemModal').classList.remove('open'); CURITEM = null; 
 
 // ---------------- настройки цеха / редактор этапов
 function stageEditor(stages){
-  return `<div id="stages">${stages.map((s, i) => `<div class="stage" data-i="${i}">
+  return `<div id="stages">${stages.map((s, i) => `<div class="stage" data-i="${i}" data-key="${esc(s.key || '')}">
       <div class="row"><b>${i + 1}.</b><input type="text" class="s-emoji" value="${esc(s.emoji)}" style="width:50px;flex:none">
         <input type="text" class="s-name" value="${esc(s.name)}" placeholder="Этап"><input type="text" class="s-who" value="${esc(s.who)}" placeholder="Сотрудник">
         <select class="s-type" style="width:auto"><option value="ai"${s.type === 'ai' ? ' selected' : ''}>ИИ делает</option><option value="owner"${s.type === 'owner' ? ' selected' : ''}>делаю я</option><option value="publish"${s.type === 'publish' ? ' selected' : ''}>публикация</option></select>
@@ -313,7 +454,7 @@ function stageEditor(stages){
     <datalist id="personaList">${(S.personas || []).map(p => `<option value="${esc(p.id)}">${esc(p.emoji)} ${esc(p.name)}</option>`).join('')}</datalist>
     <button class="btn" onclick="addStage()">➕ Этап</button>`;
 }
-function readStages(){ return [...document.querySelectorAll('#stages .stage')].map(d => ({ emoji: d.querySelector('.s-emoji').value, name: d.querySelector('.s-name').value, who: d.querySelector('.s-who').value, type: d.querySelector('.s-type').value, approve: d.querySelector('.s-approve').checked, do: d.querySelector('.s-do').value, persona: d.querySelector('.s-persona').value.trim() })); }
+function readStages(){ return [...document.querySelectorAll('#stages .stage')].map(d => ({ key: d.dataset.key || '', emoji: d.querySelector('.s-emoji').value, name: d.querySelector('.s-name').value, who: d.querySelector('.s-who').value, type: d.querySelector('.s-type').value, approve: d.querySelector('.s-approve').checked, do: d.querySelector('.s-do').value, persona: d.querySelector('.s-persona').value.trim() })); }
 function redrawStages(st){ $('#stagesBox').innerHTML = stageEditor(st); }
 function mvStage(i, d){ const st = readStages(); const j = i + d; if (j < 0 || j >= st.length) return; [st[i], st[j]] = [st[j], st[i]]; redrawStages(st); }
 function rmStage(i){ const st = readStages(); st.splice(i, 1); redrawStages(st); }
@@ -353,6 +494,9 @@ async function viewSettings(id){
   const d = await api('/api/ws/workshop?ws=' + id);
   if (!d.ws) { $('#view').innerHTML = 'Нет цеха'; return; }
   $('#view').innerHTML = `<div class="row" style="justify-content:space-between"><h2>⚙ ${esc(d.ws.emoji)} ${esc(d.ws.name)}</h2><button class="btn" onclick="go('ws/${id}')">← К роликам</button></div>
+    <div class="card" style="margin-bottom:12px;border-color:var(--accent)"><b>✨ Доработать цех словами</b>
+      <div class="muted">Не хочешь копаться в этапах — напиши, что добавить или поменять, архитектор сам перестроит цех.</div>
+      <button class="btn go" style="margin-top:8px" onclick="go('ws/${id}');setTimeout(()=>tuneBox('${id}'),400)">✨ Описать изменения</button></div>
     <div class="card">${wsForm(d.ws, d.bible)}
       <div class="row" style="margin-top:14px"><button class="btn go" onclick="saveWs('${id}')">💾 Сохранить</button>
         <button class="btn bad" onclick="archiveWs('${id}')">Убрать цех в архив</button></div></div>

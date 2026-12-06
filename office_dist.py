@@ -169,6 +169,31 @@ def _inject(s: str, code: str) -> str:
     return s[:i] + code + s[i:] if i > 0 else s + code
 
 
+def _neutralize_remotion(root: Path):
+    """В поставку Remotion-студии — без названий каналов владельца: бренд нейтральный, пользователь задаёт свой."""
+    b = root / "src" / "brand.ts"
+    if b.exists():
+        t = b.read_text(encoding="utf-8")
+        t = re.sub(r"export const BRANDS: Record<string, Brand> = \{.*?\n\};", """export const BRANDS: Record<string, Brand> = {
+  comedy: {
+    name: "МОЙ КАНАЛ",
+    handle: "@my_channel",
+    color: "#20C9B2",
+    color2: "#0E808C",
+    accent: "#FFCD28",
+    avatar: "brand/channel.png",
+    tagline: "подпишись",
+  },
+};""", t, flags=re.S)
+        t = t.replace("// СМЕХОТЕРАПИЯ", "// название канала").replace("// @smehterapiya", "// @ник канала")
+        b.write_text(t, encoding="utf-8")
+    r = root / "README.md"
+    if r.exists():
+        t = r.read_text(encoding="utf-8")
+        t = re.sub(r"\* Аватарки каналов:.*\n", "* Аватарка канала: `public/brand/channel.png` — замени своей (квадрат PNG).\n", t)
+        r.write_text(t, encoding="utf-8")
+
+
 def _neutralize_template(tdir: Path, t: str):
     """Шаблон агента — только функционал: без хэштега и заставок канала владельца."""
     for f in list(tdir.iterdir()):
@@ -256,6 +281,7 @@ def dist_build(notes: str = "") -> str:
                 rel = f.relative_to(rs)
                 if f.is_file() and not {"node_modules", "__pycache__", "out", "public"} & set(rel.parts) and f.name != "install.log":
                     _copy(f, OUT / "remotion_studio" / rel)
+            _neutralize_remotion(OUT / "remotion_studio")
         # шаблоны агентов-нарезчиков. Новым людям нужен только «юмор» (из него клонируются их каналы);
         # агент Рехаба — личный, в поставку не идёт. Из шаблона убираем следы канала владельца.
         seen = set()

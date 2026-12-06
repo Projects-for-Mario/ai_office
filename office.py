@@ -8185,7 +8185,7 @@ def ws_post(path: str, b: dict) -> dict:
             W.item_save(b["ws"], it)
             return {"id": it["id"]}
         if path == "design":
-            return {"job": W.design(b.get("text", ""), b.get("base", ""))}
+            return {"job": W.design(b.get("text", ""), b.get("base", ""), b.get("ws", ""))}
         if path == "template":
             t = W.TEMPLATES.get(b.get("key", ""))
             return {"data": t} if t else {"msg": "Нет такого шаблона"}

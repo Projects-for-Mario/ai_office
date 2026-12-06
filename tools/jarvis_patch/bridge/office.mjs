@@ -51,7 +51,7 @@ export function officeServer() {
         async ({ ws, text }) => { try { return out(await call('/api/jarvis/new_video', { ws, text: text || '' })) } catch (e) { return fail(e) } }),
       tool('office_agent_control',
         'Включить, выключить или перезапустить агента (канал). Только по прямой просьбе владельца.',
-        { agent: z.string().describe('id агента: например rehab, comedy'), action: z.enum(['start', 'stop', 'restart']) },
+        { agent: z.string().describe('id агента-канала (как в офисе)'), action: z.enum(['start', 'stop', 'restart']) },
         async ({ agent, action }) => { try { return out(await call('/api/action', { agent, action })) } catch (e) { return fail(e) } }),
       tool('office_refresh_tiktok_stats',
         'Обновить просмотры TikTok у агента (офис сам откроет TikTok и пересчитает, ~2 минуты). Потом снова office_report.',

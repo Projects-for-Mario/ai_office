@@ -310,6 +310,46 @@ input,textarea{font:14px Rubik,sans-serif;padding:8px;border:3px solid #000;back
   body.embed .vid video { border-radius:9px; }
   body.embed .meta { color:#9a96b0; }
   body.embed .empty { color:#9a96b0; }
+  /* ===== Пульт офиса ===== */
+  body.embed #launch { display:block; padding:16px; max-width:1300px; margin:0 auto; }
+  .ph { font:800 15px "Segoe UI",system-ui,sans-serif; color:#cfc9ee; margin:4px 0 4px; }
+  .phs { color:#9a96b0; font-size:12.5px; margin:0 0 10px; }
+  .chgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(330px,1fr)); gap:12px; margin-bottom:22px; }
+  .chc { background:#1f1c2b; border:1px solid #2e2a40; border-radius:15px; padding:14px; }
+  .chc.err { border-color:#c0392b88; } .chc .top { display:flex; align-items:center; gap:10px; }
+  .chc .dot { width:40px; height:40px; border-radius:12px; display:grid; place-items:center; font-size:20px; flex:none; }
+  .chc .nm { font-size:16px; font-weight:800; color:#fff; } .chc .sub { color:#9a96b0; font-size:12px; }
+  .chc .act { margin:10px 0; font-size:13px; color:#d9d5f0; background:#262236; border-radius:10px; padding:8px 10px; }
+  .chc .act.bad { background:#3a2130; color:#ffb3c1; }
+  .chc .mini { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-bottom:10px; }
+  .chc .mini div { background:#16131f; border-radius:9px; padding:6px 8px; } .chc .mini b { display:block; font-size:17px; } .chc .mini span { color:#9a96b0; font-size:11px; }
+  .chc .acts { display:flex; flex-wrap:wrap; gap:6px; } .chc .acts .btn { font-size:12.5px !important; padding:7px 10px !important; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:10px; margin-bottom:22px; }
+  .tile { background:#1f1c2b; border:1px solid #2e2a40; border-radius:13px; padding:12px 14px; cursor:pointer; display:flex; gap:10px; align-items:flex-start; text-align:left; color:#ececf6; font:inherit; }
+  .tile:hover { border-color:#8b7cff; } .tile .ic { font-size:22px; line-height:1; } .tile b { display:block; font-size:14px; } .tile span { color:#9a96b0; font-size:12px; line-height:1.35; display:block; margin-top:2px; }
+  /* ===== Обзор канала по соцсетям ===== */
+  .netgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:12px; margin-top:12px; }
+  .net { background:#1f1c2b; border:1px solid #2e2a40; border-radius:14px; padding:12px 14px; border-top:4px solid var(--nc,#6c5ce7); }
+  .net h5 { margin:0 0 8px; font-size:14.5px; color:#fff; display:flex; justify-content:space-between; align-items:center; }
+  .net .kv { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  .net .kv div { background:#16131f; border-radius:9px; padding:6px 9px; } .net .kv b { display:block; font-size:17px; color:#fff; } .net .kv span { font-size:11px; color:#9a96b0; }
+  .net .ft { color:#9a96b0; font-size:11.5px; margin-top:8px; } .net .off { color:#9a96b0; font-size:13px; padding:10px 0; }
+  .net .warn { color:#ffb38a; }
+  /* ===== Журнал ===== */
+  .jfil { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px; }
+  .jday { font-weight:800; color:#cfc9ee; margin:14px 0 6px; font-size:13px; }
+  .jev { display:grid; grid-template-columns:52px 26px 1fr; gap:4px; align-items:start; padding:6px 8px; border-radius:10px; font-size:13px; }
+  .jev:nth-child(even) { background:#1a1726; } .jev .t { color:#9a96b0; font-variant-numeric:tabular-nums; } .jev .m { color:#e5e2f5; word-break:break-word; }
+  .jev.bad .m { color:#ffb3c1; } .jev.ok .m { color:#b6f5dd; } .jev.big .m { font-weight:700; color:#fff; }
+  .jev .d { color:#9a96b0; font-size:12px; margin-top:2px; } .jev details summary { cursor:pointer; color:#9a96b0; font-size:12px; }
+  .jev pre { white-space:pre-wrap; font-size:11px; color:#9a96b0; max-height:220px; overflow:auto; background:#16131f; padding:8px; border-radius:8px; }
+  /* ===== Оптимизатор ===== */
+  .ocards { display:grid; grid-template-columns:repeat(auto-fill,minmax(270px,1fr)); gap:12px; margin-top:12px; }
+  .ocard { background:#1f1c2b; border:1px solid #2e2a40; border-radius:14px; padding:12px 14px; } .ocard h5 { margin:0 0 8px; font-size:14px; color:#fff; }
+  .obar { display:grid; grid-template-columns:110px 1fr 46px; gap:8px; align-items:center; font-size:12.5px; margin:5px 0; }
+  .obar i { display:block; height:10px; border-radius:6px; background:#6c5ce7; } .obar.best i { background:#1dd1a1; } .obar.best { color:#b6f5dd; font-weight:700; }
+  .obar .v { text-align:right; color:#cfc9ee; } .obar .tr { background:#16131f; border-radius:6px; }
+  .oprop { background:#2c2717; border:1px solid #fdcb6e66; border-radius:14px; padding:12px 14px; margin-top:12px; }
 </style>
 <div id="launch"></div>
 <main id="stage"><div id="office"><div class="wing" id="wingTop"></div><section id="campus"></section><div class="wing" id="wingBottom"></div></div></main>
@@ -376,13 +416,56 @@ function goPanel(){
      jobs: () => openJobs(), hire: () => openHire() }[k] || (() => {}))();
 }
 window.addEventListener('hashchange', goPanel);
+function chanText(t){
+  t = String(t || '');
+  if (/401|Unauthori[sz]ed|LoginRequired|login_required|подтвержден/i.test(t) && /instagram/i.test(t + ' instagram'))
+    return '🔑 Instagram просит подтвердить вход. Открой приложение Instagram, нажми «Это был я», затем здесь — «↻ Перезапуск».';
+  if (/please wait|few minutes|feedback_required|429/i.test(t)) return '⏳ Instagram попросил подождать — агент продолжит сам.';
+  if (/challenge/i.test(t)) return '🔑 Instagram просит проверку (challenge) — подтверди вход в приложении, потом «↻ Перезапуск».';
+  t = t.replace(/^\d\d:\d\d\s+/, '').replace(/\b[A-Z][A-Za-z]+(Error|Exception)\b:?\s*/g, '').replace(/https?:\/\/\S+/g, '').replace(/\s{2,}/g, ' ').trim();
+  return t.length > 170 ? t.slice(0, 170) + '…' : t;
+}
+let LAUNCH_SIG = '';
+function openWs(h){ if (parent !== window) parent.postMessage({ studio: h || ' ' }, location.origin); else location.href = '/studio.html#' + h; }
 function drawLaunch(){
-  const L = document.getElementById('launch'); if (!EMBED || !STATE || L.dataset.n === String(STATE.agents.length + (STATE.roles||[]).length)) return;
-  L.dataset.n = String(STATE.agents.length + (STATE.roles||[]).length);
-  const B = (t, g) => `<button class="btn" onclick="location.hash='go=${g}'">${t}</button>`;
-  L.innerHTML = STATE.agents.map(a => `<div class="lc"><b>${a.name}</b>${B('📋 Цех', 'agent:' + a.id + ':log')}${B('⚙ Настройки', 'agent:' + a.id + ':settings')}${B('🎵 TikTok', 'tiktok:' + a.id)}${B('▶ YouTube', 'youtube:' + a.id)}${B('✂ Кампании', 'campaign:' + a.id)}</div>`).join('')
-    + `<div class="lc"><b>Офис</b>${B('🧠 Мозг', 'brain')}${B('🎬 Видеостудия', 'studio')}${B('📋 Задачи', 'tasks')}${B('🧾 Результаты', 'jobs')}${B('➕ Нанять', 'hire')}</div>`
-    + `<div class="lc"><b>Сотрудники</b>${[['director','Директор'],['deputy','Зам'],['manager','Менеджер'],['accountant','Бухгалтер'],['lawyer','Юрист'],['secretary','Секретарь'],['hr','HR'],['cleaner','Уборщик'],['guard','Охранник']].map(([k,n]) => B(n, 'staff:' + k)).join('')}${(STATE.roles||[]).map(r => B(r.name, 'role:' + r.id)).join('')}</div>`;
+  const L = document.getElementById('launch'); if (!EMBED || !STATE) return;
+  const sig = JSON.stringify([(STATE.agents || []).map(a => [a.id, a.name, a.status, a.running, a.activity, a.stats, (a.errors || []).length, (a.qa || []).length, a.proposals]), (STATE.roles || []).map(r => r.id)]);
+  if (sig === LAUNCH_SIG) return; LAUNCH_SIG = sig;
+  const G = g => `location.hash='go=${g}'`;
+  const st = a => a.status === 'error' ? ['⚠️ нужна помощь', 'failed'] : !a.running ? ['⏸ остановлен', 'paused'] : a.status === 'busy' ? ['⚙️ работает', 'working'] : ['🟢 работает', 'done'];
+  const chan = a => { const s = a.stats || {}, [sl, sc] = st(a), bad = a.status === 'error';
+    const txt = bad ? chanText((a.errors || []).slice(-1)[0] || a.activity) : chanText(a.activity) || (a.running ? 'ждёт своего времени по расписанию' : 'остановлен — нажми «Запустить»');
+    return `<div class="chc ${bad ? 'err' : ''}"><div class="top"><div class="dot" style="background:${esc(a.color || '#6c5ce7')}33">📺</div>
+      <div style="flex:1"><div class="nm">${esc(a.name)} <span class="pill ${sc}">${sl}</span></div><div class="sub">${a.instagram ? '@' + esc(a.instagram) + ' · ' : ''}Instagram · TikTok · YouTube</div></div></div>
+      <div class="act ${bad ? 'bad' : ''}">${esc(txt)}</div>
+      <div class="mini"><div><b>${s.today ?? '—'}</b><span>вышло сегодня</span></div><div><b>${s.ready ?? '—'}</b><span>готово впрок</span></div><div><b>${s.queue ?? '—'}</b><span>ждут монтажа</span></div></div>
+      <div class="acts"><button class="btn go" onclick="${G('agent:' + a.id + ':overview')}">📊 Открыть канал</button>
+        <button class="btn" onclick="${G('agent:' + a.id + ':videos')}" title="Готовые ролики: посмотреть, поправить подпись, опубликовать">🎞 Готовые</button>
+        <button class="btn" onclick="${G('tiktok:' + a.id)}" title="Публикации в TikTok">🎵 TikTok</button>
+        <button class="btn" onclick="${G('youtube:' + a.id)}" title="Публикации на YouTube">▶ YouTube</button>
+        <button class="btn" onclick="${G('agent:' + a.id + ':log')}" title="Что агент делал — по времени">📜 Журнал</button>
+        <button class="btn" onclick="${G('agent:' + a.id + ':settings')}">⚙</button>
+        ${bad || !a.running ? `<button class="btn" onclick="CUR='${a.id}';agentAct('${a.running ? 'restart' : 'start'}')">${a.running ? '↻ Перезапуск' : '▶ Запустить'}</button>` : ''}</div></div>`; };
+  const tile = (ic, t, d, g) => `<button class="tile" onclick="${G(g)}"><span class="ic">${ic}</span><div><b>${t}</b><span>${d}</span></div></button>`;
+  const staff = [['director','👔'],['deputy','🧑‍💼'],['manager','📋'],['accountant','🧮'],['lawyer','⚖️'],['secretary','🗂'],['hr','🤝'],['cleaner','🧹'],['guard','🛡']];
+  L.innerHTML = `
+    <div class="ph">📺 Мои каналы</div><p class="phs">Каждый канал — отдельный агент: сам берёт видео, монтирует и публикует. Нажми «Открыть канал», чтобы увидеть цифры по каждой соцсети.</p>
+    <div class="chgrid">${(STATE.agents || []).map(chan).join('') || `
+      <div class="chc"><div class="nm">🏭 Свой цех по описанию</div><div class="act">Опиши словами, какие ролики нужны — ИИ-архитектор соберёт конвейер из сотрудников и навыков. Потом его можно дорабатывать словами.</div>
+        <div class="acts"><button class="btn go" onclick="openWs('new')">Создать цех</button><button class="btn" onclick="openWs('')">Мои цеха</button></div></div>
+      <div class="chc"><div class="nm">✂ Канал нарезок</div><div class="act">Агент сам ищет ролики по твоей теме, нарезает и публикует в Reels / TikTok / YouTube. Название, ниша и заставка — твои.</div>
+        <div class="acts"><button class="btn go" onclick="${G('staff:hr')}">Нанять через HR</button></div></div>`}</div>
+    <div class="ph">🏢 Офис</div><p class="phs">Общие инструменты офиса.</p>
+    <div class="tiles">
+      ${tile('🧠', 'Отдел развития', 'Каждый день совещание: смотрит цифры, ищет тренды и предлагает идеи', 'brain')}
+      ${tile('📋', 'Задачи', 'Доска дел офиса — что сделать и что уже сделано', 'tasks')}
+      ${tile('🧾', 'Результаты команд', 'Отчёты разовых команд: «Анализ канала», «Идеи для съёмки»…', 'jobs')}
+      ${tile('✂', 'Кампании', 'Платные нарезки для чужих кампаний', 'campaign:' + ((STATE.agents || [])[0] || {}).id)}
+      ${tile('➕', 'Нанять агента', 'Подключить новый канал или своего ИИ-сотрудника', 'hire')}
+    </div>
+    <div class="ph">👥 Служебные сотрудники</div><p class="phs">Работают сами по расписанию. Нажми, чтобы увидеть их отчёт и запустить вручную.</p>
+    <div class="tiles">${staff.map(([k, ic]) => { const i = STAFF_INFO[k] || [k, '']; return tile(ic, esc(i[0]), esc(String(i[1]).split(/(?<=\.)\s/)[0]), 'staff:' + k); }).join('')}
+      ${(STATE.roles || []).map(r => tile('🎓', esc(r.name), esc(r.title || 'ИИ-сотрудник'), 'role:' + r.id)).join('')}</div>`;
 }
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -843,7 +926,7 @@ function openDrawer(id, tab){ CUR=id; if (tab.startsWith('role:')){ CURROLE = ta
   $('#dtitle').textContent = a.name.toUpperCase(); $('#drawer').classList.add('open'); drawTab(); }
 function closeDrawer(){ $('#drawer').classList.remove('open'); CUR=null; }
 function drawTab(){
-  $('#dtabs').innerHTML = (CURROLE ? [['role','👤 '+CURROLE]] : []).concat([['overview','📊 Обзор'],['videos','🎞 Готовые'],['settings','⚙ Настройки'],['qa','🔍 Контролёр'],['opt','📈 Оптимизатор'],['log','📜 Журнал']])
+  $('#dtabs').innerHTML = (CURROLE ? [['role','👤 '+CURROLE]] : []).concat([['overview','📊 Обзор'],['videos','🎞 Готовые'],['log','📜 Журнал'],['opt','📈 Оптимизатор'],['qa','🔍 Контролёр'],['settings','⚙ Настройки']])
     .map(([k,l])=>`<div class="tab ${k===CURTAB?'on':''}" onclick="CURTAB='${k}';drawTab()">${l}</div>`).join('');
   ({overview:loadOverview, log:loadLog, videos:loadVideos, settings:loadSettings, qa:loadQA, opt:loadOpt, role:loadRole})[CURTAB]();
 }
@@ -851,44 +934,100 @@ async function loadOverview(){
   const a = (STATE.agents || []).find(x => x.id === CUR) || {};
   const s = a.stats || {};
   let rep = {}; try { const d = await (await fetch('/api/jarvis/report?days=7&agent=' + CUR, {cache:'no-store'})).json(); rep = (d.agents || [])[0] || {}; } catch {}
-  const badge = a.status === 'off' ? '<span class="pill paused">⏸ остановлен</span>'
-    : a.status === 'error' ? '<span class="pill failed">⚠️ ошибка</span>'
+  const badge = a.status === 'off' || !a.running ? '<span class="pill paused">⏸ остановлен</span>'
+    : a.status === 'error' ? '<span class="pill failed">⚠️ нужна помощь</span>'
     : a.status === 'busy' ? '<span class="pill working">⚙️ в работе</span>' : '<span class="pill done">🟢 работает</span>';
-  const fol = (rep.followers && (rep.followers.followers ?? rep.followers.growth_followers)) ?? '—';
-  const tt = rep.tiktok || {}, ig = rep.instagram_reels || {};
-  const tile = (ic, n, lbl) => `<div class="ovt"><div class="ovn">${ic} ${n ?? '—'}</div><div class="ovl">${lbl}</div></div>`;
-  const act = a.running && a.activity ? a.activity : (a.running ? 'ждёт своего времени по расписанию' : 'остановлен — нажми «Запустить»');
+  const n = v => (v === undefined || v === null || v === '') ? '—' : Number(v).toLocaleString('ru-RU');
+  const d = t => t ? String(t).slice(5, 16).replace('T', ' ').replace(/^(\d\d)-(\d\d)/, '$2.$1') : '';
+  const fol = rep.followers ? (rep.followers.followers ?? rep.followers.growth_followers) : null;
+  const ig = rep.instagram_reels || {}, tt = rep.tiktok || {}, yt = rep.youtube || {};
+  const kv = (v, l) => `<div><b>${v}</b><span>${l}</span></div>`;
+  const igTop = (ig.top || [])[0];
+  const ttTop = (tt.top || []).slice().sort((x, y) => (y.views || 0) - (x.views || 0))[0];
+  const ytc = yt.counts || {};
+  const ytNext = (yt.recent || []).filter(x => x.status === 'scheduled').map(x => x.slot).sort()[0];
+  const act = a.status === 'error' ? chanText((a.errors || []).slice(-1)[0] || a.activity) : chanText(a.activity) || (a.running ? 'ждёт своего времени по расписанию' : 'остановлен — нажми «Запустить»');
   $('#dbody').innerHTML = `
     <div class="ovhead">
       <div><div style="font-size:20px;font-weight:800">${esc(a.name || CUR)} ${badge}</div>
-        <div class="muted">${a.instagram ? '@' + esc(a.instagram) : 'канал'} · публикует в Instagram, TikTok, YouTube</div></div>
+        <div class="muted">${a.instagram ? '@' + esc(a.instagram) + ' · ' : ''}цифры за последние 7 дней</div></div>
       <div class="row">
+        ${a.status === 'error' ? `<button class="btn go" onclick="agentAct('restart')">↻ Перезапуск</button>` : ''}
         <button class="btn ${a.running ? '' : 'go'}" onclick="agentAct('${a.running ? 'stop' : 'start'}')">${a.running ? '⏸ Остановить' : '▶ Запустить'}</button>
       </div>
     </div>
-    <div class="ovgrid">
-      ${tile('👥', fol, 'подписчиков')}
-      ${tile('📅', s.today, 'опубликовано сегодня')}
-      ${tile('🎬', s.ready, 'готовых роликов')}
-      ${tile('📥', s.queue, 'в очереди на нарезку')}
-      ${tile('👁', (tt.views || 0) + (ig.views || 0) || '—', 'просмотров за 7 дней')}
-      ${tile('📈', tt.posted ?? s.posts_total, 'всего опубликовано')}
+    <div class="ovcard" style="margin-top:0;${a.status === 'error' ? 'border-color:#c0392b;background:#2a1720' : ''}"><b>${a.status === 'error' ? '⚠️ Что случилось' : '⚙️ Чем занят сейчас'}</b>
+      <div style="margin-top:6px">${esc(act)}</div>${a.activity_at ? `<div class="muted" style="margin-top:4px;font-size:12px">обновлено в ${esc(a.activity_at)}</div>` : ''}</div>
+    <div class="ovgrid" style="margin-top:12px">
+      <div class="ovt"><div class="ovn">📅 ${n(s.today)}</div><div class="ovl">вышло сегодня (все сети)</div></div>
+      <div class="ovt"><div class="ovn">🎬 ${n(s.ready)}</div><div class="ovl">готово впрок</div></div>
+      <div class="ovt"><div class="ovn">📥 ${n(s.queue)}</div><div class="ovl">ждут монтажа</div></div>
+      <div class="ovt"><div class="ovn">🗂 ${n(s.posts_total)}</div><div class="ovl">всего постов в Instagram</div></div>
     </div>
-    <div class="ovcard"><b>⚙️ Чем занят сейчас</b><div style="margin-top:6px">${esc(act)}${a.active_role ? ` <span class="pill working">${esc(a.active_role)}</span>` : ''}</div>
-      ${a.activity_at ? `<div class="muted" style="margin-top:4px">последняя запись в ${esc(a.activity_at)}</div>` : ''}</div>
-    ${(a.errors && a.errors.length) ? `<div class="ovcard" style="border-color:#c0392b"><b style="color:#ff8da3">⚠️ Проблемы</b>${a.errors.map(e => `<div class="muted" style="margin-top:4px">${esc(e)}</div>`).join('')}</div>` : ''}
-    <div class="row" style="margin-top:14px">
-      <button class="btn go" onclick="CURTAB='videos';drawTab()">🎬 Готовые ролики${s.ready ? ' (' + s.ready + ')' : ''}</button>
-      <button class="btn" onclick="CURTAB='settings';drawTab()">⚙ Настройки канала</button>
-      <button class="btn dark" onclick="CURTAB='log';drawTab()">📜 Подробный журнал</button>
+    <div class="netgrid">
+      <div class="net" style="--nc:#e1306c"><h5>📸 Instagram <a href="https://www.instagram.com/${esc(a.instagram || '')}/" target="_blank" style="font-size:12px">открыть ↗</a></h5>
+        <div class="kv">${kv(n(fol), 'подписчиков')}${kv(n(ig.count), 'роликов за 7 дней')}${kv(n(ig.views), 'просмотров')}${kv(n(ig.likes), 'лайков')}</div>
+        <div class="ft">${igTop ? `Лучший: <a href="${esc(igTop.url)}" target="_blank">${n(igTop.plays)} просмотров ↗</a>` : 'Статистика роликов появится после первых публикаций'}
+          ${s.last_post && s.last_post.url ? ` · последний пост <a href="${esc(s.last_post.url)}" target="_blank">${esc(d(s.last_post.at))} ↗</a>` : ''}</div></div>
+      <div class="net" style="--nc:#25f4ee"><h5>🎵 TikTok <button class="btn" style="padding:4px 9px !important;font-size:12px !important" onclick="location.hash='go=tiktok:${CUR}'">открыть</button></h5>
+        ${tt.posted !== undefined ? `<div class="kv">${kv(n(tt.posted), 'вышло за 7 дней')}${kv(n(tt.scheduled), 'запланировано')}${kv(n(tt.views), 'просмотров')}${kv(n(tt.likes), 'лайков')}</div>
+        <div class="ft">${tt.failed_or_waiting ? `<span class="warn">⚠️ ${n(tt.failed_or_waiting)} ждут или не вышли</span> · ` : ''}${tt.stats_updated ? 'цифры от ' + esc(d(tt.stats_updated)) : ''}${ttTop && ttTop.views ? ` · лучший ${n(ttTop.views)} просм.` : ''}</div>`
+          : '<div class="off">TikTok для этого канала не подключён.</div>'}</div>
+      <div class="net" style="--nc:#ff0033"><h5>▶ YouTube <button class="btn" style="padding:4px 9px !important;font-size:12px !important" onclick="location.hash='go=youtube:${CUR}'">открыть</button></h5>
+        ${yt.on ? `<div class="kv">${kv(n(ytc.done || 0), 'вышло')}${kv(n(ytc.scheduled || 0), 'запланировано')}${kv(n(ytc.failed || 0), 'не загрузилось')}${kv(ytNext ? esc(d(ytNext)) : '—', 'следующий выход')}</div>
+        <div class="ft">Просмотры YouTube офис пока не считает — только что и когда вышло.</div>`
+          : '<div class="off">YouTube для этого канала не подключён — включается в «▶ YouTube».</div>'}</div>
     </div>
-    ${s.last_post && s.last_post.url ? `<div class="muted" style="margin-top:10px">Последняя публикация: <a href="${esc(s.last_post.url)}" target="_blank">открыть</a></div>` : ''}`;
+    ${(a.qa && a.qa.length) ? `<div class="ovcard"><b>🔍 Контролёр нашёл замечания: ${a.qa.length}</b><div class="muted" style="margin-top:4px">${a.qa.slice(0, 3).map(q => esc(q.name + ' — ' + q.problems.join(', '))).join('<br>')}</div>
+      <button class="btn" style="margin-top:8px" onclick="CURTAB='qa';drawTab()">Посмотреть</button></div>` : ''}
+    ${a.proposals ? `<div class="ovcard"><b>📈 Оптимизатор предлагает изменений: ${a.proposals}</b> <button class="btn" style="margin-left:8px" onclick="CURTAB='opt';drawTab()">Посмотреть</button></div>` : ''}`;
 }
 async function agentAct(action){ const r = await post('/api/action', { agent: CUR, action }); toast(r.msg); setTimeout(() => { if (CURTAB === 'overview') loadOverview(); }, 1500); }
+let LOGF = 'main';
+function parseLog(lines){
+  const ev = []; let cur = null, day = '';
+  const tsRx = /^(\d\d\.\d\d)\s+(\d\d:\d\d)(?::\d\d)?\s{1,3}(.*)$/;
+  for (const raw of lines) {
+    const m = raw.match(tsRx);
+    if (m) {
+      const body = m[3];
+      if (/^\s{2,}/.test(body) && cur && cur.day === m[1]) { cur.sub.push(body.trim()); continue; }   // деталь предыдущего шага
+      cur = { day: m[1], t: m[2], text: body.replace(/^[—-]\s*/, '').trim(), sub: [], tech: [] }; ev.push(cur);
+    } else if (raw.trim()) {
+      if (!cur) { cur = { day: '', t: '', text: 'Техническое сообщение', sub: [], tech: [] }; ev.push(cur); }
+      cur.tech.push(raw);
+    }
+  }
+  for (const e of ev) {
+    const t = e.text, techy = e.tech.length > 0;
+    e.kind = /ошибк|не пускает|не удалось|не получилось|упал|failed|error|⚠|❌|Traceback|не найден/i.test(t) || (techy && /Error|Exception/.test(e.tech.join(' '))) ? 'bad'
+      : /✔|✅|готово|запланировано|опубликовал|вышел/i.test(t) ? 'ok' : /📊|Итог/i.test(t) ? 'big' : '';
+    e.icon = e.kind === 'bad' ? '⚠️' : /📊|Итог/.test(t) ? '📊' : /запланировано|🗓/.test(t) ? '🗓' : /публикую|опубликовал/i.test(t) ? '🚀'
+      : /готовлю|склеиваю|монтир|нарез/i.test(t) ? '✂️' : /✔|готово/i.test(t) ? '✅' : /вошёл|Слежу|сесси/i.test(t) ? '🔌' : /очередь/i.test(t) ? '📥' : '•';
+    e.service = /^(Telegram: вошёл|Слежу за каналом|Instagram: вошёл|Только новые посты|Режим роста)/.test(t);
+    if (e.kind === 'bad') e.nice = chanText(t);
+  }
+  return ev;
+}
 async function loadLog(){
-  const r = await (await fetch('/api/log?agent='+CUR)).json();
-  $('#dbody').innerHTML = `<div class="log">${esc(r.lines.slice(-150).join('\n')) || 'пусто'}</div>`;
-  const b=$('#dbody'); b.scrollTop=b.scrollHeight;
+  const r = await (await fetch('/api/log?agent=' + CUR)).json();
+  const ev0 = parseLog(r.lines || []).reverse(), ev = [];
+  for (const e of ev0) { const p = ev[ev.length - 1];       // одинаковые подряд — одной строкой «×N»
+    if (p && p.day === e.day && (p.nice || p.text) === (e.nice || e.text)) { p.rep = (p.rep || 1) + 1; p.first = e.t; continue; } ev.push(e); }
+  const show = ev.filter(e => LOGF === 'all' ? true : LOGF === 'bad' ? e.kind === 'bad' : !e.service);
+  const cnt = { main: ev.filter(e => !e.service).length, bad: ev.filter(e => e.kind === 'bad').length, all: ev.length };
+  const fb = (k, l) => `<button class="btn ${LOGF === k ? 'go' : ''}" onclick="LOGF='${k}';loadLog()">${l} (${cnt[k]})</button>`;
+  let html = '', lastDay = null; const today = new Date(); const dd = x => String(x).padStart(2, '0');
+  const tday = dd(today.getDate()) + '.' + dd(today.getMonth() + 1);
+  for (const e of show.slice(0, 250)) {
+    if (e.day !== lastDay) { lastDay = e.day; html += `<div class="jday">${e.day === tday ? 'Сегодня' : e.day || ''}</div>`; }
+    html += `<div class="jev ${e.kind}"><span class="t">${esc(e.t)}</span><span>${e.icon}</span><div><div class="m">${esc(e.nice || e.text)}${e.rep ? ` <span class="muted" style="font-size:12px">× ${e.rep} (с ${esc(e.first)})</span>` : ''}</div>
+      ${e.sub.length ? `<div class="d">${e.sub.map(esc).join(' · ')}</div>` : ''}
+      ${e.tech.length || (e.nice && e.nice !== e.text) ? `<details><summary>технические подробности</summary><pre>${esc([e.text].concat(e.tech).join('\n'))}</pre></details>` : ''}</div></div>`;
+  }
+  $('#dbody').innerHTML = `<p class="note">Что агент делал — сверху самое свежее.</p><div class="jfil">${fb('main', '📌 Главное')}${fb('bad', '⚠️ Проблемы')}${fb('all', '📜 Всё')}</div>`
+    + (html || '<p class="empty">Здесь пусто — записей такого вида нет.</p>');
+  $('#dbody').scrollTop = 0;
 }
 async function loadVideos(){
   const r = await (await fetch('/api/prepared?agent='+CUR)).json();
@@ -949,13 +1088,37 @@ async function loadQA(){
      <button class="btn" onclick="CURTAB='videos';drawTab()">Открыть готовые ролики</button></div>`).join('')
      : `<p class="note">${r.last ? '✅ Замечаний нет. ' + esc(r.last) : 'Ещё не проверял — нажми «Проверить сейчас».'}</p>`);
 }
+const OPT_KEYS = { PACE_GOOD_VIEWS: ['Порог «ролик зашёл»', 'просмотров'], PACE_PER_DAY: ['Роликов в день', ''], MAX_DURATION: ['Максимальная длина ролика', 'сек'],
+  MIN_DURATION: ['Минимальная длина ролика', 'сек'], POST_HOURS: ['Часы публикаций', ''] };
 async function loadOpt(){
-  const r = await staffGet('opt:'+CUR);
-  $('#dbody').innerHTML = `<p class="note">📈 Оптимизатор раз в 6 часов разбирает статистику Instagram и предлагает, что поменять.</p>
-   <button class="btn" onclick="staffRun('opt')">Проанализировать сейчас</button><div style="height:12px"></div>` +
-   (r.notes.length ? r.notes.map(n=>`<p class="note">${esc(n)}</p>`).join('') : '<p class="note">Ещё не анализировал.</p>') +
-   r.proposals.map(p=>`<div class="prop">💡 <b>${esc(p.key)} → ${esc(p.value)}</b><div class="note">${esc(p.why)}</div>
-     <button class="btn go" onclick="applyProp('${esc(p.key)}','${esc(p.value)}')">Применить</button></div>`).join('');
+  const r = await staffGet('opt:' + CUR);
+  const notes = r.notes || [];
+  const bars = [], plain = [];
+  let total = '', median = '';
+  for (const nline of notes) {
+    const m0 = nline.match(/Постов в разборе:\s*(\d+).*?медиана просмотров\s*(\d+)/);
+    if (m0) { total = m0[1]; median = m0[2]; continue; }
+    const m = nline.match(/^([^:]+):\s*(.+)$/);
+    const parts = m ? m[2].split(/,\s*/).map(x => x.match(/^(.+?)\s+—\s+(\d+)$/)) : [];
+    if (m && parts.length > 1 && parts.every(Boolean)) bars.push({ title: m[1], items: parts.map(p => ({ l: p[1], v: +p[2] })) });
+    else plain.push(nline);
+  }
+  const ttl = { 'Время': '🕒 Лучшее время публикации', 'Длина': '⏱ Лучшая длина ролика' };
+  const chart = b => { const mx = Math.max(...b.items.map(x => x.v)) || 1;
+    return `<div class="ocard"><h5>${ttl[b.title] || '📊 ' + esc(b.title)}</h5>${b.items.map(x => `<div class="obar ${x.v === mx ? 'best' : ''}"><span>${esc(x.l)}</span><span class="tr"><i style="width:${Math.round(x.v / mx * 100)}%"></i></span><span class="v">${x.v}</span></div>`).join('')}
+      <div class="muted" style="font-size:11.5px;margin-top:6px">медиана просмотров. Зелёным — лучшее.</div></div>`; };
+  const last = String(r.last || '');
+  $('#dbody').innerHTML = `<div class="ovhead" style="margin-bottom:4px"><div><div style="font-size:18px;font-weight:800">📈 Оптимизатор</div>
+      <div class="muted">Раз в 6 часов разбирает статистику Instagram и подсказывает, что работает лучше.</div></div>
+      <button class="btn go" onclick="staffRun('opt')">↻ Разобрать сейчас</button></div>
+    ${total ? `<div class="ovgrid" style="margin-top:10px"><div class="ovt"><div class="ovn">${total}</div><div class="ovl">роликов разобрано</div></div>
+      <div class="ovt"><div class="ovn">${median}</div><div class="ovl">просмотров у обычного ролика (медиана)</div></div>
+      <div class="ovt"><div class="ovn">${(r.proposals || []).length}</div><div class="ovl">предложений</div></div></div>` : ''}
+    ${(r.proposals || []).map(p => { const k = OPT_KEYS[p.key] || [p.key, '']; return `<div class="oprop"><b>💡 ${esc(k[0])}: поставить ${esc(p.value)}${k[1] ? ' ' + k[1] : ''}</b>
+      <div class="muted" style="margin:4px 0 8px">Почему: ${esc(p.why)}</div><button class="btn go" onclick="applyProp('${esc(p.key)}','${esc(p.value)}')">✅ Применить</button></div>`; }).join('')}
+    ${bars.length || plain.length ? `<div class="ocards">${bars.map(chart).join('')}${plain.map(x => `<div class="ocard"><h5>💬 Наблюдение</h5><div>${esc(x)}</div></div>`).join('')}</div>`
+      : '<p class="empty" style="margin-top:12px">Ещё не анализировал — нажми «Разобрать сейчас».</p>'}
+    ${last ? `<div class="muted" style="margin-top:12px;font-size:12px">Последний разбор: ${esc(((r.reports || [])[0] || '').slice(0, 11))} — ${esc(last)}</div>` : ''}`;
 }
 async function staffRun(what){ toast('…'); const r = await post('/api/staff/run',{what,agent:CUR}); toast(r.msg); drawTab(); }
 async function applyProp(key,value){ const r = await post('/api/staff/run',{what:'apply',agent:CUR,key,value}); toast(r.msg); }

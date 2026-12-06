@@ -688,6 +688,7 @@ window.drawerWide = () => document.getElementById('drawer').classList.toggle('wi
 addEventListener('message', e => {
   if (e.origin !== location.origin) return;
   if (e.data && e.data.panel) openPanel('/classic?embed=1#go=' + e.data.panel);
+  if (e.data && e.data.studio) openPanel('/studio?embed=1#' + e.data.studio);
   if (e.data && e.data.reload3d) NEED_RELOAD = true;
   if (e.data && e.data.aiwizard) { closePanel(); openAI(); }
 });

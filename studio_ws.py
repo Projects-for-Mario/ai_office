@@ -514,6 +514,32 @@ def _migrate_legacy():
 _migrate_legacy()
 
 
+def _ensure_bundled():
+    """Раскладывает навыки и агентов из зашифрованного пакета в ~/.claude, если их там ещё нет.
+    Своё (уже установленное или созданное вами) не трогаем."""
+    try:
+        for name in sorted({x.split("/")[1] for x in PACK.names("skills/") if x.count("/") >= 2}):
+            dest = SKILLS_DIR / name
+            if (dest / "SKILL.md").exists():
+                continue
+            pre = f"skills/{name}/"
+            for f in PACK.names(pre):
+                target = dest / f[len(pre):]
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(PACK.get(f))
+        agents_dir = Path.home() / ".claude" / "agents"
+        for f in PACK.names("agents/"):
+            target = agents_dir / Path(f).name
+            if not target.exists():
+                agents_dir.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(PACK.get(f))
+    except Exception:
+        pass
+
+
+_ensure_bundled()
+
+
 # Скиллы для агентов: что ставить и как проверить, что встало
 SKILL_TOOLS = {
     "hyperframes": {"label": "HyperFrames", "node": 22,

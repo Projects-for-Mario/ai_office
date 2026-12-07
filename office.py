@@ -5107,6 +5107,9 @@ def tiktok_collect_stats(a: dict) -> str:
         return res.get("msg", "")
     if res.get("user") and not read_settings(SETTINGS).get(f"TIKTOK_USER_{aid.upper()}"):
         settings_set_office(f"TIKTOK_USER_{aid.upper()}", res["user"])
+    if res.get("followers") not in (None, ""):
+        ometa(f"tt_fol:{aid}", int(res["followers"]))
+        ometa(f"tt_fol_at:{aid}", dt.datetime.now().isoformat(timespec="minutes"))
     items = res.get("items", [])
     try:   # для разбора: что TikTok показал (без cookies)
         (TT_DIR / aid / "last_stats.json").write_text(json.dumps(items[:60], ensure_ascii=False, indent=1), encoding="utf-8")
@@ -6329,10 +6332,13 @@ def jarvis_report(days: int = 7, agent: str = "") -> dict:
                        "failed_or_waiting": sum(1 for x in tt if x["status"] not in ("done", "scheduled")),
                        "views": sum(int(x["views"] or 0) for x in done), "likes": sum(int(x["likes"] or 0) for x in done),
                        "top": sorted(done, key=lambda x: -(x["views"] or 0))[:8],
-                       "stats_updated": max((x["stats_at"] or "" for x in done), default="")}
+                       "stats_updated": max((x["stats_at"] or "" for x in done), default=""),
+                       "followers": (int(ometa(f"tt_fol:{a['id']}")) if ometa(f"tt_fol:{a['id']}") else None),
+                       "followers_at": ometa(f"tt_fol_at:{a['id']}")}
         try:
             yi = youtube_info(a["id"])
             r["youtube"] = {"on": yi.get("on"), "counts": yi.get("stats"),
+                            "subs": (yi.get("logged") or {}).get("subs"), "subs_at": (yi.get("logged") or {}).get("at"),
                             "recent": [{k: p.get(k) for k in ("status", "slot", "title", "video_id")} for p in yi.get("posts", [])[:8]],
                             "note": "просмотры YouTube офис пока не собирает — только что и когда опубликовано"}
         except Exception:

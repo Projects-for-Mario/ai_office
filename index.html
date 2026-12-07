@@ -193,6 +193,8 @@ body{overflow-x:hidden}
 .drawer{position:fixed;top:0;right:0;width:min(640px,100%);height:100vh;background:#1f2033;border-left:6px solid #000;
   transform:translateX(105%);transition:transform .25s;z-index:20;display:flex;flex-direction:column}
 .drawer.open{transform:none}
+.drawer.instant{transition:none}
+body.embed .modal{transition:none}
 .drawer-head{display:flex;align-items:center;gap:10px;padding:14px;background:var(--wall);border-bottom:4px solid #000}
 .drawer-body{padding:14px;overflow:auto;flex:1}
 .tabs{display:flex;gap:6px;padding:10px 14px;background:#26283f;flex-wrap:wrap}
@@ -926,7 +928,9 @@ async function loadJobs(){
 // ---- боковая панель
 let CURROLE = null;
 function openDrawer(id, tab){ CUR=id; if (tab.startsWith('role:')){ CURROLE = tab.slice(5); tab='role'; } else CURROLE = null; CURTAB=tab; const a=STATE.agents.find(x=>x.id===id);
-  $('#dtitle').textContent = a.name.toUpperCase(); $('#drawer').classList.add('open'); drawTab(); }
+  $('#dtitle').textContent = a.name.toUpperCase();
+  const d = $('#drawer'); if (DEEPLINK) { d.classList.add('instant'); requestAnimationFrame(() => setTimeout(() => d.classList.remove('instant'), 60)); }
+  d.classList.add('open'); drawTab(); }
 function closeDrawer(){ $('#drawer').classList.remove('open'); CUR=null; backOrClose(); }
 function drawTab(){
   $('#dtabs').innerHTML = (CURROLE ? [['role','👤 '+CURROLE]] : []).concat([['overview','📊 Обзор'],['videos','🎞 Готовые'],['log','📜 Журнал'],['opt','📈 Оптимизатор'],['qa','🔍 Контролёр'],['settings','⚙ Настройки']])
@@ -973,11 +977,11 @@ async function loadOverview(){
         <div class="ft">${igTop ? `Лучший: <a href="${esc(igTop.url)}" target="_blank">${n(igTop.plays)} просмотров ↗</a>` : 'Статистика роликов появится после первых публикаций'}
           ${s.last_post && s.last_post.url ? ` · последний пост <a href="${esc(s.last_post.url)}" target="_blank">${esc(d(s.last_post.at))} ↗</a>` : ''}</div></div>
       <div class="net" style="--nc:#25f4ee"><h5>🎵 TikTok <button class="btn" style="padding:4px 9px !important;font-size:12px !important" onclick="location.hash='go=tiktok:${CUR}'">открыть</button></h5>
-        ${tt.posted !== undefined ? `<div class="kv">${kv(n(tt.posted), 'вышло за 7 дней')}${kv(n(tt.scheduled), 'запланировано')}${kv(n(tt.views), 'просмотров')}${kv(n(tt.likes), 'лайков')}</div>
+        ${tt.posted !== undefined ? `<div class="kv">${tt.followers != null ? kv(n(tt.followers), 'подписчиков') : kv('—', 'подписчиков')}${kv(n(tt.posted), 'вышло за 7 дней')}${kv(n(tt.views), 'просмотров')}${kv(n(tt.likes), 'лайков')}</div>
         <div class="ft">${tt.failed_or_waiting ? `<span class="warn">⚠️ ${n(tt.failed_or_waiting)} ждут или не вышли</span> · ` : ''}${tt.stats_updated ? 'цифры от ' + esc(d(tt.stats_updated)) : ''}${ttTop && ttTop.views ? ` · лучший ${n(ttTop.views)} просм.` : ''}</div>`
           : '<div class="off">TikTok для этого канала не подключён.</div>'}</div>
       <div class="net" style="--nc:#ff0033"><h5>▶ YouTube <button class="btn" style="padding:4px 9px !important;font-size:12px !important" onclick="location.hash='go=youtube:${CUR}'">открыть</button></h5>
-        ${yt.on ? `<div class="kv">${kv(n(ytc.done || 0), 'вышло')}${kv(n(ytc.scheduled || 0), 'запланировано')}${kv(n(ytc.failed || 0), 'не загрузилось')}${kv(ytNext ? esc(d(ytNext)) : '—', 'следующий выход')}</div>
+        ${yt.on ? `<div class="kv">${kv(yt.subs != null ? esc(String(yt.subs)) : '—', 'подписчиков')}${kv(n(ytc.done || 0), 'вышло')}${kv(n(ytc.scheduled || 0), 'запланировано')}${kv(ytNext ? esc(d(ytNext)) : '—', 'следующий выход')}</div>
         <div class="ft">Просмотры YouTube офис пока не считает — только что и когда вышло.</div>`
           : '<div class="off">YouTube для этого канала не подключён — включается в «▶ YouTube».</div>'}</div>
     </div>

@@ -145,10 +145,19 @@ def cmd_check(ch: str):
                                                        encoding="utf-8")
         except Exception:
             pass
-        name = ""
+        name, subs = "", None
         if cid:
             try:
                 name = page.locator("#entity-name").first.inner_text(timeout=8000).strip()
+            except Exception:
+                pass
+            try:                 # число подписчиков — с публичной страницы канала
+                page.goto(f"https://www.youtube.com/channel/{cid}", wait_until="domcontentloaded", timeout=60000)
+                time.sleep(3)
+                txt = page.inner_text("body")[:20000]
+                m = re.search(r"([\d.,]+\s*(?:тыс|млн|K|M|B)?)\s*(?:subscriber|подписчик)", txt, re.I)
+                if m:
+                    subs = m.group(1).strip()
             except Exception:
                 pass
     finally:
@@ -156,9 +165,9 @@ def cmd_check(ch: str):
     if not cid:
         out(False, "вход в YouTube не выполнен (или у аккаунта нет канала)")
     (chan_dir(ch) / "login.json").write_text(json.dumps({"at": dt.datetime.now().isoformat(timespec="minutes"),
-                                                         "channel": cid, "name": name}, ensure_ascii=False),
+                                                         "channel": cid, "name": name, "subs": subs}, ensure_ascii=False),
                                             encoding="utf-8")
-    out(True, f"вход выполнен: {name or cid}", channel=cid, name=name)
+    out(True, f"вход выполнен: {name or cid}", channel=cid, name=name, subs=subs)
 
 
 def cmd_cookies(ch: str, dst: str):

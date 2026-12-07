@@ -693,7 +693,7 @@ def cmd_stats(ch: str):
     if not (chan_dir(ch) / "cookies.txt").exists():
         out(False, "не выполнен вход в TikTok")
     junk = io.StringIO()
-    items, user, err = {}, os.environ.get("TIKTOK_USER", "").lstrip("@"), ""
+    items, user, err, fol = {}, os.environ.get("TIKTOK_USER", "").lstrip("@"), "", None
     capture = {"on": False}      # ловим список роликов только на СВОЕЙ странице (на главной — чужая лента)
     try:
         with contextlib.redirect_stdout(junk), contextlib.redirect_stderr(junk):
@@ -744,6 +744,12 @@ def cmd_stats(ch: str):
                         page.evaluate("window.scrollBy(0, 4000)")
                         time.sleep(2.5)
                 _scroll()
+                try:                                  # число подписчиков — прямо со страницы профиля
+                    fe = page.locator("[data-e2e='followers-count']").first
+                    if fe.count():
+                        fol = _num(fe.inner_text())
+                except Exception:
+                    pass
                 if not items and not page.locator("[data-e2e='user-post-item']").count():
                     # список не появился (свёрнутое окно, плашка cookie, «что-то пошло не так») — пробуем ещё раз
                     for txt in ("Отклонить", "Decline", "Refresh", "Обновить"):
@@ -786,7 +792,7 @@ def cmd_stats(ch: str):
         "\n".join(x for x in junk.getvalue().splitlines() if "cookie" not in x.lower())[-5000:], encoding="utf-8")
     if err and not items:
         out(False, err)
-    out(True, f"роликов: {len(items)}", user=user, items=list(items.values()))
+    out(True, f"роликов: {len(items)}", user=user, followers=fol, items=list(items.values()))
 
 
 if __name__ == "__main__":

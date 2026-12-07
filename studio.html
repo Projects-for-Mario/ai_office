@@ -266,7 +266,8 @@ async function viewWs(id){
       <div class="row"><button class="btn go" onclick="newItem('${id}')">➕ Новый ролик / загрузить видео</button>
         <button class="btn" onclick="wsAct('${id}','${w.active ? 'pause' : 'resume'}')">${w.active ? '⏸ Пауза' : '▶ Запустить'}</button>
         <button class="btn" onclick="tuneBox('${id}')" title="Опиши словами, что добавить или поменять — архитектор перестроит цех">✨ Доработать цех</button>
-        <button class="btn" onclick="go('ws/${id}/settings')">⚙ Настройки цеха</button></div></div>
+        <button class="btn" onclick="go('ws/${id}/settings')">⚙ Настройки цеха</button>
+        <button class="btn bad" onclick="archiveWs('${id}')" title="Убрать этот цех в архив (файлы останутся в workshops/_archive)">🗑 Удалить цех</button></div></div>
     ${w.goal ? `<p class="muted" style="margin-top:-6px">${esc(w.goal)}</p>` : ''}
     <div class="kpis">
       <div class="kpi ${attn.length ? 'hot' : ''}"><b>${attn.length}</b><span>ждут тебя</span></div>

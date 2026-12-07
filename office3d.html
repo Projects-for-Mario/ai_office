@@ -1232,13 +1232,26 @@ const aiPost = (op, body) => fetch('/api/ai/' + op, {method:'POST', headers:{'Co
 async function aiLoad(){ try { AIS = await (await fetch('/api/ai', {cache:'no-store'})).json(); } catch {} document.getElementById('aiBadge').style.display = AIS && !AIS.ready ? 'inline-block' : 'none'; return AIS; }
 function modelBlock(e){
   const cur = e.model || '';
+  const known = e.models.some(m => m.id === cur);
+  const opts = e.models.map(m => `<option value="${H(m.id)}" ${m.id === cur ? 'selected' : ''}>${H(m.name)} · расход ${H(m.cost)}${m.rec ? ' ★' : ''}</option>`).join('')
+    + `<option value="__custom" ${(!known && cur) ? 'selected' : ''}>✏ своя модель…</option>`;
   const pick = e.models.find(m => m.id === cur) || e.models.find(m => m.rec) || e.models[0];
-  return `<div style="margin-top:8px;font-size:13px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-    <span style="color:#9a96b0">Модель</span>
-    <select class="inp" style="max-width:280px" onchange="aiModel('${e.id}',this.value)">${e.models.map(m => `<option value="${H(m.id)}" ${(m.id === cur || (!cur && m.rec)) ? 'selected' : ''}>${H(m.name)} · расход ${H(m.cost)}${m.rec ? ' ★ рекомендую' : ''}</option>`).join('')}</select>
-    <span style="color:#b9b4d4;font-size:12px">${H(pick.for)}</span></div>`;
+  return `<div style="margin-top:8px;font-size:13px">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <span style="color:#9a96b0">Модель</span>
+      <select class="inp" style="max-width:280px" id="mdl_${e.id}" onchange="aiModelPick('${e.id}')">${opts}</select></div>
+    <input class="inp" id="mdlc_${e.id}" style="display:${(!known && cur) ? '' : 'none'};margin-top:6px;max-width:280px" value="${H(!known ? cur : '')}" placeholder="точное имя модели из CLI, напр. gpt-6.2-astra">
+    <div id="mdlf_${e.id}" style="color:#b9b4d4;font-size:12px;margin-top:4px">${H(pick ? pick.for : 'впиши имя модели')}</div>
+    <button class="ib" style="margin-top:6px" onclick="aiModelSave('${e.id}')">💾 Сохранить модель</button></div>`;
 }
-async function aiModel(id, val){ const r = await aiPost('model', {id, model: val}); toastAI(r.msg); await aiLoad(); aiRender(); }
+function aiModelPick(id){
+  const sel = document.getElementById('mdl_' + id), inp = document.getElementById('mdlc_' + id);
+  if (sel.value === '__custom'){ inp.style.display = ''; inp.focus(); return; }
+  inp.style.display = 'none'; aiModelSave(id);
+}
+async function aiModelSave(id, val){
+  if (val === undefined){ const sel = document.getElementById('mdl_' + id); val = sel.value === '__custom' ? (document.getElementById('mdlc_' + id).value || '').trim() : sel.value; }
+  const r = await aiPost('model', {id, model: val}); toastAI(r.msg); await aiLoad(); aiRender(); }
 function aiRender(){
   const d = AIS; if (!d) return;
   const engColor = e => {

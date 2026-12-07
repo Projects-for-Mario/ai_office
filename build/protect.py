@@ -22,7 +22,8 @@ import tempfile
 from pathlib import Path
 
 CORE = {"office.py": "office_core", "office_license.py": "office_license", "studio_ws.py": "studio_ws",
-        "ai_engines.py": "ai_engines", "office_dist.py": "office_dist", "secure.py": "secure"}
+        "ai_engines.py": "ai_engines", "office_dist.py": "office_dist", "secure.py": "secure",
+        "pack_loader.py": "pack_loader", "pack_key.py": "pack_key"}
 STUB_MARK = "# ИИ-офис: заглушка"
 OFFICE_STUB = f'''{STUB_MARK} запуска. Сам офис скомпилирован (office_core).
 import office_core

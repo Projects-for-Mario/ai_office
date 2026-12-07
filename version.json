@@ -43,5 +43,10 @@
     "pk/",
     "tools/g1/",
     "tools/g2/"
+  ],
+  "files": [
+    "pack_loader.py",
+    "pack_key.py",
+    "pk/"
   ]
 }

@@ -1242,7 +1242,7 @@ function aiRender(){
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
         ${!e.installed ? `<button class="ib" ${e.busy ? 'disabled' : ''} onclick="aiAct('install','${e.id}')">⬇ Установить</button>` : ''}
         ${e.installed && e.supports_key ? `<button class="ib main" onclick="aiKeyForm('${e.id}')">🔑 Войти по ключу</button>` : ''}
-        ${e.installed && !e.logged ? `<button class="ib" onclick="aiAct('login','${e.id}')">${e.supports_key ? 'или через аккаунт' : '🔑 Войти'}</button>` : ''}
+        ${e.installed && !e.logged && !e.supports_key ? `<button class="ib" onclick="aiAct('login','${e.id}')">🔑 Войти</button>` : ''}
         ${e.installed && !e.current ? `<button class="ib main" onclick="aiAct('use','${e.id}')">Сделать основным</button>` : ''}
         ${e.installed ? `<button class="ib" onclick="aiAct('test','${e.id}')">✔ Проверить</button>` : ''}
         ${e.installed && e.logged ? `<button class="ib" onclick="aiAct('logout','${e.id}')">Отключить</button>` : ''}

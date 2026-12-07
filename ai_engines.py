@@ -11,6 +11,7 @@
   AI_API_PROVIDER / AI_API_BASE / AI_API_MODEL / AI_API_KEY (ключ хранится зашифрованным, см. secure.py)
 """
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -124,9 +125,33 @@ def api_conf() -> dict:
             "key": c.get("AI_API_KEY", ""), "needs_key": d.get("key", True)}
 
 
+def api_conf_for(prov: str) -> dict:
+    """Настройки API-провайдера с его собственным ключом (AI_API_KEY_<провайдер>)."""
+    c = cfg()
+    d = API_PROVIDERS.get(prov, {})
+    primary = c.get("AI_API_PROVIDER", "")
+    key = c.get(f"AI_API_KEY_{prov}", "") or (c.get("AI_API_KEY", "") if prov == primary else "")
+    base = (c.get("AI_API_BASE", "") if prov == primary else "") or d.get("base", "")
+    model = (c.get("AI_API_MODEL", "") if prov == primary else "") or d.get("model", "")
+    return {"provider": prov, "base": base, "model": model, "key": key, "needs_key": d.get("key", True)}
+
+
+def api_chain() -> list[dict]:
+    """Все готовые API-провайдеры по порядку: сначала основной, потом остальные, у которых есть ключ."""
+    order = [cfg().get("AI_API_PROVIDER", "")] + [p for p in API_PROVIDERS if p != cfg().get("AI_API_PROVIDER", "")]
+    out = []
+    for p in order:
+        if not p or p not in API_PROVIDERS:
+            continue
+        a = api_conf_for(p)
+        if a["base"] and a["model"] and (a["key"] or not a["needs_key"]):
+            out.append(a)
+    return out
+
+
 def api_ready() -> bool:
-    a = api_conf()
-    return bool(a["provider"] and a["base"] and a["model"] and (a["key"] or not a["needs_key"]))
+    return bool(api_chain())
+
 
 
 def agent_ready() -> bool:
@@ -253,8 +278,42 @@ def _kill_tree(pid: int):
             pass
 
 
+_LIMIT_RX = re.compile(r"(usage limit|hit your (?:usage |session |weekly )?limit|limit reached|rate.?limit|5-hour limit|out of (?:extra )?usage|quota exceeded)", re.I)
+LIMITED: dict[str, float] = {}      # агент → до какого времени не трогаем (упёрся в лимит)
+
+
+def agent_order() -> list[str]:
+    """Порядок агентов для задачи: основной, затем остальные установленные и не упёршиеся в лимит."""
+    first = current()
+    rest = [e for e in ENGINES if e != first and exe_of(e) and logged_hint(e) is not False]
+    return [x for x in [first, *rest] if x]
+
+
 def run_agent(prompt: str, tools: list[str] | None, cwd: Path, timeout: int = 1200, edit: bool = False, model: str = "",
               eid: str = "", add_dirs: list[Path] | None = None) -> str:
+    """Запуск агента. Если явно не выбран другой — при лимите основного берём следующего установленного агента,
+    чтобы офис не вставал. Если все упёрлись в лимит — вернём текст последнего (там его поймает очередь студии)."""
+    if eid:
+        return _run_one(prompt, tools, cwd, timeout, edit, model, eid, add_dirs)
+    last = ""
+    for cand in agent_order():
+        if LIMITED.get(cand, 0) > time.time():
+            continue
+        try:
+            out = _run_one(prompt, tools, cwd, timeout, edit, model, cand, add_dirs)
+        except Exception as e:
+            last = str(e)
+            continue
+        if _LIMIT_RX.search(out or ""):
+            LIMITED[cand] = time.time() + 30 * 60        # на 30 минут отдыхает, дальше пробуем снова
+            last = out
+            continue
+        return out
+    return last or "нет готового ИИ: подключи агента или API-ключ"
+
+
+def _run_one(prompt: str, tools: list[str] | None, cwd: Path, timeout: int, edit: bool, model: str,
+             eid: str, add_dirs: list[Path] | None) -> str:
     eid = eid or current()
     if not eid:
         raise RuntimeError("ИИ не подключён — нажми 🧠 в офисе и выбери ИИ")
@@ -280,9 +339,9 @@ def run_agent(prompt: str, tools: list[str] | None, cwd: Path, timeout: int = 12
 
 # ----------------------------------------------------------------------------- текст через API
 
-def api_chat(prompt: str, timeout: int = 300) -> str:
-    a = api_conf()
-    if not api_ready():
+def api_chat(prompt: str, timeout: int = 300, conf: dict | None = None) -> str:
+    a = conf or (api_chain() or [api_conf()])[0]
+    if not a.get("base") or not a.get("model"):
         raise RuntimeError("API-ключ ИИ не настроен")
     body = {"model": a["model"], "messages": [{"role": "user", "content": prompt}], "temperature": 0.7}
     h = {"Content-Type": "application/json", "User-Agent": "ai-office"}
@@ -297,10 +356,25 @@ def api_chat(prompt: str, timeout: int = 300) -> str:
 
 
 def text(prompt: str, cwd: Path, timeout: int = 600, web: bool = False, model: str = "") -> str:
-    """Текстовая задача (подписи, идеи, сценарии): API, если выбран, иначе основной агент."""
-    if (cfg().get("AI_TEXT") == "api" or not agent_ready()) and api_ready() and not web:
-        return api_chat(prompt, timeout)
-    return run_agent(prompt, ["WebSearch", "WebFetch"] if web else [], cwd, timeout, edit=False, model=model)
+    """Текстовая задача (подписи, идеи, сценарии). Цепочка: сначала дешёвые API (экономия токенов Claude),
+    потом основной агент. Если один ИИ упёрся в лимит или не ответил — берём следующий, офис не встаёт."""
+    steps = []
+    if not web:
+        if cfg().get("AI_TEXT") == "api" or not agent_ready():
+            steps = [("api", a) for a in api_chain()] + ([("agent", None)] if agent_ready() else [])
+        else:
+            steps = [("agent", None)] + [("api", a) for a in api_chain()]
+    else:
+        steps = [("agent", None)]
+    errors = []
+    for kind, conf in steps:
+        try:
+            if kind == "api":
+                return api_chat(prompt, timeout, conf)
+            return run_agent(prompt, ["WebSearch", "WebFetch"] if web else [], cwd, timeout, edit=False, model=model)
+        except Exception as e:
+            errors.append(f"{conf['provider'] if conf else 'агент'}: {str(e)[:160]}")
+    raise RuntimeError("ни один ИИ не ответил — " + " | ".join(errors) if errors else "нет готового ИИ: подключи агента или API-ключ")
 
 
 # ----------------------------------------------------------------------------- мастер: установка, вход, проверка

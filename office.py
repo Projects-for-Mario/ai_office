@@ -6092,6 +6092,7 @@ class Handler(BaseHTTPRequestHandler):
                 settings_set_office("AI_API_MODEL", str(b.get("model", "")).strip() or AI.API_PROVIDERS[prov_]["model"])
                 if str(b.get("key", "")).strip():
                     settings_set_office("AI_API_KEY", str(b["key"]).strip())      # шифруется (DPAPI)
+                    settings_set_office(f"AI_API_KEY_{prov_}", str(b["key"]).strip())   # ключ этого провайдера — для цепочки
                 if not read_settings(SETTINGS).get("AI_TEXT"):
                     settings_set_office("AI_TEXT", "api")                          # экономия токенов: тексты сразу через бесплатный API
                 AI.STATE["msg"]["api"] = "⏳ проверяю ключ…"

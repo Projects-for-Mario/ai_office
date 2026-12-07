@@ -232,17 +232,45 @@ def parse_out(parse: str, stdout: str, stderr: str, rc: int) -> tuple[bool, str,
     return rc == 0, stdout or stderr, None
 
 
+def _kill_tree(pid: int):
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=NOWIN, timeout=20)
+        else:
+            import signal
+            os.killpg(os.getpgid(pid), signal.SIGKILL)
+    except Exception:
+        try:
+            import ctypes
+            h = ctypes.WinDLL("kernel32", use_last_error=True).OpenProcess(0x0001, False, int(pid))
+            if h:
+                ctypes.WinDLL("kernel32").TerminateProcess(h, 1)
+        except Exception:
+            pass
+
+
 def run_agent(prompt: str, tools: list[str] | None, cwd: Path, timeout: int = 1200, edit: bool = False, model: str = "",
               eid: str = "", add_dirs: list[Path] | None = None) -> str:
     eid = eid or current()
     if not eid:
         raise RuntimeError("ИИ не подключён — нажми 🧠 в офисе и выбери ИИ")
     cmd, parse, env_x = agent_cmd(eid, tools, cwd, edit, model if eid == "claude" else "", add_dirs)
-    r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
-                       cwd=str(cwd), creationflags=NOWIN, env=dict(os.environ, **env_x))
-    ok, text, _ = parse_out(parse, r.stdout, r.stderr, r.returncode)
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                         encoding="utf-8", errors="replace", cwd=str(cwd), creationflags=NOWIN, env=dict(os.environ, **env_x))
+    try:
+        out, err = p.communicate(input=prompt, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_tree(p.pid)                                  # node-агент мог зависнуть (нет ключа/ждёт ввода) — валим дерево
+        try:
+            out, err = p.communicate(timeout=10)
+        except Exception:
+            out, err = "", ""
+        nm = ENGINES.get(eid, {}).get("name", eid)
+        raise RuntimeError(f"{nm} не ответил за {max(1, timeout // 60)} мин — похоже, не выполнен вход или не принят ключ. "
+                           f"Нажми «Войти по ключу» и вставь ключ заново.")
+    ok, text, _ = parse_out(parse, out or "", err or "", p.returncode)
     if not ok:
-        raise RuntimeError((text or r.stderr or "ИИ вернул ошибку").strip()[-400:])
+        raise RuntimeError((text or err or "ИИ вернул ошибку").strip()[-400:])
     return text
 
 

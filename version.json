@@ -40,9 +40,8 @@
   "secure.py",
   "license_server.txt",
   "design/",
-  "agency-agents/",
-  "skills/",
-  "tools/p5brush/",
-  "tools/jarvis_patch/"
+  "pk/",
+  "tools/g1/",
+  "tools/g2/"
  ]
 }

@@ -142,7 +142,7 @@ def main():
             shutil.copy2(BASE / "agents.json", bk / "agents.json")
         n_db = sum(rewrite_db(d, fm) for d in dbs if d.exists())
         skip = {"tts", "voices", "backups", "node_modules", "remotion_studio", "agents", "tools", "dist", "workshops",
-                "_old", ".git", "__pycache__", "venv", ".venv", "_tools", "agency-agents"}
+                "_old", ".git", "__pycache__", "venv", ".venv", "_tools"}
         files = []
         for root, dirs, fs in os.walk(BASE):
             if "Local State" in fs or "Preferences" in fs:

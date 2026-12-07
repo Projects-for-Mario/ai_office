@@ -599,7 +599,7 @@ async function viewOffice(){
       ${d.update ? `<p>🔔 Есть новая версия ${verStr(d.update.version)}: ${esc(d.update.notes || '')} <button class="btn go" onclick="distAct('dist_apply')">Обновить</button></p>` : ''}
       ${!d.self ? `<button class="btn" onclick="distAct('dist_check')">Проверить обновления</button>` : ''}</div>
     ${d.self ? `<h3>Раздать офис другим людям</h3>
-    <div class="card"><p class="muted" style="margin-top:0">Собирается чистая копия: код, 3D-офис, студия, шаблоны цехов и агентов, склад (The Agency, навыки).
+    <div class="card"><p class="muted" style="margin-top:0">Собирается чистая копия: код, 3D-офис, студия, шаблоны цехов и агентов, склад (библиотека специалистов, навыки).
       <b>Без</b> твоих паролей, сессий, ботов, роликов, баз и настроек каналов — перед упаковкой каждый файл проверяется на ключи.
       Новый владелец при первом запуске проходит мастер и собирает свои цеха.</p>
       <label>Что нового (для получателей)</label><textarea id="dNotes" style="min-height:60px" placeholder="Например: новый цех «Мультстудия», загрузка своих видео"></textarea>

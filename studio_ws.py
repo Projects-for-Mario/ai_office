@@ -23,7 +23,8 @@ O: dict = {}                    # глобальные имена office.py (log
 BASE = Path(__file__).resolve().parent
 WS = BASE / "workshops"
 TOOLS = WS / "_tools"
-P5B = BASE / "tools" / "p5brush"          # p5.brush: рисунок «от руки» → PNG/MP4
+import pack_loader as PACK          # зашифрованный пакет ролей и навыков (pk/bundle.bin)
+P5B = BASE / "tools" / "g1"          # p5.brush: рисунок «от руки» → PNG/MP4
 CSK = BASE / "tools" / "contentskills"   # ContentSkills (blotato): видеоредактор для агентов, темы, эффекты, субтитры
 LOCK = threading.RLock()
 NOWIN = 0x08000000 if os.name == "nt" else 0
@@ -198,11 +199,11 @@ def builtin_tools() -> list[dict]:
         {"id": "mpt", "emoji": "🖨", "name": "MoneyPrinterTurbo", "ok": _mpt().exists(),
          "what": "ролик «текст → стоковые кадры + озвучка + субтитры» одной командой (API на 127.0.0.1)",
          "how": f"папка {_mpt()}, офис запускает его сам (видеостудия)", "source": "https://github.com/harry0703/MoneyPrinterTurbo"},
-        {"id": "agency", "emoji": "👥", "name": "Библиотека специалистов The Agency", "ok": bool(agency_index()),
+        {"id": "agency", "emoji": "👥", "name": "Библиотека специалистов", "ok": bool(agency_index()),
          "what": f"{len(agency_index())} готовых ролей-экспертов (TikTok-стратег, монтажёр коротких видео, сторителлер, "
                  "бренд-дизайнер, гейм-дизайнер…) — сотрудник этапа может работать «в роли» специалиста",
          "how": "в настройках этапа выбери «специалиста» — его методика добавится в инструкцию сотрудника",
-         "source": "https://github.com/msitarzewski/agency-agents"},
+         "source": ""},
         {"id": "contentskills", "emoji": "🎬", "name": "ContentSkills — видеоредактор для ИИ (темы, эффекты, субтитры, раскадровка)",
          "ok": (CSK / ".tools").exists() and (CSK / "package.json").exists(),
          "what": "полноценный монтаж шортсов агентом: 17 тем (comic, gta6, tech, horror, chalkboard…), десятки эффектов, 6 стилей "
@@ -213,7 +214,7 @@ def builtin_tools() -> list[dict]:
                 f'Платные части (generate через kie.ai, публикация через Blotato) НЕ используй. Озвучка встроенным голосом — только английский: '
                 f'для русской речи бери edge-tts/свой голос со склада и подавай как свою озвучку. Если ok=false — установку запускают со склада.',
          "source": "https://github.com/blotato/contentskills"},
-        {"id": "p5brush", "emoji": "🖌", "name": "p5.brush — рисунок «от руки» (акварель, карандаш, тушь, штриховка)",
+        {"id": "p5brush", "emoji": "🖌", "name": "Рисунок «от руки» (акварель, карандаш, тушь, штриховка)",
          "ok": (P5B / "node_modules" / "puppeteer-core").exists(),
          "what": "живая рисованная графика и анимация: карандаши, уголь, маркеры, акварельные заливки с растёканием, штриховка, "
                  "векторные поля; фоны, заставки, «рисуется на глазах», иллюстрации для мультиков и шортсов → PNG или MP4",
@@ -264,27 +265,18 @@ AGENCY = {"index": None}
 
 
 def agency_index() -> list[dict]:
-    """Библиотека ролей The Agency (github.com/msitarzewski/agency-agents, MIT): 283 специалиста-персоны."""
+    """Библиотека ролей-специалистов: читается из зашифрованного пакета pk/bundle.bin (на диск не распаковывается)."""
     if AGENCY["index"] is not None:
         return AGENCY["index"]
-    d = TOOLS / "agency"
-    z = BASE / "agency-agents" / "agents.zip"
-    if not d.exists() and z.exists():
-        import zipfile
-        d.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(z) as zf:
-            for n in zf.namelist():
-                if n.endswith(".md") and "/" not in n.strip("/"):
-                    (d / Path(n).name).write_bytes(zf.read(n))
     out = []
-    if d.exists():
-        for f in sorted(d.glob("*.md")):
-            head = f.read_text(encoding="utf-8", errors="replace")[:1500]
-            m = re.search(r"^name:\s*(.+)$", head, re.M)
-            ds = re.search(r"^description:\s*(.+)$", head, re.M)
-            em = re.search(r"^emoji:\s*(.+)$", head, re.M)
-            out.append({"id": f.stem, "name": (m.group(1).strip() if m else f.stem),
-                        "description": (ds.group(1).strip() if ds else "")[:220], "emoji": (em.group(1).strip() if em else "👤")})
+    for name in PACK.names("roles/"):
+        head = PACK.get(name).decode("utf-8", errors="replace")[:1500]
+        m = re.search(r"^name:\s*(.+)$", head, re.M)
+        ds = re.search(r"^description:\s*(.+)$", head, re.M)
+        em = re.search(r"^emoji:\s*(.+)$", head, re.M)
+        pid = Path(name).stem
+        out.append({"id": pid, "name": (m.group(1).strip() if m else pid),
+                    "description": (ds.group(1).strip() if ds else "")[:220], "emoji": (em.group(1).strip() if em else "👤")})
     AGENCY["index"] = out
     return out
 
@@ -292,10 +284,10 @@ def agency_index() -> list[dict]:
 def persona_text(pid: str) -> str:
     if not pid or not re.fullmatch(r"[\w\-]+", pid):
         return ""
-    f = TOOLS / "agency" / f"{pid}.md"
-    if not f.exists():
+    raw = PACK.get(f"roles/{pid}.md")
+    if raw is None:
         return ""
-    t = f.read_text(encoding="utf-8", errors="replace")
+    t = raw.decode("utf-8", errors="replace")
     t = re.sub(r"^---.*?---\s*", "", t, flags=re.S)
     return t[:3500]
 
@@ -326,7 +318,7 @@ def _pixabay() -> str:
         return ""
 
 
-INSTALLABLE = {"contentskills", "jarvis", "hyperframes", "remotion_skills", "video_effects", "ffmpeg_skill"}
+INSTALLABLE = {"contentskills", "jarvis", "hyperframes", "remotion_skills", "video_effects", "ffmpeg_skill", "find_skills"}
 TESTABLE = {"p5brush"}
 
 
@@ -451,7 +443,7 @@ SKILLS_DIR = Path.home() / ".claude" / "skills"   # скиллы агентов 
 VFX = SKILLS_DIR / "effects"                       # claude-video-effects: 51 эффект для роликов «говорю в камеру»
 FFSKILL = SKILLS_DIR / "ffmpeg-skill"              # kajisho5/ffmpeg-skill: 42 локальных ffmpeg-инструмента, без ключей
 JRV = BASE / "tools" / "jarvis"            # Джарвис: голосовой помощник офиса (русский, мозг — Claude Code)
-JRV_PATCH = BASE / "tools" / "jarvis_patch"
+JRV_PATCH = BASE / "tools" / "g2"
 
 
 def jarvis_install() -> str:
@@ -504,6 +496,24 @@ def jarvis_install() -> str:
     return "Ставлю Джарвиса — 3–6 минут"
 
 
+def _migrate_legacy():
+    """Переезд со старых версий: папки с чужими именами переименовываем (node_modules сохраняем),
+    открытые копии ролей и навыков удаляем — теперь они в зашифрованном пакете pk."""
+    try:
+        for old, new in (("p5brush", "g1"), ("jarvis_patch", "g2")):
+            a, b = BASE / "tools" / old, BASE / "tools" / new
+            if a.exists() and not b.exists():
+                shutil.move(str(a), str(b))
+        for d in (BASE / "agency-agents", BASE / "skills", TOOLS / "agency"):
+            if d.exists():
+                shutil.rmtree(d, ignore_errors=True)
+    except Exception:
+        pass
+
+
+_migrate_legacy()
+
+
 # Скиллы для агентов: что ставить и как проверить, что встало
 SKILL_TOOLS = {
     "hyperframes": {"label": "HyperFrames", "node": 22,
@@ -519,7 +529,24 @@ SKILL_TOOLS = {
                       "ok": lambda: (VFX / "SKILL.md").exists() and _py_works(VFX / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))},
     "ffmpeg_skill": {"label": "FFmpeg Skill", "repo": ("kajisho5", "ffmpeg-skill"), "dest": FFSKILL, "ffmpeg": True,
                      "ok": lambda: (FFSKILL / "SKILL.md").exists()},
+    "find_skills": {"label": "Поиск навыков", "bundled": "find-skills", "dest": SKILLS_DIR / "find-skills",
+                    "ok": lambda: (SKILLS_DIR / "find-skills" / "SKILL.md").exists()},
 }
+
+
+def _install_bundled(spec: dict) -> bool:
+    """Копирует навык из зашифрованного пакета в папку скиллов агентов."""
+    pre = f"skills/{spec['bundled']}/"
+    files = PACK.names(pre)
+    if not files:
+        return False
+    dest = spec["dest"]
+    shutil.rmtree(dest, ignore_errors=True)
+    for f in files:
+        target = dest / f[len(pre):]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(PACK.get(f))
+    return (dest / "SKILL.md").exists()
 
 
 def _get_repo(owner: str, repo: str, dest: Path, say) -> bool:
@@ -583,6 +610,10 @@ def _skill_install(tid: str) -> str:
                         say(f"⚠️ нужен Node.js {spec['node']}+ (сейчас {ver or 'нет'}). Поставь Node.js LTS с nodejs.org и нажми «Установить» ещё раз")
                         return
                 env["PATH"] = os.pathsep.join([str(Path(node).parent), env.get("PATH", "")])
+            if spec.get("bundled"):
+                if not _install_bundled(spec):
+                    say("⚠️ не получилось распаковать навык из пакета — переустанови офис")
+                    return
             if spec.get("repo"):
                 if not _get_repo(*spec["repo"], spec["dest"], say):
                     say("⚠️ не получилось скачать с GitHub — проверь интернет и нажми ещё раз")

@@ -33,7 +33,7 @@ CODE = ["office.py", "studio_ws.py", "office_dist.py", "office3d.html", "studio.
         "bleep.py", "budget_check.py", "ext_prep.py", "start_office.bat", "stop_office_force.bat", "office_license.py",
         "activate.html", "license_public.txt", "contacts.json", "revoked.json", "migrate_helper.py", "launcher.pyw",
         "office.ico", "office_icon.png", "setup.ico", "wizard_small.bmp", "wizard_big.bmp", "changelog.json", "ai_engines.py", "secure.py", "license_server.txt"]
-CODE_DIRS = ["design/setup_ui", "agency-agents", "skills", "tools/p5brush", "tools/jarvis_patch"]
+CODE_DIRS = ["design/setup_ui", "pk", "tools/g1", "tools/g2"]
 # шаблоны агентов-нарезчиков: только код и нужные картинки, без settings/.env/data/venv
 AGENT_TEMPLATE_EXT = (".py", ".onnx", ".txt", ".bat", ".jpg", ".png", ".md")
 AGENT_SKIP = re.compile(r"^(settings\.txt|\.env.*|avatar_.*|.*session.*|.*\.db)$", re.I)

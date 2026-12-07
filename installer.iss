@@ -63,12 +63,16 @@ Source: "{#SrcDir}\tools\uv\*"; DestDir: "{app}\runtime\uv"; Flags: recursesubdi
 ; картинки окна установщика (во временную папку)
 Source: "{#SrcDir}\design\setup_ui\*.bmp"; Flags: dontcopy
 
+[InstallDelete]
+; старые папки прошлых версий (роли и навыки теперь в зашифрованном пакете pk)
+Type: filesandordirs; Name: "{app}\agency-agents"
+Type: filesandordirs; Name: "{app}\skills"
+
 [Dirs]
 ; служебные папки — скрытые: у человека в папке программы только то, что нужно для запуска
 Name: "{app}\runtime"; Attribs: hidden
-Name: "{app}\agency-agents"; Attribs: hidden
 Name: "{app}\remotion_studio"; Attribs: hidden
-Name: "{app}\skills"; Attribs: hidden
+Name: "{app}\pk"; Attribs: hidden
 Name: "{app}\templates"; Attribs: hidden
 Name: "{app}\tools"; Attribs: hidden
 

@@ -24,7 +24,7 @@ BASE = Path(__file__).resolve().parent
 WS = BASE / "workshops"
 TOOLS = WS / "_tools"
 import pack_loader as PACK          # зашифрованный пакет ролей и навыков (pk/bundle.bin)
-P5B = BASE / "tools" / "g1"          # p5.brush: рисунок «от руки» → PNG/MP4
+P5B = (BASE / "tools" / "g1") if (BASE / "tools" / "g1").exists() else (BASE / "tools" / "p5brush")          # p5.brush: рисунок «от руки» → PNG/MP4
 CSK = BASE / "tools" / "contentskills"   # ContentSkills (blotato): видеоредактор для агентов, темы, эффекты, субтитры
 LOCK = threading.RLock()
 NOWIN = 0x08000000 if os.name == "nt" else 0
@@ -443,7 +443,7 @@ SKILLS_DIR = Path.home() / ".claude" / "skills"   # скиллы агентов 
 VFX = SKILLS_DIR / "effects"                       # claude-video-effects: 51 эффект для роликов «говорю в камеру»
 FFSKILL = SKILLS_DIR / "ffmpeg-skill"              # kajisho5/ffmpeg-skill: 42 локальных ffmpeg-инструмента, без ключей
 JRV = BASE / "tools" / "jarvis"            # Джарвис: голосовой помощник офиса (русский, мозг — Claude Code)
-JRV_PATCH = BASE / "tools" / "g2"
+JRV_PATCH = (BASE / "tools" / "g2") if (BASE / "tools" / "g2").exists() else (BASE / "tools" / "jarvis_patch")
 
 
 def jarvis_install() -> str:
@@ -517,8 +517,11 @@ _migrate_legacy()
 def _ensure_bundled():
     """Раскладывает навыки и агентов из зашифрованного пакета в ~/.claude, если их там ещё нет.
     Своё (уже установленное или созданное вами) не трогаем."""
+    # по умолчанию — только маршрутизатор и поиск навыков: остальные описания грузятся в каждый запрос Claude
+    # и тратят токены; остальные навыки и агенты ставятся по выбору
+    AUTO_SKILLS = {"ai-office-router", "find-skills"}
     try:
-        for name in sorted({x.split("/")[1] for x in PACK.names("skills/") if x.count("/") >= 2}):
+        for name in sorted(AUTO_SKILLS):
             dest = SKILLS_DIR / name
             if (dest / "SKILL.md").exists():
                 continue
@@ -526,12 +529,6 @@ def _ensure_bundled():
             for f in PACK.names(pre):
                 target = dest / f[len(pre):]
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(PACK.get(f))
-        agents_dir = Path.home() / ".claude" / "agents"
-        for f in PACK.names("agents/"):
-            target = agents_dir / Path(f).name
-            if not target.exists():
-                agents_dir.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(PACK.get(f))
     except Exception:
         pass

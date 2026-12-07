@@ -1232,21 +1232,30 @@ const aiPost = (op, body) => fetch('/api/ai/' + op, {method:'POST', headers:{'Co
 async function aiLoad(){ try { AIS = await (await fetch('/api/ai', {cache:'no-store'})).json(); } catch {} document.getElementById('aiBadge').style.display = AIS && !AIS.ready ? 'inline-block' : 'none'; return AIS; }
 function aiRender(){
   const d = AIS; if (!d) return;
+  const engColor = e => {
+    const m = e.msg || '';
+    if (/⚠|ошибк|таймаут|не ответил|не удал|не поставил|не вышло/i.test(m)) return ['#e74c3c', '🔴 не работает'];   // красный — проблема
+    if (e.busy || /⏳|проверя|ставлю|удаля|сохран/i.test(m)) return ['#fdcb6e', '🟡 идёт проверка…'];               // жёлтый — в процессе
+    if (e.installed && e.logged) return ['#2ecc71', '🟢 подключён · вход выполнен'];                                  // зелёный — работает
+    if (e.installed) return ['#6b6680', '⚪ установлен · нужен вход'];                                                 // серый — нужен вход
+    return ['#6b6680', '⚪ не установлен'];                                                                            // серый — нет
+  };
   const card = e => {
-    const st = !e.installed ? '<span style="color:#9a96b0">не установлен</span>' : e.logged ? '<span style="color:#55efc4">✓ подключён · вход выполнен</span>' : '<span style="color:#fdcb6e">установлен · нужен вход</span>';
-    return `<div style="background:${e.current ? '#2f2a4d' : '#262236'};border:2px solid ${e.current ? '#8b7cff' : 'transparent'};border-radius:14px;padding:12px 14px;margin:8px 0">
+    const [col, st] = engColor(e);
+    return `<div style="background:${e.current ? '#2f2a4d' : '#262236'};border:2px solid ${col};border-radius:14px;padding:12px 14px;margin:8px 0;box-shadow:${e.current ? '0 0 0 1px ' + col + '55' : 'none'}">
       <div style="display:flex;align-items:center;gap:8px"><b style="font-size:15px">${e.emoji} ${H(e.name)}</b><span style="color:#9a96b0;font-size:12px">${H(e.vendor)}</span>
         ${e.current ? '<span style="margin-left:auto;background:#6c5ce7;border-radius:8px;padding:2px 8px;font-size:12px;font-weight:700">основной</span>' : ''}</div>
       <div style="color:#b9b4d4;font-size:13px;margin:4px 0">${H(e.about)}</div>
-      <div style="font-size:13px">${st} ${e.msg ? '· ' + H(e.msg) : ''}</div>
+      <div style="font-size:13px"><span style="color:${col};font-weight:600">${st}</span>${e.msg && !/вход выполнен/.test(st) ? ' · ' + H(e.msg) : ''}</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
         ${!e.installed ? `<button class="ib" ${e.busy ? 'disabled' : ''} onclick="aiAct('install','${e.id}')">⬇ Установить</button>` : ''}
-        ${e.installed && e.supports_key ? `<button class="ib main" onclick="aiKeyForm('${e.id}')">🔑 Войти по ключу</button>` : ''}
+        ${e.installed && e.supports_key && !e.logged ? `<button class="ib main" onclick="aiKeyForm('${e.id}')">🔑 Войти по ключу</button>` : ''}
+        ${e.installed && e.supports_key && e.logged ? `<button class="ib" onclick="aiKeyForm('${e.id}')" title="Ввести другой ключ">🔑 Сменить ключ</button>` : ''}
         ${e.installed && !e.logged && !e.supports_key ? `<button class="ib" onclick="aiAct('login','${e.id}')">🔑 Войти</button>` : ''}
         ${e.installed && !e.current ? `<button class="ib main" onclick="aiAct('use','${e.id}')">Сделать основным</button>` : ''}
         ${e.installed ? `<button class="ib" onclick="aiAct('test','${e.id}')">✔ Проверить</button>` : ''}
         ${e.installed && e.logged ? `<button class="ib" onclick="aiAct('logout','${e.id}')">Отключить</button>` : ''}
-        ${e.installed && !e.current ? `<button class="ib" ${e.busy ? 'disabled' : ''} onclick="aiUninstall('${e.id}','${H(e.name)}')" title="Удалить этот ИИ с ПК">🗑 Удалить</button>` : ''}
+        ${e.installed ? `<button class="ib" style="background:#3a2030;border:1px solid #e74c3c;color:#ff9b8a" ${e.busy ? 'disabled' : ''} onclick="aiUninstall('${e.id}','${H(e.name)}',${e.current})" title="Удалить этот ИИ с ПК">🗑 Удалить</button>` : ''}
       </div>
       ${AIKEY === e.id ? `<div style="margin-top:8px;background:#1b1830;border:1px solid #8b7cff55;border-radius:10px;padding:10px">
         <div style="font-size:13px;margin-bottom:6px">${H(e.key_hint || 'Вставь API-ключ.')} <a href="${H(e.key_url)}" target="_blank" style="color:#8b7cff;font-weight:700">Получить ключ ↗</a></div>
@@ -1286,7 +1295,13 @@ async function aiSaveApi(){ const r = await aiPost('api', {provider: document.ge
 async function aiAct(op, id){ if (op === 'logout' && !confirm('Отключить этот ИИ? Вход сбросится — потом можно войти заново.')) return; const r = await aiPost(op, {id}); toastAI(r.msg); await aiLoad(); aiRender(); }
 function aiKeyForm(id){ AIKEY = AIKEY === id ? null : id; aiRender(); setTimeout(() => { const el = document.getElementById('aikeyinp_' + id); el && el.focus(); }, 50); }
 async function aiSaveKey(id){ const el = document.getElementById('aikeyinp_' + id); const key = el ? el.value : ''; if (!key.trim()) { toastAI('Впиши ключ'); return; } toastAI('Сохраняю ключ…'); const r = await aiPost('key', {id, key}); AIKEY = null; toastAI(r.msg); await aiLoad(); aiRender(); }
-async function aiUninstall(id, name){ if (!confirm('Удалить ' + name + ' с ПК? Файлы агента будут удалены, вход и ключ сброшены. Потом можно установить заново.')) return; const r = await aiPost('uninstall', {id}); toastAI(r.msg); await aiLoad(); aiRender(); }
+async function aiUninstall(id, name, isCurrent){
+  const msg = isCurrent
+    ? '⚠️ ' + name + ' сейчас ОСНОВНОЙ ИИ офиса. Если удалить — цеха и сотрудники останутся без него, пока не выберешь другой основной (или не подключишь заново). Всё равно удалить с ПК?'
+    : 'Удалить ' + name + ' с ПК? Файлы агента будут удалены, вход и ключ сброшены. Потом можно установить заново.';
+  if (!confirm(msg)) return;
+  const r = await aiPost('uninstall', {id}); toastAI(r.msg); await aiLoad(); aiRender();
+}
 function toastAI(m){ const f = document.getElementById('infoFoot'); f.querySelector('.aimsg') && (f.querySelector('.aimsg').textContent = m || ''); }
 async function openAI(){
   await aiLoad();

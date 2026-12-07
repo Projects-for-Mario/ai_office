@@ -55,6 +55,10 @@ ENGINES = {
 API_PROVIDERS = {
     "openai": {"name": "OpenAI (ChatGPT API)", "base": "https://api.openai.com/v1", "model": "gpt-4.1-mini", "key": True},
     "gemini": {"name": "Google Gemini API", "base": "https://generativelanguage.googleapis.com/v1beta/openai", "model": "gemini-2.5-flash", "key": True},
+    "nvidia": {"name": "NVIDIA (бесплатно)", "base": "https://integrate.api.nvidia.com/v1", "model": "meta/llama-3.3-70b-instruct", "key": True,
+               "url": "https://build.nvidia.com", "hint": "Бесплатный ключ: build.nvidia.com → войди → любой модели → Get API Key. Модель можно сменить (например nvidia/llama-3.1-nemotron-70b-instruct)."},
+    "freellmapi": {"name": "FreeLLMAPI (свой шлюз)", "base": "http://localhost:3001/v1", "model": "free", "key": True,
+                   "url": "https://github.com/tashfeenahmed/freellmapi", "hint": "Нужен запущенный свой сервер FreeLLMAPI (localhost:3001). Для опытных."},
     "deepseek": {"name": "DeepSeek", "base": "https://api.deepseek.com/v1", "model": "deepseek-chat", "key": True},
     "openrouter": {"name": "OpenRouter (любые модели)", "base": "https://openrouter.ai/api/v1", "model": "openai/gpt-4.1-mini", "key": True},
     "ollama": {"name": "Ollama (локально, бесплатно)", "base": "http://localhost:11434/v1", "model": "qwen2.5:7b", "key": False},
@@ -316,7 +320,7 @@ def status() -> dict:
     return {"engines": out, "current": cur, "text_mode": cfg().get("AI_TEXT", "agent"),
             "api": {"provider": a["provider"], "base": a["base"], "model": a["model"], "has_key": bool(a["key"]),
                     "ready": api_ready(), "msg": STATE["msg"].get("api", "")},
-            "providers": [{"id": k, **{x: v[x] for x in ("name", "base", "model", "key")}} for k, v in API_PROVIDERS.items()],
+            "providers": [{"id": k, **{x: v[x] for x in ("name", "base", "model", "key")}, "url": v.get("url", ""), "hint": v.get("hint", "")} for k, v in API_PROVIDERS.items()],
             "node": bool(node), "ready": ready()}
 
 

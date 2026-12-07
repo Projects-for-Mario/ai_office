@@ -247,6 +247,13 @@ def builtin_tools() -> list[dict]:
                 f"Python скилла: {VFX / '.venv' / 'Scripts' / 'python.exe'}. Сначала проверка кадров (--still), потом рендер; "
                 f"результат — *_effects.mp4 рядом с исходником, звук не меняется",
          "source": "https://github.com/Vibha-Ramprakash/claude-video-effects"},
+        {"id": "ffmpeg_skill", "emoji": "🎬", "name": "FFmpeg Skill (локальный монтаж: нарезка, субтитры, звук, формат — без ключей)",
+         "ok": (FFSKILL / "SKILL.md").exists(),
+         "what": "42 локальных ffmpeg-инструмента для агента: нарезка и склейка, кадрирование 9:16/1:1, субтитры, нормализация громкости, "
+                 "экспорт под площадки. Агент сам проверяет результат. Без облака и API-ключей — только ffmpeg на твоём ПК",
+         "how": f"прочитай {FFSKILL / 'SKILL.md'} и делай по нему; проверка возможностей — python3 {FFSKILL / 'scripts' / '_contract.py'} doctor. "
+                f"Если ok=false — установка со склада (скачает скилл и поставит ffmpeg)",
+         "source": "https://github.com/kajisho5/ffmpeg-skill"},
         {"id": "publish", "emoji": "📤", "name": "Публикация TikTok / YouTube", "ok": True,
          "what": "этап «Публикация» сам выкладывает final.mp4 по расписанию цеха (вход в аккаунты — в настройках цеха)",
          "how": "ничего делать не нужно: положи final.mp4 и publish.json {title, description, hashtags}."},
@@ -319,7 +326,7 @@ def _pixabay() -> str:
         return ""
 
 
-INSTALLABLE = {"contentskills", "jarvis", "hyperframes", "remotion_skills", "video_effects"}
+INSTALLABLE = {"contentskills", "jarvis", "hyperframes", "remotion_skills", "video_effects", "ffmpeg_skill"}
 TESTABLE = {"p5brush"}
 
 
@@ -442,6 +449,7 @@ def _node_ok() -> tuple[str, int]:
 
 SKILLS_DIR = Path.home() / ".claude" / "skills"   # скиллы агентов (Claude Code читает их отсюда)
 VFX = SKILLS_DIR / "effects"                       # claude-video-effects: 51 эффект для роликов «говорю в камеру»
+FFSKILL = SKILLS_DIR / "ffmpeg-skill"              # kajisho5/ffmpeg-skill: 42 локальных ffmpeg-инструмента, без ключей
 JRV = BASE / "tools" / "jarvis"            # Джарвис: голосовой помощник офиса (русский, мозг — Claude Code)
 JRV_PATCH = BASE / "tools" / "jarvis_patch"
 
@@ -509,6 +517,8 @@ SKILL_TOOLS = {
     "video_effects": {"label": "Эффекты для видео", "repo": ("Vibha-Ramprakash", "claude-video-effects"), "dest": VFX,
                       "own_venv": ["-r", "requirements.txt", "faster-whisper"], "ffmpeg": True,
                       "ok": lambda: (VFX / "SKILL.md").exists() and _py_works(VFX / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))},
+    "ffmpeg_skill": {"label": "FFmpeg Skill", "repo": ("kajisho5", "ffmpeg-skill"), "dest": FFSKILL, "ffmpeg": True,
+                     "ok": lambda: (FFSKILL / "SKILL.md").exists()},
 }
 
 

@@ -1285,11 +1285,16 @@ function aiRender(){
         <label style="font-size:13px"><input type="checkbox" id="apiText" ${d.text_mode === 'api' ? 'checked' : ''} onchange="aiPost('text',{mode:this.checked?'api':'agent'})"> тексты писать через API-ключ</label>
         <span style="font-size:13px">${a.ready ? '<span style="color:#55efc4">готов</span>' : ''} ${H(a.msg || '')}</span>
       </div>
-      <div style="color:#9a96b0;font-size:12.5px;margin-top:6px">Ключ хранится зашифрованным (Windows) и работает только на этом ПК.</div>
+      <div id="apiHint" style="color:#cfc9ee;font-size:12.5px;margin-top:8px"></div>
+      <div style="color:#9a96b0;font-size:12.5px;margin-top:6px">Ключ хранится зашифрованным (Windows) и работает только на этом ПК. Экономия токенов: тексты (подписи, идеи, названия) пойдут через этот ключ, а Claude останется на монтаж.</div>
     </div>`;
+  setTimeout(aiProvChange, 0);
 }
-function aiProvChange(){ const p = (AIS.providers || []).find(x => x.id === document.getElementById('apiProv').value); if (!p) return;
-  document.getElementById('apiModel').value = p.model; document.getElementById('apiBase').value = p.base; }
+function aiProvChange(){ const p = (AIS.providers || []).find(x => x.id === document.getElementById('apiProv').value);
+  const h = document.getElementById('apiHint');
+  if (!p) { if (h) h.innerHTML = ''; return; }
+  if (document.activeElement !== document.getElementById('apiModel')) { document.getElementById('apiModel').value = p.model; document.getElementById('apiBase').value = p.base; }
+  if (h) h.innerHTML = (p.url ? `<a href="${H(p.url)}" target="_blank" style="color:#8b7cff;font-weight:700">Получить ключ ↗</a> ` : '') + (p.hint ? H(p.hint) : ''); }
 async function aiSaveApi(){ const r = await aiPost('api', {provider: document.getElementById('apiProv').value, model: document.getElementById('apiModel').value,
   base: document.getElementById('apiBase').value, key: document.getElementById('apiKey').value}); toastAI(r.msg); await aiLoad(); aiRender(); }
 async function aiAct(op, id){ if (op === 'logout' && !confirm('Отключить этот ИИ? Вход сбросится — потом можно войти заново.')) return; const r = await aiPost(op, {id}); toastAI(r.msg); await aiLoad(); aiRender(); }
@@ -1316,11 +1321,38 @@ async function openAI(){
 }
 setTimeout(aiLoad, 1500);
 
+// ---------- ✍️ Промпты для видео ----------
+let PROMPTS = null;
+async function openPrompts(){
+  if (!PROMPTS) { try { PROMPTS = (await (await fetch('/api/prompts', {cache:'no-store'})).json()).prompts; } catch { PROMPTS = []; } }
+  document.getElementById('infoTitle').textContent = '✍️ Промпты для видео';
+  document.getElementById('infoTabs').style.display = 'none';
+  document.getElementById('infoFoot').innerHTML = `<span class="aimsg" style="flex:1;color:#cfc9ee;font-size:13px"></span><button class="ib main" onclick="closeInfo()">Готово</button>`;
+  const btns = (PROMPTS || []).map(p => `<button class="ib" id="pb_${p.id}" onclick="runPrompt('${p.id}')" data-ask="${H(p.ask)}">${H(p.name)}</button>`).join(' ');
+  document.getElementById('infoBody').innerHTML = `
+    <p>Готовые промпты для YouTube/Shorts. Впиши тему — офис сгенерирует текст через подключённый ИИ (и экономит токены: работает через бесплатный API, если он подключён).</p>
+    <div class="hrow" style="gap:8px;align-items:center;flex-wrap:wrap"><input id="pTopic" class="inp" style="flex:1;min-width:200px" placeholder="тема / ниша / название ролика"></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0">${btns}</div>
+    <div id="pOut" style="white-space:pre-wrap;background:#1b1830;border-radius:12px;padding:12px;min-height:40px;color:#e8e6f5;font-size:13.5px">Выбери промпт выше.</div>
+    <button class="ib" style="margin-top:8px" onclick="navigator.clipboard.writeText(document.getElementById('pOut').innerText);toastAI('Скопировано')">📋 Скопировать</button>`;
+  document.getElementById('infoBox').style.display = 'grid';
+}
+async function runPrompt(kind){
+  const topic = (document.getElementById('pTopic').value || '').trim();
+  const out = document.getElementById('pOut');
+  out.textContent = '⏳ Генерирую… (10–40 сек)';
+  try {
+    const r = await (await fetch('/api/prompt', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({kind, topic})})).json();
+    out.textContent = r.error ? ('⚠️ ' + r.error) : (r.text || 'пусто');
+  } catch (e) { out.textContent = '⚠️ офис не ответил'; }
+}
+
 // ---------- ☰ Меню: понятный список всех кнопок ----------
 const MENU = [
   {ic: '🧾', t: 'Что выполняется', d: 'текущие работы и очередь', fn: () => openPanel('/classic?embed=1#go=jobs')},
   {ic: '🧠', t: 'Подключение ИИ', d: 'Claude, ChatGPT, Gemini, Qwen или API-ключ', fn: () => openAI(), badge: 'aiBadge'},
   {ic: '🎙', t: 'Джарвис', d: 'голосовой помощник офиса', fn: () => openJarvis()},
+  {ic: '✍️', t: 'Промпты для видео', d: 'хук, названия, обложки, сценарий, 30 идей', fn: () => openPrompts()},
   {ic: '🎨', t: 'Интерьер', d: 'цвета, пол, стены, свет, отделы', fn: () => openDeco()},
   {ic: '📰', t: 'Новости', d: 'что нового и обновления', fn: () => openNews(), badge: 'newsBadge'},
   {ic: '❓', t: 'Помощь', d: 'как всё устроено и связь с автором', fn: () => openHelp()},

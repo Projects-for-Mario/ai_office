@@ -5466,6 +5466,8 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
         elif u.path == "/api/ai":
             self._json(AI.status())
+        elif u.path == "/api/prompts":
+            self._json({"prompts": [{"id": k, "name": v[0], "ask": v[1]} for k, v in VIDEO_PROMPTS.items()]})
         elif u.path == "/api/changelog":
             try:
                 cl = json.loads((BASE / "changelog.json").read_text(encoding="utf-8"))
@@ -6090,10 +6092,20 @@ class Handler(BaseHTTPRequestHandler):
                 settings_set_office("AI_API_MODEL", str(b.get("model", "")).strip() or AI.API_PROVIDERS[prov_]["model"])
                 if str(b.get("key", "")).strip():
                     settings_set_office("AI_API_KEY", str(b["key"]).strip())      # шифруется (DPAPI)
+                if not read_settings(SETTINGS).get("AI_TEXT"):
+                    settings_set_office("AI_TEXT", "api")                          # экономия токенов: тексты сразу через бесплатный API
                 AI.STATE["msg"]["api"] = "⏳ проверяю ключ…"
                 bg(AI.test, "api", BASE / "data" / "ai_test")
                 return self._json({"msg": "Сохранено (ключ зашифрован). Проверяю…"})
             return self._json({"msg": "?"})
+        if u.path == "/api/prompt":
+            kind, topic = str(b.get("kind", "")), str(b.get("topic", ""))
+            if kind not in VIDEO_PROMPTS:
+                return self._json({"error": "неизвестный промпт"})
+            try:
+                return self._json({"text": run_video_prompt(kind, topic)})
+            except Exception as e:
+                return self._json({"error": str(e)[:300]})
         if u.path == "/api/changelog/seen":
             if b.get("id"):
                 ometa("changelog_seen", str(b["id"])[:40])
@@ -6759,6 +6771,37 @@ def secretary_text() -> str:
 # поэтому зовём его редко: совещание раз в день и улучшение подписи по кнопке.
 
 BRAIN_DIR = BASE / "brain"
+PROMPT_DIR = BASE / "data" / "prompts"
+
+VIDEO_PROMPTS = {
+    "hook": ("🪝 Цепляющий хук", "тема ролика",
+             "Напиши хук на 30 секунд для видео о «{t}». Начни с шокирующего или неожиданного факта, о котором мало кто знает. "
+             "Затем задай вопрос, после которого зрителю покажется, что он вот-вот узнает что-то, что изменит его взгляд на тему. "
+             "Не больше 80 слов. Тон: разговорный, немного тревожный, без воды. Ответь только текстом хука."),
+    "titles": ("🔤 10 названий (высокий CTR)", "тема ролика",
+               "Придумай 10 вариантов названия для видео о «{t}». Включи: 2 с интригой, 2 со списком и цифрой, 2 в формате «как сделать», "
+               "2 спорных, 2 эмоциональных или с историей. Каждое — до 60 символов. НЕ используй кликбейт: каждое название должно честно "
+               "отражать содержание. Выведи нумерованным списком."),
+    "thumbs": ("🖼 5 обложек", "название ролика",
+               "Придумай 5 концепций обложки для видео с названием «{t}». Для каждой опиши: фон или сцену; текст на обложке из 3–5 слов; "
+               "цвет и стиль текста; визуальный акцент. Канал без лица — без лиц людей. Сделай концепции разными, упор на контраст и читаемость."),
+    "script": ("📝 Сценарий-урок", "задача/цель ролика",
+               "Напиши пошаговый сценарий видео о том, как {t}, для полных новичков, которые никогда этого не делали и немного сомневаются, "
+               "что у них получится. Структура: хук с итоговым результатом и почему это важно; обзор всех шагов в 2 предложениях; каждый шаг "
+               "простым языком с примером; самая частая ошибка на шаге и как её избежать; короткий мотивирующий финал. 900–1100 слов, без жаргона."),
+    "ideas": ("💡 30 вирусных идей", "ниша канала",
+              "Придумай 30 идей для видео в нише «{t}» для канала без лица. Каждая идея на проверенных вирусных механиках (интрига, спорность, "
+              "авторитет, тренды или ломка шаблона). Для каждой дай: цепляющее рабочее название, главный хук одним предложением и основной "
+              "эмоциональный триггер. Форматы — быстрые в производстве и с хорошим удержанием. Без общих идей. Выведи нумерованным списком."),
+}
+
+
+def run_video_prompt(kind: str, topic: str) -> str:
+    tpl = VIDEO_PROMPTS.get(kind)
+    if not tpl:
+        return "Неизвестный промпт"
+    PROMPT_DIR.mkdir(parents=True, exist_ok=True)
+    return AI.text(tpl[2].format(t=(topic.strip() or "выбранная тема")), PROMPT_DIR, 300)
 BRAIN_DIR.mkdir(exist_ok=True)
 KNOWLEDGE = BRAIN_DIR / "knowledge.md"
 MEETINGS = BRAIN_DIR / "meetings.json"

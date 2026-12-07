@@ -40,7 +40,11 @@ ENGINES = {
                "about": "Агент Google. Бесплатно с обычным Google-аккаунтом (есть дневной лимит запросов).",
                "npm": "@google/gemini-cli", "bins": ["gemini"], "extra": [],
                "login": ["gemini"], "login_hint": "В окне выбери «Login with Google» и войди в браузере. Потом закрой окно.",
-               "auth_files": [HOME / ".gemini" / "oauth_creds.json"]},
+               "auth_files": [HOME / ".gemini" / "oauth_creds.json"],
+               "key": {"env": "GEMINI_API_KEY", "url": "https://aistudio.google.com/apikey",
+                       "file": HOME / ".gemini" / ".env", "settings": HOME / ".gemini" / "settings.json",
+                       "auth_type": "gemini-api-key",
+                       "hint": "Бесплатный ключ: открой ссылку, Create API key, скопируй и вставь сюда."}},
     "qwen": {"name": "Qwen Code", "emoji": "🟣", "vendor": "Alibaba",
              "about": "Бесплатный агент (Qwen OAuth, дневной лимит). Слабее Claude, но работает без оплаты.",
              "npm": "@qwen-code/qwen-code", "bins": ["qwen"], "extra": [],
@@ -134,9 +138,16 @@ def logged_hint(eid: str) -> bool | None:
     """Похоже ли, что вход выполнен (по файлам входа). None — не знаем (точно скажет «Проверить»)."""
     e = ENGINES[eid]
     files = e.get("auth_files", [])
-    if not files:
-        return None
-    return any(Path(f).exists() for f in files) or None
+    if any(Path(f).exists() for f in files):
+        return True
+    k = e.get("key")
+    if k:
+        try:
+            if Path(k["file"]).exists() and (k["env"] + "=") in Path(k["file"]).read_text(encoding="utf-8"):
+                return True
+        except Exception:
+            pass
+    return None
 
 
 # ----------------------------------------------------------------------------- запуск агента
@@ -181,6 +192,14 @@ def agent_cmd(eid: str, tools: list[str] | None, cwd: Path, edit: bool, model: s
         if model:
             args += ["-m", model]
         env = {"GEMINI_CLI_TRUST_WORKSPACE": "true", "QWEN_CLI_TRUST_WORKSPACE": "true"}
+        k = ENGINES[eid].get("key")
+        if k and Path(k["file"]).exists():
+            try:
+                for line in Path(k["file"]).read_text(encoding="utf-8").splitlines():
+                    if line.strip().startswith(k["env"] + "="):
+                        env[k["env"]] = line.split("=", 1)[1].strip().strip('"').strip("'")
+            except Exception:
+                pass
         return _wrap(exe) + args, "gemini_json", env
     raise RuntimeError(f"неизвестный ИИ: {eid}")
 
@@ -261,7 +280,9 @@ def status() -> dict:
         ex = exe_of(k)
         out.append({"id": k, "name": e["name"], "emoji": e["emoji"], "vendor": e["vendor"], "about": e["about"],
                     "installed": bool(ex), "logged": logged_hint(k) if ex else False, "current": k == cur,
-                    "busy": STATE["busy"].get(k, False), "msg": STATE["msg"].get(k, ""), "login_hint": e["login_hint"]})
+                    "busy": STATE["busy"].get(k, False), "msg": STATE["msg"].get(k, ""), "login_hint": e["login_hint"],
+                    "supports_key": bool(e.get("key")), "key_url": (e.get("key") or {}).get("url", ""),
+                    "key_hint": (e.get("key") or {}).get("hint", "")})
     a = api_conf()
     node = shutil.which("node") or shutil.which("node.exe")
     return {"engines": out, "current": cur, "text_mode": cfg().get("AI_TEXT", "agent"),
@@ -301,6 +322,80 @@ def install(eid: str) -> str:
             STATE["busy"][eid] = False
     threading.Thread(target=run, daemon=True).start()
     return f"Ставлю {e['name']}…"
+
+
+def set_key(eid: str, key: str) -> str:
+    """Сохранить API-ключ выбранного ИИ на этом ПК (ключ вводит пользователь; офис его не передаёт наружу)."""
+    e = ENGINES.get(eid)
+    if not e or not e.get("key"):
+        return "этот ИИ не поддерживает вход по ключу"
+    key = (key or "").strip()
+    if len(key) < 10:
+        return "впиши ключ целиком"
+    k = e["key"]
+    try:
+        f = Path(k["file"])
+        f.parent.mkdir(parents=True, exist_ok=True)
+        lines = []
+        if f.exists():
+            lines = [l for l in f.read_text(encoding="utf-8").splitlines() if not l.strip().startswith(k["env"] + "=")]
+        lines.append(f'{k["env"]}={key}')
+        f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        if k.get("settings") and k.get("auth_type"):      # чтобы CLI не спрашивал способ входа
+            sp = Path(k["settings"])
+            cur = {}
+            if sp.exists():
+                try:
+                    cur = json.loads(sp.read_text(encoding="utf-8"))
+                except Exception:
+                    cur = {}
+            cur["selectedAuthType"] = k["auth_type"]
+            cur.setdefault("security", {}).setdefault("auth", {})["selectedType"] = k["auth_type"]
+            sp.write_text(json.dumps(cur, ensure_ascii=False, indent=2), encoding="utf-8")
+        return "ok"
+    except Exception as ex:
+        return f"не вышло сохранить ключ: {str(ex)[:150]}"
+
+
+def uninstall(eid: str) -> str:
+    """Удалить ИИ-агента с ПК (npm uninstall), сбросить вход и ключ. Аккаунт в сервисе не трогаем."""
+    e = ENGINES.get(eid)
+    if not e:
+        return "?"
+    if STATE["busy"].get(eid):
+        return "Подожди, идёт операция…"
+    npm = _npm()
+    if not npm:
+        return "Нет Node.js — нечем удалять"
+    if eid == current():
+        try:
+            CFG["write"] and CFG["write"]("AI_ENGINE", "")
+        except Exception:
+            pass
+
+    def run():
+        STATE["busy"][eid] = True
+        STATE["msg"][eid] = "🗑 удаляю с ПК…"
+        try:
+            logout(eid)                                    # сбросить вход (OAuth-файлы)
+            k = e.get("key")                               # убрать сохранённый ключ
+            if k:
+                try:
+                    f = Path(k["file"])
+                    if f.exists():
+                        rest = [l for l in f.read_text(encoding="utf-8").splitlines() if not l.strip().startswith(k["env"] + "=")]
+                        f.write_text("\n".join(rest) + "\n", encoding="utf-8") if rest else f.unlink()
+                except Exception:
+                    pass
+            r = subprocess.run(_wrap(npm) + ["uninstall", "-g", e["npm"]], capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=600, creationflags=NOWIN, stdin=subprocess.DEVNULL)
+            STATE["msg"][eid] = "удалён с ПК" if not exe_of(eid) else "⚠️ не удалился: " + (r.stderr or r.stdout)[-160:]
+        except Exception as ex:
+            STATE["msg"][eid] = f"⚠️ {str(ex)[:200]}"
+        finally:
+            STATE["busy"][eid] = False
+    threading.Thread(target=run, daemon=True).start()
+    return f"Удаляю {e['name']}…"
 
 
 def logout(eid: str) -> str:

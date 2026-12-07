@@ -6059,6 +6059,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"msg": AI.login(eid_)})
             if op_ == "logout":
                 return self._json({"msg": AI.logout(eid_)})
+            if op_ == "uninstall":
+                return self._json({"msg": AI.uninstall(eid_)})
+            if op_ == "key":
+                msg = AI.set_key(eid_, str(b.get("key", "")))
+                if msg == "ok":
+                    AI.STATE["msg"][eid_] = "⏳ проверяю ключ…"
+                    bg(AI.test, eid_, BASE / "data" / "ai_test")
+                    return self._json({"msg": "Ключ сохранён на этом ПК. Проверяю…"})
+                return self._json({"msg": msg})
             if op_ == "test":
                 AI.STATE["msg"][eid_ or "api"] = "⏳ проверяю (до минуты)…"
                 bg(AI.test, eid_ or "api", BASE / "data" / "ai_test")

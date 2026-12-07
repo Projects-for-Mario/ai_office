@@ -1230,6 +1230,15 @@ addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); la
 let AIS = null, aiTimer = null, AIKEY = null;
 const aiPost = (op, body) => fetch('/api/ai/' + op, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body || {})}).then(r => r.json()).catch(() => ({msg: 'Офис не ответил'}));
 async function aiLoad(){ try { AIS = await (await fetch('/api/ai', {cache:'no-store'})).json(); } catch {} document.getElementById('aiBadge').style.display = AIS && !AIS.ready ? 'inline-block' : 'none'; return AIS; }
+function modelBlock(e){
+  const cur = e.model || '';
+  const pick = e.models.find(m => m.id === cur) || e.models.find(m => m.rec) || e.models[0];
+  return `<div style="margin-top:8px;font-size:13px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+    <span style="color:#9a96b0">Модель</span>
+    <select class="inp" style="max-width:280px" onchange="aiModel('${e.id}',this.value)">${e.models.map(m => `<option value="${H(m.id)}" ${(m.id === cur || (!cur && m.rec)) ? 'selected' : ''}>${H(m.name)} · расход ${H(m.cost)}${m.rec ? ' ★ рекомендую' : ''}</option>`).join('')}</select>
+    <span style="color:#b9b4d4;font-size:12px">${H(pick.for)}</span></div>`;
+}
+async function aiModel(id, val){ const r = await aiPost('model', {id, model: val}); toastAI(r.msg); await aiLoad(); aiRender(); }
 function aiRender(){
   const d = AIS; if (!d) return;
   const engColor = e => {
@@ -1257,6 +1266,7 @@ function aiRender(){
         ${e.installed && e.logged ? `<button class="ib" onclick="aiAct('logout','${e.id}')">Отключить</button>` : ''}
         ${e.installed ? `<button class="ib" style="background:#3a2030;border:1px solid #e74c3c;color:#ff9b8a" ${e.busy ? 'disabled' : ''} onclick="aiUninstall('${e.id}','${H(e.name)}',${e.current})" title="Удалить этот ИИ с ПК">🗑 Удалить</button>` : ''}
       </div>
+      ${e.installed && e.models && e.models.length ? modelBlock(e) : ''}
       ${AIKEY === e.id ? `<div style="margin-top:8px;background:#1b1830;border:1px solid #8b7cff55;border-radius:10px;padding:10px">
         <div style="font-size:13px;margin-bottom:6px">${H(e.key_hint || 'Вставь API-ключ.')} <a href="${H(e.key_url)}" target="_blank" style="color:#8b7cff;font-weight:700">Получить ключ ↗</a></div>
         <input id="aikeyinp_${e.id}" class="inp" type="password" placeholder="вставь ключ сюда" style="width:100%;box-sizing:border-box">
@@ -1276,7 +1286,7 @@ function aiRender(){
     <div style="background:#262236;border-radius:14px;padding:12px 14px">
       <div style="display:grid;grid-template-columns:110px 1fr;gap:8px;align-items:center">
         <span>Провайдер</span><select id="apiProv" class="inp" onchange="aiProvChange()">${opts}<option value="" ${a.provider ? '' : 'selected'}>— не использовать —</option></select>
-        <span>Модель</span><input id="apiModel" class="inp" value="${H(a.model || '')}" placeholder="например gpt-4.1-mini">
+        <span>Модель</span><div><select id="apiModelSel" class="inp" onchange="aiModelSel()"></select><input id="apiModel" class="inp" style="display:none;margin-top:6px" placeholder="своя модель, например gpt-4.1-mini"></div>
         <span>Адрес</span><input id="apiBase" class="inp" value="${H(a.base || '')}" placeholder="https://…/v1">
         <span>Ключ</span><input id="apiKey" class="inp" type="password" placeholder="${a.has_key ? 'сохранён (зашифрован) — впиши новый, чтобы заменить' : 'вставь ключ'}">
       </div>
@@ -1291,11 +1301,25 @@ function aiRender(){
   setTimeout(aiProvChange, 0);
 }
 function aiProvChange(){ const p = (AIS.providers || []).find(x => x.id === document.getElementById('apiProv').value);
-  const h = document.getElementById('apiHint');
-  if (!p) { if (h) h.innerHTML = ''; return; }
-  if (document.activeElement !== document.getElementById('apiModel')) { document.getElementById('apiModel').value = p.model; document.getElementById('apiBase').value = p.base; }
+  const h = document.getElementById('apiHint'), sel = document.getElementById('apiModelSel'), inp = document.getElementById('apiModel');
+  if (!p) { if (h) h.innerHTML = ''; sel.innerHTML = ''; return; }
+  const list = p.models || [], cur = p.cur_model || p.model || '';
+  const known = list.some(m => m.id === cur);
+  sel.innerHTML = list.map(m => `<option value="${H(m.id)}" ${m.id === cur ? 'selected' : ''}>${H(m.name)} · расход ${H(m.cost)}${m.rec ? ' ★' : ''}</option>`).join('')
+    + `<option value="__custom" ${known ? '' : 'selected'}>✏ своя модель…</option>`;
+  inp.value = known ? '' : cur;
+  document.getElementById('apiBase').value = p.base;
+  aiModelSel();
   if (h) h.innerHTML = (p.url ? `<a href="${H(p.url)}" target="_blank" style="color:#8b7cff;font-weight:700">Получить ключ ↗</a> ` : '') + (p.hint ? H(p.hint) : ''); }
-async function aiSaveApi(){ const r = await aiPost('api', {provider: document.getElementById('apiProv').value, model: document.getElementById('apiModel').value,
+function aiModelSel(){ const p = (AIS.providers || []).find(x => x.id === document.getElementById('apiProv').value);
+  const sel = document.getElementById('apiModelSel'), inp = document.getElementById('apiModel'), h = document.getElementById('apiHint');
+  const custom = sel.value === '__custom';
+  inp.style.display = custom ? '' : 'none';
+  const m = p && (p.models || []).find(x => x.id === sel.value);
+  if (m && h) h.innerHTML = `<b>${H(m.name)}</b>: ${H(m.for)} · расход: ${H(m.cost)}` + (h.dataset.base ? '' : '');
+  else if (h && custom) h.innerHTML = 'Своя модель: впиши точное название из сервиса.'; }
+async function aiSaveApi(){ const ms = document.getElementById('apiModelSel').value; const model = ms === '__custom' ? document.getElementById('apiModel').value : ms;
+  const r = await aiPost('api', {provider: document.getElementById('apiProv').value, model,
   base: document.getElementById('apiBase').value, key: document.getElementById('apiKey').value}); toastAI(r.msg); await aiLoad(); aiRender(); }
 async function aiAct(op, id){ if (op === 'logout' && !confirm('Отключить этот ИИ? Вход сбросится — потом можно войти заново.')) return; const r = await aiPost(op, {id}); toastAI(r.msg); await aiLoad(); aiRender(); }
 function aiKeyForm(id){ AIKEY = AIKEY === id ? null : id; aiRender(); setTimeout(() => { const el = document.getElementById('aikeyinp_' + id); el && el.focus(); }, 50); }

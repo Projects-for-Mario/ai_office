@@ -38,7 +38,7 @@ ENGINES = {
               "login": ["codex", "login"], "login_hint": "Откроется браузер — войди в аккаунт ChatGPT. Окно можно закрыть, когда напишет, что вход выполнен.",
               "auth_files": [HOME / ".codex" / "auth.json"]},
     "gemini": {"name": "Gemini CLI", "emoji": "🔵", "vendor": "Google",
-               "about": "Агент Google. Бесплатно с обычным Google-аккаунтом (есть дневной лимит запросов).",
+               "about": "Агент Google. Вход через Google-аккаунт или бесплатный ключ AI Studio (есть дневной лимит запросов).",
                "npm": "@google/gemini-cli", "bins": ["gemini"], "extra": [],
                "login": ["gemini"], "login_hint": "В окне выбери «Login with Google» и войди в браузере. Потом закрой окно.",
                "auth_files": [HOME / ".gemini" / "oauth_creds.json"],
@@ -47,7 +47,7 @@ ENGINES = {
                        "auth_type": "gemini-api-key",
                        "hint": "Бесплатный ключ: открой ссылку, Create API key, скопируй и вставь сюда."}},
     "qwen": {"name": "Qwen Code", "emoji": "🟣", "vendor": "Alibaba",
-             "about": "Бесплатный агент (Qwen OAuth, дневной лимит). Слабее Claude, но работает без оплаты.",
+             "about": "Агент Qwen. Бесплатный вход (Qwen OAuth) закрыт с 15.04.2026 — нужен ключ Alibaba ModelStudio. Слабее Claude.",
              "npm": "@qwen-code/qwen-code", "bins": ["qwen"], "extra": [],
              "login": ["qwen"], "login_hint": "В окне выбери вход Qwen OAuth и войди в браузере. Потом закрой окно.",
              "auth_files": [HOME / ".qwen" / "oauth_creds.json"]},
@@ -64,6 +64,74 @@ API_PROVIDERS = {
     "openrouter": {"name": "OpenRouter (любые модели)", "base": "https://openrouter.ai/api/v1", "model": "openai/gpt-4.1-mini", "key": True},
     "ollama": {"name": "Ollama (локально, бесплатно)", "base": "http://localhost:11434/v1", "model": "qwen2.5:7b", "key": False},
     "custom": {"name": "Свой адрес (OpenAI-совместимый)", "base": "", "model": "", "key": True},
+}
+
+# Модели: что выбрать. cost — относительный расход токенов ($ дешевле, $$$ дороже). rec — рекомендуемая.
+MODELS = {
+    "claude": [
+        {"id": "sonnet", "name": "Sonnet 5.5", "cost": "$$", "rec": True,
+         "for": "цеха, монтаж и ежедневная работа — лучший баланс цены и качества"},
+        {"id": "opus", "name": "Opus 5.5", "cost": "$$$",
+         "for": "самые сложные задачи и разбор — лимит уходит быстрее всего"},
+        {"id": "haiku", "name": "Haiku 5.5", "cost": "$",
+         "for": "простые правки, статусы, короткие ответы — экономит лимит"},
+    ],
+    "codex": [
+        {"id": "gpt-5.5", "name": "GPT-5.5", "cost": "$$$", "rec": True,
+         "for": "сложный код и правки проектов"},
+        {"id": "gpt-5.4", "name": "GPT-5.4", "cost": "$$", "for": "универсально, дешевле флагмана"},
+        {"id": "gpt-5.4-mini", "name": "GPT-5.4 mini", "cost": "$",
+         "for": "мелкие правки и подзадачи — быстро и дёшево"},
+    ],
+    "gemini": [
+        {"id": "", "name": "Авто (по умолчанию)", "cost": "$$", "rec": True,
+         "for": "CLI сам выбирает Pro или Flash под задачу"},
+        {"id": "gemini-2.5-pro", "name": "2.5 Pro", "cost": "$$$",
+         "for": "исследования, длинные тексты, сложный разбор"},
+        {"id": "gemini-2.5-flash", "name": "2.5 Flash", "cost": "$",
+         "for": "тексты, подписи, идеи — быстро и дёшево"},
+        {"id": "gemini-2.5-flash-lite", "name": "2.5 Flash-Lite", "cost": "$",
+         "for": "самый дешёвый, простые задачи"},
+    ],
+    "qwen": [
+        {"id": "qwen3-coder-plus", "name": "Qwen3-Coder Plus", "cost": "$$", "rec": True,
+         "for": "код и правки; нужен ключ Alibaba ModelStudio (бесплатный вход закрыт с 15.04.2026)"},
+        {"id": "qwen3-coder-flash", "name": "Qwen3-Coder Flash", "cost": "$",
+         "for": "быстрые и дешёвые правки"},
+    ],
+}
+API_MODELS = {
+    "nvidia": [
+        {"id": "meta/llama-3.3-70b-instruct", "name": "Llama 3.3 70B", "cost": "бесплатно", "rec": True,
+         "for": "тексты, подписи, идеи — стабильная модель на бесплатном ключе"},
+        {"id": "nvidia/llama-3.1-nemotron-70b-instruct", "name": "Nemotron 70B", "cost": "бесплатно",
+         "for": "тексты и сценарии, другой стиль"},
+    ],
+    "openai": [
+        {"id": "gpt-4.1-mini", "name": "GPT-4.1 mini", "cost": "$", "rec": True, "for": "тексты и подписи, дёшево"},
+        {"id": "gpt-4.1", "name": "GPT-4.1", "cost": "$$", "for": "сложнее и точнее, дороже"},
+    ],
+    "gemini": [
+        {"id": "gemini-2.5-flash", "name": "2.5 Flash", "cost": "$", "rec": True,
+         "for": "тексты и подписи — дёшево, есть бесплатный лимит"},
+        {"id": "gemini-2.5-pro", "name": "2.5 Pro", "cost": "$$$", "for": "сложные тексты и разбор"},
+        {"id": "gemini-2.5-flash-lite", "name": "2.5 Flash-Lite", "cost": "$", "for": "самый дешёвый"},
+    ],
+    "deepseek": [
+        {"id": "deepseek-chat", "name": "DeepSeek Chat", "cost": "$", "rec": True,
+         "for": "тексты и идеи — очень дёшево"},
+        {"id": "deepseek-reasoner", "name": "DeepSeek Reasoner", "cost": "$$",
+         "for": "думает дольше — больше токенов, для сложных задач"},
+    ],
+    "openrouter": [
+        {"id": "openai/gpt-4.1-mini", "name": "GPT-4.1 mini", "cost": "$", "rec": True, "for": "тексты и подписи"},
+        {"id": "google/gemini-2.5-flash", "name": "Gemini 2.5 Flash", "cost": "$", "for": "тексты и идеи"},
+        {"id": "deepseek/deepseek-chat", "name": "DeepSeek Chat", "cost": "$", "for": "очень дёшево"},
+    ],
+    "ollama": [
+        {"id": "qwen2.5:7b", "name": "Qwen2.5 7B", "cost": "бесплатно (на ПК)", "rec": True,
+         "for": "локально, без интернета — слабее облачных"},
+    ],
 }
 
 STATE = {"busy": {}, "msg": {}}
@@ -125,6 +193,11 @@ def api_conf() -> dict:
             "key": c.get("AI_API_KEY", ""), "needs_key": d.get("key", True)}
 
 
+def engine_model(eid: str) -> str:
+    """Модель агента, которую выбрал пользователь ('' — по умолчанию самого CLI)."""
+    return cfg().get(f"AI_MODEL_{eid}", "")
+
+
 def api_conf_for(prov: str) -> dict:
     """Настройки API-провайдера с его собственным ключом (AI_API_KEY_<провайдер>)."""
     c = cfg()
@@ -132,7 +205,7 @@ def api_conf_for(prov: str) -> dict:
     primary = c.get("AI_API_PROVIDER", "")
     key = c.get(f"AI_API_KEY_{prov}", "") or (c.get("AI_API_KEY", "") if prov == primary else "")
     base = (c.get("AI_API_BASE", "") if prov == primary else "") or d.get("base", "")
-    model = (c.get("AI_API_MODEL", "") if prov == primary else "") or d.get("model", "")
+    model = c.get(f"AI_API_MODEL_{prov}", "") or (c.get("AI_API_MODEL", "") if prov == primary else "") or d.get("model", "")
     return {"provider": prov, "base": base, "model": model, "key": key, "needs_key": d.get("key", True)}
 
 
@@ -317,7 +390,7 @@ def _run_one(prompt: str, tools: list[str] | None, cwd: Path, timeout: int, edit
     eid = eid or current()
     if not eid:
         raise RuntimeError("ИИ не подключён — нажми 🧠 в офисе и выбери ИИ")
-    cmd, parse, env_x = agent_cmd(eid, tools, cwd, edit, model if eid == "claude" else "", add_dirs)
+    cmd, parse, env_x = agent_cmd(eid, tools, cwd, edit, model or engine_model(eid), add_dirs)
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                          encoding="utf-8", errors="replace", cwd=str(cwd), creationflags=NOWIN, env=dict(os.environ, **env_x))
     try:
@@ -388,13 +461,15 @@ def status() -> dict:
                     "installed": bool(ex), "logged": logged_hint(k) if ex else False, "current": k == cur,
                     "busy": STATE["busy"].get(k, False), "msg": STATE["msg"].get(k, ""), "login_hint": e["login_hint"],
                     "supports_key": bool(e.get("key")), "key_url": (e.get("key") or {}).get("url", ""),
-                    "key_hint": (e.get("key") or {}).get("hint", "")})
+                    "key_hint": (e.get("key") or {}).get("hint", ""),
+                    "models": MODELS.get(k, []), "model": engine_model(k)})
     a = api_conf()
     node = shutil.which("node") or shutil.which("node.exe")
     return {"engines": out, "current": cur, "text_mode": cfg().get("AI_TEXT", "agent"),
             "api": {"provider": a["provider"], "base": a["base"], "model": a["model"], "has_key": bool(a["key"]),
                     "ready": api_ready(), "msg": STATE["msg"].get("api", "")},
-            "providers": [{"id": k, **{x: v[x] for x in ("name", "base", "model", "key")}, "url": v.get("url", ""), "hint": v.get("hint", "")} for k, v in API_PROVIDERS.items()],
+            "providers": [{"id": k, **{x: v[x] for x in ("name", "base", "model", "key")}, "url": v.get("url", ""), "hint": v.get("hint", ""),
+                           "models": API_MODELS.get(k, []), "cur_model": api_conf_for(k)["model"]} for k, v in API_PROVIDERS.items()],
             "node": bool(node), "ready": ready()}
 
 

@@ -6080,6 +6080,15 @@ class Handler(BaseHTTPRequestHandler):
                 settings_set_office("AI_ENGINE", eid_)
                 log(f"🧠 основной ИИ офиса: {AI.ENGINES[eid_]['name']}")
                 return self._json({"msg": f"Основной ИИ офиса — {AI.ENGINES[eid_]['name']}"})
+            if op_ == "model":
+                eid_ = str(b.get("id", ""))
+                m_ = str(b.get("model", "")).strip()
+                if eid_ not in AI.ENGINES:
+                    return self._json({"msg": "Не знаю такой ИИ"})
+                if not re.fullmatch(r"[A-Za-z0-9._:/\-]*", m_):
+                    return self._json({"msg": "Модель: только латиница, цифры и . _ : / -"})
+                settings_set_office(f"AI_MODEL_{eid_}", m_)
+                return self._json({"msg": f"Модель: {m_ or 'по умолчанию'}"})
             if op_ == "text":
                 settings_set_office("AI_TEXT", "api" if b.get("mode") == "api" else "agent")
                 return self._json({"msg": "Сохранено"})
@@ -6089,7 +6098,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"msg": "Выбери провайдера"})
                 settings_set_office("AI_API_PROVIDER", prov_)
                 settings_set_office("AI_API_BASE", str(b.get("base", "")).strip() or AI.API_PROVIDERS[prov_]["base"])
-                settings_set_office("AI_API_MODEL", str(b.get("model", "")).strip() or AI.API_PROVIDERS[prov_]["model"])
+                m_api = str(b.get("model", "")).strip() or AI.API_PROVIDERS[prov_]["model"]
+                if not re.fullmatch(r"[A-Za-z0-9._:/\-]+", m_api):
+                    return self._json({"msg": "Модель: только латиница, цифры и . _ : / -"})
+                settings_set_office("AI_API_MODEL", m_api)
+                settings_set_office(f"AI_API_MODEL_{prov_}", m_api)
                 if str(b.get("key", "")).strip():
                     settings_set_office("AI_API_KEY", str(b["key"]).strip())      # шифруется (DPAPI)
                     settings_set_office(f"AI_API_KEY_{prov_}", str(b["key"]).strip())   # ключ этого провайдера — для цепочки

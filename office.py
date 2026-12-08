@@ -1569,6 +1569,67 @@ def tt_logged(aid: str) -> bool:
     return f.exists() and "sessionid" in f.read_text(encoding="utf-8", errors="ignore")
 
 
+# ---------------------------------------------------------------- вход в Instagram (данные — только на ПК пользователя)
+IG_LOGIN_MSG: dict[str, str] = {}
+
+
+def ig_logged(a: dict) -> bool:
+    return (Path(a["folder"]) / "data" / "instagram_session.json").exists()
+
+
+def ig_status(a: dict) -> dict:
+    s = read_settings(apath(a, "settings.txt"))
+    return {"id": a["id"], "name": a["name"], "logged": ig_logged(a),
+            "user": a.get("instagram") or s.get("IG_USERNAME", ""),
+            "has_creds": bool(s.get("IG_PASSWORD") or s.get("IG_SESSIONID")),
+            "login": IG_LOGIN_MSG.get(a["id"], "")}
+
+
+def ig_set_creds(a: dict, username: str, password: str, sessionid: str = ""):
+    """Пишет логин/пароль Instagram в settings.txt агента (на ПК пользователя), пароль и сессия — шифрованные (DPAPI).
+    Никуда не отправляется и в журнал не пишется."""
+    p = apath(a, "settings.txt")
+    text = p.read_text(encoding="utf-8-sig", errors="replace") if p.exists() else ""
+    nl = "\r\n" if "\r\n" in text else "\n"
+    lines = text.split(nl)
+
+    def setk(key: str, val: str, secret: bool):
+        v = secure.enc(val) if (secret and val and secure.IS_WIN) else val
+        for i, l in enumerate(lines):
+            if re.match(rf"\s*{re.escape(key)}\s*=", l):
+                lines[i] = f"{key}={v}"
+                return
+        while lines and lines[-1] == "":
+            lines.pop()
+        lines.append(f"{key}={v}")
+
+    if username:
+        setk("IG_USERNAME", username, False)
+    if password:
+        setk("IG_PASSWORD", password, True)
+    if sessionid:
+        setk("IG_SESSIONID", sessionid, True)
+    if not lines or lines[-1] != "":
+        lines.append("")
+    p.write_text(nl.join(lines), encoding="utf-8")
+
+
+def ig_login(aid: str, username: str = "", password: str = "", sessionid: str = "") -> str:
+    a = agent_by_id(aid)
+    if not a:
+        return "Нет такого канала"
+    if username or password or sessionid:
+        try:
+            ig_set_creds(a, (username or "").strip(), password or "", (sessionid or "").strip())
+        except Exception as e:
+            return f"Не удалось сохранить данные входа: {e}"
+    IG_LOGIN_MSG[aid] = ("🔑 Открыл окно входа в Instagram на этом ПК. Если Instagram попросит код — он придёт в приложение "
+                         "или по SMS, введи его прямо в этом окне. Когда окно напишет, что вход выполнен — закрой его.")
+    start_agent(a, ["--login"])
+    log(f"{a['name']}: открыт вход в Instagram")
+    return IG_LOGIN_MSG[aid]
+
+
 def tt_auto(a: dict) -> bool:
     """Офис сам загружает в TikTok Studio (если установлен загрузчик и выполнен вход). Иначе — через бота."""
     mode = read_settings(SETTINGS).get(f"TIKTOK_MODE_{a['id'].upper()}", "auto")
@@ -5569,6 +5630,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_file(f_)
             self.send_error(404)
             return
+        elif u.path == "/api/instagram":
+            aid = q.get("agent", [""])[0]
+            a = agent_by_id(aid)
+            if a:
+                self._json(ig_status(a))
+            else:
+                self._json({"agents": [ig_status(x) for x in load_agents() if x.get("instagram") is not None]})
+            return
         elif u.path == "/api/tiktok":
             out = {"installed": tt_ready(), "installing": TT_STATE["installing"], "msg": TT_STATE["msg"], "busy": TT_STATE["busy"], "agents": []}
             for a in load_agents():
@@ -5794,6 +5863,10 @@ class Handler(BaseHTTPRequestHandler):
             if agent_pids(a2):
                 restart_agent(a2)
             return self._json({"msg": "Режим переключён, агент перезапущен"})
+        if u.path == "/api/instagram/login":
+            # логин/пароль пишутся только в settings.txt на этом ПК (шифрованно) и в журнал не попадают
+            return self._json({"msg": ig_login(b.get("agent", ""), b.get("username", ""), b.get("password", ""),
+                                                b.get("sessionid", ""))})
         if u.path == "/api/tiktok/install":
             bg(tiktok_install)
             return self._json({"msg": "Ставлю загрузчик TikTok (~100 МБ, несколько минут)"})

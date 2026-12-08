@@ -413,8 +413,8 @@ function goPanel(){
   const m = location.hash.match(/go=([^&]+)/); if (!m || !STATE) return;
   const [k, a, b] = decodeURIComponent(m[1]).split(':');
   history.replaceState(null, '', location.pathname + location.search);
-  DEEPLINK = EMBED && ['agent', 'tiktok', 'youtube', 'campaign', 'staff', 'role', 'brain', 'studio'].includes(k);
-  ({ tiktok: () => openTikTok(a), youtube: () => openYouTube(a), campaign: () => openCampaign(a), agent: () => openDrawer(a, b || 'overview'),
+  DEEPLINK = EMBED && ['agent', 'tiktok', 'youtube', 'instagram', 'campaign', 'staff', 'role', 'brain', 'studio'].includes(k);
+  ({ tiktok: () => openTikTok(a), youtube: () => openYouTube(a), instagram: () => openInsta(a), campaign: () => openCampaign(a), agent: () => openDrawer(a, b || 'overview'),
      staff: () => openStaff(a), role: () => openRole(a), brain: () => openBrain(), studio: () => openStudio(), tasks: () => openTasks(),
      jobs: () => openJobs(), hire: () => openHire() }[k] || (() => {}))();
 }
@@ -444,6 +444,7 @@ function drawLaunch(){
       <div class="mini"><div><b>${s.today ?? '—'}</b><span>вышло сегодня</span></div><div><b>${s.ready ?? '—'}</b><span>готово впрок</span></div><div><b>${s.queue ?? '—'}</b><span>ждут монтажа</span></div></div>
       <div class="acts"><button class="btn go" onclick="${G('agent:' + a.id + ':overview')}">📊 Открыть канал</button>
         <button class="btn" onclick="${G('agent:' + a.id + ':videos')}" title="Готовые ролики: посмотреть, поправить подпись, опубликовать">🎞 Готовые</button>
+        <button class="btn" onclick="${G('instagram:' + a.id)}" title="Вход и публикации в Instagram">📸 Instagram</button>
         <button class="btn" onclick="${G('tiktok:' + a.id)}" title="Публикации в TikTok">🎵 TikTok</button>
         <button class="btn" onclick="${G('youtube:' + a.id)}" title="Публикации на YouTube">▶ YouTube</button>
         <button class="btn" onclick="${G('agent:' + a.id + ':log')}" title="Что агент делал — по времени">📜 Журнал</button>
@@ -719,6 +720,32 @@ function pageUpdate(){
   if (!UPD_TOLD){ UPD_TOLD = true; toast('Страница офиса обновилась — перезагрузится сама, когда закроешь окно'); }
 }
 let TT_TIMER = null;
+async function openInsta(id){
+  CUR = null; $('#drawer').classList.add('open'); $('#dtabs').innerHTML='';
+  const t = await (await fetch('/api/instagram?agent=' + encodeURIComponent(id))).json();
+  if (!t || !t.id){ closeDrawer(); return; }
+  $('#dtitle').textContent = `📸 INSTAGRAM · ${esc(t.name)}`;
+  $('#dbody').innerHTML = `
+    <p class="note">${t.logged ? '✅ вход выполнен' + (t.user ? ' · @' + esc(t.user) : '') + ' — сессия сохранена на этом ПК' : '🔑 Вход не выполнен.'}</p>
+    <h4>Вход в аккаунт</h4>
+    <p class="note">🔒 Логин и пароль сохраняются только на твоём ПК (в зашифрованном виде) и никуда не отправляются. Офис входит в Instagram и хранит сессию — как в приложении.</p>
+    <div class="form-row"><label>Логин (имя аккаунта)</label><input id="igU" value="${esc(t.user||'')}" placeholder="например, smehterapiya" autocomplete="off"></div>
+    <div class="form-row"><label>Пароль</label><input id="igP" type="password" placeholder="${t.has_creds ? '•••••••• (сохранён — оставь пустым, если не меняешь)' : 'пароль от Instagram'}" autocomplete="off"></div>
+    <button class="btn go" onclick="igLogin('${id}')">🔑 ${t.logged ? 'Войти заново' : 'Войти в Instagram'}</button>
+    <p class="note" id="igMsg">${t.login ? esc(t.login) : ''}</p>
+    <p class="note">Если Instagram попросит код подтверждения — он придёт в приложение Instagram или по SMS. Введи его прямо в открывшемся окне и дождись надписи, что вход выполнен, затем закрой окно.</p>
+    <details><summary class="note" style="cursor:pointer">Вход по sessionid (если не входит по паролю)</summary>
+      <div class="form-row"><label>IG_SESSIONID</label><input id="igS" placeholder="скопируй из cookie Instagram" autocomplete="off"></div>
+      <p class="note">Этот способ тоже сохраняется только на твоём ПК.</p></details>`;
+  clearTimeout(TT_TIMER); TT_TIMER = setTimeout(()=>{ if ($('#drawer').classList.contains('open') && $('#dtitle').textContent.startsWith('📸')) openInsta(id); }, 12000);
+}
+async function igLogin(id){
+  const u = ($('#igU')||{}).value || '', p = ($('#igP')||{}).value || '', s = ($('#igS')||{}).value || '';
+  if ($('#igMsg')) $('#igMsg').textContent = '⏳ Открываю окно входа…';
+  const r = await post('/api/instagram/login', { agent: id, username: u, password: p, sessionid: s });
+  if ($('#igP')) $('#igP').value = ''; if ($('#igS')) $('#igS').value = '';   // не держим пароль в поле
+  toast(r.msg); if ($('#igMsg')) $('#igMsg').textContent = r.msg;
+}
 async function openTikTok(id){
   CUR = null; $('#drawer').classList.add('open'); $('#dtabs').innerHTML='';
   const m = await (await fetch('/api/tiktok')).json();

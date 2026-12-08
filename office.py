@@ -8322,6 +8322,10 @@ def ws_post(path: str, b: dict) -> dict:
             return {"msg": W.ws_update(b.get("ws", ""), b.get("patch") or {})}
         if path == "delete":
             return {"msg": W.ws_delete(b.get("ws", ""))}
+        if path == "watch_add":
+            return {"msg": W.ws_watch_add(b.get("ws", ""), b.get("url", ""))}
+        if path == "watch_del":
+            return {"msg": W.ws_watch_del(b.get("ws", ""), b.get("url", ""))}
         if path == "action":
             return {"msg": W.action(b.get("ws", ""), b.get("id", ""), b.get("action", ""), b.get("text", ""))}
         if path == "new_item":          # пустая карточка под загрузку файлов (запуск — action=start)

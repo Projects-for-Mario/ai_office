@@ -276,6 +276,13 @@ async function viewWs(id){
       <div class="kpi ok"><b>${done.length}</b><span>готово</span></div>
     </div>
     <div id="newBox"></div>
+    <details class="card" style="margin:8px 0" ${(w.watch && w.watch.length) ? 'open' : ''}>
+      <summary style="cursor:pointer"><b>👀 Отслеживаемые каналы YouTube</b> — новый выпуск цех сам нарежет и опубликует</summary>
+      <div style="margin-top:8px">
+        ${((w.watch) || []).map(c => `<div class="row" style="justify-content:space-between;margin-bottom:4px"><span class="muted">${esc(c.url)}${c.checked ? ' · проверено ' + esc(c.checked) : ''}</span><button class="btn ghost" onclick="wsWatchDel('${id}','${encodeURIComponent(c.url)}')">✕</button></div>`).join('') || '<span class="muted">Пока ни одного канала. Можно также добавлять отдельные ролики по ссылке — кнопка «➕ Новый ролик».</span>'}
+        <div class="row" style="margin-top:8px;gap:6px"><input id="wch" placeholder="Ссылка на канал YouTube (youtube.com/@…)" style="flex:1"><button class="btn" onclick="wsWatchAdd('${id}')">＋ Следить</button></div>
+        <p class="muted" id="wchMsg"></p>
+      </div></details>
     <div class="pipe">
       <button class="pst ${f == null ? 'sel' : ''}" onclick="wsFilter('${id}',null)"><span class="em">🎯</span><span class="nm">Все этапы</span><span class="ct">${attn.length + flow.length}</span></button>
       ${w.stages.map((s, i) => { const l = inStage(i), wk = l.some(x => x.status === 'working'), wt = l.some(x => ['review', 'owner', 'failed'].includes(x.status));
@@ -525,6 +532,8 @@ Instagram: вход делает агент (его настройки → Insta
 }
 async function saveWs(id){ const r = await post('/api/ws/update', { ws: id, patch: readForm() }); toast(r.msg); }
 async function archiveWs(id){ if (!confirm('Убрать цех в архив? Файлы останутся в папке workshops/_archive.')) return; const r = await post('/api/ws/delete', { ws: id }); toast(r.msg); go(''); }
+async function wsWatchAdd(id){ const u = (($('#wch') || {}).value || '').trim(); if (!u) { toast('Вставь ссылку на канал'); return; } if ($('#wchMsg')) $('#wchMsg').textContent = '⏳ проверяю канал на YouTube…'; const r = await post('/api/ws/watch_add', { ws: id, url: u }); toast(r.msg); if ($('#wchMsg')) $('#wchMsg').textContent = r.msg; if (location.hash === '#ws/' + id) viewWs(id); }
+async function wsWatchDel(id, u){ const r = await post('/api/ws/watch_del', { ws: id, url: decodeURIComponent(u) }); toast(r.msg); if (location.hash === '#ws/' + id) viewWs(id); }
 
 // ---------------- мастер нового цеха
 let TPL = '';

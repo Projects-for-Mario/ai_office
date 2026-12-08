@@ -1580,6 +1580,79 @@ def tick():
             log(f"{w['name']}: этап не запустился — {e}")
 
 
+def ws_watch_add(wid: str, url: str) -> str:
+    url = (url or "").strip()
+    if not url.startswith("http"):
+        return "Вставь ссылку на канал YouTube (youtube.com/@…)"
+    yl = O.get("_yt_list")
+    if not yl:
+        return "Отслеживание недоступно"
+    try:
+        vids = yl(url)
+    except Exception as e:
+        return f"Не получилось открыть канал: {str(e)[:120]}"
+    if not vids:
+        return "Не получилось открыть канал на YouTube — проверь ссылку"
+    with LOCK:
+        w = ws_get(wid)
+        if not w:
+            return "Нет такого цеха"
+        w.setdefault("watch", [])
+        if any(x.get("url") == url for x in w["watch"]):
+            return "Этот канал уже отслеживается"
+        w["watch"].append({"url": url, "seen": [v["id"] for v in vids], "added": now(), "checked": now()})
+        ws_save(w)
+    log(f"цех {wid}: слежу за каналом {url} — новые выпуски пойдут в нарезки")
+    return "Слежу за каналом: каждый новый выпуск цех сам нарежет и опубликует"
+
+
+def ws_watch_del(wid: str, url: str) -> str:
+    with LOCK:
+        w = ws_get(wid)
+        if not w:
+            return "Нет такого цеха"
+        w["watch"] = [x for x in w.get("watch", []) if x.get("url") != (url or "").strip()]
+        ws_save(w)
+    return "Канал убран из отслеживания"
+
+
+_WATCH_LAST: dict[str, float] = {}
+
+
+def watch_tick():
+    """Раз в ~3 часа проверяет отслеживаемые каналы цехов: новый выпуск → новый ролик в цехе (по ссылке)."""
+    yl = O.get("_yt_list")
+    if not yl:
+        return
+    now_t = time.time()
+    with LOCK:
+        jobs = [(w["id"], list(w.get("watch") or [])) for w in ws_list() if w.get("watch")]
+    for wid, watch in jobs:
+        if now_t - _WATCH_LAST.get(wid, 0) < 3 * 3600:
+            continue
+        _WATCH_LAST[wid] = now_t
+        for ch in watch:
+            try:
+                vids = yl(ch["url"])              # подпроцесс yt-dlp — вне LOCK
+            except Exception as e:
+                log(f"цех {wid}: канал {ch.get('url')}: {str(e)[:100]}")
+                continue
+            seen = set(ch.get("seen") or [])
+            new = [v for v in vids if v["id"] not in seen]
+            with LOCK:
+                for v in reversed(new[:2]):       # не больше двух выпусков за раз
+                    vurl = f"https://www.youtube.com/watch?v={v['id']}"
+                    action(wid, "", "new", f"Сделай нарезки из нового выпуска. Ссылка на видео:\n{vurl}")
+                    log(f"цех {wid}: новый выпуск «{(v.get('title') or '')[:60]}» → в нарезки")
+                w2 = ws_get(wid)
+                if w2:
+                    for c2 in w2.get("watch", []):
+                        if c2.get("url") == ch["url"]:
+                            c2["seen"] = (list(seen | {v["id"] for v in vids}))[-200:]
+                            c2["checked"] = now()
+                    ws_save(w2)
+
+
 def loop():
     ensure_tools()
     while True:
@@ -1590,6 +1663,10 @@ def loop():
         except Exception as e:
             STATE["msg"] = f"{type(e).__name__}: {e}"[:300]
             log(f"конвейер: {STATE['msg']}")
+        try:
+            watch_tick()
+        except Exception as e:
+            log(f"отслеживание каналов: {str(e)[:150]}")
         time.sleep(15)
 
 

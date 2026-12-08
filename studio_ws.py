@@ -927,9 +927,20 @@ TEMPLATES = {
         "goal": "Вертикальные клипы с субтитрами из длинных видео (подкасты, интервью, стримы), на которые есть права.",
         "format": "9:16", "duration": "20–60 секунд", "auto_per_day": 0,
         "stages": [
-            st("get", "Скачивание и расшифровка", "Разведчик", "⬇", "Скачай видео по ссылке из задания (yt-dlp) в src.mp4 и распознай речь с таймингами (transcribe) в subs.json."),
-            st("pick", "Поиск моментов", "Редактор", "🎯", "По subs.json выбери 3 самых сильных законченных момента 20–60 сек (крючок в начале, панчлайн в конце), moments.json: [{start,end,title,hook}]."),
+            st("get", "Скачивание и расшифровка", "Разведчик", "⬇", "Возьми ссылки из раздела «Ссылки на видео» в задании (одна или несколько). Каждое видео скачай (yt-dlp) в src_1.mp4, src_2.mp4, … и распознай речь с таймингами (transcribe) в subs_1.json, subs_2.json, …. Если ссылок в задании нет — ничего не выдумывай, остановись и попроси владельца прислать ссылку."),
+            st("pick", "Поиск моментов", "Редактор", "🎯", "По каждому subs_N.json выбери 3 самых сильных законченных момента 20–60 сек (крючок в начале, панчлайн в конце), moments.json: [{src,start,end,title,hook}]."),
             st("cut", "Монтаж клипов", "Монтажёр", "🎬", "Нарежь моменты в 1080x1920 (лицо/центр в кадре, размытый фон если нужно), субтитры по словам крупно, final.mp4, final_2.mp4, … + publish.json со списком.", approve=True),
+            dict(PUBLISH),
+        ]},
+    "clips_ig": {
+        "name": "Нарезки для Instagram", "emoji": "📺", "icon": "📺",
+        "about": "Ссылки на видео → лучшие моменты → вертикальные клипы 9:16 с субтитрами для Reels",
+        "goal": "Короткие вертикальные клипы для Instagram Reels из видео, на которые есть права (ссылки даёт владелец).",
+        "format": "9:16", "duration": "15–60 секунд", "auto_per_day": 0,
+        "stages": [
+            st("get", "Скачивание и расшифровка", "Разведчик", "⬇", "Возьми ссылки из раздела «Ссылки на видео» в задании. Каждое видео скачай (yt-dlp) в src_1.mp4, src_2.mp4, … и распознай речь с таймингами (transcribe) в subs_1.json, subs_2.json, …. Если ссылок нет — остановись и попроси владельца прислать ссылку."),
+            st("pick", "Поиск моментов", "Редактор", "🎯", "По каждому subs_N.json выбери 2–3 самых ярких момента 15–60 сек (крючок в первую секунду, законченная мысль), moments.json: [{src,start,end,title,hook}]."),
+            st("cut", "Монтаж Reels", "Монтажёр", "🎬", "Нарежь моменты в 1080x1920 для Reels (лицо в центре, размытый фон сверху и снизу), субтитры по словам крупно, final.mp4, final_2.mp4, … + publish.json со списком. Знак чужого канала не ставь и не убирай.", approve=True),
             dict(PUBLISH),
         ]},
 }
@@ -1035,9 +1046,11 @@ def ws_update(wid: str, patch: dict) -> str:
         w["active"] = bool(patch["active"])
     if "publish" in patch and isinstance(patch["publish"], dict):
         p = w.setdefault("publish", {})
-        for k in ("tiktok", "youtube", "auto"):
+        for k in ("tiktok", "youtube", "instagram", "auto"):
             if k in patch["publish"]:
                 p[k] = bool(patch["publish"][k])
+        if "instagram_agent" in patch["publish"]:
+            p["instagram_agent"] = re.sub(r"[^\w\-]", "", str(patch["publish"]["instagram_agent"]))[:40]
         if "hashtags" in patch["publish"]:
             p["hashtags"] = str(patch["publish"]["hashtags"])[:500]
         if "times" in patch["publish"]:
@@ -1459,6 +1472,26 @@ def publish_item(w: dict, it: dict):
                         r = {"ok": False, "msg": str(e)[:200]}
                 pub[f"youtube:{n}"] = {"ok": bool(r.get("ok")), "msg": str(r.get("msg", ""))[:300], "at": now(),
                                        "url": r.get("url", "")}
+                ok_all &= bool(r.get("ok"))
+            if p.get("instagram") and not (pub.get(f"instagram:{n}") or {}).get("ok"):
+                ag = next((a for a in _agents() if a.get("id") == p.get("instagram_agent")), None)
+                fld = Path(ag["folder"]) if ag else None
+                py = fld / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python") if fld else None
+                sess = fld / "data" / "instagram_session.json" if fld else None
+                if not ag or not py or not py.exists() or not sess.exists():
+                    r = {"ok": False, "msg": "не выбран аккаунт Instagram: в настройках цеха выбери агента, у которого уже есть вход в Instagram"}
+                else:
+                    cf = jd / f"ig_caption_{n}.txt"
+                    cf.write_text(meta["caption"], encoding="utf-8")
+                    try:
+                        out = subprocess.run([str(py), str(BASE / "ig_publish.py"), str(sess), str(f), str(cf)],
+                                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900,
+                                             creationflags=0x08000000 if os.name == "nt" else 0)
+                        js = next((json.loads(x) for x in reversed(out.stdout.splitlines()) if x.startswith("{")), {})
+                        r = {"ok": bool(js.get("ok")), "msg": js.get("err") or (f"instagram.com/reel/{js['code']}" if js.get("code") else out.stderr[-200:])}
+                    except Exception as e:
+                        r = {"ok": False, "msg": str(e)[:200]}
+                pub[f"instagram:{n}"] = {"ok": bool(r.get("ok")), "msg": str(r.get("msg", ""))[:300], "at": now()}
                 ok_all &= bool(r.get("ok"))
         if ok_all:
             it["status"], it["done_at"] = "done", now()

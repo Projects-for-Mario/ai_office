@@ -266,7 +266,7 @@ async function viewWs(id){
       <div class="row"><button class="btn go" onclick="newItem('${id}')">➕ Новый ролик / загрузить видео</button>
         <button class="btn" onclick="wsAct('${id}','${w.active ? 'pause' : 'resume'}')">${w.active ? '⏸ Пауза' : '▶ Запустить'}</button>
         <button class="btn" onclick="tuneBox('${id}')" title="Опиши словами, что добавить или поменять — архитектор перестроит цех">✨ Доработать цех</button>
-        <button class="btn" onclick="go('ws/${id}/settings')">⚙ Настройки цеха</button>
+        <button class="btn" onclick="go('ws/${id}/settings')">🔑 Вход в соцсети и настройки</button>
         <button class="btn bad" onclick="archiveWs('${id}')" title="Убрать этот цех в архив (файлы останутся в workshops/_archive)">🗑 Удалить цех</button></div></div>
     ${w.goal ? `<p class="muted" style="margin-top:-6px">${esc(w.goal)}</p>` : ''}
     <div class="kpis">
@@ -366,6 +366,8 @@ function newItem(ws){
   $('#newBox').innerHTML = `<div class="card" style="margin-bottom:12px"><b>Новый ролик в «${esc(w.name)}»</b>
     <label>Что сделать (своими словами)</label>
     <textarea id="nbBrief" placeholder="Например: «Серия про кота-механика, который чинит ракету соседу» или «Нарежь это видео на 3 клипа с субтитрами и переведи на английский»"></textarea>
+    <label>🔗 Ссылки на видео (необязательно, для нарезок — по одной в строке, YouTube и др.)</label>
+    <textarea id="nbLinks" style="min-height:70px" placeholder="https://www.youtube.com/watch?v=…&#10;https://www.youtube.com/watch?v=…"></textarea>
     <label>Файлы (необязательно): видео, фото, музыка, образец голоса</label>
     <div class="drop" id="drop">Перетащи файлы сюда или нажми, чтобы выбрать<input type="file" id="nbFiles" multiple style="display:none"></div>
     <div id="upl"></div>
@@ -387,8 +389,10 @@ function upload(ws, id, f, i){
   });
 }
 async function submitItem(ws){
-  const brief = $('#nbBrief').value.trim(), fs = [...$('#nbFiles').files];
-  if (!brief && !fs.length) { toast('Напиши, что сделать, или добавь файл'); return; }
+  const typed = $('#nbBrief').value.trim(), links = $('#nbLinks').value.split(/\s+/).filter(x => /^https?:\/\//.test(x));
+  const brief = [typed, links.length ? 'Ссылки на видео:\n' + links.join('\n') : ''].filter(Boolean).join('\n\n');
+  const fs = [...$('#nbFiles').files];
+  if (!brief && !fs.length) { toast('Напиши, что сделать, вставь ссылку или добавь файл'); return; }
   $('#nbGo').disabled = true;
   if (!fs.length) { const r = await post('/api/ws/action', { ws, action: 'new', text: brief }); toast(r.msg); $('#newBox').innerHTML = ''; return route(); }
   const { id } = await post('/api/ws/new_item', { ws, text: brief });
@@ -483,10 +487,12 @@ function wsForm(w, bible){
     <h3>Публикация</h3>
     <div class="row"><label style="margin:0"><input type="checkbox" id="f_tt"${p.tiktok ? ' checked' : ''}> TikTok</label>
       <label style="margin:0"><input type="checkbox" id="f_yt"${p.youtube ? ' checked' : ''}> YouTube</label>
-      <span class="muted">Instagram для новых цехов — следующим шагом</span></div>
+      <label style="margin:0"><input type="checkbox" id="f_ig"${p.instagram ? ' checked' : ''}> Instagram Reels</label></div>
+    <div class="two"><div><label>Аккаунт Instagram (тот, где уже выполнен вход у агента)</label>
+      <select id="f_ig_agent"><option value="">— не выбран —</option>${((S && S.agents) || []).filter(a => a.instagram).map(a => `<option value="${esc(a.id)}"${p.instagram_agent === a.id ? ' selected' : ''}>${esc(a.name)} · @${esc(a.instagram)}</option>`).join('')}</select></div>
+      <div class="muted" style="align-self:end">Вход в Instagram делает агент (его настройки → Instagram). Цех публикует через этот же аккаунт.</div></div>
     <div class="two"><div><label>Время публикаций (через запятую)</label><input type="text" id="f_times" value="${esc((p.times || ['12:00', '19:00']).join(', '))}"></div>
       <div><label>Хэштеги всегда</label><input type="text" id="f_tags" value="${esc(p.hashtags || '')}"></div></div>
-    ${w.id ? `<div class="row" style="margin-top:8px"><button class="btn" onclick="login('${w.id}','tiktok')">🔑 Войти в TikTok цеха</button><button class="btn" onclick="login('${w.id}','youtube')">🔑 Войти в YouTube цеха</button><span class="muted" id="loginMsg"></span></div>` : ''}
     <h3>Этапы конвейера</h3><div id="stagesBox">${stageEditor(w.stages || [])}</div>
     <h3>Библия цеха</h3><p class="muted">Персонажи, мир, голоса, стиль — то, что должно быть одинаковым во всех роликах. Сотрудники дополняют её сами.</p>
     <textarea id="f_bible" style="min-height:140px">${esc(bible || '')}</textarea>`;
@@ -494,22 +500,27 @@ function wsForm(w, bible){
 function readForm(){
   return { name: $('#f_name').value, emoji: $('#f_emoji').value, format: $('#f_format').value, goal: $('#f_goal').value, style: $('#f_style').value,
     duration: $('#f_duration').value, lang: $('#f_lang').value, auto_per_day: +$('#f_auto').value || 0, backlog: +$('#f_backlog').value || 2,
-    publish: { tiktok: $('#f_tt').checked, youtube: $('#f_yt').checked, times: $('#f_times').value, hashtags: $('#f_tags').value },
+    publish: { tiktok: $('#f_tt').checked, youtube: $('#f_yt').checked, instagram: $('#f_ig').checked, instagram_agent: $('#f_ig_agent').value, times: $('#f_times').value, hashtags: $('#f_tags').value },
     stages: readStages(), bible: $('#f_bible').value };
 }
-async function login(ws, platform){ const r = await post('/api/ws/login', { ws, platform }); toast(r.msg); $('#loginMsg').textContent = r.msg; }
+async function login(ws, platform){ const r = await post('/api/ws/login', { ws, platform }); toast(r.msg); setTimeout(() => viewSettings(ws), 1500); }
 
 async function viewSettings(id){
   const d = await api('/api/ws/workshop?ws=' + id);
   if (!d.ws) { $('#view').innerHTML = 'Нет цеха'; return; }
   $('#view').innerHTML = `<div class="row" style="justify-content:space-between"><h2>⚙ ${esc(d.ws.emoji)} ${esc(d.ws.name)}</h2><button class="btn" onclick="go('ws/${id}')">← К роликам</button></div>
+    <div class="card" style="margin-bottom:12px;border-color:var(--ok, #2ecc71)"><b>🔑 Вход в соцсети цеха</b>
+      <div class="muted">Войди в аккаунт, на который цех публикует ролики. Логин и пароль вводишь сам в открывшемся окне — офис их не видит.</div>
+      <div class="row" style="margin-top:8px"><button class="btn" onclick="login('${id}','tiktok')">🔑 Войти в TikTok</button><button class="btn" onclick="login('${id}','youtube')">🔑 Войти в YouTube</button></div>
+      <div class="muted" style="margin-top:8px;white-space:pre-wrap">TikTok: ${esc(d.tt || 'ещё не входил')}
+YouTube: ${esc(d.yt || 'ещё не входил')}
+Instagram: вход делает агент (его настройки → Instagram); цех публикует через выбранный там аккаунт (блок «Публикация» ниже)</div></div>
     <div class="card" style="margin-bottom:12px;border-color:var(--accent)"><b>✨ Доработать цех словами</b>
       <div class="muted">Не хочешь копаться в этапах — напиши, что добавить или поменять, архитектор сам перестроит цех.</div>
       <button class="btn go" style="margin-top:8px" onclick="go('ws/${id}');setTimeout(()=>tuneBox('${id}'),400)">✨ Описать изменения</button></div>
     <div class="card">${wsForm(d.ws, d.bible)}
       <div class="row" style="margin-top:14px"><button class="btn go" onclick="saveWs('${id}')">💾 Сохранить</button>
         <button class="btn bad" onclick="archiveWs('${id}')">Убрать цех в архив</button></div></div>
-    ${d.tt || d.yt ? `<p class="muted">TikTok: ${esc(d.tt)}<br>YouTube: ${esc(d.yt)}</p>` : ''}
     <h3>Уроки цеха</h3><div class="card" style="white-space:pre-wrap;font-size:13px">${esc(d.lessons || 'пока нет — появятся после первых роликов и твоих замечаний')}</div>`;
 }
 async function saveWs(id){ const r = await post('/api/ws/update', { ws: id, patch: readForm() }); toast(r.msg); }
@@ -526,7 +537,7 @@ function viewNew(first){
       <textarea id="wzText" style="min-height:120px" placeholder="Например: «Мультики про кота-механика и его друзей из гаража. 40–60 секунд, смешные, для детей и взрослых. Каждый день по одной серии, постоянные персонажи и голоса. Сначала показывай мне сценарий, потом готовое видео. Публиковать в TikTok и YouTube в 12:00 и 19:00»"></textarea>
       <label>2. С чего начать (необязательно)</label>
       <div class="grid">${Object.entries(S.templates).map(([k, t]) => `<div class="card click tpl" data-k="${k}" onclick="pickTpl('${k}')"><b>${esc(t.emoji)} ${esc(t.name)}</b><div class="muted">${esc(t.about)}</div></div>`).join('')}
-        <div class="card click tpl" onclick="panel('hire')"><b>📺 Нарезки для Instagram</b><div class="muted">Агент сам ищет смешные ролики на YouTube → нарезка → Reels и TikTok</div></div></div>
+        </div>
       <div class="row" style="margin-top:12px"><button class="btn go" id="wzGo" onclick="designIt()">🧠 Собрать цех по описанию</button>
         <button class="btn" onclick="useTpl()">Взять шаблон как есть</button><span class="muted" id="wzMsg"></span></div></div>
     <div id="wzEdit"></div>`;

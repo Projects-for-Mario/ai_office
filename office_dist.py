@@ -600,6 +600,13 @@ def apply() -> str:
             data = _get(f"https://github.com/{c['UPDATE_REPO']}/archive/refs/heads/main.zip", 300)
         else:
             return "нечего обновлять"
+        if not data or data[:2] != b"PK":          # сервер вернул не архив (ошибка, пустой ответ, текст) — не трогаем офис
+            snippet = ""
+            try:
+                snippet = ": " + data.decode("utf-8", "replace").strip()[:200] if data else " (пустой ответ)"
+            except Exception:
+                pass
+            raise RuntimeError(f"сервер обновлений вернул не архив{snippet}")
         zf = zipfile.ZipFile(io.BytesIO(data))
         root = zf.namelist()[0].split("/")[0]
         remote = json.loads(zf.read(f"{root}/version.json").decode("utf-8"))

@@ -1551,11 +1551,29 @@ async function doUpdate(){
   let srv = UPD;
   try { await fetch('/api/ws/dist_check', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}); const d = await (await fetch('/api/dist', {cache:'no-store'})).json(); srv = d.update || srv; } catch {}
   if (!srv) { updMsg('🔄 Обновляю экран…', 'Новых версий на сервере нет — просто перезагружаю окно.'); setTimeout(() => location.reload(), 600); return; }
-  updMsg('⬇️ Ставлю версию ' + verStr(srv.version) + '…', (srv.notes ? srv.notes + '<br><br>' : '') + 'Агенты продолжают работать. Офис перезапустится сам — окно обновится автоматически.');
+  const want = srv.version;
+  updMsg('⬇️ Ставлю версию ' + verStr(want) + '…', (srv.notes ? srv.notes + '<br><br>' : '') + 'Агенты продолжают работать. Офис перезапустится сам — окно обновится автоматически.');
   try { await fetch('/api/ws/dist_apply', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}); } catch {}
-  await new Promise(r => setTimeout(r, 8000));
-  for (let i = 0; i < 90; i++) { try { const r = await fetch('/api/whoami', {cache:'no-store'}); if (r.ok) break; } catch {} await new Promise(r => setTimeout(r, 2000)); }
-  location.reload();
+  // ждём и проверяем, что версия реально поменялась (а не просто перезагрузилось окно)
+  let msg = '', got = null;
+  for (let i = 0; i < 100; i++) {
+    await new Promise(r => setTimeout(r, 2000));
+    try {
+      const d = await (await fetch('/api/dist', {cache:'no-store'})).json();
+      msg = (d.msg || '');
+      got = d.version && d.version.version;
+      if (got >= want) { location.reload(); return; }          // успех: новая версия встала
+      if (msg.indexOf('⚠️') === 0 && !d.busy) break;            // apply() вернул ошибку
+    } catch {}                                                  // офис перезапускается — /api/dist недоступен, ждём
+  }
+  // сюда попали, только если версия не поднялась
+  updMsg('⚠️ Обновление не встало',
+    (msg ? msg.replace(/</g, '&lt;') + '<br><br>' : 'Офис остался на прежней версии' + (got ? ' ' + verStr(got) : '') + '.<br><br>') +
+    'Попробуй ещё раз. Если не помогает — переустанови офис свежим установщиком (он сохранит твои цеха и настройки), либо напиши в поддержку.');
+  document.getElementById('offA').style.display = 'flex';
+  document.getElementById('offA').innerHTML =
+    '<button onclick="doUpdate()" style="flex:1;border:0;border-radius:12px;padding:12px;font-weight:700;font-size:14px;cursor:pointer;background:#6c5ce7;color:#fff">🔁 Ещё раз</button>' +
+    '<button onclick="location.reload()" style="flex:1;border:0;border-radius:12px;padding:12px;font-weight:700;font-size:14px;cursor:pointer;background:#34304a;color:#fff">Закрыть</button>';
 }
 addEventListener('keydown', e => { if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && (e.key === 'r' || e.key === 'к'))) { e.preventDefault(); location.reload(); } });
 

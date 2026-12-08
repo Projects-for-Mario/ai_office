@@ -675,8 +675,10 @@ window.devTask = async (name) => {
 window.openShop = (shop) => shop.ws ? openPanel('/studio?embed=1#ws/' + shop.ws) : openPanel('/classic?embed=1#go=agent:' + shop.agent + ':log');
 function openPanel(url) {
   const d = document.getElementById('drawer'), f = document.getElementById('dFrame');
-  const base = url.split('#')[0];
-  if (f.dataset.base === base && f.contentWindow) { f.contentWindow.location.hash = url.split('#')[1] || ''; }
+  const base = url.split('#')[0], frag = url.split('#')[1] || '';
+  // переход вглубь той же страницы (есть якорь) — просто меняем якорь; открытие сверху (якоря нет) или другая страница — грузим заново,
+  // иначе панель показывает прошлый вид (например, прошлый цех) вместо общего
+  if (f.dataset.base === base && f.contentWindow && frag) { f.contentWindow.location.hash = frag; }
   else { f.src = url; f.dataset.base = base; }
   document.getElementById('dTitle').textContent = url.startsWith('/studio') ? '🏭 ИИ-студия' : '🎛 Пульт офиса';
   d.classList.add('open');

@@ -731,15 +731,22 @@ class Insta:
                 return
             except LoginRequired:
                 old = cl.get_settings(); cl = self.Client(); cl.set_uuids(old.get("uuids", {}))
-        if C.ig_sessionid:
-            cl.login_by_sessionid(C.ig_sessionid)
-        else:
+        def by_password():
             if not (C.ig_username and C.ig_password):
-                sys.exit("Впиши IG_USERNAME и IG_PASSWORD нового аккаунта в settings.txt")
+                sys.exit("Сессия Instagram истекла. Впиши логин и пароль аккаунта в окне входа и нажми «Войти заново».")
             try:
                 cl.login(C.ig_username, C.ig_password)
             except TwoFactorRequired:
-                cl.login(C.ig_username, C.ig_password, verification_code=input("Код 2FA: ").strip())
+                cl.login(C.ig_username, C.ig_password, verification_code=input("Код из приложения (2FA): ").strip())
+
+        if C.ig_sessionid:
+            try:
+                cl.login_by_sessionid(C.ig_sessionid)
+            except Exception as e:
+                log.info(f"Instagram: сохранённая сессия больше не действует ({type(e).__name__}); вхожу по логину и паролю")
+                by_password()
+        else:
+            by_password()
         cl.dump_settings(self.file); self.cl = self._patch(cl)
         log.info(f"Instagram: вход выполнен (@{C.ig_username})")
 

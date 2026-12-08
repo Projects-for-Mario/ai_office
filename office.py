@@ -8462,7 +8462,58 @@ def _layout_migrate():
     threading.Timer(2.0, lambda: os._exit(0)).start()
 
 
+def patch_agent_login():
+    """Разовый безопасный патч ранее созданных агентов: вход в Instagram шёл только по sessionid и падал,
+    когда сессия протухала. Добавляем вход по логину/паролю. Трогаем только этот участок кода — брендинг,
+    настройки, данные и ролики не затрагиваются."""
+    OLD = (
+        '        if C.ig_sessionid:\n'
+        '            cl.login_by_sessionid(C.ig_sessionid)\n'
+        '        else:\n'
+        '            if not (C.ig_username and C.ig_password):\n'
+        '                sys.exit("Впиши IG_USERNAME и IG_PASSWORD нового аккаунта в settings.txt")\n'
+        '            try:\n'
+        '                cl.login(C.ig_username, C.ig_password)\n'
+        '            except TwoFactorRequired:\n'
+        '                cl.login(C.ig_username, C.ig_password, verification_code=input("Код 2FA: ").strip())\n'
+    )
+    NEW = (
+        '        def by_password():\n'
+        '            if not (C.ig_username and C.ig_password):\n'
+        '                sys.exit("Сессия Instagram истекла. Впиши логин и пароль аккаунта в окне входа и нажми «Войти заново».")\n'
+        '            try:\n'
+        '                cl.login(C.ig_username, C.ig_password)\n'
+        '            except TwoFactorRequired:\n'
+        '                cl.login(C.ig_username, C.ig_password, verification_code=input("Код из приложения (2FA): ").strip())\n'
+        '\n'
+        '        if C.ig_sessionid:\n'
+        '            try:\n'
+        '                cl.login_by_sessionid(C.ig_sessionid)\n'
+        '            except Exception as e:\n'
+        '                log.info(f"Instagram: сохранённая сессия больше не действует ({type(e).__name__}); вхожу по логину и паролю")\n'
+        '                by_password()\n'
+        '        else:\n'
+        '            by_password()\n'
+    )
+    for a in load_agents():
+        for name in ("comedy.py", "agent.py"):
+            p = Path(a["folder"]) / name
+            try:
+                if not p.exists():
+                    continue
+                s = p.read_text(encoding="utf-8", errors="replace")
+                if OLD in s and NEW not in s:
+                    p.write_text(s.replace(OLD, NEW), encoding="utf-8")
+                    log(f"{a.get('name', '?')}: исправлен вход в Instagram ({name})")
+            except Exception as e:
+                log(f"патч входа {name} для {a.get('name', '?')}: {e}")
+
+
 def main():
+    try:
+        patch_agent_login()
+    except Exception as e:
+        log(f"патч входа агентов: {e}")
     try:
         n_ = encrypt_office_secrets()
         if n_:

@@ -726,7 +726,7 @@ async function openInsta(id){
   if (!t || !t.id){ closeDrawer(); return; }
   $('#dtitle').textContent = `📸 INSTAGRAM · ${esc(t.name)}`;
   $('#dbody').innerHTML = `
-    <p class="note">${t.logged ? '✅ вход выполнен' + (t.user ? ' · @' + esc(t.user) : '') + ' — сессия сохранена на этом ПК' : '🔑 Вход не выполнен.'}</p>
+    <p class="note">${t.logged ? '✅ вход работает' + (t.user ? ' · @' + esc(t.user) : '') : (t.state === 'fail' ? '⚠️ вход НЕ работает' + (t.user ? ' · @' + esc(t.user) : '') + (t.note ? ' — ' + esc(t.note) : '') + '. Нужно войти заново (а если ошибка про проверку/login_required — сначала подтверди вход в приложении Instagram).' : '🔑 Вход ещё не выполнялся.')}</p>
     <h4>Вход в аккаунт</h4>
     <p class="note">🔒 Логин и пароль сохраняются только на твоём ПК (в зашифрованном виде) и никуда не отправляются. Офис входит в Instagram и хранит сессию — как в приложении.</p>
     <div class="form-row"><label>Логин (имя аккаунта)</label><input id="igU" value="${esc(t.user||'')}" placeholder="например, smehterapiya" autocomplete="off"></div>

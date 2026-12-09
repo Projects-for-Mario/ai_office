@@ -1577,9 +1577,31 @@ def ig_logged(a: dict) -> bool:
     return (Path(a["folder"]) / "data" / "instagram_session.json").exists()
 
 
+def _ig_last_login(a: dict) -> tuple[str, str]:
+    """Настоящий результат последнего входа в Instagram из журнала агента: ('ok'|'fail'|'unknown', строка)."""
+    logn = a.get("log") or (r"data\comedy.log" if a.get("script") == "comedy.py" else r"data\agent.log")
+    try:
+        lines = tail(apath(a, logn), 120000)
+    except Exception:
+        return ("unknown", "")
+    ok_rx = ("вход выполнен", "вошёл по сохранённой сессии", "вход по сохранённой сессии")
+    bad_rx = ("login_required", "сессия больше не действует", "не пускает в аккаунт",
+              "сессия instagram истекла", "challenge", "checkpoint", "clientunauthorized", "два фактор", "2fa")
+    for ln in reversed(lines):
+        low = ln.lower()
+        if "instagram" in low or "сесси" in low or "login" in low:
+            if any(x in ln for x in ok_rx):
+                return ("ok", ln.strip()[-200:])
+            if any(x in low for x in bad_rx):
+                return ("fail", ln.strip()[-200:])
+    return ("unknown", "")
+
+
 def ig_status(a: dict) -> dict:
     s = read_settings(apath(a, "settings.txt"))
-    return {"id": a["id"], "name": a["name"], "logged": ig_logged(a),
+    state, note = _ig_last_login(a)
+    logged = (state == "ok") if state != "unknown" else ig_logged(a)
+    return {"id": a["id"], "name": a["name"], "logged": logged, "state": state, "note": note,
             "user": a.get("instagram") or s.get("IG_USERNAME", ""),
             "has_creds": bool(s.get("IG_PASSWORD") or s.get("IG_SESSIONID")),
             "login": IG_LOGIN_MSG.get(a["id"], "")}

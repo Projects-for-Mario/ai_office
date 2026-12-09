@@ -736,7 +736,8 @@ async function openInsta(id){
     <p class="note">Если Instagram попросит код подтверждения — он придёт в приложение Instagram или по SMS. Введи его прямо в открывшемся окне и дождись надписи, что вход выполнен, затем закрой окно.</p>
     <details><summary class="note" style="cursor:pointer">Вход по sessionid (если не входит по паролю)</summary>
       <div class="form-row"><label>IG_SESSIONID</label><input id="igS" placeholder="скопируй из cookie Instagram" autocomplete="off"></div>
-      <p class="note">Этот способ тоже сохраняется только на твоём ПК.</p></details>`;
+      <button class="btn go" onclick="igLogin('${id}')">🔑 Войти по sessionid</button>
+      <p class="note">Этот способ тоже сохраняется только на твоём ПК. Вставь значение cookie «sessionid» из браузера, где ты вошёл в этот аккаунт.</p></details>`;
   clearTimeout(TT_TIMER); TT_TIMER = setTimeout(()=>{ if ($('#drawer').classList.contains('open') && $('#dtitle').textContent.startsWith('📸')) openInsta(id); }, 12000);
 }
 async function igLogin(id){

@@ -157,7 +157,25 @@ async function verify(){const r=await p('/auth/email/verify',{req:R,code:documen
 }
 
 // ---------------------------------------------------------------- роутер
+// Ежедневная сводка (cron, 19:00 по Берлину): если админ сохранил /digest — шлём всем с активной подпиской один раз.
+async function dailyDigest(env) {
+  if (String(await opt(env, "digest_pending")) !== "1") return;
+  const text = await opt(env, "digest_text");
+  if (!text) return;
+  const today = new Date().toISOString().slice(0, 10);
+  const { results: subs } = await env.DB.prepare(
+    "SELECT DISTINCT u.email AS email FROM users u JOIN licenses l ON l.user_id = u.id " +
+    "WHERE u.email LIKE 'tg:%' AND l.revoked = 0 AND (l.until = '' OR l.until IS NULL OR l.until >= ?)").bind(today).all();
+  for (const s of subs) {
+    await tg(env, "sendMessage", { chat_id: s.email.slice(3), text: "📰 " + text });
+    await new Promise(r => setTimeout(r, 60));    // не чаще ~15 сообщений в секунду
+  }
+  await opt(env, "digest_pending", 0);
+}
 export default {
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(dailyDigest(env));
+  },
   async fetch(request, env) {
     const url = new URL(request.url), path = url.pathname;
     const body = request.method === "POST" ? await request.json().catch(() => ({})) : {};
@@ -441,6 +459,12 @@ export default {
         if (t.startsWith("/revoke")) {
           await env.DB.prepare("UPDATE licenses SET revoked=1 WHERE id=?").bind(Number(arg[0] || 0)).run();
           await say(`⛔ Ключ #${arg[0]} отозван`, { reply_markup: await menu() });
+          return json({ ok: true });
+        }
+        if (t.startsWith("/digest ")) {
+          await opt(env, "digest_text", t.slice(8).trim().slice(0, 3000));
+          await opt(env, "digest_pending", 1);
+          await say("🗓 Сводка сохранена — уйдёт подписчикам сегодня в 19:00 по Берлину", { reply_markup: await menu() });
           return json({ ok: true });
         }
         if (t.startsWith("/news ")) {

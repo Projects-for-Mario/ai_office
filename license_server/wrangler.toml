@@ -2,6 +2,9 @@ name = "ai-office-license"
 main = "src/index.js"
 compatibility_date = "2025-06-01"
 
+[triggers]
+crons = ["0 18 * * *"]   # 19:00 по Берлину (зимой); летом "0 17 * * *"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "ai_office_license"

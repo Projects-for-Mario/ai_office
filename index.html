@@ -1098,7 +1098,13 @@ async function loadSettings(){
     <div style="display:flex;gap:6px;margin:6px 0 4px"><input id="ch_new" placeholder="t.me/имя, @имя или номер -100…">
       <button class="btn go" onclick="chAdd()">＋ Добавить</button></div>
     <p class="note">Аккаунт агента в Telegram должен быть подписан на канал. Приватный канал — впиши его номер (-100…). После изменения агент перезапустится сам.</p><hr>` : '';
-  $('#dbody').innerHTML = chHTML + `<p class="empty">Ключи и пароли здесь не показываются и не меняются. После сохранения перезапусти агента.</p>` +
+  const loginHTML = `<h4>🔑 Вход в соцсети</h4>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 4px">
+      <button class="btn go" onclick="openInsta(CUR)">📸 Instagram</button>
+      <button class="btn go" onclick="openTikTok(CUR)">🎵 TikTok</button>
+      <button class="btn go" onclick="openYouTube(CUR)">▶ YouTube</button></div>
+    <p class="note">Вход, повторный вход и вход по sessionid, если Instagram не пускает по паролю. Пароли и сессии хранятся только на этом ПК.</p>`;
+  $('#dbody').innerHTML = loginHTML + chHTML + `<p class="empty">Ключи и пароли здесь не показываются и не меняются. После сохранения перезапусти агента.</p>` +
    r.items.map(s=>`<div class="form-row"><label>${esc(s.label)} <code style="opacity:.6">${s.key}</code></label>
      <div style="display:flex;gap:6px"><input value="${esc(s.value)}" id="set_${s.key}"><button class="btn go" onclick="saveSet('${s.key}')">💾</button></div></div>`).join('');
 }

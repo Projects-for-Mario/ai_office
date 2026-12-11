@@ -203,7 +203,7 @@ function viewHome(){
     ${S.agents.length ? `<h3>📺 Каналы-нарезки <span class="muted" style="font-weight:400">— каналы, которые ведут агенты: публикации, TikTok, YouTube и нарезки</span></h3>
       <div class="grid">${S.agents.map(a => `
       <div class="card"><div class="ws-h"><span class="em">${a.type === 'rehab' ? '📺' : '😂'}</span><div style="flex:1"><b style="font-size:16px">${esc(a.name)}</b><div class="muted">${a.instagram ? '@' + esc(a.instagram) : 'канал'}</div></div></div>
-      <div class="row" style="margin-top:12px"><button class="btn go" onclick="panel('agent:${a.id}:overview')">📂 Открыть</button><button class="btn" onclick="panel('tiktok:${a.id}')">🎵 TikTok</button><button class="btn" onclick="panel('youtube:${a.id}')">▶ YouTube</button><button class="btn" onclick="clipToggle('${a.id}')">🎬 Нарезки</button></div><div id="clip-${a.id}" style="display:none;margin-top:12px"></div></div>`).join('')}</div>` : ''}`;
+      <div class="row" style="margin-top:12px"><button class="btn go" onclick="panel('agent:${a.id}:overview')">📂 Открыть</button><button class="btn" onclick="panel('instagram:${a.id}')">📸 Instagram</button><button class="btn" onclick="panel('tiktok:${a.id}')">🎵 TikTok</button><button class="btn" onclick="panel('youtube:${a.id}')">▶ YouTube</button><button class="btn" onclick="clipToggle('${a.id}')">🎬 Нарезки</button></div><div id="clip-${a.id}" style="display:none;margin-top:12px"></div></div>`).join('')}</div>` : ''}`;
   timer = setInterval(async () => { if (!location.hash.slice(1) && !clipOpen()) { await load(); if (!document.querySelector('.modal.open')) viewHome(); } }, 8000);
 }
 function panel(goTo){   // старые панели (TikTok, YouTube, агенты) — внутри офиса

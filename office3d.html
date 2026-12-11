@@ -642,7 +642,8 @@ function cardActs(p) {
     const a = p.agent, on = a.running;
     h += B(on ? '■ Остановить цех' : '▶ Запустить цех', `agentAct('${a.id}','${on ? 'stop' : 'start'}')`, on ? '' : 'go')
        + B('📋 Цех', `openPanel('/classic?embed=1#go=agent:${a.id}:log')`) + B('🎵 TikTok', `openPanel('/classic?embed=1#go=tiktok:${a.id}')`)
-       + B('▶ YouTube', `openPanel('/classic?embed=1#go=youtube:${a.id}')`) + B('⚙ Настройки', `openPanel('/classic?embed=1#go=agent:${a.id}:settings')`);
+       + B('▶ YouTube', `openPanel('/classic?embed=1#go=youtube:${a.id}')`) + B('⚙ Настройки', `openPanel('/classic?embed=1#go=agent:${a.id}:settings')`)
+       + B('🎬 Нарезки', `openPanel('/studio?embed=1#clips/${a.id}')`);
     if (p.name === 'Оптимизатор' || p.name === 'Контролёр') h += B('▶ Проверить сейчас', `staffRun('${p.name === 'Оптимизатор' ? 'opt' : 'qa'}','${a.id}')`);
   }
   if (p.id.startsWith('staff:')) {

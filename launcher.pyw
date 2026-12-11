@@ -200,7 +200,35 @@ def tray():
     icon.run()
 
 
+_window_lock = None
+
+
+def first_window() -> bool:
+    """Одно окно офиса на ПК: второй двойной щелчок по ярлыку не запускает ещё одну копию."""
+    global _window_lock
+    try:
+        import ctypes
+        _window_lock = ctypes.windll.kernel32.CreateMutexW(None, False, "AIOffice_window")
+        return ctypes.windll.kernel32.GetLastError() != 183
+    except Exception:
+        return True
+
+
+def already_open_note():
+    try:
+        import ctypes
+        # MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST
+        ctypes.windll.user32.MessageBoxW(None, "ИИ-офис уже запущен.\n\nОкно офиса открыто (или открывается) — второй раз запускать не нужно. "
+                                         "Если окна не видно, найди его на панели задач или открой через значок у часов.",
+                                         "ИИ-офис", 0x40 | 0x10000 | 0x40000)
+    except Exception:
+        pass
+
+
 def main():
+    if not first_window():
+        already_open_note()
+        return
     p = port()
     for _ in range(20):                  # порт занят другим офисом (например, основным) — берём следующий
         if who(p) is not False:

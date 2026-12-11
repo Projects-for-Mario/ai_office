@@ -60,7 +60,7 @@
   .it { background:var(--card2); border-radius:11px; padding:10px 12px; margin-bottom:9px; cursor:pointer; border:1px solid transparent; transition:border-color .12s; }
   .it:hover { border-color:var(--accent2); } .it b { display:block; font-size:13px; margin-bottom:3px; }
   .it img { width:100%; border-radius:9px; margin-top:7px; max-height:160px; object-fit:cover; }
-  textarea, input[type=text], input[type=number], input[type=password], select { width:100%; border:1px solid var(--line); border-radius:10px; padding:9px 11px; font:inherit; background:#16131f; color:var(--ink); }
+  textarea, input[type=text], input[type=number], input[type=password], input[type=date], select { width:100%; border:1px solid var(--line); border-radius:10px; padding:9px 11px; font:inherit; background:#16131f; color:var(--ink); }
   textarea:focus, input:focus, select:focus { outline:none; border-color:var(--accent2); }
   textarea { min-height:80px; resize:vertical; }
   select option { background:#1f1c2b; }
@@ -134,6 +134,7 @@ async function route(){
   if (h[0] === 'new') return viewNew(false);
   if (h[0] === 'tools') return viewTools();
   if (h[0] === 'office') return viewOffice();
+  if (h[0] === 'clips' && h[1]) { viewHome(); clipToggle(h[1]); const b = document.getElementById('clip-' + h[1]); if (b) b.scrollIntoView({block:'start'}); return; }
   return viewHome();
 }
 
@@ -174,7 +175,7 @@ function viewHome(){
         </div>
         <div class="muted" style="margin-top:18px;font-size:13px">Нужна помощь или активация — «☰ Меню» → «Помощь» (там контакт в Telegram).</div>
       </div>`;
-    timer = setInterval(async () => { if (!location.hash.slice(1)) { await load(); if (!document.querySelector('.modal.open') && (S.workshops.length || S.agents.length)) viewHome(); } }, 8000);
+    timer = setInterval(async () => { if (!location.hash.slice(1) && !clipOpen()) { await load(); if (!document.querySelector('.modal.open') && (S.workshops.length || S.agents.length)) viewHome(); } }, 8000);
     return;
   }
   $('#view').innerHTML = `
@@ -199,11 +200,11 @@ function viewHome(){
       <div class="card click" onclick="go('new')" style="display:grid;place-items:center;min-height:180px;border-style:dashed;border-color:#3a3550">
         <div style="text-align:center"><div style="font-size:34px">➕</div><b style="font-size:16px">Новый цех</b><div class="muted" style="max-width:200px">опиши словами, что за ролики нужны — ИИ соберёт конвейер и сотрудников</div></div></div>
     </div>
-    ${S.agents.length ? `<h3>📺 Каналы-нарезки <span class="muted" style="font-weight:400">— мои первые автоканалы (управление по-старому)</span></h3>
+    ${S.agents.length ? `<h3>📺 Каналы-нарезки <span class="muted" style="font-weight:400">— каналы, которые ведут агенты: публикации, TikTok, YouTube и нарезки</span></h3>
       <div class="grid">${S.agents.map(a => `
       <div class="card"><div class="ws-h"><span class="em">${a.type === 'rehab' ? '📺' : '😂'}</span><div style="flex:1"><b style="font-size:16px">${esc(a.name)}</b><div class="muted">${a.instagram ? '@' + esc(a.instagram) : 'канал'}</div></div></div>
       <div class="row" style="margin-top:12px"><button class="btn go" onclick="panel('agent:${a.id}:overview')">📂 Открыть</button><button class="btn" onclick="panel('tiktok:${a.id}')">🎵 TikTok</button><button class="btn" onclick="panel('youtube:${a.id}')">▶ YouTube</button><button class="btn" onclick="clipToggle('${a.id}')">🎬 Нарезки</button></div><div id="clip-${a.id}" style="display:none;margin-top:12px"></div></div>`).join('')}</div>` : ''}`;
-  timer = setInterval(async () => { if (!location.hash.slice(1)) { await load(); if (!document.querySelector('.modal.open')) viewHome(); } }, 8000);
+  timer = setInterval(async () => { if (!location.hash.slice(1) && !clipOpen()) { await load(); if (!document.querySelector('.modal.open')) viewHome(); } }, 8000);
 }
 function panel(goTo){   // старые панели (TikTok, YouTube, агенты) — внутри офиса
   if (parent !== window) parent.postMessage({ panel: goTo }, '*'); else location.href = '/classic?embed=1#go=' + goTo;
@@ -211,6 +212,7 @@ function panel(goTo){   // старые панели (TikTok, YouTube, аген�
 // ── Нарезки прямо в карточке канала (без старой панели) ──
 const CL_ST = {new:'⏳ в очереди', download:'⬇ скачиваю', transcribe:'📝 расшифровка', pick:'🧠 выбираю моменты', cut:'✂ режу', ready:'✅ готово', failed:'⚠️ ошибка'};
 const clMM = s => `${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
+function clipOpen(){ return [...document.querySelectorAll('[id^="clip-"]')].some(b => b.style.display !== 'none'); }
 function clipToggle(id){
   const box = document.getElementById('clip-' + id); if (!box) return;
   if (box.style.display === 'none') { box.style.display = ''; clipForm(id); clipLoad(id); }
@@ -221,12 +223,12 @@ function clipForm(id){
   if (box.dataset.ready) return; box.dataset.ready = '1';
   box.innerHTML = `
     <div class="muted" style="font-size:13px;margin-bottom:8px">Вставь ссылку на видео YouTube (youtube.com/watch?v=… или youtu.be/…). Офис скачает видео, выберет лучшие моменты и поставит клипы в TikTok каждые 2 часа.</div>
-    <input id="cl-${id}-url" placeholder="Ссылка на видео YouTube" style="width:100%;margin-bottom:6px">
-    <input id="cl-${id}-name" placeholder="Название (для себя)" style="width:100%;margin-bottom:6px">
-    <input id="cl-${id}-tags" placeholder="Хэштеги, например #городкрыс #шоу" style="width:100%;margin-bottom:6px">
-    <input id="cl-${id}-mention" placeholder="Упоминание в описании, например «Полный выпуск — на канале …»" style="width:100%;margin-bottom:6px">
-    <input id="cl-${id}-rules" placeholder="Что брать и что нельзя (финал, спойлеры…)" style="width:100%;margin-bottom:6px">
-    <div style="display:flex;gap:6px;margin-bottom:6px"><input id="cl-${id}-count" type="number" value="12" style="width:90px" title="Сколько клипов"><input id="cl-${id}-ends" type="date" title="Конец кампании"></div>
+    <input type="text" id="cl-${id}-url" placeholder="Ссылка на видео YouTube" style="width:100%;margin-bottom:6px">
+    <input type="text" id="cl-${id}-name" placeholder="Название (для себя)" style="width:100%;margin-bottom:6px">
+    <input type="text" id="cl-${id}-tags" placeholder="Хэштеги, например #городкрыс #шоу" style="width:100%;margin-bottom:6px">
+    <input type="text" id="cl-${id}-mention" placeholder="Упоминание в описании, например «Полный выпуск — на канале …»" style="width:100%;margin-bottom:6px">
+    <input type="text" id="cl-${id}-rules" placeholder="Что брать и что нельзя (финал, спойлеры…)" style="width:100%;margin-bottom:6px">
+    <div style="display:flex;gap:6px;margin-bottom:6px"><input id="cl-${id}-count" type="number" value="12" style="width:90px" title="Сколько клипов"><input id="cl-${id}-ends" type="date" title="Конец кампании (необязательно)" style="flex:1"></div>
     <button class="btn go" onclick="clipStart('${id}')">▶ Нарезать и поставить в TikTok</button>
     <div id="cl-${id}-msg" class="muted" style="margin:6px 0;font-size:13px"></div>
     <div id="cl-${id}-list"></div>
@@ -234,7 +236,7 @@ function clipForm(id){
       <b>👀 Слежу за каналами YouTube</b>
       <div class="muted" style="font-size:13px">Вставь ссылку на канал (youtube.com/@имя). Каждый новый выпуск офис сам нарежет.</div>
       <div id="cl-${id}-watch" style="margin-top:6px"></div>
-      <div style="display:flex;gap:6px;margin-top:6px"><input id="cl-${id}-wurl" placeholder="Ссылка на канал, например youtube.com/@имя" style="flex:1"><button class="btn" onclick="clipWatch('${id}')">＋ Следить</button></div>
+      <div style="display:flex;gap:6px;margin-top:6px"><input type="text" id="cl-${id}-wurl" placeholder="Ссылка на канал, например youtube.com/@имя" style="flex:1"><button class="btn" onclick="clipWatch('${id}')">＋ Следить</button></div>
     </div>`;
 }
 function clipMsg(id, text, bad){
@@ -252,12 +254,13 @@ async function clipLoad(id){
       ${c.status === 'failed' ? `<button class="btn" onclick="clipRetry(${c.id},'${id}')">↻ Попробовать снова</button>` : ''}
       ${c.status === 'ready' ? `<button class="btn" onclick="clipMore(${c.id},'${id}')">➕ Ещё 12 нарезок</button>` : ''}
     </div>`).join('') || '<div class="muted" style="font-size:13px">Пока нарезок нет.</div>';
-  watch.innerHTML = (m.watch || []).map(w => `<div style="font-size:13px">${esc(w.url)} <button class="btn" onclick="clipWatchDel(${w.id},'${id}')">✕</button></div>`).join('') || '<div class="muted" style="font-size:13px">Пока ни за кем не слежу.</div>';
+  watch.innerHTML = (m.watch || []).map(w => `<div class="row" style="justify-content:space-between;gap:8px;margin-bottom:4px"><span style="font-size:14px;overflow-wrap:anywhere;flex:1">${esc(w.url)}</span><button class="btn ghost" title="Больше не следить" onclick="clipWatchDel(${w.id},'${id}')">✕</button></div>`).join('') || '<div class="muted" style="font-size:13px">Пока ни за кем не слежу.</div>';
 }
 async function clipStart(id){
   const g = f => (document.getElementById('cl-' + id + '-' + f) || {}).value || '';
   const url = g('url').trim();
-  if (!/^https?:\/\/(www\.|m\.)?(youtube\.com\/|youtu\.be\/)/.test(url)) return clipMsg(id, 'Вставь ссылку на видео: youtube.com/watch?v=… или youtu.be/…', true);
+  if (/youtube\.com\/(@|channel\/|c\/|user\/)/.test(url)) return clipMsg(id, 'Это ссылка на канал, а не на видео. Канал вставляй ниже, в «Слежу за каналами». Сюда — ссылку на одно видео: youtube.com/watch?v=… или youtu.be/…', true);
+  if (!/^https?:\/\/(www\.|m\.)?(youtube\.com\/(watch\?|shorts\/|live\/)|youtu\.be\/)/.test(url)) return clipMsg(id, 'Вставь ссылку на видео: youtube.com/watch?v=… или youtu.be/…', true);
   clipMsg(id, '⏳ отправляю…');
   try {
     const r = await post('/api/campaign/start', {agent:id, url, name:g('name'), tags:g('tags'), mention:g('mention'), rules:g('rules'), count:g('count'), ends:g('ends')});

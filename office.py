@@ -5964,8 +5964,8 @@ class Handler(BaseHTTPRequestHandler):
             a = agent_by_id(b.get("agent", ""))
             if not a or not b.get("url"):
                 return self._json({"msg": "Нужна ссылка на видео YouTube"})
-            if not re.match(r"^https?://(www\.|m\.)?(youtube\.com|youtu\.be)/", b["url"].strip()):
-                return self._json({"msg": "Нужна ссылка на видео YouTube (youtube.com/… или youtu.be/…)"})
+            if not re.match(r"^https?://(www\.|m\.)?(youtube\.com/(watch\?|shorts/|live/)|youtu\.be/)", b["url"].strip()):
+                return self._json({"msg": "Нужна ссылка на одно видео YouTube (youtube.com/watch?v=… или youtu.be/…). Ссылку на канал добавляй в «Слежу за каналами»"})
             if not ai_ok():
                 return self._json({"msg": "Для выбора моментов нужен Claude Code на ПК — войди в него (claude → /login)"})
             _rules0, _tags0 = agent_camp_defaults(a["id"])

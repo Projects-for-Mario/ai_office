@@ -6414,6 +6414,23 @@ def kill_office_procs() -> int:
     return n
 
 
+def _kill_tray():
+    """Закрыть значок офиса у часов (отдельный процесс launcher.pyw --tray). kill_office_procs его намеренно пропускает."""
+    if not IS_WIN:
+        return
+    ps = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*launcher.pyw*' -and "
+          "$_.CommandLine -like '*--tray*' } | ForEach-Object { $_.ProcessId }")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=30, creationflags=0x08000000).stdout
+        for line in out.splitlines():
+            pid = line.strip()
+            if pid.isdigit():
+                subprocess.run(["taskkill", "/PID", pid, "/T", "/F"], capture_output=True, creationflags=0x08000000)
+    except Exception as e:
+        log(f"выключение значка: {e}")
+
+
 def office_shutdown():
     """Кнопка ⏻ / значок у часов: выключить всё — агенты, загрузки TikTok/YouTube, задания цехов, браузеры — и сам офис.
     Агенты запомнены как «работали» — при следующем открытии ярлыком они включатся снова."""
@@ -6423,6 +6440,7 @@ def office_shutdown():
                 ometa(f"want:{a['id']}", "1")
         studio_ws.OFFLINE = True               # новые этапы цехов не начинаем
         n = kill_office_procs()
+        _kill_tray()                           # значок у часов — отдельный процесс, закрываем его сразу (не ждём авто-закрытия)
         log(f"офис выключен: остановлено процессов — {n}")
     except Exception as e:
         log(f"выключение: {e}")

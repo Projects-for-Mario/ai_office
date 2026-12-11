@@ -290,7 +290,7 @@ def agent_cmd(eid: str, tools: list[str] | None, cwd: Path, edit: bool, model: s
         of = out_file or Path(tempfile.gettempdir()) / f"codex_{int(time.time() * 1000)}.txt"
         args = ["exec", "--skip-git-repo-check", "--cd", str(cwd), "-o", str(of)]
         # правки: песочница «запись в рабочей папке» + сеть (цехам нужно качать видео/пакеты); тексты — только чтение
-        args += ["--full-auto", "-c", "sandbox_workspace_write.network_access=true"] if edit else ["--sandbox", "read-only"]
+        args += ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"] if edit else ["--sandbox", "read-only"]
         for d in add_dirs:
             args += ["--add-dir", str(d)]
         if model:

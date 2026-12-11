@@ -562,14 +562,36 @@ def _put(dst: Path, data: bytes):
     tmp.write_bytes(data)
     try:
         os.replace(tmp, dst)
+        return
     except PermissionError:
-        old = dst.with_name(f"{dst.name}.{int(time.time())}.aio_old")
-        os.replace(dst, old)
-        os.replace(tmp, dst)
+        pass
+    # файл занят (загруженный .pyd или удерживаемый, напр. office.ico) — пробуем переименовать старый и подложить новый
+    for _ in range(3):
+        try:
+            old = dst.with_name(f"{dst.name}.{int(time.time() * 1000)}.aio_old")
+            os.replace(dst, old)
+            os.replace(tmp, dst)
+            return
+        except OSError:
+            time.sleep(0.3)
+    # жёстко заблокирован (office.ico держит запущенный офис) — не срываем обновление:
+    # оставляем *.aio_new, его подложит _cleanup_old при следующем запуске
+    log(f"{dst.name} заменится при перезапуске (сейчас занят другим процессом)")
 
 
 def _cleanup_old():
-    for f in list(BASE.glob("*.aio_old")) + list(BASE.glob("*.aio_new")):
+    # сначала подложить файлы, которые не удалось заменить на ходу (были заняты, напр. office.ico) —
+    # сейчас прежний процесс уже вышел, файл свободен
+    for f in list(BASE.glob("*.aio_new")):
+        dst = f.with_name(f.name[:-len(".aio_new")])
+        try:
+            os.replace(f, dst)
+        except OSError:
+            try:
+                f.unlink()
+            except OSError:
+                pass
+    for f in list(BASE.glob("*.aio_old")):
         try:
             f.unlink()
         except OSError:

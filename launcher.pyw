@@ -191,9 +191,9 @@ def tray():
     def watch():
         miss = 0
         while True:
-            time.sleep(5)
+            time.sleep(2)
             miss = 0 if alive(p) else miss + 1
-            if miss >= 3:
+            if miss >= 2:                      # офис не отвечает ~4 сек — убираем значок из трея сами
                 icon.stop()
                 return
     threading.Thread(target=watch, daemon=True).start()

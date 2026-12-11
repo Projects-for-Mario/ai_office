@@ -106,7 +106,12 @@ def native_window(url: str) -> bool:
             def close(self):
                 for w in list(webview.windows):
                     w.destroy()
-        webview.create_window(title, url, width=1500, height=920, min_size=(900, 600), background_color="#15131D", js_api=Api())
+
+            def full(self):          # кнопка ⛶ / F11 в офисе: полный экран ⇄ обычное окно
+                for w in list(webview.windows):
+                    w.toggle_fullscreen()
+        webview.create_window(title, url, width=1500, height=920, min_size=(900, 600), background_color="#15131D", js_api=Api(),
+                              fullscreen=True)
         webview.start(set_icon, gui="edgechromium", private_mode=False, storage_path=str(prof))
         return True
     except Exception:

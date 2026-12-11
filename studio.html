@@ -202,12 +202,82 @@ function viewHome(){
     ${S.agents.length ? `<h3>📺 Каналы-нарезки <span class="muted" style="font-weight:400">— мои первые автоканалы (управление по-старому)</span></h3>
       <div class="grid">${S.agents.map(a => `
       <div class="card"><div class="ws-h"><span class="em">${a.type === 'rehab' ? '📺' : '😂'}</span><div style="flex:1"><b style="font-size:16px">${esc(a.name)}</b><div class="muted">${a.instagram ? '@' + esc(a.instagram) : 'канал'}</div></div></div>
-      <div class="row" style="margin-top:12px"><button class="btn go" onclick="panel('agent:${a.id}:overview')">📂 Открыть</button><button class="btn" onclick="panel('tiktok:${a.id}')">🎵 TikTok</button><button class="btn" onclick="panel('youtube:${a.id}')">▶ YouTube</button></div></div>`).join('')}</div>` : ''}`;
+      <div class="row" style="margin-top:12px"><button class="btn go" onclick="panel('agent:${a.id}:overview')">📂 Открыть</button><button class="btn" onclick="panel('tiktok:${a.id}')">🎵 TikTok</button><button class="btn" onclick="panel('youtube:${a.id}')">▶ YouTube</button><button class="btn" onclick="clipToggle('${a.id}')">🎬 Нарезки</button></div><div id="clip-${a.id}" style="display:none;margin-top:12px"></div></div>`).join('')}</div>` : ''}`;
   timer = setInterval(async () => { if (!location.hash.slice(1)) { await load(); if (!document.querySelector('.modal.open')) viewHome(); } }, 8000);
 }
 function panel(goTo){   // старые панели (TikTok, YouTube, агенты) — внутри офиса
   if (parent !== window) parent.postMessage({ panel: goTo }, '*'); else location.href = '/classic?embed=1#go=' + goTo;
 }
+// ── Нарезки прямо в карточке канала (без старой панели) ──
+const CL_ST = {new:'⏳ в очереди', download:'⬇ скачиваю', transcribe:'📝 расшифровка', pick:'🧠 выбираю моменты', cut:'✂ режу', ready:'✅ готово', failed:'⚠️ ошибка'};
+const clMM = s => `${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
+function clipToggle(id){
+  const box = document.getElementById('clip-' + id); if (!box) return;
+  if (box.style.display === 'none') { box.style.display = ''; clipForm(id); clipLoad(id); }
+  else box.style.display = 'none';
+}
+function clipForm(id){
+  const box = document.getElementById('clip-' + id);
+  if (box.dataset.ready) return; box.dataset.ready = '1';
+  box.innerHTML = `
+    <div class="muted" style="font-size:13px;margin-bottom:8px">Вставь ссылку на видео YouTube (youtube.com/watch?v=… или youtu.be/…). Офис скачает видео, выберет лучшие моменты и поставит клипы в TikTok каждые 2 часа.</div>
+    <input id="cl-${id}-url" placeholder="Ссылка на видео YouTube" style="width:100%;margin-bottom:6px">
+    <input id="cl-${id}-name" placeholder="Название (для себя)" style="width:100%;margin-bottom:6px">
+    <input id="cl-${id}-tags" placeholder="Хэштеги, например #городкрыс #шоу" style="width:100%;margin-bottom:6px">
+    <input id="cl-${id}-mention" placeholder="Упоминание в описании, например «Полный выпуск — на канале …»" style="width:100%;margin-bottom:6px">
+    <input id="cl-${id}-rules" placeholder="Что брать и что нельзя (финал, спойлеры…)" style="width:100%;margin-bottom:6px">
+    <div style="display:flex;gap:6px;margin-bottom:6px"><input id="cl-${id}-count" type="number" value="12" style="width:90px" title="Сколько клипов"><input id="cl-${id}-ends" type="date" title="Конец кампании"></div>
+    <button class="btn go" onclick="clipStart('${id}')">▶ Нарезать и поставить в TikTok</button>
+    <div id="cl-${id}-msg" class="muted" style="margin:6px 0;font-size:13px"></div>
+    <div id="cl-${id}-list"></div>
+    <div style="margin-top:12px;border-top:1px solid #2a2a3a;padding-top:10px">
+      <b>👀 Слежу за каналами YouTube</b>
+      <div class="muted" style="font-size:13px">Вставь ссылку на канал (youtube.com/@имя). Каждый новый выпуск офис сам нарежет.</div>
+      <div id="cl-${id}-watch" style="margin-top:6px"></div>
+      <div style="display:flex;gap:6px;margin-top:6px"><input id="cl-${id}-wurl" placeholder="Ссылка на канал, например youtube.com/@имя" style="flex:1"><button class="btn" onclick="clipWatch('${id}')">＋ Следить</button></div>
+    </div>`;
+}
+function clipMsg(id, text, bad){
+  const m = document.getElementById('cl-' + id + '-msg'); if (!m) return;
+  m.textContent = text; m.style.color = bad ? '#ff8a8a' : '#9ae6b4';
+}
+async function clipLoad(id){
+  let m; try { m = await (await fetch('/api/campaigns?agent=' + encodeURIComponent(id), {cache:'no-store'})).json(); } catch(e) { return; }
+  const list = document.getElementById('cl-' + id + '-list'), watch = document.getElementById('cl-' + id + '-watch');
+  if (!list || !watch) return;
+  list.innerHTML = (m.items || []).map(c => `
+    <div style="margin:8px 0;padding:8px;border-radius:8px;background:#161622;font-size:13px">
+      <b>${esc(c.name)}</b> · ${CL_ST[c.status] || c.status}${c.status !== 'ready' && c.note ? ' — ' + esc(c.note) : ''}${c.ends ? ' · до ' + esc(c.ends) : ''}
+      ${(c.clips || []).map((k, i) => `<div>${String(i + 1).padStart(2)}. ${clMM(k.start)}–${clMM(k.end)} ${esc(k.title)} · ${k.tt === 'done' && k.tt_id ? `✅ <a href="https://www.tiktok.com/@${esc(m.user)}/video/${k.tt_id}" target="_blank">ссылка</a>` : k.tt === 'scheduled' ? '🗓 в очереди' : '⏳ ждёт'}</div>`).join('')}
+      ${c.status === 'failed' ? `<button class="btn" onclick="clipRetry(${c.id},'${id}')">↻ Попробовать снова</button>` : ''}
+      ${c.status === 'ready' ? `<button class="btn" onclick="clipMore(${c.id},'${id}')">➕ Ещё 12 нарезок</button>` : ''}
+    </div>`).join('') || '<div class="muted" style="font-size:13px">Пока нарезок нет.</div>';
+  watch.innerHTML = (m.watch || []).map(w => `<div style="font-size:13px">${esc(w.url)} <button class="btn" onclick="clipWatchDel(${w.id},'${id}')">✕</button></div>`).join('') || '<div class="muted" style="font-size:13px">Пока ни за кем не слежу.</div>';
+}
+async function clipStart(id){
+  const g = f => (document.getElementById('cl-' + id + '-' + f) || {}).value || '';
+  const url = g('url').trim();
+  if (!/^https?:\/\/(www\.|m\.)?(youtube\.com\/|youtu\.be\/)/.test(url)) return clipMsg(id, 'Вставь ссылку на видео: youtube.com/watch?v=… или youtu.be/…', true);
+  clipMsg(id, '⏳ отправляю…');
+  try {
+    const r = await post('/api/campaign/start', {agent:id, url, name:g('name'), tags:g('tags'), mention:g('mention'), rules:g('rules'), count:g('count'), ends:g('ends')});
+    clipMsg(id, r.msg, !/^(Начал|Добавил)/.test(r.msg));
+    setTimeout(() => clipLoad(id), 1500);
+  } catch (e) { clipMsg(id, 'Нет связи с офисом — попробуй ещё раз', true); }
+}
+async function clipWatch(id){
+  const url = (document.getElementById('cl-' + id + '-wurl').value || '').trim();
+  if (!/^https?:\/\/(www\.|m\.)?youtube\.com\/(@|channel\/|c\/|user\/)/.test(url)) return clipMsg(id, 'Нужна ссылка на канал вида youtube.com/@имя. Ссылка на видео сюда не подходит.', true);
+  clipMsg(id, '⏳ проверяю канал на YouTube…');
+  try {
+    const r = await post('/api/watch/add', {agent:id, url});
+    clipMsg(id, r.msg, !/^(Слежу|Этот канал)/.test(r.msg));
+    setTimeout(() => clipLoad(id), 1000);
+  } catch (e) { clipMsg(id, 'Нет связи с офисом — попробуй ещё раз', true); }
+}
+async function clipMore(cid, id){ const r = await post('/api/campaign/more', {id:cid, count:12}); clipMsg(id, r.msg); setTimeout(() => clipLoad(id), 1500); }
+async function clipRetry(cid, id){ const r = await post('/api/campaign/retry', {id:cid}); clipMsg(id, r.msg); setTimeout(() => clipLoad(id), 1500); }
+async function clipWatchDel(wid, id){ const r = await post('/api/watch/del', {id:wid}); clipMsg(id, r.msg); setTimeout(() => clipLoad(id), 800); }
 function openAIWizard(){   // мастер подключения ИИ живёт в самом офисе (3D)
   if (parent !== window) parent.postMessage({ aiwizard: true }, '*'); else location.href = '/#ai';
 }

@@ -341,7 +341,7 @@ async function viewWs(id){
         <button class="btn" onclick="tuneBox('${id}')" title="Опиши словами, что добавить или поменять — архитектор перестроит цех">✨ Доработать цех</button>
         <button class="btn" onclick="go('ws/${id}/settings')">🔑 Вход в соцсети и настройки</button>
         <button class="btn bad" onclick="archiveWs('${id}')" title="Убрать этот цех в архив (файлы останутся в workshops/_archive)">🗑 Удалить цех</button></div></div>
-    ${w.goal ? `<p class="muted" style="margin-top:-6px">${esc(w.goal)}</p>` : ''}
+    ${w.goal ? `<p class="muted" style="margin:10px 0 4px">${esc(w.goal)}</p>` : ''}
     <div class="kpis">
       <div class="kpi ${attn.length ? 'hot' : ''}"><b>${attn.length}</b><span>ждут тебя</span></div>
       <div class="kpi"><b>${flow.filter(x => x.status === 'working').length}</b><span>в работе сейчас</span></div>

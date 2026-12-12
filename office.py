@@ -2253,8 +2253,13 @@ def campaign_run(cid: int, bot=None):
                                [c["url"]],
                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=7200,
                                creationflags=nw)
-            src = next(iter(sorted(work.glob("source*.mp4"))), None)
+            # берём только склеенный файл (видео + звук). Куски вида source.f616.mp4 — это одна дорожка без звука:
+            # из них клип не собрать (так кампания #28 не собрала ни одного клипа)
+            src = work / "source.mp4" if (work / "source.mp4").exists() else None
             if not src:
+                if any(work.glob("source.f*")):
+                    raise RuntimeError("видео скачалось не полностью: звук не докачался (обрыв связи) — "
+                                       "нажми «Попробовать снова», докачаю")
                 raise RuntimeError("видео не скачалось: " + (r.stderr or r.stdout)[-300:])
         if not dur:
             dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
@@ -3557,9 +3562,9 @@ def tt_banner(a: dict, c: dict) -> Path | None:
 def tt_candidates(a: dict, limit: int = 10) -> list[dict]:
     t = READY_TABLE.get(a.get("type"))
     with olock:
-        done_ids = {r[0] for r in odb.execute("SELECT clip_id FROM tiktok_posts WHERE agent=? AND status IN ('scheduled','done','check')", (a["id"],))}
+        done_ids = {r[0] for r in odb.execute("SELECT clip_id FROM tiktok_posts WHERE agent=? AND status IN ('scheduled','done','check','skipped')", (a["id"],))}
     if clips_only(a):
-        return camp_candidates(a, done_ids)[:limit]
+        return tt_drop_stuck(a, camp_candidates(a, done_ids))[:limit]
     rows = db_query(a, f"SELECT * FROM {t} WHERE status IN ('ready','published','phone','ext') "
                        "AND file IS NOT NULL ORDER BY id DESC LIMIT 120")
     rows = [dict(r) for r in rows]
@@ -3577,7 +3582,44 @@ def tt_candidates(a: dict, limit: int = 10) -> list[dict]:
     out = [x for g in order for x in sorted(g, key=part_no)]
     # нарезки кампаний и обычные ролики — у каждых свои времена; раньше нарезки занимали всю пачку,
     # и обычные ролики Рехаба с 17.11 в TikTok не попадали
-    return camp_candidates(a, done_ids)[:limit] + out[:limit]
+    return tt_drop_stuck(a, camp_candidates(a, done_ids))[:limit] + tt_drop_stuck(a, out)[:limit]
+
+
+TT_CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
+TT_MAX_FAILS = 6        # столько неудач по вине самого ролика за 2 суток — и он больше не держит очередь
+
+
+def tt_drop_stuck(a: dict, cands: list[dict]) -> list[dict]:
+    """Убирает из очереди TikTok ролики, которые её держат:
+    • подпись или текст на японском, а канал уже на русском (японский текст вшит в само видео);
+    • ролик раз за разом не принимает TikTok. Сбои браузера (не открылся, файл занят) — не вина ролика, их не считаем."""
+    if not cands:
+        return cands
+    aid, lang = a["id"], cap_lang(a["id"])
+    since = (dt.datetime.now() - dt.timedelta(days=2)).isoformat(timespec="minutes")
+    with olock:
+        fails = dict(odb.execute(
+            "SELECT clip_id, count(*) FROM tiktok_posts WHERE agent=? AND status='failed' AND sent_at>=? "
+            "AND note NOT LIKE '%TargetClosed%' AND note NOT LIKE '%WinError 32%' AND note NOT LIKE '%launch_persistent%' "
+            "AND note NOT LIKE '%Войти заново%' GROUP BY clip_id", (aid, since)).fetchall())
+    keep, now = [], dt.datetime.now().isoformat(timespec="minutes")
+    for c in cands:
+        why = ""
+        if lang != "ja" and TT_CJK.search(str(c.get("caption") or "") + str(c.get("hook") or "") + str(c.get("title") or "")):
+            why = "подпись и текст на японском, а канал на русском — пропущен"
+        elif fails.get(c["id"], 0) >= TT_MAX_FAILS:
+            why = f"TikTok не принял его {fails[c['id']]} раз подряд — пропущен, чтобы не держать очередь"
+        if not why:
+            keep.append(c)
+            continue
+        with olock:
+            odb.execute("INSERT INTO tiktok_posts(agent, clip_id, status, sent_at, done_at, caption, slot, note) "
+                        "VALUES(?,?,?,?,?,?,?,?)", (aid, c["id"], "skipped", now, now, str(c.get("caption") or "")[:500], "", why))
+            if c["id"] < 0:
+                odb.execute("UPDATE camp_clips SET status='skipped' WHERE id=?", (-c["id"],))
+            odb.commit()
+        log(f"{a['name']}: TikTok — ролик [{c['id']}] {why}")
+    return keep
 
 
 def tiktok_auto_plan(a: dict, bot=None) -> str:

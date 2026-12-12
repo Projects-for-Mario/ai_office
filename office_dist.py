@@ -532,7 +532,7 @@ def check(force: bool = False) -> dict:
     c = cfg()
     if c.get("UPDATE_SOURCE") == "self":
         return {"ok": False, "msg": "это офис-источник обновлений"}
-    if not force and time.time() - STATE["checked"] < 2 * 3600:
+    if not force and time.time() - STATE["checked"] < 9 * 60:      # проверка — короткий запрос, раз в 10 минут
         return {"ok": True, "update": STATE["update"]}
     STATE["checked"] = time.time()
     try:
@@ -678,13 +678,13 @@ def apply() -> str:
 
 
 def loop():
-    time.sleep(120)
+    time.sleep(60)
     while True:
         try:
             check()
         except Exception:
             pass
-        time.sleep(1800)
+        time.sleep(600)           # новая версия ставится сама в течение ~10 минут после выхода
 
 
 def start():

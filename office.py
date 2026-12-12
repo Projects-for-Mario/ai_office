@@ -1649,7 +1649,21 @@ def ig_login(aid: str, username: str = "", password: str = "", sessionid: str = 
                          "или по SMS, введи его прямо в этом окне. Когда окно напишет, что вход выполнен — закрой его.")
     start_agent(a, ["--login"])
     log(f"{a['name']}: открыт вход в Instagram")
+    threading.Thread(target=_relaunch_after_login, args=(a,), daemon=True).start()
     return IG_LOGIN_MSG[aid]
+
+
+def _relaunch_after_login(a: dict):
+    """После окна входа в Instagram агент сам возвращается к работе — не нужно жать «Запустить» вручную."""
+    time.sleep(8)
+    t0 = time.time()
+    while time.time() - t0 < 30 * 60 and agent_pids(a, main_only=False):
+        if agent_pids(a):            # основной режим уже работает (например, его запустили вручную)
+            return
+        time.sleep(4)
+    if not agent_pids(a):
+        log(f"{a['name']}: вход в Instagram закрыт — снова запускаю агента")
+        start_agent(a)
 
 
 def tt_auto(a: dict) -> bool:
@@ -2015,12 +2029,17 @@ def _camp_render(src: Path, segments: list[tuple[float, float]], hook: str, all_
         zoom = 0.64
     vf = ("[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=24:2,eq=brightness=-0.08[bg];"
           f"[0:v]crop=trunc(iw*{zoom:.2f}/2)*2:ih,scale=1080:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2+40,ass=_subs.ass[v]")
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", joined.name, "-filter_complex", vf, "-map", "[v]", "-map",
-                    "0:a", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "160k",
-                    "-movflags", "+faststart", str(out.resolve())], cwd=str(work), timeout=1800, creationflags=nw)
+    r_ = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", joined.name, "-filter_complex", vf, "-map", "[v]", "-map",
+                         "0:a", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "160k",
+                         "-movflags", "+faststart", str(out.resolve())], cwd=str(work), timeout=1800, creationflags=nw,
+                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     for p_ in parts + [joined, lst]:
         p_.unlink(missing_ok=True)
-    return out.exists() and out.stat().st_size > 100000
+    ok_ = out.exists() and out.stat().st_size > 100000
+    if not ok_:
+        why_ = (r_.stderr or "").strip().splitlines()
+        log(f"нарезка: ffmpeg не собрал клип — {why_[-1][:240] if why_ else 'без сообщения (нет исходного куска?)'}")
+    return ok_
 
 
 def campaign_add(agent: str, url: str, name: str, rules: str, tags: str, mention: str, count: int = 12, ends: str = "") -> int:

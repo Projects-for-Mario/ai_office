@@ -1021,6 +1021,8 @@ def ws_create(data: dict) -> dict:
          "publish": dict({"tiktok": False, "youtube": False, "times": ["12:00", "19:00"], "hashtags": "", "auto": False},
                          **(data.get("publish") or {})),
          "created": now(), "order": len(ws_list()) + 10, "color": data.get("color") or "#74b9ff"}
+    if isinstance(data.get("inputs"), dict):
+        w["inputs"] = {k: bool(data["inputs"].get(k)) for k in ("links", "watch")}
     ws_dir(wid).mkdir(parents=True, exist_ok=True)
     (ws_dir(wid) / "items").mkdir(exist_ok=True)
     ws_save(w)
@@ -1046,6 +1048,8 @@ def ws_update(wid: str, patch: dict) -> str:
         w["active"] = bool(patch["active"])
     if "tg_notify" in patch:
         w["tg_notify"] = bool(patch["tg_notify"])
+    if isinstance(patch.get("inputs"), dict):         # какие поля показывать в «Новый ролик»: ссылки, слежка за каналами
+        w["inputs"] = {k: bool(patch["inputs"].get(k)) for k in ("links", "watch")}
     if "publish" in patch and isinstance(patch["publish"], dict):
         p = w.setdefault("publish", {})
         for k in ("tiktok", "youtube", "instagram", "auto"):
@@ -1157,10 +1161,10 @@ def item_save(wid: str, it: dict):
     wj(item_dir(wid, it["id"]) / "item.json", it)
 
 
-def item_new(wid: str, brief: str = "", source: str = "owner", title: str = "") -> dict:
+def item_new(wid: str, brief: str = "", source: str = "owner", title: str = "", status: str = "queued") -> dict:
     iid = f"{dt.datetime.now():%m%d-%H%M%S}-{uuid.uuid4().hex[:4]}"
     it = {"id": iid, "ws": wid, "title": title or (brief.strip().split("\n")[0][:60] if brief.strip() else ""),
-          "brief": brief.strip()[:4000], "stage": 0, "status": "queued", "source": source, "created": now(),
+          "brief": brief.strip()[:4000], "stage": 0, "status": status, "source": source, "created": now(),
           "history": [], "comments": [], "tries": 0, "pid": 0}
     d = item_dir(wid, iid)
     (d / "input").mkdir(parents=True, exist_ok=True)
@@ -1763,6 +1767,7 @@ def action(wid: str, iid: str, act: str, text: str = "") -> str:
                 if not it.get("title"):
                     it["title"] = it["brief"].split("\n")[0][:60]
             it.update(status="queued", tries=0, prio=1, error="")
+            it.pop("draft", None)
             item_save(wid, it)
             return f"Принято в работу — первым этапом займётся {w['stages'][it['stage']]['who']}"
         if act == "stop":
@@ -1818,7 +1823,7 @@ def design(text: str, base: str = "", ws: str = "") -> str:
 
 def _redesign(jid: str, text: str, w: dict):
     """Доработка уже существующего цеха по описанию владельца: меняем только то, о чём просят."""
-    cur = {k: w.get(k) for k in ("name", "emoji", "goal", "style", "format", "duration", "lang", "auto_per_day", "stages", "publish")}
+    cur = {k: w.get(k) for k in ("name", "emoji", "goal", "style", "format", "duration", "lang", "auto_per_day", "stages", "publish", "inputs")}
     prompt = f"""Ты — архитектор ИИ-студии. У владельца уже работает цех (конвейер видео). Он хочет его доработать.
 Внеси ТОЛЬКО те изменения, о которых он просит (и то, что из них неизбежно следует) — остальное оставь как было,
 слово в слово. У существующих этапов сохраняй поле "key". Новым этапам придумай новый key латиницей.
@@ -1832,6 +1837,11 @@ def _redesign(jid: str, text: str, w: dict):
 
 Текущая библия цеха:
 {bible(w["id"])[:3000]}
+
+"inputs" — какие поля нужны владельцу в форме «Новый ролик»: {{"links": bool, "watch": bool}}. links — поле для ссылок
+на чужие видео (YouTube и др.), только если цех режет/обрабатывает видео по ссылкам; watch — слежка за YouTube-каналами
+(новый выпуск цех сам берёт в работу). Если цех работает с СОБСТВЕННЫМИ видео/фото владельца (он загружает файлы) или
+придумывает ролики сам — оба false. Файлы владелец может загрузить всегда.
 
 Что хочет владелец:
 {text[:4000]}
@@ -1869,6 +1879,10 @@ cover.jpg и publish.json). Этапы выполняет ИИ (Claude Code) н�
 {', '.join(a['id'] for a in agency_index() if a['id'].split('-')[0] in ('marketing', 'design', 'game', 'specialized', 'product', 'paid', 'testing', 'support', 'academic'))[:6000]}
 Последний этап — публикация: {{"key":"publish","name":"Публикация","who":"Публикатор","emoji":"📤","type":"publish"}}.
 "auto_per_day" — сколько роликов в день цех начинает сам (0 — только по заданиям владельца/загрузкам).
+"inputs" — какие поля нужны владельцу в форме «Новый ролик»: {{"links": bool, "watch": bool}}. links — поле для ссылок
+на чужие видео (YouTube и др.), только если цех режет/обрабатывает видео по ссылкам; watch — слежка за YouTube-каналами
+(новый выпуск цех сам берёт в работу). Если цех работает с СОБСТВЕННЫМИ видео/фото владельца (он загружает файлы) или
+придумывает ролики сам — оба false. Файлы владелец может загрузить всегда.
 "style" — постоянные правила стиля, "bible" — стартовая библия (персонажи, мир, тон), если уместно.
 
 Пример формата (другой цех):
@@ -1877,7 +1891,7 @@ cover.jpg и publish.json). Этапы выполняет ИИ (Claude Code) н�
 Описание владельца:
 {text[:4000]}
 
-Ответь ТОЛЬКО JSON: {{"name","emoji","goal","style","format","duration","lang","auto_per_day","stages":[…],
+Ответь ТОЛЬКО JSON: {{"name","emoji","goal","style","format","duration","lang","auto_per_day","inputs","stages":[…],
 "bible","missing":[{{"name","why"}}],"publish":{{"tiktok":bool,"youtube":bool,"times":["HH:MM"],"hashtags"}}}}"""
     try:
         out = O["_claude"](prompt, ["WebSearch"], BASE, 600, light=False)

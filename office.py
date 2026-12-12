@@ -5861,16 +5861,26 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
             dst = studio_ws.item_upload_path(q.get("ws", [""])[0], q.get("id", [""])[0], q.get("name", ["file.bin"])[0])
             if not dst or n <= 0:
-                return self._json({"msg": "Некуда сохранить файл"}, 400)
-            with open(dst, "wb") as fh:
-                left = n
-                while left > 0:
-                    chunk = self.rfile.read(min(1048576, left))
-                    if not chunk:
-                        break
-                    fh.write(chunk)
-                    left -= len(chunk)
-            return self._json({"ok": left == 0, "name": dst.name, "size": n - left})
+                self.close_connection = True      # тело не читали — соединение дальше не используем
+                return self._json({"ok": False, "msg": "Некуда сохранить файл (ролик удалён?)"}, 400)
+            left = n
+            try:
+                with open(dst, "wb") as fh:
+                    while left > 0:
+                        chunk = self.rfile.read(min(1048576, left))
+                        if not chunk:
+                            break
+                        fh.write(chunk)
+                        left -= len(chunk)
+            except OSError as e:
+                self.close_connection = True
+                dst.unlink(missing_ok=True)
+                return self._json({"ok": False, "msg": f"Не удалось записать на диск: {e}"}, 500)
+            if left:                              # обрыв посреди файла — огрызок не оставляем, браузер повторит
+                dst.unlink(missing_ok=True)
+                self.close_connection = True
+                return self._json({"ok": False, "msg": "Загрузка оборвалась"}, 400)
+            return self._json({"ok": True, "name": dst.name, "size": n})
         b = self._body()
         a = agent_by_id(b.get("agent", "")) if b.get("agent") else None
         if u.path == "/api/news/read":
@@ -8649,9 +8659,18 @@ def ws_post(path: str, b: dict) -> dict:
             r = notify_call("/api/notify/send", {"text": "🔔 <b>Проверка уведомлений</b>\nТак будут выглядеть сообщения цехов, когда нужна твоя проверка."})
             return {"msg": "Отправил проверочное сообщение в Telegram" if r.get("ok") else r.get("msg", "не получилось")}
         if path == "new_item":          # пустая карточка под загрузку файлов (запуск — action=start)
-            it = W.item_new(b.get("ws", ""), b.get("text", ""), "upload")
-            it["status"] = "paused"
-            W.item_save(b["ws"], it)
+            wid_ = b.get("ws", "")
+            if not W.ws_get(wid_):
+                return {"msg": "Нет такого цеха"}
+            try:                                 # брошенные черновики загрузки (окно закрыли, не нажав «В работу») — в корзину
+                for old in W.items(wid_):
+                    if old.get("draft") and old.get("status") == "paused" and time.time() - W.item_dir(wid_, old["id"]).stat().st_mtime > 86400:
+                        W.action(wid_, old["id"], "delete")
+            except Exception:
+                pass
+            it = W.item_new(wid_, b.get("text", ""), "upload", status="paused")   # сразу «пауза»: рабочий не схватит до «В работу»
+            it["draft"] = True
+            W.item_save(wid_, it)
             return {"id": it["id"]}
         if path == "design":
             return {"job": W.design(b.get("text", ""), b.get("base", ""), b.get("ws", ""))}

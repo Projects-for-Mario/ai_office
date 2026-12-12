@@ -85,6 +85,7 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\runtime\venv\Scripts\pythonw.
 Filename: "{cmd}"; Parameters: "/c winget install --id Microsoft.EdgeWebView2Runtime -e --silent --accept-package-agreements --accept-source-agreements"; StatusMsg: "Готовлю окно программы (WebView2)…"; Flags: runhidden waituntilterminated; Check: NeedWebView2
 Filename: "{cmd}"; Parameters: "/c winget install --id Gyan.FFmpeg -e --silent --accept-package-agreements --accept-source-agreements"; StatusMsg: "Ставлю ffmpeg (монтаж видео)…"; Flags: runhidden waituntilterminated; Check: NeedFfmpeg
 Filename: "{cmd}"; Parameters: "/c winget install --id OpenJS.NodeJS.LTS -e --silent --accept-package-agreements --accept-source-agreements"; StatusMsg: "Ставлю Node.js (анимация)…"; Flags: runhidden waituntilterminated; Check: NeedNode
+Filename: "{cmd}"; Parameters: "/c winget install --id Git.Git -e --silent --accept-package-agreements --accept-source-agreements"; StatusMsg: "Ставлю Git (без него ИИ-сотрудники цехов не могут запускать скрипты)…"; Flags: runhidden waituntilterminated; Check: NeedGit
 ; ИИ (Claude, ChatGPT, Gemini…) выбирается и подключается в мастере при первом запуске
 ; запуск — кнопкой «Открыть ИИ-офис» в окне установщика
 
@@ -448,6 +449,7 @@ end;
 { ffmpeg/Node нужны winget. Нет winget (старая Win 10) — честно говорим, что поставить руками. }
 function NeedFfmpeg(): Boolean; begin Result := NotFound('ffmpeg') and HasWinget(); end;
 function NeedNode(): Boolean; begin Result := NotFound('node') and HasWinget(); end;
+function NeedGit(): Boolean; begin Result := NotFound('git') and HasWinget(); end;
 function NeedWebView2(): Boolean; begin Result := WebView2Missing() and HasWinget(); end;
 
 procedure CheckDeps();
@@ -456,6 +458,7 @@ begin
   miss := '';
   if NotFound('ffmpeg') and not HasWinget() then miss := miss + '• ffmpeg (ffmpeg.org) — для монтажа видео' + #13#10;
   if NotFound('node') and not HasWinget() then miss := miss + '• Node.js LTS (nodejs.org) — для анимации, Джарвиса и редактора' + #13#10;
+  if NotFound('git') and not HasWinget() then miss := miss + '• Git (git-scm.com) — без него ИИ-сотрудники цехов не могут запускать скрипты (озвучка, монтаж)' + #13#10;
   if miss <> '' then
     MsgBox('ИИ-офис установлен и будет работать. Но на этом компьютере нет winget (встроенного установщика Windows), '
       + 'поэтому поставь, пожалуйста, вручную:' + #13#10#13#10 + miss + #13#10

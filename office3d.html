@@ -60,7 +60,8 @@
   .newsp .ni { border-left:3px solid var(--accent); padding:4px 0 4px 10px; margin:10px 0; white-space:pre-wrap; overflow-wrap:anywhere; } .newsp .ni.unread { background:#f1eef9; }
   .newsp .nd { color:var(--muted); font-size:12px; }
   .load { position:fixed; inset:0; display:grid; place-items:center; color:#fff; font-size:18px; z-index:9; background:var(--bg); }
-  @media (max-width:640px){ .hint{display:none} }
+  @media (max-width:1600px){ .hint{display:none} }
+  @media (max-width:900px){ .top .btn{ padding:6px 9px; font-size:13px } .clock{ display:none } }
 </style>
 <script type="importmap">
 { "imports": {
@@ -192,7 +193,15 @@ const D = WS_Z + Math.max(1, Math.ceil((WSHOPS.length + 1) / 2)) * 11;       // 
 const center = new THREE.Vector3(W / 2, 0, D / 2);
 let frus = 24;
 const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, -200, 400);
+// масштаб под окно: при zoom = 1 весь этаж помещается в экран (под верхней панелью), на любом разрешении
+function fitFrus() {
+  const a = innerWidth / Math.max(1, innerHeight), diag = (W + D) * Math.SQRT1_2;
+  const halfW = diag / 2, halfH = (diag * 0.585 + 3) / 2;          // наклон камеры ~36°, стены ~3 м
+  const top = Math.min(0.25, 80 / Math.max(1, innerHeight));         // место под верхнюю панель
+  frus = Math.max(halfH, halfW / a) * 1.04 / (1 - top);
+}
 function fitCam() {
+  fitFrus();
   const a = innerWidth / innerHeight;
   cam.left = -frus * a; cam.right = frus * a; cam.top = frus; cam.bottom = -frus; cam.updateProjectionMatrix();
 }
@@ -202,7 +211,7 @@ const ISO_R = 60, ISO_H = ISO_R * Math.tan(Math.PI / 6) * 1.25;      // ~35° н
 let az = Math.PI / 4, azTo = az;
 let cutReady = false;
 const isoSnap = a => Math.round(a / (Math.PI / 4)) * (Math.PI / 4);   // ровные ракурсы каждые 45°: «ромбом», прямо и сбоку — без перекоса
-const START_ZOOM = innerWidth < 700 ? 0.8 : 1.3;
+const START_ZOOM = 1;                // 1 = весь офис в окне (см. fitFrus)
 function placeCam(target) {
   target.y = 0;                       // взгляд всегда на пол — наклон не «плывёт» при сдвиге карты
   cam.position.set(target.x + Math.sin(az) * ISO_R, ISO_H, target.z + Math.cos(az) * ISO_R);
@@ -216,7 +225,7 @@ const controls = new OrbitControls(cam, renderer.domElement);
 controls.target.copy(center);
 controls.enableRotate = false;
 controls.enableDamping = true;
-controls.minZoom = 0.5; controls.maxZoom = 5;
+controls.minZoom = 0.6; controls.maxZoom = 8;
 controls.screenSpacePanning = false;     // сдвиг — по полу, высота камеры не меняется
 controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: null };   // правой кнопкой — вращаем сами
 controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_PAN };
@@ -232,9 +241,9 @@ controls.update();
   renderer.domElement.addEventListener('lostpointercapture', endRot);
 }
 // ракурс запоминается: как оставил — так и откроется
-function saveView() { try { localStorage.setItem('office3d_view', JSON.stringify({ az: azTo, zoom: cam.zoom, x: controls.target.x, z: controls.target.z })); } catch {} }
+function saveView() { try { localStorage.setItem('office3d_view2', JSON.stringify({ az: azTo, zoom: cam.zoom, x: controls.target.x, z: controls.target.z })); } catch {} }
 try {
-  const v = JSON.parse(localStorage.getItem('office3d_view') || 'null');
+  const v = JSON.parse(localStorage.getItem('office3d_view2') || 'null');
   if (v && isFinite(v.az)) { az = azTo = isoSnap(v.az); cam.zoom = v.zoom || START_ZOOM; controls.target.set(v.x, 0, v.z); cam.updateProjectionMatrix(); placeCam(controls.target); }
 } catch {}
 controls.addEventListener('end', saveView);
@@ -278,6 +287,24 @@ function textTex(text, color = '#74b9ff', bg = '#1e1e2a', w = 512, h = 128) {
 function label(html, cls, obj, y) {
   const el = document.createElement('div'); el.className = cls; el.innerHTML = html;
   const o = new CSS2DObject(el); o.position.set(0, y, 0); obj.add(o); return o;
+}
+// подписи не налезают друг на друга: таблички цехов важнее имён; из перекрывающихся видна одна
+let _dcT = 0;
+function declutter() {
+  const now = performance.now(); if (now - _dcT < 250) return; _dcT = now;
+  const els = [...document.querySelectorAll('.wslabel, .closed, .tag')];
+  const prio = el => el.classList.contains('wslabel') ? 0 : el.classList.contains('closed') ? 1 : 2;
+  els.sort((a, b) => prio(a) - prio(b));
+  const taken = [];
+  for (const el of els) {
+    el.style.visibility = '';
+    if (el.style.display === 'none') continue;                 // скрыта рендером (не видна по масштабу)
+    const r = el.getBoundingClientRect();
+    if (!r.width) continue;
+    const pad = 2, hit = taken.some(t => r.left < t.right + pad && r.right > t.left - pad && r.top < t.bottom + pad && r.bottom > t.top - pad);
+    if (hit && prio(el) > 0) { el.style.visibility = 'hidden'; continue; }
+    taken.push(r);
+  }
 }
 const rnd = (a, b) => a + Math.random() * (b - a);
 
@@ -1207,7 +1234,8 @@ function step() {
     }
   }
   // надписи по масштабу: издалека только имена, вблизи — ещё и что делают
-  const zm = cam.zoom, showTags = zm >= 0.9, showBubbles = zm >= 1.7;
+  const ppu = innerHeight * cam.zoom / (2 * frus);           // пикселей на метр — одинаково на любом экране
+  const showTags = ppu >= 14, showBubbles = ppu >= 30;
   for (const p of PEOPLE) {
     p.tag.visible = showTags && p.g.visible;
     p.bubble.visible = showBubbles && p.g.visible && p.state === 'busy' && p.mode === 'sit' && !!p.text;
@@ -1220,6 +1248,7 @@ function step() {
   controls.update();
   renderer.render(scene, cam);
   labels.render(scene, cam);
+  declutter();
   requestAnimationFrame(step);
 }
 step();

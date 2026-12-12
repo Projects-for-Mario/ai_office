@@ -131,6 +131,11 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 // ---------- сцена ----------
 const host = document.getElementById('c');
 const renderer = new THREE.WebGLRenderer({ antialias: true });
+// видеокарта «отвалилась» (долгая работа, сон ПК, смена монитора): three.js пробует восстановить сцену сам,
+// не вышло за 5 секунд — перезагружаем страницу, а не оставляем чёрный экран
+{ let lostT = 0;
+  renderer.domElement.addEventListener('webglcontextlost', () => { clearTimeout(lostT); lostT = setTimeout(() => location.reload(), 5000); });
+  renderer.domElement.addEventListener('webglcontextrestored', () => clearTimeout(lostT)); }
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;

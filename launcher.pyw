@@ -5,6 +5,7 @@ import re
 import urllib.error
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -110,12 +111,75 @@ def native_window(url: str) -> bool:
             def full(self):          # кнопка ⛶ / F11 в офисе: полный экран ⇄ обычное окно
                 for w in list(webview.windows):
                     w.toggle_fullscreen()
-        webview.create_window(title, url, width=1500, height=920, min_size=(900, 600), background_color="#15131D", js_api=Api(),
-                              fullscreen=True)
-        webview.start(set_icon, gui="edgechromium", private_mode=False, storage_path=str(prof))
+        win = webview.create_window(title, url, width=1500, height=920, min_size=(900, 600), background_color="#15131D",
+                                    js_api=Api(), fullscreen=True)
+
+        def on_start():
+            set_icon()
+            threading.Thread(target=guard, args=(win, url), daemon=True).start()
+        webview.start(on_start, gui="edgechromium", private_mode=False, storage_path=str(prof))
         return True
     except Exception:
         return False
+
+
+def _note(msg: str):
+    try:
+        with open(BASE / "office.log", "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%d.%m %H:%M:%S')}  окно офиса: {msg}\n")
+    except Exception:
+        pass
+
+
+def guard(win, url: str):
+    """Окно офиса иногда «чернеет»: процесс отрисовки WebView2 падает или теряет видеокарту (долгая работа,
+    сон ПК, переключение мониторов). Каждые 15 с спрашиваем окно, живо ли оно; не отвечает — перезагружаем страницу,
+    не помогло — открываем окно заново. Сам офис и агенты при этом работают дальше."""
+    time.sleep(30)                         # окно и WebView2 успевают подняться
+    try:                                   # если WebView2 сам сообщает о падении процесса — сразу перезагрузка
+        core = win.native.webview.CoreWebView2
+        core.ProcessFailed += lambda s, a: s.Reload()
+    except Exception:
+        pass
+    bad, reloads = 0, 0
+    while win in webview.windows:
+        time.sleep(15)
+        box = {}
+
+        def ping():
+            try:
+                box["v"] = win.evaluate_js("document.readyState")
+            except Exception as e:
+                box["e"] = e
+        t = threading.Thread(target=ping, daemon=True)
+        t.start()
+        t.join(10)
+        if box.get("v") in ("complete", "interactive"):
+            bad, reloads = 0, 0
+            continue
+        bad += 1
+        if bad < 2:
+            continue
+        bad = 0
+        if reloads < 2:
+            reloads += 1
+            _note("перестало отвечать (чёрный экран) — перезагружаю страницу")
+            try:
+                win.load_url(url)
+            except Exception:
+                pass
+            time.sleep(20)
+            continue
+        _note("перезагрузка не помогла — открываю окно офиса заново")
+        try:
+            subprocess.Popen([sys.executable, str(BASE / "launcher.pyw"), "--reopen"], cwd=str(BASE))
+        except Exception:
+            pass
+        try:
+            win.destroy()
+        except Exception:
+            os._exit(0)
+        return
 
 
 def open_window(url: str):
@@ -213,8 +277,13 @@ def first_window() -> bool:
     global _window_lock
     try:
         import ctypes
-        _window_lock = ctypes.windll.kernel32.CreateMutexW(None, False, "AIOffice_window")
-        return ctypes.windll.kernel32.GetLastError() != 183
+        k = ctypes.windll.kernel32
+        h = k.CreateMutexW(None, False, "AIOffice_window")
+        if k.GetLastError() == 183:          # уже есть окно офиса — свой дескриптор отпускаем, чтобы не держать замок
+            k.CloseHandle(h)
+            return False
+        _window_lock = h
+        return True
     except Exception:
         return True
 
@@ -231,7 +300,12 @@ def already_open_note():
 
 
 def main():
-    if not first_window():
+    if "--reopen" in sys.argv:             # окно открывается заново после «чёрного экрана»: ждём, пока старое закроется
+        for _ in range(40):
+            if first_window():
+                break
+            time.sleep(0.5)
+    elif not first_window():
         already_open_note()
         return
     p = port()

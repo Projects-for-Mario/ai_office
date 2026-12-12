@@ -8462,28 +8462,70 @@ def _notify_on() -> list[dict]:
     return [w for w in studio_ws.ws_list() if w.get("tg_notify")]
 
 
+def _review_video(w: dict, it: dict) -> Path | None:
+    """Свежий ролик этапа: самый новый .mp4 в папке ролика, сохранённый за время этого этапа."""
+    try:
+        d = studio_ws.item_dir(w["id"], it["id"])
+        h = (it.get("history") or [{}])[-1]
+        since = time.time() - int(h.get("sec") or 0) - 900
+        vids = [p for p in d.rglob("*.mp4") if p.stat().st_mtime >= since and p.stat().st_size > 50_000]
+        return max(vids, key=lambda p: p.stat().st_mtime) if vids else None
+    except Exception:
+        return None
+
+
+def _post_video(path: Path, fields: dict) -> dict:
+    """Видео на сервер лицензий (multipart) — он перешлёт его в Telegram с кнопками."""
+    import uuid
+    bd = uuid.uuid4().hex
+    parts = []
+    for k, v in fields.items():
+        parts.append(f'--{bd}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode("utf-8"))
+    parts.append(f'--{bd}\r\nContent-Disposition: form-data; name="file"; filename="video.mp4"\r\n'
+                 f'Content-Type: video/mp4\r\n\r\n'.encode("utf-8") + path.read_bytes() + b"\r\n")
+    parts.append(f"--{bd}--\r\n".encode())
+    req = urllib.request.Request(office_dist._lic().server() + "/api/notify/video", data=b"".join(parts), method="POST",
+                                 headers={"content-type": f"multipart/form-data; boundary={bd}", "User-Agent": "ai-office-updater"})
+    try:
+        with urllib.request.urlopen(req, timeout=300) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        return {"ok": False, "msg": f"сервер ответил {e.code}"}
+    except Exception as e:
+        return {"ok": False, "msg": str(e)[:120]}
+
+
 def notify_review(w: dict, it: dict, s: dict):
-    """Ролик ждёт проверки владельца — красиво в Telegram, с кнопками."""
+    """Ролик ждёт проверки владельца — в Telegram сам ролик (если этап его сделал) и кнопки «Одобрить / Переделать»."""
     if not w.get("tg_notify"):
         return
     n, si = len(w["stages"]), it.get("stage", 0)
-    brief = (it.get("brief") or "").strip()
-    text = (f"✋ <b>Нужна твоя проверка</b>\n"
-            f"━━━━━━━━━━━━━━━\n"
-            f"{_h(w.get('emoji') or '🏭')} Цех: <b>{_h(w['name'])}</b>\n"
-            f"🎬 Ролик: <b>{_h(it.get('title') or 'новый ролик')}</b>\n"
-            f"{_h(s.get('emoji') or '🧩')} Этап {si + 1} из {n}: <b>{_h(s['name'])}</b>\n"
-            f"👤 Сделал: {_h(s.get('who') or 'сотрудник')}\n"
-            + (f"\n📝 <i>{_h(brief[:300])}</i>\n" if brief else "")
-            + f"\n🕒 {dt.datetime.now():%d.%m %H:%M} · посмотреть результат — в офисе, решение — здесь 👇")
+    did = re.sub(r"\s+", " ", ((it.get("history") or [{}])[-1].get("text") or "")).strip()
+    vid = _review_video(w, it)
+    video_stage = bool(re.search(r"монтаж|видео|анимац|рендер|ролик", s["name"], re.I))
+    head = (f"✋ <b>Нужна твоя проверка</b>\n"
+            f"{_h(w.get('emoji') or '🏭')} {_h(w['name'])} · этап {si + 1} из {n}: <b>{_h(s['name'])}</b>\n"
+            f"🎬 <b>{_h(it.get('title') or 'новый ролик')}</b>\n"
+            f"👤 Сделал: {_h(s.get('who') or 'сотрудник')}\n")
+    if vid is None and video_stage:
+        head += "\n⚠️ Этап отчитался, но готового видео в папке ролика нет — открой офис и посмотри, что получилось.\n"
+    tail = "\n✅ — дальше по конвейеру · 🔁 — переделать: бот спросит, что исправить"
     btns = [{"act": "approve", "wid": w["id"], "iid": it["id"]}, {"act": "redo", "wid": w["id"], "iid": it["id"]}]
 
     def go():
+        r = {}
+        if vid is not None and vid.stat().st_size <= 48 * 1024 * 1024:
+            cap = head + (f"\n📝 <i>{_h(did[:350])}</i>\n" if did else "") + tail
+            r = _post_video(vid, dict(office_dist._creds(), text=cap[:1000], wid=w["id"], iid=it["id"]))
+            if r.get("ok"):
+                return
+            log(f"{w['name']}: видео в Telegram не ушло ({r.get('msg', '')}) — шлю текстом")
+        text = head + (f"\n📝 <i>{_h(did[:900])}</i>\n" if did else "") + \
+            ("\n📹 Видео больше 48 МБ — посмотреть можно в офисе.\n" if vid is not None else "") + tail
         r = notify_call("/api/notify/send", {"text": text, "buttons": btns})
         if not r.get("ok"):
             log(f"{w['name']}: уведомление в Telegram не ушло — {r.get('msg', '')}")
     threading.Thread(target=go, daemon=True).start()
-
 
 def _ws_summary_text() -> str:
     lines = ["🏭 <b>Мои цеха</b>", "━━━━━━━━━━━━━━━"]
@@ -8508,7 +8550,7 @@ def notify_loop():
             r = notify_call("/api/notify/poll")
             for x in r.get("actions") or []:
                 act = "approve" if x.get("act") == "approve" else "redo"
-                text = "" if act == "approve" else "Отправлено на переделку из Telegram"
+                text = "" if act == "approve" else (x.get("text") or "Отправлено на переделку из Telegram")
                 msg = studio_ws.action(x.get("wid", ""), x.get("iid", ""), act, text)
                 log(f"Telegram: {'одобрено' if act == 'approve' else 'на переделку'} — {msg}")
             if not r.get("ok") and r.get("linked") is not False and time.time() - NOTIFY["warn"] > 3600:

@@ -916,7 +916,7 @@ applyTheme();
     try { N = await (await fetch('/api/news', { cache: 'no-store' })).json(); } catch { return; }
     const unread = (N.items || []).filter(x => !x.read).length + (N.whatsnew ? 1 : 0);
     const b = document.getElementById('newsBadge'); b.textContent = unread; b.style.display = unread ? 'inline-block' : 'none';
-    if (show || N.whatsnew) render();
+    if (show) render();        // после обновления «что нового» показывает окно по центру — панель новостей сама не выезжает
   }
   function render() {
     np.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><b>📰 Новости офиса</b><button class="x" style="position:static" onclick="closeNews()">×</button></div>
@@ -1520,7 +1520,7 @@ setTimeout(async () => {
     document.getElementById('infoTitle').textContent = '';
     showInfo('🆕 Что нового в ИИ-офисе', [], 'start', footContact());
     document.getElementById('infoBody').innerHTML = clHtml(d.new.slice().reverse());
-    infoOnClose = () => { fetch('/api/changelog/seen', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({id: last})});
+    infoOnClose = () => { fetch('/api/changelog/seen', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({id: last})}); if (window.closeNews) closeNews();
       if (d.first_run) { fetch('/api/changelog/seen', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({help: 1})}); openHelp(); } };
   } else if (d.first_run) {
     fetch('/api/changelog/seen', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({help: 1})});

@@ -1932,7 +1932,7 @@ def summary() -> dict:
     agents = []
     for a in _agents():
         agents.append({"id": a["id"], "name": a["name"], "type": a.get("type"), "instagram": a.get("instagram", "")})
-    return {"workshops": out, "agents": agents,
+    return {"workshops": out, "agents": agents, "owner": (O["BASE"] / "license_private.key").exists(),
             "personas": [{"id": a["id"], "name": a["name"], "emoji": a["emoji"]} for a in agency_index()], "templates": {k: {x: v[x] for x in ("name", "emoji", "about")}
                                                               for k, v in TEMPLATES.items()},
             "setup": STATE["setup"], "msg": STATE["msg"], "tools": tools_all(),

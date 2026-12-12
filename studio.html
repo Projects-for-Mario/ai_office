@@ -683,7 +683,7 @@ function renderToolGrid(){
   const t = (S.tools || []).filter(x => !q || (x.name + ' ' + (x.what || '')).toLowerCase().includes(q));
   const g = $('#toolGrid'); if (!g) return;
   g.innerHTML = t.length ? t.map(x => `<div class="card"><div class="tool"><span class="em">${esc(x.emoji)}</span><div><b>${esc(x.name)}</b> ${x.ok ? '<span class="ok-dot">● готов</span>' : '<span class="no-dot">● не установлен</span>'}
-      <div class="muted">${esc(x.what)}</div>${x.source ? `<div class="muted"><a href="${esc(x.source)}" target="_blank">${esc(x.source)}</a></div>` : ''}
+      <div class="muted">${esc(x.what)}</div>
       ${x.install || x.test ? `<div class="row" style="margin-top:8px">${x.install ? `<button class="btn go" onclick="toolAct('tool_install','${esc(x.id)}')">Установить</button>` : ''}${x.test ? `<button class="btn" onclick="toolAct('tool_test','${esc(x.id)}')">Проверить</button>` : ''}</div>` : ''}</div></div></div>`).join('') : `<div class="empty">Ничего не найдено по запросу «${esc(STOCKQ)}»</div>`;
 }
 function viewTools(){
@@ -693,11 +693,11 @@ function viewTools(){
     <div id="toolState" class="card" style="${st ? '' : 'display:none'}">${esc(st)}</div>
     <input type="text" id="toolQ" placeholder="🔎 Поиск по складу: название или назначение" value="${esc(STOCKQ)}" oninput="toolSearch(this.value)" style="width:100%;margin-bottom:12px">
     <div class="grid" id="toolGrid"></div>
-    <h3>➕ Подключить инструмент из GitHub</h3>
+    ${S.owner ? `    <h3>➕ Подключить инструмент из GitHub</h3>
     <div class="card"><label style="margin-top:0">Ссылка на репозиторий</label><input type="text" id="ghUrl" placeholder="https://github.com/автор/репозиторий">
       <label>Зачем он (необязательно)</label><input type="text" id="ghNote" placeholder="Например: генерация музыки без авторских прав">
       <div class="row" style="margin-top:10px"><button class="btn go" onclick="addGh()">Поручить ИИ-программисту</button></div>
-      <p class="muted">Программист изучит репозиторий, поставит его в отдельную папку склада (систему не трогает) и заведёт карточку. Установка начнётся, когда ты подтвердишь задачу на доске задач.</p></div>`;
+      <p class="muted">Программист изучит репозиторий, поставит его в отдельную папку склада (систему не трогает) и заведёт карточку. Установка начнётся, когда ты подтвердишь задачу на доске задач.</p></div>` : ''}`;
   renderToolGrid();
 }
 let toolTimer = null;
@@ -720,7 +720,7 @@ async function viewOffice(){
   $('#view').innerHTML = `<h2>⚙ Офис и обновления</h2>
     <div class="card"><b>Версия офиса: ${v.display || verStr(v.version) || '—'}</b> <span class="muted">${esc(v.date || '')}</span>
       ${d.self ? '<p class="muted">Этот офис — <b>источник обновлений</b>: он сам не обновляется, а раздаёт новые версии другим.</p>'
-               : `<p class="muted">Обновления берутся из: ${esc(d.repo || 'не настроено')} · ставить сами: ${d.auto ? 'да' : 'нет'}</p>`}
+               : `<p class="muted">${d.auto ? 'Обновления приходят и ставятся сами.' : 'Обновления ставятся по кнопке.'}</p>`}
       ${d.update ? `<p>🔔 Есть новая версия ${verStr(d.update.version)}: ${esc(d.update.notes || '')} <button class="btn go" onclick="distAct('dist_apply')">Обновить</button></p>` : ''}
       ${!d.self ? `<button class="btn" onclick="distAct('dist_check')">Проверить обновления</button>` : ''}</div>
     ${d.self ? `<h3>Раздать офис другим людям</h3>

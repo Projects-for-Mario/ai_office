@@ -8441,6 +8441,27 @@ def license_api(path: str, b: dict) -> dict | None:
 # с кнопками «Одобрить / Переделать». Нажатия сервер лицензий копит, офис забирает их раз в 20 секунд.
 # Отдельно — одно закреплённое сообщение-сводка цехов, которое офис обновляет сам.
 NOTIFY = {"last": "", "sum_at": 0.0, "warn": 0.0}
+TG_SENT_FILE = BASE / "data" / "tg_review_sent.json"      # по каждому ролику: id сообщения в боте, было ли видео
+
+
+def _tg_sent() -> dict:
+    try:
+        return json.loads(TG_SENT_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _tg_sent_set(key: str, val: dict | None):
+    d = _tg_sent()
+    if val is None:
+        d.pop(key, None)
+    else:
+        d[key] = val
+    try:
+        TG_SENT_FILE.parent.mkdir(parents=True, exist_ok=True)
+        TG_SENT_FILE.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
 
 
 def _h(t) -> str:
@@ -8511,21 +8532,51 @@ def notify_review(w: dict, it: dict, s: dict):
         head += "\n⚠️ Этап отчитался, но готового видео в папке ролика нет — открой офис и посмотри, что получилось.\n"
     tail = "\n✅ — дальше по конвейеру · 🔁 — переделать: бот спросит, что исправить"
     btns = [{"act": "approve", "wid": w["id"], "iid": it["id"]}, {"act": "redo", "wid": w["id"], "iid": it["id"]}]
+    key = f"{w['id']}/{it['id']}"
 
     def go():
+        old = _tg_sent().get(key) or {}
+        if old.get("msg"):                   # прежнее сообщение по этому ролику больше не нужно — убираем
+            notify_call("/api/notify/delete", {"message_id": old["msg"]})
         r = {}
         if vid is not None and vid.stat().st_size <= 48 * 1024 * 1024:
             cap = head + (f"\n📝 <i>{_h(did[:350])}</i>\n" if did else "") + tail
             r = _post_video(vid, dict(office_dist._creds(), text=cap[:1000], wid=w["id"], iid=it["id"]))
             if r.get("ok"):
+                _tg_sent_set(key, {"msg": r.get("message_id"), "video": str(vid), "mt": int(vid.stat().st_mtime)})
                 return
             log(f"{w['name']}: видео в Telegram не ушло ({r.get('msg', '')}) — шлю текстом")
         text = head + (f"\n📝 <i>{_h(did[:900])}</i>\n" if did else "") + \
             ("\n📹 Видео больше 48 МБ — посмотреть можно в офисе.\n" if vid is not None else "") + tail
         r = notify_call("/api/notify/send", {"text": text, "buttons": btns})
-        if not r.get("ok"):
+        if r.get("ok"):
+            _tg_sent_set(key, {"msg": r.get("message_id"), "video": "", "mt": 0})
+        else:
             log(f"{w['name']}: уведомление в Telegram не ушло — {r.get('msg', '')}")
     threading.Thread(target=go, daemon=True).start()
+
+
+def notify_refresh_reviews():
+    """Ролик ждёт проверки, а видео появилось или обновилось после уведомления (цех доделал) — шлём последнюю версию
+    заново, старое сообщение удаляем. Ролики, которые уже не ждут проверки, из списка убираем."""
+    sent, waiting = _tg_sent(), set()
+    for w in _notify_on():
+        for it in studio_ws.items(w["id"]):
+            if it.get("status") != "review":
+                continue
+            key = f"{w['id']}/{it['id']}"
+            waiting.add(key)
+            si = it.get("stage", 0)
+            if si >= len(w["stages"]):
+                continue
+            vid = _review_video(w, it)
+            old = sent.get(key)
+            if vid is None or (old and old.get("video") == str(vid) and old.get("mt") == int(vid.stat().st_mtime)):
+                continue
+            log(f"{w['name']}: «{it.get('title') or 'ролик'}» — в Telegram новая версия видео на проверку")
+            notify_review(w, it, w["stages"][si])
+    for key in [k for k in sent if k not in waiting]:
+        _tg_sent_set(key, None)
 
 def _ws_summary_text() -> str:
     lines = ["🏭 <b>Мои цеха</b>", "━━━━━━━━━━━━━━━"]
@@ -8556,6 +8607,8 @@ def notify_loop():
             if not r.get("ok") and r.get("linked") is not False and time.time() - NOTIFY["warn"] > 3600:
                 NOTIFY["warn"] = time.time()
                 log(f"уведомления цехов в Telegram: {r.get('msg', '')}")
+            if r.get("ok"):
+                notify_refresh_reviews()
             body = _ws_summary_text()
             if body != NOTIFY["last"] and time.time() - NOTIFY["sum_at"] > 55 and r.get("ok"):
                 rs = notify_call("/api/notify/summary", {"text": body + f"\n\n🕒 обновлено {dt.datetime.now():%d.%m %H:%M}"})

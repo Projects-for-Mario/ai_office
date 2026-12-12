@@ -221,7 +221,7 @@ async function notifyVideo(request, env) {
   fd.append("video", video, video.name || "video.mp4");
   let r = {};
   try { r = await (await fetch(`https://api.telegram.org/bot${env.TG_TOKEN}/sendVideo`, { method: "POST", body: fd })).json(); } catch (e) {}
-  return json({ ok: !!r.ok, msg: r.ok ? "видео отправлено" : (r.description || "Telegram не принял видео") });
+  return json({ ok: !!r.ok, message_id: r.result?.message_id, msg: r.ok ? "видео отправлено" : (r.description || "Telegram не принял видео") });
 }
 
 export default {
@@ -284,7 +284,7 @@ export default {
           const markup = b0 ? await notifButtons(env, machine, link.chat, b0.wid, b0.iid) : null;
           const r = await tg(env, "sendMessage", { chat_id: link.chat, text: String(body.text || "").slice(0, 4000), parse_mode: "HTML",
             disable_web_page_preview: true, ...(markup ? { reply_markup: markup } : {}) });
-          return json({ ok: !!r.ok, msg: r.ok ? "отправлено" : (r.description || "Telegram не принял сообщение") });
+          return json({ ok: !!r.ok, message_id: r.result?.message_id, msg: r.ok ? "отправлено" : (r.description || "Telegram не принял сообщение") });
         }
         if (path === "/api/notify/poll") {
           const { results } = await env.DB.prepare("SELECT id, act, wid, iid, text FROM notif_act WHERE machine=? AND done=0 ORDER BY id").bind(machine).all();
@@ -307,6 +307,10 @@ export default {
           }
           await env.DB.prepare("UPDATE notif SET status_text=? WHERE machine=?").bind(text, machine).run();
           return json({ ok: true });
+        }
+        if (path === "/api/notify/delete") {        // старое уведомление по ролику — убрать, когда пришла новая версия
+          const r = await tg(env, "deleteMessage", { chat_id: link.chat, message_id: Number(body.message_id) || 0 });
+          return json({ ok: !!r.ok });
         }
         if (path === "/api/notify/unlink") {
           await env.DB.prepare("DELETE FROM notif WHERE machine=?").bind(machine).run();

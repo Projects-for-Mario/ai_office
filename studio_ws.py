@@ -1182,7 +1182,7 @@ def files_of(wid: str, iid: str) -> list[dict]:
                 if rel.count("/") > 3:
                     continue
                 out.append({"f": rel, "size": f.stat().st_size, "t": f.stat().st_mtime})
-    return out[:400]
+    return out[:3000]
 
 
 def finals(wid: str, iid: str) -> list[Path]:
@@ -1222,6 +1222,17 @@ def recent_titles(wid: str, n: int = 25) -> str:
 def build_prompt(w: dict, it: dict, si: int) -> str:
     s = w["stages"][si]
     d = item_dir(w["id"], it["id"])
+    try:
+        n_in = sum(1 for f in (d / "input").iterdir() if f.is_file())
+    except OSError:
+        n_in = 0
+    many = (f"""
+- У владельца МНОГО входных файлов ({n_in} в input/). Не открывай их по одному — не успеешь (на этап {STAGE_TIMEOUT // 60} мин).
+  Сначала одним Python-скриптом сделай каталог media_index.json (имя, тип, длительность, размер кадра, вертикальное ли,
+  дата съёмки — ffprobe), затем листы просмотра в contact/: по видео — полоска из 4–6 кадров (ffmpeg, scale+tile),
+  фото — сетки по 20–30 миниатюр с подписями имён (HEIC читай через ffmpeg или pillow-heif). Смотри листы, а не файлы.
+  Если каталог и листы уже есть от прошлого этапа — используй их, не делай заново.
+  Отбирай по листам и каталогу; в результат этапа запиши, какие файлы взял и почему, какие отбросил (кратко, группами).""" if n_in > 40 else "")
     comments = [c for c in it.get("comments", []) if c.get("stage") == si or c.get("stage") is None]
     nxt = w["stages"][si + 1]["name"] if si + 1 < len(w["stages"]) else "—"
     return f"""Ты — {s['who']} ({s['emoji']} этап «{s['name']}») в цехе «{w['name']}» ИИ-студии владельца.
@@ -1259,7 +1270,7 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 {tools_text()}
 
 # Правила
-- Работай ТОЛЬКО в папке ролика: {d} (входные файлы владельца — input/). Чужие папки, офис и агентов не трогай.
+- Работай ТОЛЬКО в папке ролика: {d} (входные файлы владельца — input/). Чужие папки, офис и агентов не трогай.{many}
 - Ключи, пароли, токены, .env, settings.txt — не читай и не выводи.
 - Используй только материалы, которые можно публиковать (свои, сток с лицензией, файлы владельца).
 - Итоговое видео — final.mp4 (несколько — final_2.mp4 …), обложка cover.jpg, текст публикации publish.json

@@ -614,7 +614,9 @@ async function openItem(ws, id){
     <h3>Ход работы</h3>
     ${(it.history || []).slice().reverse().map(h => `<div class="hist ${h.ok ? '' : 'bad'}"><b>${esc(h.stage_name)}</b> · ${esc(h.who)} · <span class="muted">${esc((h.at || '').replace('T', ' '))}${h.sec ? ' · ' + Math.round(h.sec / 60) + ' мин' : ''}</span>\n${esc(h.text)}</div>`).join('') || '<p class="muted">Ещё не начинали.</p>'}
     ${(it.comments || []).length ? `<h3>Твои замечания</h3>${it.comments.map(c => `<div class="muted">• ${esc(c.text)}</div>`).join('')}` : ''}
-    <h3>Файлы (${files.length})</h3><div class="files">${files.map(f => `<a href="${url(f.f)}" target="_blank">${esc(f.f)}</a>`).join('') || '—'}</div>`;
+    ${(() => { const inF = files.filter(f => f.f.startsWith('input/')), oth = files.filter(f => !f.f.startsWith('input/')), lk = f => `<a href="${url(f.f)}" target="_blank">${esc(f.f)}</a>`;
+      return `<h3>Файлы ролика (${oth.length})</h3><div class="files">${oth.map(lk).join('') || '—'}</div>
+      ${inF.length ? `<details style="margin-top:10px"><summary style="cursor:pointer"><b>📁 Твои загруженные файлы — ${inF.length}</b> · ${(inF.reduce((a, f) => a + f.size, 0) / 1073741824).toFixed(2)} ГБ</summary><div class="files" style="margin-top:6px">${inF.map(lk).join('')}</div></details>` : ''}`; })()}`;
   $('#itemModal').classList.add('open');
 }
 function closeItem(){ $('#itemModal').classList.remove('open'); CURITEM = null; route(); }

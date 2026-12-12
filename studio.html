@@ -595,6 +595,13 @@ async function viewSettings(id){
       <div class="muted" style="margin-top:8px;white-space:pre-wrap">TikTok: ${esc(d.tt || 'ещё не входил')}
 YouTube: ${esc(d.yt || 'ещё не входил')}
 Instagram: вход делает агент (его настройки → Instagram); цех публикует через выбранный там аккаунт (блок «Публикация» ниже)</div></div>
+    <div class="card" style="margin-bottom:12px"><b>🔔 Уведомления в Telegram</b>
+      <div class="muted">Когда ролик ждёт твоей проверки, бот @new_ai_officebot пришлёт сообщение с кнопками «✅ Одобрить» и «🔁 Переделать» — можно решать с телефона, не подходя к ПК. Там же будет сводка всех цехов, которая обновляется сама.</div>
+      <label style="display:flex;gap:10px;align-items:center;margin-top:10px;font-size:15px;cursor:pointer">
+        <input type="checkbox" id="tgNotify" style="width:20px;height:20px" ${d.ws.tg_notify ? 'checked' : ''} onchange="tgNotifySet('${id}', this.checked)">
+        Присылать уведомления этого цеха в Telegram</label>
+      <div class="row" style="margin-top:10px"><button class="btn" onclick="tgLink()">📲 Подключить Telegram</button><button class="btn ghost" onclick="tgTest()">Проверить</button></div>
+      <div id="tgMsg" class="muted" style="margin-top:8px">Проверяю, подключён ли Telegram…</div></div>
     <div class="card" style="margin-bottom:12px;border-color:var(--accent)"><b>✨ Доработать цех словами</b>
       <div class="muted">Не хочешь копаться в этапах — напиши, что добавить или поменять, архитектор сам перестроит цех.</div>
       <button class="btn go" style="margin-top:8px" onclick="go('ws/${id}');setTimeout(()=>tuneBox('${id}'),400)">✨ Описать изменения</button></div>
@@ -602,7 +609,13 @@ Instagram: вход делает агент (его настройки → Insta
       <div class="row" style="margin-top:14px"><button class="btn go" onclick="saveWs('${id}')">💾 Сохранить</button>
         <button class="btn bad" onclick="archiveWs('${id}')">Убрать цех в архив</button></div></div>
     <h3>Уроки цеха</h3><div class="card" style="white-space:pre-wrap;font-size:13px">${esc(d.lessons || 'пока нет — появятся после первых роликов и твоих замечаний')}</div>`;
+  tgStatus();
 }
+function tgMsg(t, bad){ const m = $('#tgMsg'); if (m) { m.textContent = t; m.style.color = bad ? '#ff8a8a' : ''; } }
+async function tgStatus(){ try { const r = await post('/api/ws/tg_status', {}); tgMsg(r.linked ? '✅ Telegram подключён' : (r.msg ? '⚠️ ' + r.msg : 'Telegram ещё не подключён — нажми «📲 Подключить Telegram»'), !r.linked); } catch (e) {} }
+async function tgNotifySet(id, on){ const r = await post('/api/ws/update', { ws: id, patch: { tg_notify: on } }); toast(on ? 'Уведомления цеха в Telegram включены' : 'Уведомления цеха в Telegram выключены'); }
+async function tgLink(){ tgMsg('⏳ готовлю ссылку…'); const r = await post('/api/ws/tg_link', {}); if (r.url) { tgMsg('Открыл Telegram: нажми там «Запустить» (Start). Потом вернись сюда и нажми «Проверить».'); } else tgMsg('⚠️ ' + (r.msg || 'не получилось'), true); }
+async function tgTest(){ const r = await post('/api/ws/tg_test', {}); tgMsg(r.msg, !/^Отправил/.test(r.msg || '')); }
 async function saveWs(id){ const r = await post('/api/ws/update', { ws: id, patch: readForm() }); toast(r.msg); }
 async function archiveWs(id){ if (!confirm('Убрать цех в архив? Файлы останутся в папке workshops/_archive.')) return; const r = await post('/api/ws/delete', { ws: id }); toast(r.msg); go(''); }
 async function wsWatchAdd(id){ const u = (($('#wch') || {}).value || '').trim(); if (!u) { toast('Вставь ссылку на канал'); return; } if ($('#wchMsg')) $('#wchMsg').textContent = '⏳ проверяю канал на YouTube…'; const r = await post('/api/ws/watch_add', { ws: id, url: u }); toast(r.msg); if ($('#wchMsg')) $('#wchMsg').textContent = r.msg; if (location.hash === '#ws/' + id) viewWs(id); }

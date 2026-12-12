@@ -172,6 +172,25 @@ async function dailyDigest(env) {
   }
   await opt(env, "digest_pending", 0);
 }
+
+// ---------- уведомления цехов в Telegram (общий бот) ----------
+let NOTIF_READY = false;
+async function notifTables(env) {
+  if (NOTIF_READY) return;
+  for (const q of [
+    "CREATE TABLE IF NOT EXISTS notif (machine TEXT PRIMARY KEY, chat TEXT, status_msg INTEGER, status_text TEXT, linked TEXT)",
+    "CREATE TABLE IF NOT EXISTS notif_link (token TEXT PRIMARY KEY, machine TEXT, expires INTEGER)",
+    "CREATE TABLE IF NOT EXISTS notif_msg (id INTEGER PRIMARY KEY AUTOINCREMENT, machine TEXT, chat TEXT, wid TEXT, iid TEXT, created TEXT)",
+    "CREATE TABLE IF NOT EXISTS notif_act (id INTEGER PRIMARY KEY AUTOINCREMENT, machine TEXT, act TEXT, wid TEXT, iid TEXT, at TEXT, done INTEGER DEFAULT 0)"])
+    await env.DB.prepare(q).run();
+  NOTIF_READY = true;
+}
+async function botName(env) {
+  let n = await opt(env, "bot_username");
+  if (!n) { const me = await tg(env, "getMe", {}); n = me?.result?.username || ""; if (n) await opt(env, "bot_username", n); }
+  return n;
+}
+
 export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(dailyDigest(env));
@@ -212,6 +231,61 @@ export default {
         return json({ ok: true, known: true, until: lic.until });
       }
       // обновления и новости — только для действующих ключей
+      // уведомления цехов: привязка офиса к Telegram, отправка, нажатые кнопки, живая сводка
+      if (path.startsWith("/api/notify/") && request.method === "POST") {
+        if (!(await keyValid(env, body.key, body.machine))) return json({ ok: false, msg: "ключ не действует" }, 403);
+        await notifTables(env);
+        const machine = String(body.machine || "");
+        const link = await env.DB.prepare("SELECT * FROM notif WHERE machine=?").bind(machine).first();
+        if (path === "/api/notify/link") {
+          const token = rid();
+          await env.DB.prepare("INSERT INTO notif_link(token, machine, expires) VALUES(?,?,?)").bind(token, machine, Date.now() + 30 * 60000).run();
+          const bn = await botName(env);
+          return json({ ok: true, url: `https://t.me/${bn}?start=n_${token}`, linked: !!link });
+        }
+        if (path === "/api/notify/status") return json({ ok: true, linked: !!link });
+        if (!link) return json({ ok: false, linked: false, msg: "Telegram не подключён — нажми «Подключить Telegram» в настройках цеха" });
+        if (path === "/api/notify/send") {
+          const rows = [];
+          for (const b of (Array.isArray(body.buttons) ? body.buttons : []).slice(0, 4)) {
+            const r = await env.DB.prepare("INSERT INTO notif_msg(machine, chat, wid, iid, created) VALUES(?,?,?,?,?)")
+              .bind(machine, link.chat, String(b.wid || "").slice(0, 80), String(b.iid || "").slice(0, 80), now()).run();
+            const id = r.meta?.last_row_id;
+            if (b.act === "approve") rows.push({ text: "✅ Одобрить", callback_data: `w:a:${id}` });
+            if (b.act === "redo") rows.push({ text: "🔁 Переделать", callback_data: `w:r:${id}` });
+          }
+          const r = await tg(env, "sendMessage", { chat_id: link.chat, text: String(body.text || "").slice(0, 4000), parse_mode: "HTML",
+            disable_web_page_preview: true, ...(rows.length ? { reply_markup: { inline_keyboard: [rows] } } : {}) });
+          return json({ ok: !!r.ok, msg: r.ok ? "отправлено" : (r.description || "Telegram не принял сообщение") });
+        }
+        if (path === "/api/notify/poll") {
+          const { results } = await env.DB.prepare("SELECT id, act, wid, iid FROM notif_act WHERE machine=? AND done=0 ORDER BY id").bind(machine).all();
+          if (results.length) await env.DB.prepare(`UPDATE notif_act SET done=1 WHERE id IN (${results.map(() => "?").join(",")})`).bind(...results.map(x => x.id)).run();
+          return json({ ok: true, actions: results });
+        }
+        if (path === "/api/notify/summary") {         // одно сообщение-сводка цехов, которое офис обновляет
+          const text = String(body.text || "").slice(0, 4000);
+          if (!text || text === link.status_text) return json({ ok: true, same: true });
+          let ok = false;
+          if (link.status_msg) {
+            const r = await tg(env, "editMessageText", { chat_id: link.chat, message_id: link.status_msg, text, parse_mode: "HTML", disable_web_page_preview: true });
+            ok = !!r.ok || /not modified/i.test(r.description || "");
+          }
+          if (!ok) {
+            const r = await tg(env, "sendMessage", { chat_id: link.chat, text, parse_mode: "HTML", disable_web_page_preview: true, disable_notification: true });
+            if (!r.ok) return json({ ok: false, msg: r.description || "Telegram не принял сообщение" });
+            await env.DB.prepare("UPDATE notif SET status_msg=? WHERE machine=?").bind(r.result.message_id, machine).run();
+            await tg(env, "pinChatMessage", { chat_id: link.chat, message_id: r.result.message_id, disable_notification: true });
+          }
+          await env.DB.prepare("UPDATE notif SET status_text=? WHERE machine=?").bind(text, machine).run();
+          return json({ ok: true });
+        }
+        if (path === "/api/notify/unlink") {
+          await env.DB.prepare("DELETE FROM notif WHERE machine=?").bind(machine).run();
+          return json({ ok: true });
+        }
+        return json({ ok: false, msg: "not found" }, 404);
+      }
       if (path === "/api/update/latest" && request.method === "POST") {
         if (!(await keyValid(env, body.key, body.machine))) return json({ ok: false, msg: "ключ не действует" }, 403);
         const latest = env.REL ? JSON.parse((await env.REL.get("latest.json")) || "{}") : {};
@@ -282,6 +356,37 @@ export default {
         const cq = body.callback_query, msg = body.message;
         const from = String((cq || msg)?.from?.id || "");
         const ut = String(msg?.text || "").trim();
+        // уведомления цехов: привязка офиса по одноразовой ссылке и кнопки «Одобрить / Переделать»
+        if (msg && ut.startsWith("/start n_")) {
+          await notifTables(env);
+          const l = await env.DB.prepare("SELECT * FROM notif_link WHERE token=?").bind(ut.slice(9).trim()).first();
+          let reply;
+          if (!l || l.expires < Date.now()) reply = "Ссылка устарела — нажми «Подключить Telegram» в настройках цеха ещё раз.";
+          else {
+            await env.DB.prepare("INSERT OR REPLACE INTO notif(machine, chat, status_msg, status_text, linked) VALUES(?,?,NULL,NULL,?)").bind(l.machine, String(msg.chat.id), now()).run();
+            await env.DB.prepare("DELETE FROM notif_link WHERE token=?").bind(l.token).run();
+            reply = "🔔 Готово! Сюда будут приходить уведомления цехов твоего ИИ-офиса: когда ролик ждёт твоей проверки — с кнопками «Одобрить» и «Переделать». Сводка цехов появится отдельным закреплённым сообщением и будет обновляться сама.";
+          }
+          await tg(env, "sendMessage", { chat_id: msg.chat.id, text: reply });
+          return json({ ok: true });
+        }
+        if (cq && String(cq.data || "").startsWith("w:")) {
+          await notifTables(env);
+          const [, a, id] = String(cq.data).split(":");
+          const m = await env.DB.prepare("SELECT * FROM notif_msg WHERE id=?").bind(Number(id) || 0).first();
+          const chat = String(cq.message?.chat?.id || "");
+          let note;
+          if (!m || m.chat !== chat) note = "Эта кнопка больше не действует";
+          else {
+            const act = a === "a" ? "approve" : "redo";
+            await env.DB.prepare("INSERT INTO notif_act(machine, act, wid, iid, at) VALUES(?,?,?,?,?)").bind(m.machine, act, m.wid, m.iid, now()).run();
+            await env.DB.prepare("DELETE FROM notif_msg WHERE machine=? AND wid=? AND iid=?").bind(m.machine, m.wid, m.iid).run();
+            note = act === "approve" ? "✅ Одобрено — офис продолжит в течение минуты" : "🔁 Отправлено на переделку — офис возьмётся в течение минуты";
+            if (cq.message) await tg(env, "editMessageReplyMarkup", { chat_id: chat, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [[{ text: note, callback_data: "w:x:0" }]] } });
+          }
+          await tg(env, "answerCallbackQuery", { callback_query_id: cq.id, text: note.slice(0, 190) });
+          return json({ ok: true });
+        }
         // регистрация пользователя: программа открыла t.me/бот?start=<заявка> — Telegram сам подтверждает, кто это
         if (msg && ut.startsWith("/start ") && ut.length > 8) {
           const reqId = ut.slice(7).trim();

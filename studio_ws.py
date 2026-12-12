@@ -1044,6 +1044,8 @@ def ws_update(wid: str, patch: dict) -> str:
             w[k] = max(0, min(20, int(patch[k] or 0)))
     if "active" in patch:
         w["active"] = bool(patch["active"])
+    if "tg_notify" in patch:
+        w["tg_notify"] = bool(patch["tg_notify"])
     if "publish" in patch and isinstance(patch["publish"], dict):
         p = w.setdefault("publish", {})
         for k in ("tiktok", "youtube", "instagram", "auto"):
@@ -1338,6 +1340,10 @@ def finish_stage(w: dict, it: dict, res: dict):
         if s.get("approve"):
             it["status"] = "review"
             _notify(f"🏭 {w['name']}: «{it.get('title') or 'ролик'}» — этап «{s['name']}» готов, нужна твоя проверка в офисе.")
+            try:
+                O["notify_review"](w, it, s)
+            except Exception:
+                pass
         else:
             advance(w, it)
         _staff(w, si, f"готово: {it.get('title') or ''} — {s['name'].lower()}", 90)

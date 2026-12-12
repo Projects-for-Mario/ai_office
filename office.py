@@ -8394,6 +8394,95 @@ def license_api(path: str, b: dict) -> dict | None:
     return None
 
 
+# ======================================================================= уведомления цехов в Telegram (общий бот)
+# Цех с галочкой «Уведомлять в Telegram» присылает в @бот активации сообщение, когда ролик ждёт проверки, —
+# с кнопками «Одобрить / Переделать». Нажатия сервер лицензий копит, офис забирает их раз в 20 секунд.
+# Отдельно — одно закреплённое сообщение-сводка цехов, которое офис обновляет сам.
+NOTIFY = {"last": "", "sum_at": 0.0, "warn": 0.0}
+
+
+def _h(t) -> str:
+    return str(t if t is not None else "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def notify_call(path: str, body: dict | None = None, timeout: int = 20) -> dict:
+    try:
+        if not office_dist._lic().server():
+            return {"ok": False, "msg": "нет сервера лицензий"}
+        return office_dist._srv_post(path, dict(office_dist._creds(), **(body or {})), timeout=timeout)
+    except urllib.error.HTTPError as e:
+        return {"ok": False, "msg": "ключ активации не действует" if e.code == 403 else f"сервер ответил {e.code}"}
+    except Exception as e:
+        return {"ok": False, "msg": f"сервер недоступен: {str(e)[:80]}"}
+
+
+def _notify_on() -> list[dict]:
+    return [w for w in studio_ws.ws_list() if w.get("tg_notify")]
+
+
+def notify_review(w: dict, it: dict, s: dict):
+    """Ролик ждёт проверки владельца — красиво в Telegram, с кнопками."""
+    if not w.get("tg_notify"):
+        return
+    n, si = len(w["stages"]), it.get("stage", 0)
+    brief = (it.get("brief") or "").strip()
+    text = (f"✋ <b>Нужна твоя проверка</b>\n"
+            f"━━━━━━━━━━━━━━━\n"
+            f"{_h(w.get('emoji') or '🏭')} Цех: <b>{_h(w['name'])}</b>\n"
+            f"🎬 Ролик: <b>{_h(it.get('title') or 'новый ролик')}</b>\n"
+            f"{_h(s.get('emoji') or '🧩')} Этап {si + 1} из {n}: <b>{_h(s['name'])}</b>\n"
+            f"👤 Сделал: {_h(s.get('who') or 'сотрудник')}\n"
+            + (f"\n📝 <i>{_h(brief[:300])}</i>\n" if brief else "")
+            + f"\n🕒 {dt.datetime.now():%d.%m %H:%M} · посмотреть результат — в офисе, решение — здесь 👇")
+    btns = [{"act": "approve", "wid": w["id"], "iid": it["id"]}, {"act": "redo", "wid": w["id"], "iid": it["id"]}]
+
+    def go():
+        r = notify_call("/api/notify/send", {"text": text, "buttons": btns})
+        if not r.get("ok"):
+            log(f"{w['name']}: уведомление в Telegram не ушло — {r.get('msg', '')}")
+    threading.Thread(target=go, daemon=True).start()
+
+
+def _ws_summary_text() -> str:
+    lines = ["🏭 <b>Мои цеха</b>", "━━━━━━━━━━━━━━━"]
+    for w in studio_ws.summary()["workshops"]:
+        c = w["counts"]
+        state = "▶ работает" if w.get("active") else "⏸ на паузе"
+        lines.append(f"\n{_h(w.get('emoji') or '🏭')} <b>{_h(w['name'])}</b> — {state}")
+        lines.append(f"   ⚙️ в работе {c['working']} · ✋ ждут тебя {c['review']} · ✅ готово {c['done']}"
+                     + (f" · ⚠️ ошибок {c['failed']}" if c["failed"] else ""))
+        for x in w.get("working", [])[:3]:
+            st = w["stages"][x["stage"]] if x["stage"] < len(w["stages"]) else {}
+            lines.append(f"   → «{_h((x.get('title') or 'ролик')[:60])}»: {_h(st.get('emoji', ''))} {_h(st.get('name', ''))}")
+    return "\n".join(lines)
+
+
+def notify_loop():
+    while True:
+        time.sleep(20)
+        try:
+            if not _notify_on():
+                continue
+            r = notify_call("/api/notify/poll")
+            for x in r.get("actions") or []:
+                act = "approve" if x.get("act") == "approve" else "redo"
+                text = "" if act == "approve" else "Отправлено на переделку из Telegram"
+                msg = studio_ws.action(x.get("wid", ""), x.get("iid", ""), act, text)
+                log(f"Telegram: {'одобрено' if act == 'approve' else 'на переделку'} — {msg}")
+            if not r.get("ok") and r.get("linked") is not False and time.time() - NOTIFY["warn"] > 3600:
+                NOTIFY["warn"] = time.time()
+                log(f"уведомления цехов в Telegram: {r.get('msg', '')}")
+            body = _ws_summary_text()
+            if body != NOTIFY["last"] and time.time() - NOTIFY["sum_at"] > 55 and r.get("ok"):
+                rs = notify_call("/api/notify/summary", {"text": body + f"\n\n🕒 обновлено {dt.datetime.now():%d.%m %H:%M}"})
+                if rs.get("ok"):
+                    NOTIFY.update(last=body, sum_at=time.time())
+        except Exception as e:
+            if time.time() - NOTIFY["warn"] > 3600:
+                NOTIFY["warn"] = time.time()
+                log(f"уведомления цехов: {str(e)[:120]}")
+
+
 def ws_post(path: str, b: dict) -> dict:
     W = studio_ws
     try:
@@ -8410,6 +8499,18 @@ def ws_post(path: str, b: dict) -> dict:
             return {"msg": W.ws_watch_del(b.get("ws", ""), b.get("url", ""))}
         if path == "action":
             return {"msg": W.action(b.get("ws", ""), b.get("id", ""), b.get("action", ""), b.get("text", ""))}
+        if path == "tg_link":           # одноразовая ссылка: бот активации привяжет этот офис к Telegram владельца
+            r = notify_call("/api/notify/link")
+            if re.fullmatch(r"https://t\.me/\w+\?start=n_[a-z0-9]+", r.get("url", "")):
+                webbrowser.open(r["url"])
+            return {"msg": "Открываю Telegram — нажми там «Запустить» (Start)" if r.get("ok") else r.get("msg", "не получилось"),
+                    "url": r.get("url", ""), "linked": r.get("linked", False)}
+        if path == "tg_status":
+            r = notify_call("/api/notify/status")
+            return {"linked": bool(r.get("linked")), "msg": r.get("msg", "")}
+        if path == "tg_test":
+            r = notify_call("/api/notify/send", {"text": "🔔 <b>Проверка уведомлений</b>\nТак будут выглядеть сообщения цехов, когда нужна твоя проверка."})
+            return {"msg": "Отправил проверочное сообщение в Telegram" if r.get("ok") else r.get("msg", "не получилось")}
         if path == "new_item":          # пустая карточка под загрузку файлов (запуск — action=start)
             it = W.item_new(b.get("ws", ""), b.get("text", ""), "upload")
             it["status"] = "paused"
@@ -8723,6 +8824,7 @@ def main():
     else:
         log("Telegram-бот выключен — впиши TG_BOT_TOKEN в settings.txt, чтобы управлять с телефона")
     threading.Thread(target=staff_loop, args=(holder,), daemon=True).start()
+    threading.Thread(target=notify_loop, daemon=True).start()
     threading.Thread(target=code_watcher, daemon=True).start()
     start_channel_bots()
     if "--no-browser" not in sys.argv:

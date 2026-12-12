@@ -177,10 +177,33 @@ def python_for(a: dict) -> str:
 _proc_cache = {"t": 0.0, "list": []}
 
 
+_proc_lock = threading.Lock()
+
+
 def python_processes() -> list[dict]:
-    """Все запущенные python-процессы с командной строкой (кэш 4 сек)."""
-    if time.time() - _proc_cache["t"] < 4:
+    """Все запущенные python-процессы с командной строкой.
+    Опрос Windows (PowerShell + CIM) занимает несколько секунд, поэтому кнопки офиса его не ждут: список обновляется
+    в фоне, а отдаётся последний готовый. Ждём только при первом запросе и сразу после запуска/остановки агента
+    (тогда кэш сброшен: _proc_cache["t"] = 0) — чтобы не запустить агента второй раз."""
+    age = time.time() - _proc_cache["t"]
+    if _proc_cache["t"] == 0:
+        with _proc_lock:          # всегда свежий опрос: фоновый мог начаться до запуска/остановки агента
+            _proc_refresh()
         return _proc_cache["list"]
+    if age > 3 and not _proc_cache.get("busy"):
+        _proc_cache["busy"] = True
+
+        def bg():
+            try:
+                with _proc_lock:
+                    _proc_refresh()
+            finally:
+                _proc_cache["busy"] = False
+        threading.Thread(target=bg, daemon=True).start()
+    return _proc_cache["list"]
+
+
+def _proc_refresh() -> list[dict]:
     out = []
     try:
         if IS_WIN:

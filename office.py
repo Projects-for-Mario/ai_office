@@ -8553,11 +8553,56 @@ def patch_agent_login():
                 log(f"патч входа {name} для {a.get('name', '?')}: {e}")
 
 
+AGENT_SECRETS_BLOCK = (
+    'def _office_secrets():\n'
+    '    """Пароли и сессии, которые офис хранит зашифрованными (dpapi:…), — расшифровываем на этом ПК."""\n'
+    '    try:\n'
+    '        sys.path.append(str(Path(__file__).resolve().parents[2]))\n'
+    '        import secure as _sec\n'
+    '        for _k, _v in list(os.environ.items()):\n'
+    '            if _v.startswith("dpapi:"):\n'
+    '                os.environ[_k] = _sec.dec(_v)\n'
+    '    except Exception as _e:\n'
+    '        print(f"не удалось расшифровать настройки: {_e}")\n'
+    '\n'
+    '\n'
+    '_office_secrets()\n'
+    '\n'
+    '\n'
+)
+
+
+def patch_agent_secrets():
+    """Офис пишет пароль и sessionid Instagram в настройки агента зашифрованными (dpapi:…), а агенты читали их как есть —
+    Instagram получал шифр вместо sessionid («Invalid sessionid»). Добавляем агенту расшифровку при запуске.
+    Трогаем только место перед def env(…); настройки, данные и ролики не затрагиваются."""
+    for a in load_agents():
+        for name in ("comedy.py", "agent.py"):
+            p = Path(a["folder"]) / name
+            try:
+                if not p.exists():
+                    continue
+                raw = p.read_bytes()
+                crlf = b"\r\n" in raw
+                s = raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
+                if "_office_secrets" in s or s.count("\ndef env(") != 1 or "from pathlib import Path" not in s:
+                    continue
+                s = s.replace("\ndef env(", "\n" + AGENT_SECRETS_BLOCK + "def env(", 1)
+                p.write_bytes((s.replace("\n", "\r\n") if crlf else s).encode("utf-8"))
+                log(f"{a.get('name', '?')}: агент теперь читает зашифрованные пароли и sessionid ({name})")
+            except Exception as e:
+                log(f"патч расшифровки {name} для {a.get('name', '?')}: {e}")
+
+
 def main():
     try:
         patch_agent_login()
     except Exception as e:
         log(f"патч входа агентов: {e}")
+    try:
+        patch_agent_secrets()
+    except Exception as e:
+        log(f"патч расшифровки агентов: {e}")
     try:
         n_ = encrypt_office_secrets()
         if n_:

@@ -100,12 +100,21 @@ def native_window(url: str) -> bool:
                 time.sleep(0.2)
         except Exception:
             pass
-    # Окно офиса — панель управления, видеокарта ему не нужна. А при тяжёлом рендере на видеокарте (Blender)
-    # встроенный браузер терял её и чернел так, что помогал только полный перезапуск. Снимаем окно с видеокарты:
-    # Blender и кодирование видео её по-прежнему используют, а окну чернеть больше неоткуда.
+    # Чёрный экран окна офиса. Главная причина — известная болезнь WebView2: он ошибочно считает окно перекрытым
+    # и перестаёт рисовать (чернеет до перезапуска), особенно при перекрытии окна, смене фокуса, нескольких мониторах,
+    # удалённом столе. Отключаем расчёт перекрытия и «усыпление» фоновых/перекрытых окон. Плюс снимаем окно с видеокарты
+    # (панели она не нужна) — это убирает и чёрный экран от потери видеокарты при тяжёлом рендере. Blender и кодирование
+    # видео видеокарту используют по-прежнему.
+    # Главная причина у этого ПК — нехватка оперативной памяти: когда её мало, встроенный браузер сбрасывает
+    # отрисовку и чернеет. Включаем режим экономии памяти, ограничиваем кэши и размер JS-кучи, собираем всё в один
+    # процесс отрисовки — окно ест заметно меньше памяти. Видеокарту НЕ отключаем: на ней 3D-сцена держит свои буферы
+    # в видеопамяти, а не в оперативной. Плюс отключаем ошибочный расчёт перекрытия окна (вторая причина черноты).
+    _flags = ("--enable-low-end-device-mode --disable-features=CalculateNativeWinOcclusion,WebContentsOcclusion "
+              "--disable-backgrounding-occluded-windows --disable-renderer-backgrounding "
+              "--disable-background-timer-throttling --renderer-process-limit=1 --site-per-process=0 "
+              "--disk-cache-size=33554432 --media-cache-size=16777216 --js-flags=--max-old-space-size=384")
     os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
-        os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "") +
-        " --disable-gpu").strip()
+        os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "") + " " + _flags).strip()
     try:
         prof = BASE / "data" / "app_window"
         prof.mkdir(parents=True, exist_ok=True)

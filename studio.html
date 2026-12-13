@@ -131,7 +131,7 @@ async function route(){
   await load();
   const h = location.hash.slice(1).split('/');
   if (!h[0] && S.first_run) return viewNew(true);
-  if (h[0] === 'ws' && h[1]) { CURWS = h[1]; if (h[2] === 'settings') return viewSettings(h[1]); if (h[2] === 'hero') return viewHero(h[1]); if (h[2] === 'voices') return viewVoices(h[1]); return viewWs(h[1]); }
+  if (h[0] === 'ws' && h[1]) { CURWS = h[1]; if (h[2] === 'settings') return viewSettings(h[1]); if (h[2] === 'hero') return viewHero(h[1]); if (h[2] === 'voices') return viewVoices(h[1]); if (h[2] === 'style') return viewStyle(h[1]); return viewWs(h[1]); }
   if (h[0] === 'new') return viewNew(false);
   if (h[0] === 'tools') return viewTools();
   if (h[0] === 'office') return viewOffice();
@@ -341,6 +341,7 @@ async function viewWs(id){
       <div class="row ws-actions" style="flex:1 1 360px;max-width:100%;justify-content:flex-end;gap:6px"><button class="btn go" onclick="newItem('${id}')">➕ Новый ролик / загрузить видео</button>
         <button class="btn" onclick="wsAct('${id}','${w.active ? 'pause' : 'resume'}')">${w.active ? '⏸ Пауза' : '▶ Запустить'}</button>
         ${hasIdeas(w) ? `<button class="btn" onclick="ideasOpen('${id}')" title="Добавить свою идею ролика или попросить агентов придумать">💡 Идеи роликов</button>` : ''}
+        <button class="btn" onclick="go('ws/${id}/style')" title="Загрузи видео или картинку — цех будет рисовать на этом уровне">🎯 Эталон</button>
         ${hasVoice(w) ? `<button class="btn" onclick="go('ws/${id}/voices')" title="Послушать все голоса и выбрать голос каждому персонажу">🎧 Голоса</button>` : ''}
         ${isCartoon(w) ? `<button class="btn" onclick="go('ws/${id}/hero')" title="Посмотреть, поменять или нарисовать главного героя цеха">🦸 Главный персонаж</button>` : ''}
         <button class="btn" onclick="tuneBox('${id}')" title="Опиши словами, что добавить или поменять — архитектор перестроит цех">✨ Доработать цех</button>
@@ -752,6 +753,33 @@ function heroCard(id, h){
 }
 
 
+
+async function viewStyle(id){
+  const d = await api('/api/ws/workshop?ws=' + id);
+  if (!d.ws) { $('#view').innerHTML = 'Нет цеха'; return; }
+  let st = {}; try { st = await post('/api/ws/style_state', { ws: id }); } catch (e) {}
+  const fr = st.frames || [];
+  $('#view').innerHTML = `<div class="row" style="justify-content:space-between"><h2>🎯 Эталон качества · ${esc(d.ws.emoji)} ${esc(d.ws.name)}</h2><button class="btn" onclick="go('ws/${id}')">← К роликам</button></div>
+    ${st.frames === undefined ? '<div class="card" style="border-color:#ffb86b">⏳ Офис ещё не перезапустился на новой версии — эталон заработает через несколько минут.</div>' : ''}
+    <div class="card" style="margin-top:10px"><b style="font-size:16px">Покажи цеху, как должно выглядеть</b>
+      <div class="muted" style="margin-top:4px">Загрузи чужой или свой ролик (или картинку), который нравится по отрисовке и подаче. Тему цех не копирует: арт-директор разберёт стиль — персонажей, контуры, цвета, фоны, камеру, анимацию, эффекты — и все художники и аниматоры цеха будут сравнивать свою работу с ним. Сам ролик не хранится, только 12 кадров.</div>
+      <label class="btn go" style="display:inline-block;margin-top:10px;cursor:pointer">📤 Загрузить эталон<input type="file" accept="video/*,image/*" style="display:none" onchange="styleUp('${id}',this)"></label>
+      <span class="muted" id="stMsg" style="margin-left:8px">${esc(st.msg || '')}</span></div>
+    ${fr.length ? `<div class="card" style="margin-top:12px"><b>Кадры эталона</b><div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">${fr.map(f => `<a href="/api/ws/style?ws=${id}&f=${f}" target="_blank"><img src="/api/ws/style?ws=${id}&f=${f}" style="height:170px;border-radius:8px" loading="lazy"></a>`).join('')}</div>
+      <button class="btn ghost" style="margin-top:8px" onclick="styleDel('${id}')">Убрать эталон</button></div>` : ''}
+    ${st.guide ? `<div class="card" style="margin-top:12px"><details><summary style="cursor:pointer"><b>📐 Руководство по стилю от арт-директора</b> <span class="muted">— по нему работают художник и аниматор</span></summary><div style="white-space:pre-wrap;margin-top:8px">${esc(st.guide)}</div></details></div>` : ''}`;
+  if (st.busy) { clearInterval(timer); timer = setInterval(() => { if (location.hash === '#ws/' + id + '/style') viewStyle(id); }, 5000); }
+}
+function styleUp(id, inp){
+  const f = inp.files && inp.files[0]; if (!f) return;
+  const x = new XMLHttpRequest();
+  x.open('POST', `/api/ws/style_upload?ws=${id}&name=${encodeURIComponent(f.name)}`);
+  x.upload.onprogress = e => { if (e.lengthComputable && $('#stMsg')) $('#stMsg').textContent = `⏳ загружаю ${Math.round(e.loaded * 100 / e.total)}%`; };
+  x.onload = () => { let r = {}; try { r = JSON.parse(x.responseText); } catch (e) {} toast(r.msg || 'Готово'); setTimeout(() => viewStyle(id), 1500); };
+  x.onerror = () => toast('Загрузка не удалась');
+  x.send(f);
+}
+async function styleDel(id){ if (!confirm('Убрать эталон качества?')) return; const r = await post('/api/ws/style_del', { ws: id }); toast(r.msg); viewStyle(id); }
 async function viewVoices(id){
   const d = await api('/api/ws/workshop?ws=' + id);
   if (!d.ws) { $('#view').innerHTML = 'Нет цеха'; return; }
@@ -763,6 +791,12 @@ async function viewVoices(id){
     ${st.voices === undefined ? '<div class="card" style="border-color:#ffb86b">⏳ Офис ещё не перезапустился на новой версии — подбор голосов заработает через несколько минут.</div>' : ''}
     <div class="card" style="margin-top:10px"><b style="font-size:16px">Голоса персонажей сейчас</b>
       <div style="margin-top:6px;display:grid;gap:4px">${cur || '<span class="muted">не выбраны — цех подбирает сам (обычно Дмитрий со сдвигом тона)</span>'}</div></div>
+    <div class="card" style="margin-top:12px"><b style="font-size:16px">Движки озвучки</b>
+      <div style="display:grid;gap:6px;margin-top:6px">
+        <div>🆓 Microsoft (обычные и многоязычные) — <span style="color:#55efc4">работают</span></div>
+        <div>🧬 Chatterbox — живая подача с эмоциями на видеокарте${st.gpu ? ' (' + esc(st.gpu) + ')' : ''} — ${st.chatterbox ? '<span style="color:#55efc4">установлен</span>' : st.gpu ? '<span style="color:#ffb86b">ставится сам в фоне (~6 ГБ)</span>' : 'нужна видеокарта NVIDIA'}</div>
+        <div>⭐ ElevenLabs — самый естественный голос (платно, есть бесплатный лимит) — ${st.eleven ? '<span style="color:#55efc4">ключ введён</span> <button class="btn ghost" onclick="elKey(\'\')">убрать ключ</button>' : `<input type="password" id="elKey" placeholder="ключ API с elevenlabs.io → Profile → API keys" style="width:320px" autocomplete="off"> <button class="btn" onclick="elKey($('#elKey').value)">Сохранить</button>`}</div>
+      </div></div>
     <div class="card" style="margin-top:12px"><b style="font-size:16px">1. Фраза для пробы</b>
       <textarea id="vtText" style="min-height:60px">${esc(st.text || 'Я включил пылесос в воскресенье. Через четыре секунды у меня появился враг!')}</textarea>
       <div class="row" style="gap:8px;margin-top:6px"><button class="btn go" ${st.busy ? 'disabled' : ''} onclick="voiceTest('${id}')">🎙 Озвучить всеми голосами</button>
@@ -777,6 +811,7 @@ async function viewVoices(id){
         <button class="btn ghost" onclick="const n=prompt('Кому назначить этот голос? (имя персонажа)');if(n)voiceSet('${id}',n,'${v.id}')">→ другому…</button></div>`).join('')}</div></div>`;
   if (st.busy) { clearInterval(timer); timer = setInterval(() => { if (location.hash === '#ws/' + id + '/voices') viewVoices(id); }, 4000); }
 }
+async function elKey(k){ const r = await post('/api/ws/eleven_key', { key: k }); toast(r.msg); const m = location.hash.match(/^#ws\/([^/]+)\/voices/); if (m) viewVoices(m[1]); }
 async function voiceTest(id){ const r = await post('/api/ws/voice_test', { ws: id, text: $('#vtText').value }); toast(r.msg); setTimeout(() => viewVoices(id), 1500); }
 async function voiceSet(id, who, voice){
   const rate = voice ? (($('#vr_' + voice) || {}).value || '+0%') : '';

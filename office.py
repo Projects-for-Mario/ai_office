@@ -2580,11 +2580,44 @@ if ometa("ig_probe_0212") != "done":     # 02.12: пробные Reels — уз�
     threading.Thread(target=_ig_probe, daemon=True).start()
 
 
+TTS_SETUP = {"busy": False}
+
+
+def eleven_env():
+    """Ключ ElevenLabs — в окружение офиса (его наследуют озвучка цехов), из settings.txt, расшифрованный."""
+    try:
+        k = secure.dec(read_settings(SETTINGS).get("ELEVENLABS_KEY", ""))
+    except Exception:
+        k = ""
+    if k:
+        os.environ["ELEVENLABS_API_KEY"] = k
+    else:
+        os.environ.pop("ELEVENLABS_API_KEY", None)
+    return bool(k)
+
+
+def tts_setup_run():
+    """Живая озвучка Chatterbox на видеокарте (PyTorch + модель, ~6 ГБ) — склад «🧬 Клон голоса» или сама, если есть NVIDIA."""
+    if TTS_SETUP["busy"]:
+        return "Озвучка Chatterbox уже ставится — ход в tts/setup.log"
+    TTS_SETUP["busy"] = True
+
+    def go():
+        try:
+            _tts_setup()
+        finally:
+            TTS_SETUP["busy"] = False
+    threading.Thread(target=go, daemon=True).start()
+    return "Ставлю живую озвучку Chatterbox (~6 ГБ, 20–60 минут) — в фоне, офис работает"
+
+
 if ometa("tts_setup_0212") != "done":     # 02.12: озвучка Chatterbox (MIT) — установка в фоне, без окон
     ometa("tts_setup_0212", "done")
+    threading.Timer(20, tts_setup_run).start()
 
-    def _tts_setup():
-        time.sleep(20)
+
+def _tts_setup():
+    if True:
         log("Озвучка: начинаю установку Chatterbox (PyTorch + модель, ~6 ГБ) — в фоне, окна не открываются")
         try:
             subprocess.run([str(office_python()), str(BASE / "tts_setup.py")], cwd=str(BASE), timeout=4 * 3600,
@@ -2597,7 +2630,6 @@ if ometa("tts_setup_0212") != "done":     # 02.12: озвучка Chatterbox (MI
             log(f"Озвучка: {st.get('state')} — {st.get('step')}")
         except Exception:
             pass
-    threading.Thread(target=_tts_setup, daemon=True).start()
 
 
 if ometa("camp_queue_0112") != "done":     # 01.12: 7 видео в нарезку СМЕХОТЕРАПИИ (русские — подписи по-русски)
@@ -5694,6 +5726,12 @@ class Handler(BaseHTTPRequestHandler):
             w_, i_ = q.get("ws", [""])[0], q.get("id", [""])[0]
             it_ = studio_ws.item_get(w_, i_)
             self._json({"item": it_, "files": studio_ws.files_of(w_, i_) if it_ else []})
+        elif u.path == "/api/ws/style":   # кадры эталона
+            wid_, f_ = q.get("ws", [""])[0], q.get("f", [""])[0]
+            fp = studio_ws.style_dir(wid_) / f_ if studio_ws.ws_get(wid_) and re.fullmatch(r"ref_\d+\.jpg", f_) else None
+            if fp and fp.exists():
+                return self._send_file(fp)
+            self.send_error(404)
         elif u.path == "/api/ws/vt":      # пробы голосов
             wid_, f_ = q.get("ws", [""])[0], q.get("f", [""])[0]
             fp = studio_ws.vt_dir(wid_) / f"{f_}.mp3" if studio_ws.ws_get(wid_) and re.fullmatch(r"[\w\-]+", f_) else None
@@ -5905,6 +5943,31 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(r_ if r_ is not None else {"msg": "?"})
         if not license_ok():
             return self._json({"locked": True, "msg": "офис не активирован"}, 403)
+        if u.path == "/api/ws/style_upload":    # эталон качества цеха (видео или картинка) — потоком
+            q = urllib.parse.parse_qs(u.query)
+            n = int(self.headers.get("Content-Length") or 0)
+            wid_ = q.get("ws", [""])[0]
+            ext = Path(q.get("name", ["ref.mp4"])[0]).suffix.lower()
+            if not studio_ws.ws_get(wid_) or n <= 0 or n > 1_500_000_000 or ext not in (".mp4", ".mov", ".webm", ".mkv", ".png", ".jpg", ".jpeg", ".webp"):
+                self.close_connection = True
+                return self._json({"ok": False, "msg": "Нужно видео (mp4/mov) или картинка до 1,5 ГБ"}, 400)
+            d_ = studio_ws.style_dir(wid_)
+            d_.mkdir(parents=True, exist_ok=True)
+            dst = d_ / f"src_{int(time.time())}{ext}"
+            left = n
+            with open(dst, "wb") as fh:
+                while left > 0:
+                    chunk = self.rfile.read(min(1048576, left))
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+                    left -= len(chunk)
+            if left:
+                dst.unlink(missing_ok=True)
+                self.close_connection = True
+                return self._json({"ok": False, "msg": "Загрузка оборвалась"}, 400)
+            threading.Thread(target=studio_ws.style_ref_process, args=(wid_, dst), daemon=True).start()
+            return self._json({"ok": True, "msg": "Эталон загружен — арт-директор разбирает стиль (пара минут)"})
         if u.path == "/api/ws/upload":          # своё видео в цех: тело запроса — сам файл (потоком, без JSON)
             q = urllib.parse.parse_qs(u.query)
             n = int(self.headers.get("Content-Length") or 0)
@@ -8781,6 +8844,18 @@ def ws_post(path: str, b: dict) -> dict:
             txt = re.sub(r"\s+", " ", str(b.get("text") or "")).strip()[:400] or "Я включил пылесос в воскресенье. Через четыре секунды у меня появился враг!"
             threading.Thread(target=W.voice_test, args=(wid_, txt), daemon=True).start()
             return {"msg": "Озвучиваю фразу всеми голосами — примерно минута"}
+        if path == "style_state":
+            return W.style_state(b.get("ws", ""))
+        if path == "style_del":
+            return {"msg": W.style_del(b.get("ws", ""))}
+        if path == "eleven_key":        # ключ ElevenLabs вводит владелец; храним зашифрованным, назад не показываем
+            k = re.sub(r"\s", "", str(b.get("key") or ""))
+            if k and not re.fullmatch(r"(sk_)?[A-Za-z0-9]{20,80}", k):
+                return {"msg": "Это не похоже на ключ ElevenLabs"}
+            settings_set_office("ELEVENLABS_KEY", k)
+            eleven_env()
+            studio_ws.ELEVEN["at"] = 0
+            return {"msg": "Ключ ElevenLabs сохранён — голоса ElevenLabs появятся в подборе" if k else "Ключ ElevenLabs удалён"}
         if path == "voice_state":
             return W.voice_test_state(b.get("ws", ""))
         if path == "cover_upload":      # своя обложка ролика
@@ -9169,6 +9244,10 @@ def ensure_tray():
 
 def main():
     crash_guard()
+    try:
+        eleven_env()
+    except Exception:
+        pass
     try:
         STOP_FLAG.unlink(missing_ok=True)
     except Exception:

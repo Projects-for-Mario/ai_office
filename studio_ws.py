@@ -436,7 +436,7 @@ def _pixabay() -> str:
         return ""
 
 
-INSTALLABLE = {"blender", "contentskills", "jarvis", "hyperframes", "remotion_skills", "video_effects", "ffmpeg_skill", "find_skills"}
+INSTALLABLE = {"blender", "voice_clone", "contentskills", "jarvis", "hyperframes", "remotion_skills", "video_effects", "ffmpeg_skill", "find_skills"}
 TESTABLE = {"p5brush"}
 
 
@@ -469,6 +469,7 @@ p.add_argument("--voice", default="ru-RU-DmitryNeural"); p.add_argument("--rate"
 p.add_argument("--engine", default="edge"); p.add_argument("--ref"); p.add_argument("--lang", default="ru")
 p.add_argument("--emotion", type=float, default=0.5, help="chatterbox: 0.3 спокойно … 1.0 очень эмоционально")
 p.add_argument("--raw", action="store_true")
+p.add_argument("--stability", type=float, default=0.35, help="elevenlabs: ниже — эмоциональнее")
 a = p.parse_args()
 text = (a.text or Path(a.text_file).read_text(encoding="utf-8")).strip()
 out = Path(a.out)
@@ -487,12 +488,31 @@ if a.engine == "edge":
             if i == 4:
                 raise
             import time; time.sleep(3)
+elif a.engine == "eleven":
+    import json, urllib.request
+    key = os.environ.get("ELEVENLABS_API_KEY", "")
+    if not key:
+        sys.exit("нет ключа ElevenLabs (ввести: Голоса цеха → ElevenLabs)")
+    body = json.dumps({"text": text, "model_id": os.environ.get("ELEVENLABS_MODEL", "eleven_multilingual_v2"),
+                       "voice_settings": {"stability": a.stability, "similarity_boost": 0.8, "style": 0.45,
+                                          "use_speaker_boost": True}}).encode()
+    req = urllib.request.Request(f"https://api.elevenlabs.io/v1/text-to-speech/{a.voice}?output_format=mp3_44100_192",
+                                 data=body, headers={"xi-api-key": key, "Content-Type": "application/json"})
+    tmp = tmp.with_suffix(".mp3")
+    try:
+        tmp.write_bytes(urllib.request.urlopen(req, timeout=120).read())
+    except urllib.error.HTTPError as e:
+        sys.exit(f"ElevenLabs: {e.code} {e.read()[:200].decode('utf-8', 'replace')}")
 else:
     import torchaudio, perth
     if getattr(perth, "PerthImplicitWatermarker", None) is None:
         perth.PerthImplicitWatermarker = perth.DummyWatermarker
     import torch
     from chatterbox.mtl_tts import ChatterboxMultilingualTTS
+    if a.ref and not a.ref.lower().endswith(".wav"):     # образец mp3 → wav (надёжнее для загрузчика модели)
+        rw = out.with_name(out.stem + "_ref.wav")
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", a.ref, "-ac", "1", "-ar", "24000", str(rw)], capture_output=True)
+        a.ref = str(rw) if rw.exists() else a.ref
     m = ChatterboxMultilingualTTS.from_pretrained(device="cuda" if torch.cuda.is_available() else "cpu")
     kw = {"exaggeration": a.emotion, "cfg_weight": 0.3 if a.emotion >= 0.7 else 0.5}
     wav = m.generate(text, language_id=a.lang, audio_prompt_path=a.ref, **kw) if a.ref else m.generate(text, language_id=a.lang, **kw)
@@ -895,6 +915,21 @@ def blender_install() -> str:
     return "Ставлю Blender (~400 МБ) — ход видно на складе"
 
 
+def chatterbox_auto():
+    """Есть видеокарта NVIDIA, а живой озвучки нет — ставим её сами (раз в сутки пробуем, если не вышло)."""
+    if os.name != "nt" or tts_py().exists() or STATE.get("cb_auto") or not gpu_info().get("nvidia"):
+        return
+    mark = BASE / "tts" / "auto_try.txt"
+    if mark.exists() and mark.stat().st_mtime > time.time() - 86400:
+        STATE["cb_auto"] = True
+        return
+    STATE["cb_auto"] = True
+    mark.parent.mkdir(exist_ok=True)
+    mark.write_text(now(), encoding="utf-8")
+    log("есть видеокарта NVIDIA — ставлю живую озвучку Chatterbox (в фоне, ~6 ГБ)")
+    O["tts_setup_run"]()
+
+
 def blender_needed() -> bool:
     """Какому-то цеху нужен Blender, а его нет — ставим сами (один раз за запуск)."""
     if blender_exe() or STATE.get("blender_auto") or os.name != "nt":
@@ -912,6 +947,8 @@ def tool_install(tid: str) -> str:
     """Установка большого инструмента склада в фоне: ход — в STATE['install'] и tools/<id>_install.log."""
     if tid == "blender":
         return blender_install()
+    if tid == "voice_clone":
+        return O["tts_setup_run"]()
     if tid == "jarvis":
         return jarvis_install()
     if tid in SKILL_TOOLS:
@@ -1314,8 +1351,13 @@ def ws_update(wid: str, patch: dict) -> str:
             who = str(who).strip()[:40]
             if not x:
                 vs.pop(who, None)
-            elif who and re.fullmatch(r"[a-z]{2}-[A-Z]{2}-\w+Neural", str(x.get("voice", ""))):
+            elif who and re.fullmatch(r"(cb_)?[a-z]{2}-[A-Z]{2}-\w+Neural|el_[A-Za-z0-9]{10,40}", str(x.get("voice", ""))):
                 vs[who] = {"voice": x["voice"], "rate": re.sub(r"[^\d+\-%]", "", str(x.get("rate") or "+0%"))[:5] or "+0%"}
+                if x["voice"].startswith("cb_"):      # образец тембра для Chatterbox храним в цехе (проба может смениться)
+                    src = vt_dir(w["id"]) / f"{x['voice'][3:]}.mp3"
+                    if src.exists():
+                        (ws_dir(w["id"]) / "voices").mkdir(exist_ok=True)
+                        shutil.copy2(src, ws_dir(w["id"]) / "voices" / f"{x['voice'][3:]}.mp3")
     if patch.get("ideas_mode") in IDEAS_MODES:
         w["ideas_mode"] = patch["ideas_mode"]
     if isinstance(patch.get("hero"), dict):
@@ -1570,6 +1612,7 @@ def hero_sketch(wid: str, comment: str = ""):
 Образцы от владельца (открой и повтори внешность):
 {refs}
 {('Замечания владельца к прошлому эскизу — исправь: ' + comment) if comment else ''}
+{style_prompt(w)}
 
 {_hero_how(w)}
 - hero.md — описание внешности словами (рост, формы, цвета HEX, одежда, причёска, отличительные черты), чтобы любой художник повторил.
@@ -1636,6 +1679,133 @@ VOICE_CANDIDATES = [
 ]
 
 
+# ======================================================================= эталон качества (видео/картинка владельца)
+def style_dir(wid: str) -> Path:
+    return ws_dir(wid) / "style_ref"
+
+
+def style_state(wid: str) -> dict:
+    d = style_dir(wid)
+    st = rj(d / "state.json", {}) or {}
+    st["frames"] = sorted(p.name for p in d.glob("ref_*.jpg")) if d.exists() else []
+    st["guide"] = (d / "style.md").read_text(encoding="utf-8") if (d / "style.md").exists() else ""
+    return st
+
+
+def style_del(wid: str) -> str:
+    d = style_dir(wid)
+    if d.exists():
+        shutil.rmtree(d, ignore_errors=True)
+    return "Эталон убран — цех рисует в своём стиле"
+
+
+def style_ref_process(wid: str, src: Path):
+    """Видео-эталон → 12 кадров (только картинка; голоса чужих людей не берём) → арт-директор пишет style.md:
+    точные правила рисовки, анимации, камеры, эффектов и подачи озвучки, чтобы цех достигал этого уровня."""
+    d = style_dir(wid)
+    wj(d / "state.json", {"busy": True, "msg": "⏳ разбираю эталон…"})
+    try:
+        for f in d.glob("ref_*.jpg"):
+            f.unlink()
+        if src.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vf", "scale=720:-2", str(d / "ref_01.jpg")],
+                           capture_output=True, creationflags=NOWIN)
+        else:
+            dur = 0.0
+            try:
+                dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(src)],
+                                           capture_output=True, text=True, creationflags=NOWIN).stdout.strip() or 0)
+            except Exception:
+                pass
+            n = 12
+            for i in range(n):
+                t = max(0.2, dur * (i + 0.5) / n) if dur else i * 2
+                subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{t:.2f}", "-i", str(src), "-frames:v", "1",
+                                "-vf", "scale=720:-2", "-q:v", "3", str(d / f"ref_{i + 1:02d}.jpg")], capture_output=True, creationflags=NOWIN)
+        frames = sorted(d.glob("ref_*.jpg"))
+        if not frames:
+            wj(d / "state.json", {"busy": False, "msg": "⚠️ не получилось взять кадры из файла"})
+            return
+        w = ws_get(wid)
+        lst = "\n".join(f"- {f}" for f in frames)
+        prompt = f"""Ты — арт-директор анимационной студии. Владелец цеха «{w['name']}» прислал ЭТАЛОН качества:
+так должны выглядеть мультики цеха (тема роликов не важна — важны отрисовка, анимация и подача). Открой и внимательно
+рассмотри все кадры:
+{lst}
+Цель цеха: {w.get('goal') or '—'}
+Напиши в {d / 'style.md'} подробное руководство по стилю, по которому художник и аниматор цеха (рисуют кодом: Python+cairo,
+Blender 2.5D) смогут повторить ЭТОТ уровень. Конкретно и измеримо, без общих слов:
+1. Персонажи: пропорции (голова к телу), толщина и цвет контура (px при 1080×1920), форма глаз и блики, брови, рот (набор
+   форм рта для речи), детали лица (щетина точками, веснушки, мешки под глазами, румянец, слёзы), волосы, одежда и узоры.
+2. Цвет: палитра HEX (кожа, контуры, тени), заливки плоские или с тенью, где тени.
+3. Фоны: насколько детальные, узоры (обои, плитка, мебель), размытие фона для глубины, слои.
+4. Камера и монтаж: крупные планы, наезды, тряска, смена планов (как часто), композиция кадра 9:16.
+5. Анимация: что двигается (моргание, рот, руки, голова), плавность, «отыгрыш» эмоций.
+6. Эффекты: частицы (снег, искры, осколки), вспышки, переходы.
+7. Озвучка (по манере кадров и жанру): живые эмоциональные голоса, паузы, интонации — как этого добиться нашими средствами.
+8. Чек-лист «готово к одобрению» из 8–10 пунктов, по которому аниматор сравнивает свой кадр с эталоном.
+Ответь одной строкой: стиль в двух словах."""
+        O["_claude"](prompt, ["Read", "Write"], d, 900, light=False)
+        ok = (d / "style.md").exists()
+        wj(d / "state.json", {"busy": False, "msg": "✅ эталон разобран — цех рисует по нему" if ok else "⚠️ разбор не получился — загрузи ещё раз"})
+        if ok:
+            log(f"{w['name']}: эталон качества разобран — {len(frames)} кадров, руководство style.md")
+        try:
+            src.unlink()                      # исходник не храним — кадров и руководства достаточно
+        except Exception:
+            pass
+    except Exception as e:
+        wj(d / "state.json", {"busy": False, "msg": f"⚠️ {str(e)[:200]}"})
+
+
+def style_prompt(w: dict) -> str:
+    d = style_dir(w["id"])
+    g = d / "style.md"
+    if not g.exists():
+        return ""
+    frames = sorted(d.glob("ref_*.jpg"))
+    return f"""
+# ЭТАЛОН КАЧЕСТВА ВЛАДЕЛЬЦА — рисуй и анимируй на этом уровне (тема роликов своя, стиль — как у эталона)
+Перед работой открой 3–4 кадра эталона и сравни с ними свой результат: {', '.join(str(f) for f in frames[:12])}
+{g.read_text(encoding='utf-8')[:6000]}
+"""
+
+
+ELEVEN: dict = {"at": 0, "voices": []}
+
+
+def eleven_voices() -> list[tuple[str, str]]:
+    """Голоса ElevenLabs владельца (свои + готовые), если введён ключ. Кэш 10 минут."""
+    key = os.environ.get("ELEVENLABS_API_KEY", "")
+    if not key:
+        return []
+    if ELEVEN["at"] > time.time() - 600:
+        return ELEVEN["voices"]
+    out = []
+    try:
+        r = json.loads(urllib.request.urlopen(urllib.request.Request("https://api.elevenlabs.io/v1/voices",
+                                                                     headers={"xi-api-key": key}), timeout=30).read())
+        vs = sorted(r.get("voices", []), key=lambda v: v.get("category") != "cloned")
+        for v in vs[:8]:
+            lab = v.get("labels") or {}
+            g = {"male": "мужской", "female": "женский"}.get(lab.get("gender", ""), "")
+            out.append((f"el_{v['voice_id']}", f"{v.get('name')} — {g} {lab.get('age', '')} (ElevenLabs)".replace("  ", " ")))
+    except Exception as e:
+        log(f"ElevenLabs: список голосов не получен — {str(e)[:120]}")
+    ELEVEN.update(at=time.time(), voices=out)
+    return out
+
+
+def voice_candidates() -> list[tuple[str, str]]:
+    out = list(VOICE_CANDIDATES)
+    if tts_py().exists():                  # Chatterbox на видеокарте: тот же тембр, но живая эмоциональная подача
+        out += [("cb_ru-RU-DmitryNeural", "Дмитрий — живой, с эмоциями (Chatterbox, видеокарта)"),
+                ("cb_en-US-BrianMultilingualNeural", "Брайан — живой, с эмоциями (Chatterbox, видеокарта)"),
+                ("cb_ru-RU-SvetlanaNeural", "Светлана — живая, с эмоциями (Chatterbox, видеокарта)"),
+                ("cb_en-US-AvaMultilingualNeural", "Ава — живая, с эмоциями (Chatterbox, видеокарта)")]
+    return out + eleven_voices()
+
+
 def vt_dir(wid: str) -> Path:
     return ws_dir(wid) / "voice_test"
 
@@ -1647,13 +1817,13 @@ def voice_test(wid: str, text: str):
     for f in d.glob("*.mp3"):
         f.unlink()
     (d / "text.txt").write_text(text, encoding="utf-8")
-    st = {"busy": True, "done": 0, "total": len(VOICE_CANDIDATES), "err": ""}
+    cands = voice_candidates()
+    st = {"busy": True, "done": 0, "total": len(cands), "err": ""}
     wj(d / "state.json", st)
-    for v, _ in VOICE_CANDIDATES:
+    for v, _ in cands:
         try:
-            r = subprocess.run([str(studio_py()), str(TOOLS / "tts.py"), "--text-file", str(d / "text.txt"), "--voice", v,
-                                "--out", str(d / f"{v}.mp3")], capture_output=True, text=True, encoding="utf-8",
-                               errors="replace", timeout=120, creationflags=NOWIN)
+            r = subprocess.run(voice_cmd(v, d / "text.txt", d / f"{v}.mp3", d), capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=600, creationflags=NOWIN)
             if r.returncode != 0:
                 st["err"] = (r.stderr or "").strip().splitlines()[-1][:200] if r.stderr else "не получилось"
         except Exception as e:
@@ -1664,11 +1834,26 @@ def voice_test(wid: str, text: str):
     wj(d / "state.json", st)
 
 
+def voice_cmd(v: str, text_file: Path, out: Path, ref_dir: Path, rate: str = "+0%") -> list[str]:
+    """Команда озвучки для голоса v: edge (ru-RU-…Neural), cb_<edge> — Chatterbox с тембром этого голоса, el_<id> — ElevenLabs."""
+    tts = str(TOOLS / "tts.py")
+    if v.startswith("cb_"):
+        ref = ref_dir / f"{v[3:]}.mp3"
+        return [str(tts_py()), tts, "--engine", "chatterbox", "--ref", str(ref), "--emotion", "0.7", "--lang", "ru",
+                "--text-file", str(text_file), "--out", str(out)]
+    if v.startswith("el_"):
+        return [str(studio_py()), tts, "--engine", "eleven", "--voice", v[3:], "--text-file", str(text_file), "--out", str(out)]
+    return [str(studio_py()), tts, "--text-file", str(text_file), "--voice", v, "--rate", rate, "--out", str(out)]
+
+
 def voice_test_state(wid: str) -> dict:
     d = vt_dir(wid)
     st = rj(d / "state.json", {}) or {}
     have = {f.stem for f in d.glob("*.mp3")} if d.exists() else set()
-    st["voices"] = [{"id": v, "name": n, "ok": v in have} for v, n in VOICE_CANDIDATES]
+    st["voices"] = [{"id": v, "name": n, "ok": v in have} for v, n in voice_candidates()]
+    st["eleven"] = bool(os.environ.get("ELEVENLABS_API_KEY"))
+    st["chatterbox"] = tts_py().exists()
+    st["gpu"] = gpu_info().get("name", "")
     st["text"] = (d / "text.txt").read_text(encoding="utf-8") if (d / "text.txt").exists() else ""
     return st
 
@@ -1677,11 +1862,18 @@ def voices_prompt(w: dict) -> str:
     vs = w.get("voices") or {}
     if not vs:
         return ""
-    lines = "\n".join(f"- {who}: --voice {x['voice']} --rate {x.get('rate') or '+0%'}" for who, x in vs.items())
+    def cmd(x):
+        v = x["voice"]
+        c = voice_cmd(v, Path("реплика.txt"), Path("реплика.mp3"), ws_dir(w["id"]) / "voices", x.get("rate") or "+0%")
+        return " ".join(f'"{a}"' if (" " in a or "\\" in a) else a for a in c)
+    lines = "\n".join(f"- {who}: {cmd(x)}" for who, x in vs.items())
     return f"""
 # Голоса цеха — ВЫБРАНЫ ВЛАДЕЛЬЦЕМ НА СЛУХ, используй ровно их
 {lines}
-Озвучивай через {TOOLS / 'tts.py'} (он сам чистит и выравнивает громкость). Не сдвигай тон больше чем на ±4Hz
+Команды выше — готовые: меняй только файлы реплики. Chatterbox (--engine chatterbox) — играет эмоции, --emotion 0.4 спокойно …
+0.9 крик/истерика: подбирай под эмоцию реплики. ElevenLabs (--engine eleven) — самый живой; --stability 0.25 для сильных эмоций.
+Если команда голоса упала (нет ключа, лимит, нет видеокарты) — озвучь эту реплику обычным голосом ru-RU-DmitryNeural/SvetlanaNeural
+и напиши в отчёте, что случилось. Все команды сами чистят звук и выравнивают громкость. Не сдвигай тон больше чем на ±4Hz
 и не добавляй эхо/фильтры — от этого голос звучит роботом. Эмоцию передавай текстом: восклицания, многоточия, короткие фразы.
 """
 
@@ -1821,7 +2013,7 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 # Библия цеха (персонажи, стиль, постоянные правила)
 {bible(w['id'])[-5000:] or 'пока пусто — если ты создаёшь что-то постоянное (персонажей, стиль), опиши это в bible_update.md'}
 
-{hero_prompt(w)}{voices_prompt(w)}
+{hero_prompt(w)}{voices_prompt(w)}{style_prompt(w)}
 # Уроки цеха (выводы прошлых роликов и замечания владельца — соблюдай)
 {lessons(w['id'])[-3000:] or 'пока нет'}
 
@@ -2404,6 +2596,7 @@ def loop():
             log(f"отслеживание каналов: {str(e)[:150]}")
         try:
             blender_needed()
+            chatterbox_auto()
         except Exception:
             pass
         time.sleep(15)

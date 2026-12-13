@@ -8540,10 +8540,28 @@ def _review_video(w: dict, it: dict) -> Path | None:
         d = studio_ws.item_dir(w["id"], it["id"])
         h = (it.get("history") or [{}])[-1]
         since = time.time() - int(h.get("sec") or 0) - 900
-        vids = [p for p in d.rglob("*.mp4") if p.stat().st_mtime >= since and p.stat().st_size > 50_000]
+        vids = [p for p in d.rglob("*.mp4") if ".job" not in p.parts and p.stat().st_mtime >= since and p.stat().st_size > 50_000]
         return max(vids, key=lambda p: p.stat().st_mtime) if vids else None
     except Exception:
         return None
+
+
+def _tg_preview(vid: Path) -> Path | None:
+    """Лёгкая копия ролика для Telegram (540p, ~2–6 МБ): сервер бота не упирается в лимиты, телефон грузит быстро."""
+    out = vid.parent / ".job" / "tg_preview.mp4"
+    try:
+        if out.exists() and out.stat().st_mtime >= vid.stat().st_mtime:
+            return out
+        out.parent.mkdir(exist_ok=True)
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(vid), "-vf", "scale=-2:'min(960,ih)'",
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-c:a", "aac", "-b:a", "96k",
+                        "-movflags", "+faststart", str(out)], timeout=600, stdin=subprocess.DEVNULL,
+                       capture_output=True, creationflags=0x08000000 if IS_WIN else 0)
+        if out.exists() and 0 < out.stat().st_size <= 45 * 1024 * 1024:
+            return out
+    except Exception as e:
+        log(f"превью для Telegram: {e}")
+    return vid if vid.stat().st_size <= 45 * 1024 * 1024 else None
 
 
 def _post_video(path: Path, fields: dict) -> dict:
@@ -8619,26 +8637,41 @@ def notify_review(w: dict, it: dict, s: dict):
     btns = [{"act": "approve", "wid": w["id"], "iid": it["id"]}, {"act": "redo", "wid": w["id"], "iid": it["id"]}]
     key = f"{w['id']}/{it['id']}"
 
+    if key in _TG_SENDING:                    # прошлая отправка ещё идёт — второй раз не шлём
+        return
+    _TG_SENDING.add(key)
+    # сразу помечаем эту версию видео как отправленную: даже если видео не уйдёт и уйдёт текст,
+    # повторно по кругу слать не будем — только когда цех сделает новую версию
+    mark = {"video": str(vid) if vid is not None else "", "mt": int(vid.stat().st_mtime) if vid is not None else 0}
+
     def go():
+      try:
         old = _tg_sent().get(key) or {}
         if old.get("msg"):                   # прежнее сообщение по этому ролику больше не нужно — убираем
             notify_call("/api/notify/delete", {"message_id": old["msg"]})
         r = {}
-        if vid is not None and vid.stat().st_size <= 48 * 1024 * 1024:
+        small = _tg_preview(vid) if vid is not None else None
+        if small is not None:
             cap = head + (f"\n📝 <i>{_h(did[:350])}</i>\n" if did else "") + tail
-            r = _post_video(vid, dict(office_dist._creds(), text=cap[:1000], wid=w["id"], iid=it["id"]))
+            r = _post_video(small, dict(office_dist._creds(), text=cap[:1000], wid=w["id"], iid=it["id"]))
             if r.get("ok"):
-                _tg_sent_set(key, {"msg": r.get("message_id"), "video": str(vid), "mt": int(vid.stat().st_mtime)})
+                _tg_sent_set(key, dict(mark, msg=r.get("message_id")))
                 return
             log(f"{w['name']}: видео в Telegram не ушло ({r.get('msg', '')}) — шлю текстом")
         text = head + (f"\n📝 <i>{_h(did[:900])}</i>\n" if did else "") + \
-            ("\n📹 Видео больше 48 МБ — посмотреть можно в офисе.\n" if vid is not None else "") + tail
+            ("\n📹 Видео посмотреть можно в офисе.\n" if vid is not None else "") + tail
         r = notify_call("/api/notify/send", {"text": text, "buttons": btns})
         if r.get("ok"):
-            _tg_sent_set(key, {"msg": r.get("message_id"), "video": "", "mt": 0})
+            _tg_sent_set(key, dict(mark, msg=r.get("message_id")))
         else:
+            _tg_sent_set(key, dict(mark, msg=old.get("msg")))      # не ушло — не долбим по кругу, ждём новую версию
             log(f"{w['name']}: уведомление в Telegram не ушло — {r.get('msg', '')}")
+      finally:
+        _TG_SENDING.discard(key)
     threading.Thread(target=go, daemon=True).start()
+
+
+_TG_SENDING: set[str] = set()
 
 
 def notify_refresh_reviews():

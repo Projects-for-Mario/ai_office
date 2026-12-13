@@ -130,7 +130,7 @@ async function route(){
   await load();
   const h = location.hash.slice(1).split('/');
   if (!h[0] && S.first_run) return viewNew(true);
-  if (h[0] === 'ws' && h[1]) { CURWS = h[1]; if (h[2] === 'settings') return viewSettings(h[1]); return viewWs(h[1]); }
+  if (h[0] === 'ws' && h[1]) { CURWS = h[1]; if (h[2] === 'settings') return viewSettings(h[1]); if (h[2] === 'hero') return viewHero(h[1]); return viewWs(h[1]); }
   if (h[0] === 'new') return viewNew(false);
   if (h[0] === 'tools') return viewTools();
   if (h[0] === 'office') return viewOffice();
@@ -339,6 +339,7 @@ async function viewWs(id){
     <div class="row" style="justify-content:space-between"><h2>${esc(w.emoji)} ${esc(w.name)} ${w.active ? '' : '<span class="pill paused">пауза</span>'}</h2>
       <div class="row"><button class="btn go" onclick="newItem('${id}')">➕ Новый ролик / загрузить видео</button>
         <button class="btn" onclick="wsAct('${id}','${w.active ? 'pause' : 'resume'}')">${w.active ? '⏸ Пауза' : '▶ Запустить'}</button>
+        <button class="btn" onclick="go('ws/${id}/hero')" title="Посмотреть, поменять или нарисовать главного героя цеха">🦸 Главный персонаж</button>
         <button class="btn" onclick="tuneBox('${id}')" title="Опиши словами, что добавить или поменять — архитектор перестроит цех">✨ Доработать цех</button>
         <button class="btn" onclick="go('ws/${id}/settings')">🔑 Вход в соцсети и настройки</button>
         <button class="btn bad" onclick="archiveWs('${id}')" title="Убрать этот цех в архив (файлы останутся в workshops/_archive)">🗑 Удалить цех</button></div></div>
@@ -693,6 +694,46 @@ function heroCard(id, h){
     ${main.length || refs.length ? `<div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">${main.slice(0, 8).map(im).join('')}${refs.length ? `<span class="muted" style="align-self:center">образец:</span>${refs.map(im).join('')}` : ''}</div>` : ''}
     ${h.desc && st === 'approved' ? `<details style="margin-top:6px"><summary class="muted" style="cursor:pointer">Описание внешности</summary><div class="muted" style="white-space:pre-wrap">${esc(h.desc)}</div></details>` : ''}
   </div>`;
+}
+
+async function viewHero(id){
+  const d = await api('/api/ws/workshop?ws=' + id);
+  if (!d.ws) { $('#view').innerHTML = 'Нет цеха'; return; }
+  const h = d.hero || d.ws.hero || {}, files = h.files || [], st = h.busy ? 'drawing' : (h.status || 'none');
+  const im = f => `<a href="/api/ws/hero?ws=${id}&f=${encodeURIComponent(f)}" target="_blank" title="${esc(f)}"><img src="/api/ws/hero?ws=${id}&f=${encodeURIComponent(f)}" style="height:${f === 'hero_main.png' ? 260 : 150}px;border-radius:12px;background:#fff" loading="lazy"></a>`;
+  const main = files.filter(f => f === 'hero_main.png' || /sheet/.test(f)), rest = files.filter(f => !main.includes(f) && !/^ref_/.test(f)), refs = files.filter(f => /^ref_/.test(f));
+  $('#view').innerHTML = `<div class="row" style="justify-content:space-between"><h2>🦸 Главный персонаж · ${esc(d.ws.emoji)} ${esc(d.ws.name)}</h2><button class="btn" onclick="go('ws/${id}')">← К роликам</button></div>
+    ${d.hero === undefined ? '<div class="card" style="border-color:#ffb86b">⏳ Офис ещё не перезапустился на новой версии — картинки героя появятся через несколько минут сами.</div>' : ''}
+    <div class="card" style="margin-top:10px;border-color:${st === 'approved' ? '#55efc4' : st === 'review' ? '#ffb86b' : 'var(--line)'}">
+      <div class="row" style="justify-content:space-between;align-items:flex-start"><div><b style="font-size:18px">${h.on ? esc(h.name || 'Без имени') : 'Главный персонаж выключен'}</b>
+        <div class="muted">${h.on ? (HST[st] || st) : 'цех сам придумывает героев для каждого ролика'}${h.note ? ' · ' + esc(h.note) : ''}</div></div>
+        <div class="row" style="gap:6px">${st === 'review' ? `<button class="btn ok" onclick="heroDo('${id}','hero_approve')">✅ Одобрить</button>` : ''}
+          ${h.on && st !== 'drawing' ? `<button class="btn" onclick="heroRedo('${id}')">🎨 ${files.some(f => !/^ref_/.test(f)) ? 'Перерисовать / исправить' : 'Нарисовать эскиз'}</button>` : ''}
+          ${h.on ? `<button class="btn ghost" onclick="heroDo('${id}','hero_off')">Выключить</button>` : ''}</div></div>
+      ${main.length ? `<div class="row" style="margin-top:12px;gap:10px;flex-wrap:wrap">${main.map(im).join('')}</div>` : ''}
+      ${rest.length ? `<h3>Позы и эмоции (${rest.length})</h3><div class="row" style="gap:8px;flex-wrap:wrap">${rest.map(im).join('')}</div>` : ''}
+      ${refs.length ? `<h3>Твой образец</h3><div class="row" style="gap:8px">${refs.map(im).join('')}</div>` : ''}
+      ${!files.length && h.on ? '<div class="empty" style="margin-top:10px">Картинок героя пока нет — нажми «Нарисовать эскиз» или закрепи героя из готового ролика (карточка ролика → «🦸 Персонажи» → «⭐ Главный герой»).</div>' : ''}
+    </div>
+    <div class="card" style="margin-top:12px"><b style="font-size:16px">✏️ Изменить героя</b>
+      <label class="row" style="gap:8px;cursor:pointer;margin-top:8px"><input type="checkbox" id="hOn" ${h.on ? 'checked' : ''} style="width:18px;height:18px"> Постоянный главный персонаж во всех роликах</label>
+      <div class="two"><div><label>Имя</label><input type="text" id="hName" value="${esc(h.name || '')}"></div>
+        <div><label>Новый образец — фото или картинка</label><input type="file" accept="image/png,image/jpeg,image/webp" onchange="heroPickTo('${id}', this)"></div></div>
+      <label>Описание внешности и характера (художники рисуют строго по нему и по картинкам)</label>
+      <textarea id="hDesc" style="min-height:160px">${esc(h.desc || '')}</textarea>
+      <div class="row" style="margin-top:10px;gap:6px"><button class="btn go" onclick="heroSave('${id}')">💾 Сохранить</button>
+        <span class="muted">Поменял внешность — нажми «Перерисовать», художник сделает новый эскиз на одобрение</span></div></div>`;
+}
+async function heroSave(id){
+  const r = await post('/api/ws/hero_set', { ws: id, hero: { on: $('#hOn').checked, name: $('#hName').value, desc: $('#hDesc').value } });
+  toast(r.msg || 'Сохранено'); viewHero(id);
+}
+function heroPickTo(id, inp){
+  const f = inp.files && inp.files[0]; if (!f) return;
+  if (f.size > 12 * 1024 * 1024) { toast('Картинка больше 12 МБ'); return; }
+  const r = new FileReader();
+  r.onload = async () => { const x = await post('/api/ws/hero_upload', { ws: id, img: r.result }); toast(x.msg); viewHero(id); };
+  r.readAsDataURL(f);
 }
 async function heroDo(id, a, extra){ const r = await post('/api/ws/' + a, Object.assign({ ws: id }, extra || {})); toast(r.msg); setTimeout(() => route(), 600); }
 function heroRedo(id){ const c = prompt('Что исправить в герое? (можно оставить пустым — нарисует заново)'); if (c !== null) heroDo(id, 'hero_sketch', { comment: c }); }

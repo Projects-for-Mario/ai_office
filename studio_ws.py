@@ -2440,16 +2440,41 @@ def publish_item(w: dict, it: dict):
                         r = {"ok": False, "msg": str(e)[:200]}
                 pub[f"instagram:{n}"] = {"ok": bool(r.get("ok")), "msg": str(r.get("msg", ""))[:300], "at": now()}
                 ok_all &= bool(r.get("ok"))
+        # разбираем, что не прошло и почему: сломанный вход повтором не лечится — нужен владелец
+        def _login_fail(msg: str) -> bool:
+            return bool(re.search(r"вход|войти|login|session|устар|не выполнен|не выбран|авториз|нет входа", str(msg), re.I))
+
+        enabled = [k for k in ("tiktok", "youtube", "instagram") if p.get(k)]
+        bad = {k: v for k, v in pub.items() if not v.get("ok")}
+        good = [k for k, v in pub.items() if v.get("ok")]
+        bad_login = bad and all(_login_fail(v.get("msg", "")) for v in bad.values())
         if ok_all:
             it["status"], it["done_at"] = "done", now()
+            it["error"] = ""
             _notify(f"📤 {w['name']}: «{it.get('title') or 'ролик'}» опубликован.")
+        elif good and bad_login:
+            # где-то опубликовалось, остальное блокирует только сломанный вход — считаем ролик опубликованным,
+            # но предупреждаем, что нужно войти. Больше не переносим по кругу.
+            plat = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram"}
+            okn = ", ".join(sorted({plat.get(k.split(":")[0], k.split(":")[0]) for k in good}))
+            needn = ", ".join(sorted({plat.get(k.split(":")[0], k.split(":")[0]) for k in bad}))
+            it["status"], it["done_at"] = "done", now()
+            it["error"] = ""
+            it["pub_note"] = f"Опубликовано: {okn}. Нужен вход: {needn} — войди в настройках цеха и нажми «Опубликовать сейчас»."
+            _notify(f"📤 {w['name']}: «{it.get('title') or 'ролик'}» опубликован в {okn}. Для {needn} нужен вход — войди и нажми «Опубликовать сейчас».")
+        elif bad_login:
+            # ничего не опубликовалось и мешает только вход — повтор по времени бесполезен, ждём владельца
+            it["status"] = "needs_login"
+            it["error"] = "; ".join(f"{k}: {v['msg']}" for k, v in bad.items())[:600]
+            _notify(f"⚠️ {w['name']}: «{it.get('title') or 'ролик'}» не опубликован — нужен вход: "
+                    + ", ".join(sorted({k.split(':')[0] for k in bad})) + ". Войди и нажми «Опубликовать сейчас».")
         else:
             it["tries"] = it.get("tries", 0) + 1
             it["status"] = "pub_wait" if it["tries"] < 3 else "failed"
             it["pub_at"] = (dt.datetime.now() + dt.timedelta(minutes=40)).isoformat(timespec="minutes")
-            it["error"] = "; ".join(f"{k}: {v['msg']}" for k, v in pub.items() if not v.get("ok"))[:600]
+            it["error"] = "; ".join(f"{k}: {v['msg']}" for k, v in bad.items())[:600]
         item_save(w["id"], it)
-        log(f"{w['name']}: публикация «{it.get('title')}» — {'ок' if ok_all else it['error'][:150]}")
+        log(f"{w['name']}: публикация «{it.get('title')}» — {'ок' if ok_all else (it.get('pub_note') or it.get('error') or '')[:150]}")
     finally:
         STATE["publishing"].discard(key)
 
@@ -2739,7 +2764,7 @@ def action(wid: str, iid: str, act: str, text: str = "", src: str = "office") ->
                 at += dt.timedelta(days=1)
             if at < dt.datetime.now() - dt.timedelta(minutes=1):
                 return "Это время уже прошло"
-            if w["stages"][it["stage"]].get("type") != "publish" and st_ not in ("pub_wait", "ready", "done"):
+            if w["stages"][it["stage"]].get("type") != "publish" and st_ not in ("pub_wait", "ready", "done", "needs_login"):
                 return "Ролик ещё не дошёл до публикации"
             it.update(status="pub_wait", pub_at=at.isoformat(timespec="minutes"), tries=0, pub_fixed=True)
             item_save(wid, it)

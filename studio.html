@@ -27,7 +27,7 @@
   .muted { color:var(--muted); font-size:12.5px; }
   .pill { display:inline-block; padding:3px 10px; border-radius:20px; font-size:11px; font-weight:700; background:#34304a; color:#cfc9ee; margin:2px 4px 2px 0; }
   .pill.working { background:#2f6fd0; color:#fff; } .pill.review,.pill.owner { background:var(--rev); color:#3a2c00; } .pill.done { background:#1dd1a1; color:#06281f; }
-  .pill.failed { background:#c0392b; color:#fff; } .pill.queued,.pill.pub_wait { background:#3a3550; } .pill.paused { background:#4a4660; color:#fff; } .pill.ready { background:#8b7cff; color:#fff; }
+  .pill.failed { background:#c0392b; color:#fff; } .pill.needs_login { background:#e67e22; color:#fff; } .pill.queued,.pill.pub_wait { background:#3a3550; } .pill.paused { background:#4a4660; color:#fff; } .pill.ready { background:#8b7cff; color:#fff; }
   .board { display:flex; gap:12px; overflow-x:auto; padding-bottom:12px; align-items:flex-start; }
   .col { min-width:240px; width:240px; background:#1a1726; border:1px solid var(--line); border-radius:14px; padding:10px; flex:none; }
   .col.done-col { background:#15271f; border-color:#1dd1a133; }
@@ -115,7 +115,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 if (new URLSearchParams(location.search).get('embed')) document.body.classList.add('embed');
 const ST = { working:'в работе', queued:'в очереди', review:'ждёт тебя', owner:'ждёт тебя', done:'готово', failed:'ошибка',
-             paused:'остановлен', pub_wait:'ждёт публикации', ready:'готов, без публикации' };
+             paused:'остановлен', pub_wait:'ждёт публикации', ready:'готов, без публикации', needs_login:'нужен вход' };
 let S = null, CURWS = null, CURITEM = null, DRAFT = null, timer = null;
 
 function toast(m){ const t=$('#toast'); t.textContent=m; t.style.display='block'; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display='none', 4500); }
@@ -318,7 +318,7 @@ async function viewWs(id){
   const cover = (x, cls) => x.cover ? `<img class="${cls}" src="/api/ws/file?ws=${id}&id=${x.id}&f=cover.jpg" loading="lazy">` : `<div class="${cls} nocov">🎬</div>`;
   const stg = x => w.stages[x.stage] || {};
   const prog = x => `<div class="prog">${w.stages.map((s, i) => `<i class="${i < x.stage ? 'p' : i === x.stage ? (x.status === 'working' ? 'w' : 'c') : ''}" title="${esc(s.name)}"></i>`).join('')}</div>`;
-  const attn = its.filter(x => ['review', 'owner', 'failed'].includes(x.status));
+  const attn = its.filter(x => ['review', 'owner', 'failed', 'needs_login'].includes(x.status));
   const flow = its.filter(x => ['working', 'queued', 'pub_wait', 'paused'].includes(x.status))
                   .sort((a, b) => (b.status === 'working') - (a.status === 'working') || b.stage - a.stage);
   const done = its.filter(x => ['done', 'ready'].includes(x.status)).sort((a, b) => String(b.done_at || b.updated || '').localeCompare(String(a.done_at || a.updated || '')));
@@ -327,7 +327,7 @@ async function viewWs(id){
   const flowF = f == null ? flow : flow.filter(x => x.stage === f);
   const attnF = f == null ? attn : attn.filter(x => x.stage === f);
   const fixB = x => { const c = (x.comments || []).filter(c => FXS[c.state] && c.state !== 'done').pop(); return c ? `<div style="color:${FXS[c.state][2]};font-size:12px;margin-top:3px">${FXS[c.state][0]} замечание: ${FXS[c.state][1]}</div>` : ''; };
-  const why = x => x.status === 'failed' ? friendlyErr(x.error) : x.status === 'owner' ? `✋ Твой шаг: ${esc(stg(x).name)}` : `👀 Проверь результат этапа «${esc(stg(x).name)}»`;
+  const why = x => x.status === 'needs_login' ? `🔑 ${esc(x.error || 'нужен вход в соцсеть')} — войди в «Настройки и соцсети» и нажми «Опубликовать сейчас»` : x.status === 'failed' ? friendlyErr(x.error) : x.status === 'owner' ? `✋ Твой шаг: ${esc(stg(x).name)}` : `👀 Проверь результат этапа «${esc(stg(x).name)}»`;
   const stTxt = x => {
     if (x.status === 'working') return `⚙️ ${esc(stg(x).who || 'сотрудник')} работает · ${ago(x.updated)}`;
     if (x.status === 'queued' && x.retry_at) return friendlyErr(x.error || 'ИИ упёрся в лимит');
@@ -382,7 +382,7 @@ async function viewWs(id){
       : `<div class="empty">${f == null ? 'Сейчас ничего не производится. Нажми «➕ Новый ролик» — или цех сам возьмёт идею по расписанию.' : 'На этом этапе сейчас пусто.'}</div>`}
     <h3>✅ Готово <span class="muted">${done.length}</span></h3>
     ${done.length ? `<div class="dgrid">${done.slice(0, WS_FILTER['all_' + id] ? 300 : 12).map(x => `<div class="dcard" onclick="openItem('${id}','${x.id}')">${cover(x, 'dcov')}
-        <b>${title(x)}</b><div class="muted">${x.status === 'ready' ? '📦 готов, без публикации' : '✅ ' + esc(String(x.done_at || x.updated || '').slice(5, 16).replace('T', ' ').replace('-', '.'))}</div></div>`).join('')}</div>
+        <b>${title(x)}</b><div class="muted">${x.status === 'ready' ? '📦 готов, без публикации' : '✅ ' + esc(String(x.done_at || x.updated || '').slice(5, 16).replace('T', ' ').replace('-', '.'))}</div>${x.pub_note ? `<div style="color:#e67e22;font-size:12px;margin-top:3px">🔑 ${esc(x.pub_note)}</div>` : ''}</div>`).join('')}</div>
       ${done.length > 12 && !WS_FILTER['all_' + id] ? `<button class="btn ghost" style="margin-top:10px" onclick="WS_FILTER['all_${id}']=1;viewWs('${id}')">Показать все ${done.length}</button>` : ''}`
       : '<div class="empty">Готовых роликов пока нет.</div>'}`;
   const V = $('#view');                     // ничего не поменялось — не перерисовываем страницу (раньше всё мигало раз в 10 с)

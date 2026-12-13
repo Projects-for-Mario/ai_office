@@ -8915,6 +8915,9 @@ def ws_post(path: str, b: dict) -> dict:
             txt = re.sub(r"\s+", " ", str(b.get("text") or "")).strip()[:400] or "Я включил пылесос в воскресенье. Через четыре секунды у меня появился враг!"
             threading.Thread(target=W.voice_test, args=(wid_, txt), daemon=True).start()
             return {"msg": "Озвучиваю фразу всеми голосами — примерно минута"}
+        if path == "style_presets":
+            return {"presets": studio_ws.STYLE_PRESETS,
+                    "current": (W.ws_get(b.get("ws", "")) or {}).get("style_preset") or "cartoon"}
         if path == "style_state":
             return W.style_state(b.get("ws", ""))
         if path == "style_del":

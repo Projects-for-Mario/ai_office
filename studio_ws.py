@@ -244,6 +244,44 @@ def setup_render(scene=None, engine="EEVEE", fps=30, w=1080, h=1920, samples=Non
 '''
 
 
+STYLE_PRESETS = [
+    {"id": "cartoon", "emoji": "🎨", "name": "Мультяшный",
+     "desc": "Как в вирусных роликах: толстый тёплый контур, большие глаза с бликами, детальные лица, насыщенные цвета.",
+     "prompt": "Рисуй в ярком мультяшном стиле: тёплый тёмно-коричневый контур 6–8px, большие выразительные глаза с двумя бликами, детальные лица (брови, румянец, эмоции), 3–4 насыщенных цвета, мягкие тени, толстые линии."},
+    {"id": "flat", "emoji": "⬜", "name": "Плоский",
+     "desc": "Простые плоские формы, ровные заливки, тонкий контур, минимум деталей — чисто и быстро.",
+     "prompt": "Рисуй в плоском (flat) стиле: простые геометричные формы, ровные однотонные заливки без градиентов, тонкий аккуратный контур, глаза-точки, минимум деталей, чисто и современно."},
+    {"id": "anime", "emoji": "🌸", "name": "Аниме",
+     "desc": "Японская анимация: большие блестящие глаза, острые причёски, клеточная закраска, сильные эмоции.",
+     "prompt": "Рисуй в стиле аниме: большие блестящие глаза с бликами и градиентом, острые пряди волос, клеточная закраска (cell-shading) с чёткими тенями, тонкий контур, выразительные эмоции и позы."},
+    {"id": "comic", "emoji": "💥", "name": "Комикс",
+     "desc": "Как страница комикса: жирные контуры, точки-растр, яркие поп-арт цвета, надписи-взрывы.",
+     "prompt": "Рисуй в стиле комикса / поп-арт: жирные чёрные контуры, растр из точек (halftone) в тенях, яркие насыщенные цвета, надписи-взрывы (БАМ!, ХЛОП!), динамичные линии движения."},
+    {"id": "pixel", "emoji": "👾", "name": "Пиксель-арт",
+     "desc": "Ретро-игра: крупные пиксели, ограниченная палитра, 8-бит.",
+     "prompt": "Рисуй в стиле пиксель-арт: всё из крупных квадратных пикселей (сетка 4–8px), ограниченная палитра, без сглаживания, ретро 8–16-битный вид. Фоны и персонажи пиксельные."},
+    {"id": "clay", "emoji": "🟠", "name": "Пластилин",
+     "desc": "Объёмные пластилиновые фигурки, мягкий свет, округлые формы — как покадровая анимация.",
+     "prompt": "Рисуй в стиле пластилиновой анимации (claymation): округлые объёмные формы с мягкими бликами и тенями как из пластилина, тёплый свет, слегка неровные края, уютная фактура."},
+    {"id": "doodle", "emoji": "✏️", "name": "Дудл",
+     "desc": "Нарисовано от руки на бумаге: неровные линии, скетч, простые человечки — весело и небрежно.",
+     "prompt": "Рисуй в стиле дудл / скетч от руки: неровные живые линии ручкой, простые человечки и предметы, фон как лист тетради, 1–2 цвета-акцента, весёлая небрежность."},
+]
+STYLE_IDS = {x["id"] for x in STYLE_PRESETS}
+
+
+def style_preset_of(w: dict) -> dict:
+    pid = w.get("style_preset") or "cartoon"
+    return next((x for x in STYLE_PRESETS if x["id"] == pid), STYLE_PRESETS[0])
+
+
+def style_preset_prompt(w: dict) -> str:
+    if not w.get("style_preset"):
+        return ""
+    p = style_preset_of(w)
+    return f"\n# Стиль мультиков цеха — «{p['name']}»\n{p['prompt']}\n"
+
+
 def free_mem_mb() -> int:
     """Сколько свободной оперативной памяти (МБ). 0 — если не удалось измерить (тогда не ограничиваем)."""
     try:
@@ -1354,7 +1392,7 @@ def ws_create(data: dict) -> dict:
     w = ws_get(wid)
     if data.get("bible"):
         (ws_dir(wid) / "bible.md").write_text(str(data["bible"])[:20000], encoding="utf-8")
-    ws_update(wid, {k: data[k] for k in ("ideas_mode", "hero") if k in data})
+    ws_update(wid, {k: data[k] for k in ("ideas_mode", "hero", "style_preset") if k in data})
     if (data.get("hero") or {}).get("img"):              # картинка героя от владельца — образец для эскиза
         hero_upload(wid, data["hero"]["img"])
     w = ws_get(wid)
@@ -1391,6 +1429,8 @@ def ws_update(wid: str, patch: dict) -> str:
                     if src.exists():
                         (ws_dir(w["id"]) / "voices").mkdir(exist_ok=True)
                         shutil.copy2(src, ws_dir(w["id"]) / "voices" / f"{x['voice'][3:]}.mp3")
+    if patch.get("style_preset") in STYLE_IDS:
+        w["style_preset"] = patch["style_preset"]
     if patch.get("ideas_mode") in IDEAS_MODES:
         w["ideas_mode"] = patch["ideas_mode"]
     if isinstance(patch.get("hero"), dict):
@@ -1639,7 +1679,7 @@ def hero_sketch(wid: str, comment: str = ""):
     refs = "\n".join(f"- {d / f}" for f in hero_files(wid) if f.startswith("ref_")) or "- нет, рисуй по описанию"
     prompt = f"""Ты — художник цеха «{w['name']}» ИИ-студии. Нарисуй ГЛАВНОГО ПЕРСОНАЖА цеха на одобрение владельцу.
 Цель цеха: {w.get('goal') or '—'}
-Стиль цеха: {w.get('style') or '—'}
+Стиль цеха: {w.get('style') or '—'}{style_preset_prompt(w)}
 Имя героя: {h['name'] or 'придумай короткое'}
 Описание от владельца: {h['desc'] or 'нет — придумай по цели цеха'}
 Образцы от владельца (открой и повтори внешность):
@@ -2046,7 +2086,7 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 # Библия цеха (персонажи, стиль, постоянные правила)
 {bible(w['id'])[-5000:] or 'пока пусто — если ты создаёшь что-то постоянное (персонажей, стиль), опиши это в bible_update.md'}
 
-{hero_prompt(w)}{voices_prompt(w)}{style_prompt(w)}
+{style_preset_prompt(w)}{hero_prompt(w)}{voices_prompt(w)}{style_prompt(w)}
 # Уроки цеха (выводы прошлых роликов и замечания владельца — соблюдай)
 {lessons(w['id'])[-3000:] or 'пока нет'}
 
@@ -2898,7 +2938,7 @@ cover.jpg и publish.json). Этапы выполняет ИИ (Claude Code) н�
 (новый выпуск цех сам берёт в работу). Если цех работает с СОБСТВЕННЫМИ видео/фото владельца (он загружает файлы) или
 придумывает ролики сам — оба false. Файлы владелец может загрузить всегда.
 "style" — постоянные правила стиля, "bible" — стартовая библия (персонажи, мир, тон), если уместно.
-"ideas_mode" — откуда берутся идеи роликов: "auto" (цех придумывает и делает сам), "approve" (агенты предлагают названия
+"style_preset" — стиль рисовки из набора (cartoon=мультяшный, flat=плоский, anime=аниме, comic=комикс, pixel=пиксель-арт, clay=пластилин, doodle=дудл); по умолчанию cartoon, но подбери под пожелание владельца.\n"ideas_mode" — откуда берутся идеи роликов: "auto" (цех придумывает и делает сам), "approve" (агенты предлагают названия
 с пересказом, владелец одобряет — если владелец хочет контролировать темы), "mine" (только идеи владельца).
 "hero" — постоянный главный персонаж: {{"on": true, "name": "…", "desc": "внешность, одежда, характер"}}, если владелец
 говорит о постоянном герое/персонаже/маскоте или это мультики с одним героем; иначе {{"on": false}}.
@@ -2911,7 +2951,7 @@ cover.jpg и publish.json). Этапы выполняет ИИ (Claude Code) н�
 {text[:4000]}
 
 Ответь ТОЛЬКО JSON: {{"name","emoji","goal","style","format","duration","lang","auto_per_day","inputs","ideas_mode","hero","stages":[…],
-"bible","missing":[{{"name","why"}}],"publish":{{"tiktok":bool,"youtube":bool,"instagram":bool,"times":["HH:MM"],"hashtags"}}}}"""
+"style_preset","bible","missing":[{{"name","why"}}],"publish":{{"tiktok":bool,"youtube":bool,"instagram":bool,"times":["HH:MM"],"hashtags"}}}}"""
     try:
         out = O["_claude"](prompt, ["WebSearch"], BASE, 600, light=False)
         data = O["_json_from"](out)

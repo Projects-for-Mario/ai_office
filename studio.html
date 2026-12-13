@@ -130,7 +130,7 @@ async function route(){
   await load();
   const h = location.hash.slice(1).split('/');
   if (!h[0] && S.first_run) return viewNew(true);
-  if (h[0] === 'ws' && h[1]) { CURWS = h[1]; if (h[2] === 'settings') return viewSettings(h[1]); if (h[2] === 'hero') return viewHero(h[1]); return viewWs(h[1]); }
+  if (h[0] === 'ws' && h[1]) { CURWS = h[1]; if (h[2] === 'settings') return viewSettings(h[1]); if (h[2] === 'hero') return viewHero(h[1]); if (h[2] === 'voices') return viewVoices(h[1]); return viewWs(h[1]); }
   if (h[0] === 'new') return viewNew(false);
   if (h[0] === 'tools') return viewTools();
   if (h[0] === 'office') return viewOffice();
@@ -339,6 +339,7 @@ async function viewWs(id){
     <div class="row" style="justify-content:space-between"><h2>${esc(w.emoji)} ${esc(w.name)} ${w.active ? '' : '<span class="pill paused">пауза</span>'}</h2>
       <div class="row"><button class="btn go" onclick="newItem('${id}')">➕ Новый ролик / загрузить видео</button>
         <button class="btn" onclick="wsAct('${id}','${w.active ? 'pause' : 'resume'}')">${w.active ? '⏸ Пауза' : '▶ Запустить'}</button>
+        <button class="btn" onclick="go('ws/${id}/voices')" title="Послушать все голоса и выбрать голос каждому персонажу">🎧 Голоса</button>
         <button class="btn" onclick="go('ws/${id}/hero')" title="Посмотреть, поменять или нарисовать главного героя цеха">🦸 Главный персонаж</button>
         <button class="btn" onclick="tuneBox('${id}')" title="Опиши словами, что добавить или поменять — архитектор перестроит цех">✨ Доработать цех</button>
         <button class="btn" onclick="go('ws/${id}/settings')">🔑 Вход в соцсети и настройки</button>
@@ -696,6 +697,38 @@ function heroCard(id, h){
   </div>`;
 }
 
+
+async function viewVoices(id){
+  const d = await api('/api/ws/workshop?ws=' + id);
+  if (!d.ws) { $('#view').innerHTML = 'Нет цеха'; return; }
+  let st = {}; try { st = await post('/api/ws/voice_state', { ws: id }); } catch (e) {}
+  const vs = d.ws.voices || {}, hero = (d.hero || d.ws.hero || {}).name;
+  const who = [...new Set([hero || 'Главный герой', ...Object.keys(vs), 'Диктор'].filter(Boolean))];
+  const cur = Object.entries(vs).map(([k, x]) => `<div>🎙 <b>${esc(k)}</b> — ${esc(((st.voices || []).find(v => v.id === x.voice) || {}).name || x.voice)} · скорость ${esc(x.rate)} <button class="btn ghost" onclick="voiceSet('${id}','${esc(k)}','')">✖</button></div>`).join('');
+  $('#view').innerHTML = `<div class="row" style="justify-content:space-between"><h2>🎧 Голоса · ${esc(d.ws.emoji)} ${esc(d.ws.name)}</h2><button class="btn" onclick="go('ws/${id}')">← К роликам</button></div>
+    ${st.voices === undefined ? '<div class="card" style="border-color:#ffb86b">⏳ Офис ещё не перезапустился на новой версии — подбор голосов заработает через несколько минут.</div>' : ''}
+    <div class="card" style="margin-top:10px"><b style="font-size:16px">Голоса персонажей сейчас</b>
+      <div style="margin-top:6px;display:grid;gap:4px">${cur || '<span class="muted">не выбраны — цех подбирает сам (обычно Дмитрий со сдвигом тона)</span>'}</div></div>
+    <div class="card" style="margin-top:12px"><b style="font-size:16px">1. Фраза для пробы</b>
+      <textarea id="vtText" style="min-height:60px">${esc(st.text || 'Я включил пылесос в воскресенье. Через четыре секунды у меня появился враг!')}</textarea>
+      <div class="row" style="gap:8px;margin-top:6px"><button class="btn go" ${st.busy ? 'disabled' : ''} onclick="voiceTest('${id}')">🎙 Озвучить всеми голосами</button>
+        <span class="muted">${st.busy ? `⏳ озвучиваю… ${st.done || 0} из ${st.total || ''}` : st.err ? '⚠️ ' + esc(st.err) : 'Все голоса проходят студийную обработку: чистка, ровная громкость'}</span></div></div>
+    <div class="card" style="margin-top:12px"><b style="font-size:16px">2. Послушай и выбери</b>
+      <div class="muted">«Многоязычные» голоса — новые, интонация у них живее. Скорость: +0% обычно, +10% бодрее.</div>
+      <div style="display:grid;gap:8px;margin-top:10px">${(st.voices || []).map(v => `<div class="row" style="gap:10px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);border-radius:10px;padding:8px 10px">
+        <b style="min-width:300px">${esc(v.name)}</b>
+        ${v.ok ? `<audio controls preload="none" src="/api/ws/vt?ws=${id}&f=${encodeURIComponent(v.id)}&t=${esc(st.text || '').length}" style="height:34px"></audio>` : `<span class="muted">${st.busy ? '⏳' : '— ещё не озвучен'}</span>`}
+        <select id="vr_${v.id}" style="width:auto"><option>-5%</option><option selected>+0%</option><option>+5%</option><option>+10%</option><option>+15%</option></select>
+        ${who.map(w => `<button class="btn ${vs[w] && vs[w].voice === v.id ? 'ok' : ''}" onclick="voiceSet('${id}','${esc(w)}','${v.id}')">→ ${esc(w)}</button>`).join('')}
+        <button class="btn ghost" onclick="const n=prompt('Кому назначить этот голос? (имя персонажа)');if(n)voiceSet('${id}',n,'${v.id}')">→ другому…</button></div>`).join('')}</div></div>`;
+  if (st.busy) { clearInterval(timer); timer = setInterval(() => { if (location.hash === '#ws/' + id + '/voices') viewVoices(id); }, 4000); }
+}
+async function voiceTest(id){ const r = await post('/api/ws/voice_test', { ws: id, text: $('#vtText').value }); toast(r.msg); setTimeout(() => viewVoices(id), 1500); }
+async function voiceSet(id, who, voice){
+  const rate = voice ? (($('#vr_' + voice) || {}).value || '+0%') : '';
+  await post('/api/ws/update', { ws: id, patch: { voices: { [who]: voice ? { voice, rate } : null } } });
+  toast(voice ? `Голос для «${who}» сохранён — дальше цех озвучивает им` : `Голос для «${who}» убран`); viewVoices(id);
+}
 async function viewHero(id){
   const d = await api('/api/ws/workshop?ws=' + id);
   if (!d.ws) { $('#view').innerHTML = 'Нет цеха'; return; }

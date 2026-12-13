@@ -5692,6 +5692,12 @@ class Handler(BaseHTTPRequestHandler):
             w_, i_ = q.get("ws", [""])[0], q.get("id", [""])[0]
             it_ = studio_ws.item_get(w_, i_)
             self._json({"item": it_, "files": studio_ws.files_of(w_, i_) if it_ else []})
+        elif u.path == "/api/ws/vt":      # пробы голосов
+            wid_, f_ = q.get("ws", [""])[0], q.get("f", [""])[0]
+            fp = studio_ws.vt_dir(wid_) / f"{f_}.mp3" if studio_ws.ws_get(wid_) and re.fullmatch(r"[\w\-]+", f_) else None
+            if fp and fp.exists():
+                return self._send_file(fp)
+            self.send_error(404)
         elif u.path == "/api/ws/hero":    # картинки главного персонажа цеха
             wid_, f_ = q.get("ws", [""])[0], q.get("f", [""])[0]
             if studio_ws.ws_get(wid_) and re.fullmatch(r"[\w\-. ]+", f_) and f_ in studio_ws.hero_files(wid_):
@@ -8754,6 +8760,17 @@ def ws_post(path: str, b: dict) -> dict:
             return {"msg": W.ws_watch_del(b.get("ws", ""), b.get("url", ""))}
         if path == "action":
             return {"msg": W.action(b.get("ws", ""), b.get("id", ""), b.get("action", ""), b.get("text", ""))}
+        if path == "voice_test":        # одна фраза всеми голосами — подбор на слух
+            wid_ = b.get("ws", "")
+            if not W.ws_get(wid_):
+                return {"msg": "Нет цеха"}
+            if (W.voice_test_state(wid_) or {}).get("busy"):
+                return {"msg": "Голоса уже озвучиваются — подожди минуту"}
+            txt = re.sub(r"\s+", " ", str(b.get("text") or "")).strip()[:400] or "Я включил пылесос в воскресенье. Через четыре секунды у меня появился враг!"
+            threading.Thread(target=W.voice_test, args=(wid_, txt), daemon=True).start()
+            return {"msg": "Озвучиваю фразу всеми голосами — примерно минута"}
+        if path == "voice_state":
+            return W.voice_test_state(b.get("ws", ""))
         if path == "hero_set":          # главный персонаж цеха: включить, имя, описание
             return {"msg": W.ws_update(b.get("ws", ""), {"hero": b.get("hero") or {}}) and "Сохранено"}
         if path == "hero_upload":       # картинка героя с ПК — образец для художника

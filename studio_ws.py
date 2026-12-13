@@ -345,18 +345,35 @@ def tools_text() -> str:
     return "\n".join(f"- {t['emoji']} {t['name']}: {t['what']}. Как: {t['how']}" for t in tools_all() if t.get("ok"))
 
 
-TTS_PY = r'''"""Озвучка для цехов: edge-tts (по умолчанию) или chatterbox (клон голоса)."""
-import argparse, asyncio, sys
+TTS_PY = r'''"""Озвучка для цехов: edge-tts (по умолчанию) или chatterbox (клон голоса).
+После синтеза — студийная обработка: срез гула, лёгкая компрессия, громкость -16 LUFS, 48 кГц (--raw — без неё).
+Многоязычные голоса (en-US-AndrewMultilingualNeural и др.) говорят по-русски живее обычных — подбирай на слух."""
+import argparse, asyncio, os, subprocess, sys
 from pathlib import Path
 p = argparse.ArgumentParser()
 p.add_argument("--text"); p.add_argument("--text-file"); p.add_argument("--out", required=True)
 p.add_argument("--voice", default="ru-RU-DmitryNeural"); p.add_argument("--rate", default="+0%"); p.add_argument("--pitch", default="+0Hz")
 p.add_argument("--engine", default="edge"); p.add_argument("--ref"); p.add_argument("--lang", default="ru")
+p.add_argument("--emotion", type=float, default=0.5, help="chatterbox: 0.3 спокойно … 1.0 очень эмоционально")
+p.add_argument("--raw", action="store_true")
 a = p.parse_args()
-text = a.text or Path(a.text_file).read_text(encoding="utf-8")
+text = (a.text or Path(a.text_file).read_text(encoding="utf-8")).strip()
+out = Path(a.out)
+tmp = out.with_name(out.stem + "_tts_raw" + (".mp3" if a.engine == "edge" else ".wav"))
+try:                                     # сильный сдвиг тона делает голос «роботом» — ограничиваем
+    hz = int(a.pitch.replace("Hz", "")); a.pitch = f"{max(-6, min(6, hz)):+d}Hz"
+except Exception:
+    pass
 if a.engine == "edge":
     import edge_tts
-    asyncio.run(edge_tts.Communicate(text, a.voice, rate=a.rate, pitch=a.pitch).save(a.out))
+    for i in range(5):
+        try:
+            asyncio.run(edge_tts.Communicate(text, a.voice, rate=a.rate, pitch=a.pitch).save(str(tmp)))
+            break
+        except Exception:
+            if i == 4:
+                raise
+            import time; time.sleep(3)
 else:
     import torchaudio, perth
     if getattr(perth, "PerthImplicitWatermarker", None) is None:
@@ -364,9 +381,24 @@ else:
     import torch
     from chatterbox.mtl_tts import ChatterboxMultilingualTTS
     m = ChatterboxMultilingualTTS.from_pretrained(device="cuda" if torch.cuda.is_available() else "cpu")
-    wav = m.generate(text, language_id=a.lang, audio_prompt_path=a.ref) if a.ref else m.generate(text, language_id=a.lang)
-    torchaudio.save(a.out, wav, m.sr)
-print("ok", a.out)
+    kw = {"exaggeration": a.emotion, "cfg_weight": 0.3 if a.emotion >= 0.7 else 0.5}
+    wav = m.generate(text, language_id=a.lang, audio_prompt_path=a.ref, **kw) if a.ref else m.generate(text, language_id=a.lang, **kw)
+    torchaudio.save(str(tmp), wav, m.sr)
+if a.raw:
+    os.replace(tmp, out)
+else:
+    af = ("highpass=f=70,lowpass=f=15000,"
+          "silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.05,areverse,"
+          "silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.08,areverse,"
+          "acompressor=threshold=-20dB:ratio=2.5:attack=5:release=80:makeup=1.5,"
+          "loudnorm=I=-16:TP=-1.5:LRA=9,aresample=48000")
+    codec = ["-c:a", "libmp3lame", "-b:a", "192k"] if out.suffix.lower() == ".mp3" else []
+    r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(tmp), "-af", af, *codec, str(out)], capture_output=True, text=True)
+    if r.returncode != 0:
+        os.replace(tmp, out)
+    else:
+        tmp.unlink(missing_ok=True)
+print("ok", out)
 '''
 
 TRANSCRIBE_PY = r'''"""Речь → слова с таймингами (faster-whisper). Пример: transcribe.py in.mp4 --out s.json --srt s.srt --lang ru"""
@@ -897,7 +929,7 @@ TEMPLATES = {
             st("idea", "Генератор идей", "Идейщик", "💡", "Придумай 5 идей серии в духе цеха (учти, что уже выходило — список в истории цеха), выбери лучшую по силе крючка в первые 2 секунды и пиши её в idea.md: название, логлайн, крючок, поворот, концовка/панчлайн."),
             st("script", "Сценарий", "Сценарист", "✍", "По idea.md напиши script.md: сцены по 3–8 сек, для каждой — место, действие, реплики с именем персонажа и эмоцией, звуки. Плюс voice.json: [{\"who\":…, \"text\":…, \"emotion\":…}] в порядке звучания."),
             st("art", "Персонажи и сцены", "Художник", "🖌", "Сделай визуал: если персонажей ещё нет в «Библии цеха» — придумай их (простые, узнаваемые формы, 2–3 цвета) и опиши в bible_update.md. Нарисуй персонажей и фоны кодом (Python/Pillow, SVG или Remotion) в папку art/, сделай storyboard.png — по кадру на сцену."),
-            st("voice", "Озвучка", "Диктор", "🎙", "Озвучь voice.json: каждому персонажу свой голос (edge-tts, разные голоса/тон/скорость), файлы voice/NN_кто.mp3, затем timeline.json с длительностями (ffprobe)."),
+            st("voice", "Озвучка", "Диктор", "🎙", "Озвучь voice.json через tts.py со склада: у каждого персонажа свой голос — если владелец выбрал голоса (блок «Голоса цеха»), только их. Эмоцию передавай текстом и скоростью, тон сдвигай не больше ±4Hz, без эхо и фильтров. Файлы voice/NN_кто.mp3, затем timeline.json с длительностями (ffprobe)."),
             st("anim", "Анимация и монтаж", "Аниматор", "🎬", "Собери мультик по script.md, art/ и timeline.json: движение персонажей (покачивание, моргание, рот при речи, переходы), фоны, субтитры крупно по центру снизу, звук реплик и тихий фон. Итог — final.mp4 (1080x1920, 30 fps, H.264+AAC). Проверь, что длительность и звук в порядке (ffprobe), сделай cover.jpg — самый яркий кадр.", approve=True),
             dict(PUBLISH),
         ]},
@@ -1054,6 +1086,14 @@ def ws_update(wid: str, patch: dict) -> str:
         w["active"] = bool(patch["active"])
     if "tg_notify" in patch:
         w["tg_notify"] = bool(patch["tg_notify"])
+    if isinstance(patch.get("voices"), dict):         # голос персонажа, выбранный владельцем на слух
+        vs = w.setdefault("voices", {})
+        for who, x in patch["voices"].items():
+            who = str(who).strip()[:40]
+            if not x:
+                vs.pop(who, None)
+            elif who and re.fullmatch(r"[a-z]{2}-[A-Z]{2}-\w+Neural", str(x.get("voice", ""))):
+                vs[who] = {"voice": x["voice"], "rate": re.sub(r"[^\d+\-%]", "", str(x.get("rate") or "+0%"))[:5] or "+0%"}
     if patch.get("ideas_mode") in IDEAS_MODES:
         w["ideas_mode"] = patch["ideas_mode"]
     if isinstance(patch.get("hero"), dict):
@@ -1342,6 +1382,71 @@ def hero_prompt(w: dict) -> str:
 """
 
 
+# ======================================================================= голоса цеха (подбор на слух)
+VOICE_CANDIDATES = [
+    ("ru-RU-DmitryNeural", "Дмитрий — мужской, русский"), ("ru-RU-SvetlanaNeural", "Светлана — женский, русский"),
+    ("ru-RU-DariyaNeural", "Дарья — женский, русский"),
+    ("en-US-AndrewMultilingualNeural", "Эндрю — мужской, живой (многоязычный)"),
+    ("en-US-BrianMultilingualNeural", "Брайан — мужской, молодой (многоязычный)"),
+    ("de-DE-FlorianMultilingualNeural", "Флориан — мужской (многоязычный)"),
+    ("fr-FR-RemyMultilingualNeural", "Реми — мужской (многоязычный)"),
+    ("en-US-AvaMultilingualNeural", "Ава — женский, тёплый (многоязычный)"),
+    ("en-US-EmmaMultilingualNeural", "Эмма — женский (многоязычный)"),
+    ("de-DE-SeraphinaMultilingualNeural", "Серафина — женский (многоязычный)"),
+    ("fr-FR-VivienneMultilingualNeural", "Вивьен — женский (многоязычный)"),
+]
+
+
+def vt_dir(wid: str) -> Path:
+    return ws_dir(wid) / "voice_test"
+
+
+def voice_test(wid: str, text: str):
+    """Одна фраза — всеми голосами: владелец слушает и назначает голос каждому персонажу."""
+    d = vt_dir(wid)
+    d.mkdir(parents=True, exist_ok=True)
+    for f in d.glob("*.mp3"):
+        f.unlink()
+    (d / "text.txt").write_text(text, encoding="utf-8")
+    st = {"busy": True, "done": 0, "total": len(VOICE_CANDIDATES), "err": ""}
+    wj(d / "state.json", st)
+    for v, _ in VOICE_CANDIDATES:
+        try:
+            r = subprocess.run([str(studio_py()), str(TOOLS / "tts.py"), "--text-file", str(d / "text.txt"), "--voice", v,
+                                "--out", str(d / f"{v}.mp3")], capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=120, creationflags=NOWIN)
+            if r.returncode != 0:
+                st["err"] = (r.stderr or "").strip().splitlines()[-1][:200] if r.stderr else "не получилось"
+        except Exception as e:
+            st["err"] = str(e)[:200]
+        st["done"] += 1
+        wj(d / "state.json", st)
+    st["busy"] = False
+    wj(d / "state.json", st)
+
+
+def voice_test_state(wid: str) -> dict:
+    d = vt_dir(wid)
+    st = rj(d / "state.json", {}) or {}
+    have = {f.stem for f in d.glob("*.mp3")} if d.exists() else set()
+    st["voices"] = [{"id": v, "name": n, "ok": v in have} for v, n in VOICE_CANDIDATES]
+    st["text"] = (d / "text.txt").read_text(encoding="utf-8") if (d / "text.txt").exists() else ""
+    return st
+
+
+def voices_prompt(w: dict) -> str:
+    vs = w.get("voices") or {}
+    if not vs:
+        return ""
+    lines = "\n".join(f"- {who}: --voice {x['voice']} --rate {x.get('rate') or '+0%'}" for who, x in vs.items())
+    return f"""
+# Голоса цеха — ВЫБРАНЫ ВЛАДЕЛЬЦЕМ НА СЛУХ, используй ровно их
+{lines}
+Озвучивай через {TOOLS / 'tts.py'} (он сам чистит и выравнивает громкость). Не сдвигай тон больше чем на ±4Hz
+и не добавляй эхо/фильтры — от этого голос звучит роботом. Эмоцию передавай текстом: восклицания, многоточия, короткие фразы.
+"""
+
+
 def ideas_file(wid: str) -> Path:
     return ws_dir(wid) / "ideas.json"
 
@@ -1476,7 +1581,7 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 # Библия цеха (персонажи, стиль, постоянные правила)
 {bible(w['id'])[-5000:] or 'пока пусто — если ты создаёшь что-то постоянное (персонажей, стиль), опиши это в bible_update.md'}
 
-{hero_prompt(w)}
+{hero_prompt(w)}{voices_prompt(w)}
 # Уроки цеха (выводы прошлых роликов и замечания владельца — соблюдай)
 {lessons(w['id'])[-3000:] or 'пока нет'}
 

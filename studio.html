@@ -126,7 +126,7 @@ window.addEventListener('hashchange', route);
 async function load(){ S = await api('/api/ws'); $('#setupMsg').textContent = S.setup && !S.setup.startsWith('✅') ? S.setup : ''; }
 
 async function route(){
-  clearInterval(timer);
+  clearInterval(timer); $('#view').dataset.v = '';
   await load();
   const h = location.hash.slice(1).split('/');
   if (!h[0] && S.first_run) return viewNew(true);
@@ -335,7 +335,7 @@ async function viewWs(id){
     if (x.status === 'paused') return '⏸ остановлен';
     return ST[x.status] || x.status;
   };
-  $('#view').innerHTML = `
+  const VH = `
     <div class="row" style="justify-content:space-between"><h2>${esc(w.emoji)} ${esc(w.name)} ${w.active ? '' : '<span class="pill paused">пауза</span>'}</h2>
       <div class="row"><button class="btn go" onclick="newItem('${id}')">➕ Новый ролик / загрузить видео</button>
         <button class="btn" onclick="wsAct('${id}','${w.active ? 'pause' : 'resume'}')">${w.active ? '⏸ Пауза' : '▶ Запустить'}</button>
@@ -350,7 +350,7 @@ async function viewWs(id){
       <div class="kpi ok"><b>${done.length}</b><span>готово</span></div>
     </div>
     <div id="newBox"></div>
-    <div id="heroBox"></div><div id="ideasBox"></div>
+    <div id="heroBox">${HERO_HTML[id] || ''}</div><div id="ideasBox">${IDEAS_HTML[id] || ''}</div>
     ${(inp.watch || (w.watch && w.watch.length)) ? `<details class="card" style="margin:8px 0" ${(w.watch && w.watch.length) ? 'open' : ''}>
       <summary style="cursor:pointer"><b>👀 Отслеживаемые каналы YouTube</b> — новый выпуск цех сам нарежет и опубликует</summary>
       <div style="margin-top:8px">
@@ -380,6 +380,8 @@ async function viewWs(id){
         <b>${title(x)}</b><div class="muted">${x.status === 'ready' ? '📦 готов, без публикации' : '✅ ' + esc(String(x.done_at || x.updated || '').slice(5, 16).replace('T', ' ').replace('-', '.'))}</div></div>`).join('')}</div>
       ${done.length > 12 && !WS_FILTER['all_' + id] ? `<button class="btn ghost" style="margin-top:10px" onclick="WS_FILTER['all_${id}']=1;viewWs('${id}')">Показать все ${done.length}</button>` : ''}`
       : '<div class="empty">Готовых роликов пока нет.</div>'}`;
+  const V = $('#view');                     // ничего не поменялось — не перерисовываем страницу (раньше всё мигало раз в 10 с)
+  if (V.dataset.v !== 'ws/' + id || V._html !== VH) { V.innerHTML = VH; V._html = VH; V.dataset.v = 'ws/' + id; }
   ideasBox(id);
   timer = setInterval(() => { if (location.hash === '#ws/' + id && !document.querySelector('.modal.open') && !$('#newBox').innerHTML && !ideasBusy()) viewWs(id); }, 10000);
 }
@@ -681,7 +683,7 @@ function heroCard(id, h){
   if (!h || !h.on) return '';
   const st = h.busy ? 'drawing' : (h.status || 'none'), files = h.files || [];
   const main = files.filter(f => !/^ref_/.test(f)), refs = files.filter(f => /^ref_/.test(f));
-  const im = f => `<a href="/api/ws/hero?ws=${id}&f=${encodeURIComponent(f)}" target="_blank"><img src="/api/ws/hero?ws=${id}&f=${encodeURIComponent(f)}&t=${Date.now() >> 14}" style="height:${/sheet/.test(f) ? 150 : 110}px;border-radius:10px;background:#fff" loading="lazy"></a>`;
+  const im = f => `<a href="/api/ws/hero?ws=${id}&f=${encodeURIComponent(f)}" target="_blank"><img src="/api/ws/hero?ws=${id}&f=${encodeURIComponent(f)}" style="height:${/sheet/.test(f) ? 150 : 110}px;border-radius:10px;background:#fff" loading="lazy"></a>`;
   return `<div class="card hero-card" style="margin:10px 0;border-color:${st === 'review' ? '#ffb86b' : st === 'approved' ? '#55efc4' : 'var(--line)'}">
     <div class="row" style="justify-content:space-between;align-items:flex-start"><div><b style="font-size:16px">🦸 Главный персонаж${h.name ? ': ' + esc(h.name) : ''}</b>
       <div class="muted">${HST[st] || st}${h.note ? ' · ' + esc(h.note) : ''}</div></div>
@@ -703,7 +705,8 @@ const IST = { proposed: '💭 ждёт одобрения', approved: '✅ в о
 async function ideasBox(id){
   const box = $('#ideasBox'); if (!box) return;
   const d = await api('/api/ws/workshop?ws=' + id); if (!d.ws || !$('#ideasBox')) return;
-  $('#heroBox').innerHTML = heroCard(id, d.hero);
+  const hh = heroCard(id, d.hero);
+  if (HERO_HTML[id] !== hh || $('#heroBox').innerHTML === '' && hh) { HERO_HTML[id] = hh; $('#heroBox').innerHTML = hh; }
   const L = d.ideas || [], m = d.ws.ideas_mode || 'auto';
   const prop = L.filter(x => x.status === 'proposed'), q = L.filter(x => x.status === 'approved'), used = L.filter(x => x.status === 'used').slice(-6).reverse();
   const row = x => `<div class="idea ${x.status}" style="padding:8px 10px;border:1px solid var(--line);border-radius:10px;margin-top:6px">
@@ -714,7 +717,7 @@ async function ideasBox(id){
         ${x.status === 'used' && x.iid ? `<button class="btn ghost" onclick="openItem('${id}','${x.iid}')">Открыть</button>` : ''}
         ${x.status !== 'used' ? `<button class="btn ghost" onclick="ideaSet('${id}','${x.id}','delete')" title="Удалить">🗑</button>` : ''}</div></div></div>`;
   const open = IDEAS_OPEN[id] != null ? IDEAS_OPEN[id] : !!prop.length;
-  box.innerHTML = `<details class="card" style="margin:10px 0" ${open ? 'open' : ''} ontoggle="IDEAS_OPEN['${id}']=this.open">
+  const html = `<details class="card" style="margin:10px 0" ${open ? 'open' : ''} ontoggle="IDEAS_OPEN['${id}']=this.open">
     <summary style="cursor:pointer"><b style="font-size:16px">💡 Идеи роликов</b> <span class="muted">${prop.length ? `· <b style="color:#ffb86b">${prop.length} ждут одобрения</b> ` : ''}· в очереди ${q.length}</span></summary>
     <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">${IMODES.map(([k, t]) => `<button class="btn ${m === k ? 'go' : 'ghost'}" onclick="ideasMode('${id}','${k}')">${t}</button>`).join('')}</div>
     <div class="card" style="margin-top:10px;background:rgba(255,255,255,.03)"><b>✍️ Моя идея</b>
@@ -726,8 +729,9 @@ async function ideasBox(id){
     ${q.length ? `<div style="margin-top:10px"><b>Очередь цеха</b> <span class="muted">— цех возьмёт по порядку, мои идеи первыми</span></div>${q.map(row).join('')}` : ''}
     ${used.length ? `<details style="margin-top:10px"><summary class="muted" style="cursor:pointer">Уже в работе / сделаны (${used.length})</summary>${used.map(row).join('')}</details>` : ''}
   </details>`;
+  if (IDEAS_HTML[id] !== html) { IDEAS_HTML[id] = html; box.innerHTML = html; }   // без изменений — не перерисовываем (не мерцает)
 }
-const IDEAS_OPEN = {};
+const IDEAS_OPEN = {}, IDEAS_HTML = {}, HERO_HTML = {};
 function ideasBusy(){ const a = document.activeElement; return !!(a && a.closest && a.closest('#ideasBox') && /INPUT|TEXTAREA/.test(a.tagName)) || !!((($('#idTitle') || {}).value || '') + (($('#idPitch') || {}).value || '')).trim(); }
 async function ideaAdd(id, start){
   const title = $('#idTitle').value.trim(), pitch = $('#idPitch').value.trim();

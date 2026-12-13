@@ -539,6 +539,11 @@ def check(force: bool = False) -> dict:
         if _lic().server():
             d = _srv_post("/api/update/latest", _creds())
             remote = d.get("latest") or {}
+            if d.get("pk_keys"):                      # сервер раздаёт ключ(и) бандла валидным лицензиям (ротация)
+                try:
+                    _lic().save_bundle_keys(d["pk_keys"])
+                except Exception:
+                    pass
             if d.get("news") is not None:
                 old = {n["id"]: n for n in news()}
                 merged = [dict(n, read=old.get(n["id"], {}).get("read", False)) for n in d["news"]]

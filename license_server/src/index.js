@@ -322,7 +322,9 @@ export default {
         if (!(await keyValid(env, body.key, body.machine))) return json({ ok: false, msg: "ключ не действует" }, 403);
         const latest = env.REL ? JSON.parse((await env.REL.get("latest.json")) || "{}") : {};
         const { results } = await env.DB.prepare("SELECT id, at, text FROM news ORDER BY id DESC LIMIT 30").all();
-        return json({ ok: true, latest, news: results });
+        // ключ(и) шифрования бандла — только действующим лицензиям (для ротации ключа; выставляется в KV REL/bundle_keys.json)
+        const pk_keys = env.REL ? JSON.parse((await env.REL.get("bundle_keys.json")) || "[]") : [];
+        return json({ ok: true, latest, news: results, pk_keys });
       }
       if (path === "/api/update/zip" && request.method === "POST") {
         if (!(await keyValid(env, body.key, body.machine))) return json({ ok: false, msg: "ключ не действует" }, 403);

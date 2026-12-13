@@ -363,6 +363,43 @@ def protect_private():
             PRIV.write_text(secure.enc(t), encoding="utf-8")
 
 
+def save_bundle_keys(keys) -> bool:
+    """Ключ(и) шифрования бандла, выданные сервером лицензий валидной копии (для ротации ключа).
+    Храним в pk/keys.bin зашифрованными (DPAPI): скопированный файл на другом ПК бесполезен."""
+    try:
+        hexes = [str(k).strip().lower() for k in (keys or []) if re.fullmatch(r"[0-9a-fA-F]{32,}", str(k).strip())]
+        if not hexes:
+            return False
+        dest = BASE / "pk" / "keys.bin"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        text = "\n".join(dict.fromkeys(hexes))        # без дублей, порядок сохраняем
+        if dest.exists():
+            cur = dest.read_text(encoding="utf-8").strip()
+            try:
+                import secure
+                if cur.startswith(getattr(secure, "PREFIX", "dpapi:")):
+                    cur = secure.dec(cur)
+            except Exception:
+                pass
+            if cur.strip() == text:                   # уже актуально — не трогаем диск
+                return True
+        try:
+            import secure
+            if secure.IS_WIN:
+                text = secure.enc(text)
+        except Exception:
+            pass
+        dest.write_text(text, encoding="utf-8")
+        try:
+            import pack_loader
+            pack_loader._CACHE = None                 # сбросим кэш — применить новый ключ сразу
+        except Exception:
+            pass
+        return True
+    except Exception:
+        return False
+
+
 def contacts() -> dict:
     try:
         return json.loads(CONTACTS.read_text(encoding="utf-8"))

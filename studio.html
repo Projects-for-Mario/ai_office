@@ -340,9 +340,9 @@ async function viewWs(id){
     <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><h2>${esc(w.emoji)} ${esc(w.name)} ${w.active ? '' : '<span class="pill paused">пауза</span>'}</h2>
       <div class="row ws-actions" style="flex:1 1 360px;max-width:100%;justify-content:flex-end;gap:6px"><button class="btn go" onclick="newItem('${id}')">➕ Новый ролик / загрузить видео</button>
         <button class="btn" onclick="wsAct('${id}','${w.active ? 'pause' : 'resume'}')">${w.active ? '⏸ Пауза' : '▶ Запустить'}</button>
-        <button class="btn" onclick="ideasOpen('${id}')" title="Добавить свою идею ролика или попросить агентов придумать">💡 Идеи роликов</button>
-        <button class="btn" onclick="go('ws/${id}/voices')" title="Послушать все голоса и выбрать голос каждому персонажу">🎧 Голоса</button>
-        <button class="btn" onclick="go('ws/${id}/hero')" title="Посмотреть, поменять или нарисовать главного героя цеха">🦸 Главный персонаж</button>
+        ${hasIdeas(w) ? `<button class="btn" onclick="ideasOpen('${id}')" title="Добавить свою идею ролика или попросить агентов придумать">💡 Идеи роликов</button>` : ''}
+        ${hasVoice(w) ? `<button class="btn" onclick="go('ws/${id}/voices')" title="Послушать все голоса и выбрать голос каждому персонажу">🎧 Голоса</button>` : ''}
+        ${isCartoon(w) ? `<button class="btn" onclick="go('ws/${id}/hero')" title="Посмотреть, поменять или нарисовать главного героя цеха">🦸 Главный персонаж</button>` : ''}
         <button class="btn" onclick="tuneBox('${id}')" title="Опиши словами, что добавить или поменять — архитектор перестроит цех">✨ Доработать цех</button>
         <button class="btn" onclick="go('ws/${id}/settings')">⚙ Настройки и соцсети</button>
         <button class="btn bad" onclick="archiveWs('${id}')" title="Убрать этот цех в архив (файлы останутся в workshops/_archive)">🗑 Удалить</button></div></div>
@@ -354,7 +354,7 @@ async function viewWs(id){
       <div class="kpi ok"><b>${done.length}</b><span>готово</span></div>
     </div>
     <div id="newBox"></div>
-    <div id="ideasBox">${IDEAS_HTML[id] || ''}</div><div id="heroBox">${HERO_HTML[id] || ''}</div>
+    <div id="ideasBox">${hasIdeas(w) ? IDEAS_HTML[id] || '' : ''}</div><div id="heroBox">${HERO_HTML[id] || ''}</div>
     ${(inp.watch || (w.watch && w.watch.length)) ? `<details class="card" style="margin:8px 0" ${(w.watch && w.watch.length) ? 'open' : ''}>
       <summary style="cursor:pointer"><b>👀 Отслеживаемые каналы YouTube</b> — новый выпуск цех сам нарежет и опубликует</summary>
       <div style="margin-top:8px">
@@ -707,6 +707,9 @@ function addStage(){ const st = readStages(); const pub = st.findIndex(s => s.ty
 // ---------------- главный персонаж и идеи роликов
 let HERO_IMG = '';
 const IMODES = [['auto', '🤖 Цех сам придумывает идеи и делает ролики'], ['approve', '✋ Агенты предлагают идеи — я одобряю'], ['mine', '✍️ Только мои идеи']];
+// какие блоки нужны цеху: нарезки по ссылкам и слежке — без идей; без озвучки — без «Голосов»
+function hasIdeas(w){ const i = (w && w.inputs) || {}; return !(i.links || i.watch) || ((w && w.ideas_mode) || 'auto') !== 'auto'; }
+function hasVoice(w){ return !!(w && w.voices && Object.keys(w.voices).length) || /озвуч|голос|диктор|voice|tts/i.test(((w && w.stages) || []).map(s => s.name + ' ' + (s.do || '') + ' ' + (s.who || '')).join(' ')); }
 function isCartoon(w){ return !!(w.hero && w.hero.on) || TPL === 'cartoon' || /мульт|анимац|персонаж|cartoon|герой/i.test([w.name, w.goal, w.style, ...((w.stages || []).map(s => s.name + ' ' + (s.do || '')))].join(' ')); }
 function heroForm(w){
   const h = w.hero || {}, m = w.ideas_mode || 'auto';
@@ -829,6 +832,9 @@ async function heroPin(ws, iid, f){
 const IST = { proposed: '💭 ждёт одобрения', approved: '✅ в очереди', rejected: '✖ отклонена', used: '🎬 в работе' };
 async function ideasBox(id){
   const box = $('#ideasBox'); if (!box) return;
+  const w0 = (S.workshops || []).find(x => x.id === id);
+  if (w0 && !hasIdeas(w0)) { const d0 = await api('/api/ws/workshop?ws=' + id); const h0 = d0.hero || {};
+    if ($('#heroBox')) $('#heroBox').innerHTML = h0.on && h0.status === 'review' ? `<div class="card" style="margin:10px 0;border-color:#ffb86b;cursor:pointer" onclick="go('ws/${id}/hero')">🦸 Эскиз героя ждёт одобрения · открыть →</div>` : ''; return; }
   const d = await api('/api/ws/workshop?ws=' + id); if (!d.ws || !$('#ideasBox')) return;
   const h_ = d.hero || {}, st_ = h_.busy ? 'drawing' : h_.status;
   const hh = h_.on && (st_ === 'review' || st_ === 'drawing') ? `<div class="card" style="margin:10px 0;border-color:#ffb86b;cursor:pointer" onclick="go('ws/${id}/hero')">

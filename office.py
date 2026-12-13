@@ -1720,7 +1720,7 @@ def tiktok_install():
         TT_STATE["installing"] = False
 
 
-def tt_run(args: list[str], timeout: int) -> dict:
+def tt_run(args: list[str], timeout: int, cover: str = "") -> dict:
     cfg = read_settings(SETTINGS)
     env = dict(os.environ, PYTHONIOENCODING="utf-8", TIKTOK_WINDOW=cfg.get("TIKTOK_WINDOW", "hidden"),
                TIKTOK_ALLOW_SCHEDULE=cfg.get("TIKTOK_ALLOW_SCHEDULE", "0"),
@@ -1732,6 +1732,8 @@ def tt_run(args: list[str], timeout: int) -> dict:
         # метка места в TikTok: по умолчанию БЕЗ метки (с «Москвой» просмотров не прибавилось — стало хуже).
         # Нужна метка конкретному каналу — TT_LOCATION_<КАНАЛ>=город в settings.txt.
         env["TIKTOK_LOCATION"] = cfg.get(f"TT_LOCATION_{args[1].upper()}", "")
+    if cover and Path(cover).is_file():      # обложка конкретного ролика (цех) — важнее общей обложки канала
+        env["TIKTOK_COVER"] = cover
     r = subprocess.run([str(tt_python()), str(BASE / "tiktok_worker.py")] + args, capture_output=True, text=True,
                        encoding="utf-8", errors="replace", timeout=timeout, env=env, stdin=subprocess.DEVNULL,
                        creationflags=0x08000000 if IS_WIN else 0)
@@ -8776,6 +8778,14 @@ def ws_post(path: str, b: dict) -> dict:
             return {"msg": "Озвучиваю фразу всеми голосами — примерно минута"}
         if path == "voice_state":
             return W.voice_test_state(b.get("ws", ""))
+        if path == "cover_upload":      # своя обложка ролика
+            return {"msg": W.cover_upload(b.get("ws", ""), b.get("id", ""), b.get("img", ""))}
+        if path == "pub_text":
+            return W.publish_text(b.get("ws", ""), b.get("id", ""))
+        if path == "pub_text_set":
+            return {"msg": W.publish_text_set(b.get("ws", ""), b.get("id", ""), b.get("data") or {})}
+        if path == "pub_text_gen":      # SMM-агент пишет описание (до минуты) — отвечаем, когда готово
+            return {"msg": W.desc_generate(b.get("ws", ""), b.get("id", ""), str(b.get("hint") or "")[:500])}
         if path == "hero_set":          # главный персонаж цеха: включить, имя, описание
             return {"msg": W.ws_update(b.get("ws", ""), {"hero": b.get("hero") or {}}) and "Сохранено"}
         if path == "hero_upload":       # картинка героя с ПК — образец для художника

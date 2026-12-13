@@ -617,6 +617,25 @@ async function openItem(ws, id){
       ${!['done'].includes(st) ? `<button class="btn ghost" onclick="wsAct('${ws}','skip','${id}')">⏭ Пропустить этап</button>` : ''}
       <button class="btn bad" onclick="if(confirm('Убрать ролик в корзину цеха?')){wsAct('${ws}','delete','${id}');closeItem();}">🗑 Убрать</button>
     </div>
+    ${['pub_wait', 'ready', 'done'].includes(st) || s.type === 'publish' ? `<div class="card" style="margin-top:14px;border-color:var(--accent)">
+      <b style="font-size:16px">📤 Публикация</b>
+      <div class="row" style="margin-top:10px;gap:8px;align-items:center">🕒 Время:
+        <input type="time" id="pubTime" value="${esc((it.pub_at || '').slice(11, 16) || '12:00')}" style="width:auto">
+        <input type="date" id="pubDate" value="${esc((it.pub_at || '').slice(0, 10))}" style="width:auto">
+        <button class="btn" onclick="pubTime('${ws}','${id}')">Поставить</button>
+        <span class="muted">${it.pub_at && st === 'pub_wait' ? 'сейчас: ' + esc(it.pub_at.replace('T', ' в ').slice(5).replace('-', '.')) : ''}</span></div>
+      <div class="row" style="margin-top:12px;gap:14px;align-items:flex-start">
+        <div style="text-align:center"><img id="pubCover" src="${url('cover.jpg')}&t=${Date.now()}" onerror="this.style.display='none'" style="height:180px;border-radius:10px;background:#000"><br>
+          <label class="btn" style="display:inline-block;margin-top:6px;cursor:pointer">🖼 Своя обложка<input type="file" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="coverUp('${ws}','${id}',this)"></label>
+          ${it.cover_owner ? '<div class="muted" style="font-size:12px">✅ твоя обложка</div>' : ''}</div>
+        <div style="flex:1;min-width:260px"><label style="margin-top:0">Название</label><input type="text" id="pubTitle" placeholder="загружаю…">
+          <label>Описание</label><textarea id="pubDesc" style="min-height:110px" placeholder="загружаю…"></textarea>
+          <label>Хэштеги</label><input type="text" id="pubTags">
+          <div class="row" style="margin-top:8px;gap:6px"><button class="btn go" onclick="pubSave('${ws}','${id}')">💾 Сохранить</button>
+            <input type="text" id="pubHint" placeholder="пожелание агенту (необязательно)" style="flex:1;min-width:160px">
+            <button class="btn" id="pubGen" onclick="pubGen('${ws}','${id}')">🧠 Написать агентом</button></div>
+          <div class="muted" id="pubMsg" style="margin-top:4px">${it.desc_owner ? '✍️ описание твоё' : it.desc_ai ? '🧠 описание написал SMM-агент' : ''}</div></div></div>
+    </div>` : ''}
     ${chars.length ? `<details style="margin-top:14px"><summary style="cursor:pointer;color:var(--muted);font-size:13px">🦸 Персонажи этого ролика (${chars.length}) — можно закрепить главного героя</summary>
       <div class="row" style="margin-top:8px;gap:10px;flex-wrap:wrap">${chars.map(f => `<div style="text-align:center"><img src="${url(f.f)}" style="height:100px;border-radius:8px;background:#fff" loading="lazy"><br>
         <button class="btn ghost" style="margin-top:4px" onclick="heroPin('${ws}','${id}','${esc(f.f)}')">⭐ Главный герой</button></div>`).join('')}</div></details>` : ''}
@@ -631,6 +650,36 @@ async function openItem(ws, id){
       return `<h3>Файлы ролика (${oth.length})</h3><div class="files">${oth.map(lk).join('') || '—'}</div>
       ${inF.length ? `<details style="margin-top:10px"><summary style="cursor:pointer"><b>📁 Твои загруженные файлы — ${inF.length}</b> · ${(inF.reduce((a, f) => a + f.size, 0) / 1073741824).toFixed(2)} ГБ</summary><div class="files" style="margin-top:6px">${inF.map(lk).join('')}</div></details>` : ''}`; })()}`;
   $('#itemModal').classList.add('open');
+  if ($('#pubTitle')) pubLoad(ws, id);
+}
+async function pubLoad(ws, id){
+  let d = {}; try { d = await post('/api/ws/pub_text', { ws, id }); } catch (e) {}
+  if (!$('#pubTitle')) return;
+  $('#pubTitle').value = d.title || ''; $('#pubDesc').value = d.description || ''; $('#pubTags').value = d.hashtags || '';
+  $('#pubTitle').placeholder = ''; $('#pubDesc').placeholder = 'Описание ролика';
+}
+async function pubSave(ws, id){
+  const r = await post('/api/ws/pub_text_set', { ws, id, data: { title: $('#pubTitle').value, description: $('#pubDesc').value, hashtags: $('#pubTags').value } });
+  toast(r.msg); $('#pubMsg').textContent = '✍️ описание твоё';
+}
+async function pubGen(ws, id){
+  const b = $('#pubGen'); b.disabled = true; b.textContent = '🧠 Пишет… (до минуты)';
+  const r = await post('/api/ws/pub_text_gen', { ws, id, hint: $('#pubHint').value });
+  toast(r.msg); b.disabled = false; b.textContent = '🧠 Написать агентом';
+  if (/написал/.test(r.msg || '')) { $('#pubMsg').textContent = '🧠 описание написал SMM-агент'; pubLoad(ws, id); }
+}
+async function pubTime(ws, id){
+  const t = $('#pubTime').value, d = $('#pubDate').value;
+  if (!t) return toast('Выбери время');
+  const r = await post('/api/ws/action', { ws, id, action: 'pub_time', text: (d ? d + 'T' : '') + t });
+  toast(r.msg); openItem(ws, id);
+}
+function coverUp(ws, id, inp){
+  const f = inp.files && inp.files[0]; if (!f) return;
+  if (f.size > 15 * 1024 * 1024) return toast('Картинка больше 15 МБ');
+  const rd = new FileReader();
+  rd.onload = async () => { toast('Загружаю обложку…'); const r = await post('/api/ws/cover_upload', { ws, id, img: rd.result }); toast(r.msg); openItem(ws, id); };
+  rd.readAsDataURL(f);
 }
 function closeItem(){ $('#itemModal').classList.remove('open'); CURITEM = null; route(); }
 

@@ -1792,6 +1792,105 @@ def next_slot(w: dict) -> dt.datetime:
     return soon
 
 
+def cover_upload(wid: str, iid: str, data_url: str) -> str:
+    """Своя обложка владельца → cover.jpg 1080×1920 (её берут TikTok, YouTube и Instagram)."""
+    import base64
+    m = re.match(r"data:image/(png|jpe?g|webp);base64,(.+)", data_url or "", re.S)
+    if not m:
+        return "Нужна картинка PNG, JPG или WEBP"
+    d = item_dir(wid, iid)
+    if not d.exists():
+        return "Ролик не найден"
+    src = d / f"cover_owner.{'jpg' if m.group(1).startswith('jp') else m.group(1)}"
+    src.write_bytes(base64.b64decode(m.group(2)))
+    cov = d / "cover.jpg"
+    if cov.exists() and not (d / "cover_auto.jpg").exists():
+        shutil.copy2(cov, d / "cover_auto.jpg")          # обложку цеха не теряем — можно вернуть
+    r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vf",
+                        "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=black",
+                        "-q:v", "2", str(cov)], capture_output=True, creationflags=NOWIN)
+    if r.returncode != 0:
+        return "Не получилось обработать картинку"
+    it = item_get(wid, iid)
+    if it:
+        it["cover_owner"] = True
+        item_save(wid, it)
+    return "Твоя обложка поставлена — с ней ролик выйдет в TikTok, YouTube и Instagram"
+
+
+def publish_text(wid: str, iid: str) -> dict:
+    pj = rj(item_dir(wid, iid) / "publish.json", None)
+    if isinstance(pj, list):
+        pj = pj[0] if pj else {}
+    return pj or {}
+
+
+def publish_text_set(wid: str, iid: str, data: dict) -> str:
+    d = item_dir(wid, iid)
+    if not d.exists():
+        return "Ролик не найден"
+    pj = {k: str(data.get(k) or "").strip()[:lim] for k, lim in (("title", 100), ("description", 2000), ("hashtags", 400))}
+    wj(d / "publish.json", pj)
+    it = item_get(wid, iid)
+    if it:
+        it["desc_owner"] = True
+        if pj["title"]:
+            it["title"] = pj["title"][:80]
+        item_save(wid, it)
+    return "Описание сохранено"
+
+
+def desc_generate(wid: str, iid: str, hint: str = "", auto: bool = False) -> str:
+    """SMM-агент пишет название, описание и хэштеги под ролик: по сценарию, идее и цели канала."""
+    w, it = ws_get(wid), item_get(wid, iid)
+    if not w or not it:
+        return "Ролик не найден"
+    d = item_dir(wid, iid)
+
+    def rd(name, n):
+        f = d / name
+        return f.read_text(encoding="utf-8", errors="replace")[:n] if f.exists() else ""
+    old = publish_text(wid, iid)
+    prompt = f"""Ты — SMM-редактор канала «{w['name']}» (короткие вертикальные ролики: TikTok, YouTube Shorts, Instagram Reels).
+Цель канала: {w.get('goal') or '—'}
+Язык: {w.get('lang') or 'ru'}
+Ролик: «{it.get('title') or old.get('title') or ''}»
+Сценарий:
+{rd('script.md', 3500) or '—'}
+Идея:
+{rd('idea.md', 1500) or it.get('brief') or '—'}
+Текущее описание (можно взять удачное, но сделай лучше): {json.dumps(old, ensure_ascii=False)[:800]}
+Хэштеги канала, обязательно включи: {(w.get('publish') or {}).get('hashtags') or '—'}
+Уроки канала: {lessons(wid)[-1500:] or '—'}
+{('Пожелание владельца: ' + hint) if hint else ''}
+
+Напиши публикацию, которая цепляет и вызывает комментарии:
+- title: до 70 знаков, крючок или смешной конфликт, без кликбейта, без кавычек-ёлочек по краям;
+- description: 2–4 коротких строки. 1) крючок, 2) о чём ролик без спойлера концовки, 3) вопрос зрителям, чтобы писали в комментарии, 4) короткий призыв подписаться. 1–3 эмодзи всего, без воды;
+- hashtags: 6–9 штук через пробел: 2–3 широких (#мультик #юмор), 3–4 по теме ролика, 1–2 нишевых; только существующие слова, без ошибок.
+Проверь орфографию. Ответь ТОЛЬКО JSON: {{"title": "…", "description": "…", "hashtags": "#… #…"}}"""
+    try:
+        data = O["_json_from"](O["_claude"](prompt, [], d, 300, light=True))
+    except Exception as e:
+        return f"Описание не получилось: {str(e)[:160]}"
+    if not (data.get("title") or data.get("description")):
+        return "Описание не получилось — попробуй ещё раз"
+    if old and not (d / "publish_prev.json").exists():
+        wj(d / "publish_prev.json", old)
+    wj(d / "publish.json", {"title": str(data.get("title") or old.get("title") or "")[:100],
+                            "description": str(data.get("description") or "")[:2000],
+                            "hashtags": " ".join(t if t.startswith("#") else "#" + t for t in str(data.get("hashtags") or "").split())[:400]})
+    it = item_get(wid, iid)
+    it["desc_ai"] = now()
+    if not auto:
+        it["desc_owner"] = False
+    if data.get("title"):
+        it["title"] = str(data["title"])[:80]
+    item_save(wid, it)
+    log(f"{w['name']}: описание для «{it.get('title')}» написано")
+    return "Агент написал новое описание"
+
+
 def publish_meta(w: dict, it: dict, n: int) -> dict:
     d = item_dir(w["id"], it["id"])
     pj = rj(d / "publish.json", None)
@@ -1832,7 +1931,7 @@ def publish_item(w: dict, it: dict):
                 cf.write_text(meta["caption"], encoding="utf-8")
                 with O["TT_LOCK"]:
                     try:
-                        r = O["tt_run"](["upload", w["id"], str(f), str(cf), "now"], 900)
+                        r = O["tt_run"](["upload", w["id"], str(f), str(cf), "now"], 900, cover=meta["thumb"])
                     except Exception as e:
                         r = {"ok": False, "msg": str(e)[:200]}
                 pub[f"tiktok:{n}"] = {"ok": bool(r.get("ok")), "msg": str(r.get("msg", ""))[:300], "at": now()}
@@ -1865,7 +1964,7 @@ def publish_item(w: dict, it: dict):
                     cf = jd / f"ig_caption_{n}.txt"
                     cf.write_text(meta["caption"], encoding="utf-8")
                     try:
-                        out = subprocess.run([str(py), str(BASE / "ig_publish.py"), str(sess), str(f), str(cf)],
+                        out = subprocess.run([str(py), str(BASE / "ig_publish.py"), str(sess), str(f), str(cf), meta["thumb"]],
                                              env=dict(os.environ, PYTHONIOENCODING="utf-8", IG_SESSIONID=sid), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900,
                                              creationflags=0x08000000 if os.name == "nt" else 0)
                         js = next((json.loads(x) for x in reversed(out.stdout.splitlines()) if x.startswith("{")), {})
@@ -1929,12 +2028,14 @@ def tick():
                 if it.get("retry_at") and it["retry_at"] > dt.datetime.now().isoformat(timespec="minutes"):
                     continue                           # ждём сброса лимита ИИ
                 if w["stages"][it["stage"]].get("type") == "publish":
-                    if not (w.get("publish") or {}).get("tiktok") and not (w.get("publish") or {}).get("youtube"):
+                    if not any((w.get("publish") or {}).get(k) for k in ("tiktok", "youtube", "instagram")):
                         it["status"] = "ready"         # площадки не выбраны — лежит готовым, владелец скачает сам
                         item_save(w["id"], it)
                     else:
                         it["status"], it["pub_at"] = "pub_wait", next_slot(w).isoformat(timespec="minutes")
                         item_save(w["id"], it)
+                        if not it.get("desc_owner") and not it.get("desc_ai"):     # SMM-агент дописывает описание
+                            threading.Thread(target=desc_generate, args=(w["id"], it["id"], "", True), daemon=True).start()
                 else:
                     queue.append((it.get("prio", 0), it.get("updated", ""), w, it))
             elif stt == "pub_wait" and w.get("active", True) and it.get("pub_at", "") <= dt.datetime.now().isoformat(timespec="minutes"):
@@ -2147,6 +2248,21 @@ def action(wid: str, iid: str, act: str, text: str = "", src: str = "office") ->
             advance(w, it)
             item_save(wid, it)
             return "Этап пропущен"
+        if act == "pub_time":           # владелец сам выбирает время публикации: «12:00» или «2026-12-13T12:00»
+            m = re.fullmatch(r"(\d{4}-\d{2}-\d{2})?[T ]?(\d{1,2}):(\d{2})", text.strip())
+            if not m:
+                return "Время в формате 12:00"
+            d0 = dt.date.fromisoformat(m.group(1)) if m.group(1) else dt.date.today()
+            at = dt.datetime.combine(d0, dt.time(int(m.group(2)) % 24, int(m.group(3)) % 60))
+            if not m.group(1) and at < dt.datetime.now():
+                at += dt.timedelta(days=1)
+            if at < dt.datetime.now() - dt.timedelta(minutes=1):
+                return "Это время уже прошло"
+            if w["stages"][it["stage"]].get("type") != "publish" and st_ not in ("pub_wait", "ready", "done"):
+                return "Ролик ещё не дошёл до публикации"
+            it.update(status="pub_wait", pub_at=at.isoformat(timespec="minutes"), tries=0, pub_fixed=True)
+            item_save(wid, it)
+            return f"Опубликуется {at:%d.%m в %H:%M}"
         if act == "publish_now":
             if w["stages"][it["stage"]].get("type") != "publish" and st_ not in ("ready", "done"):
                 return "Ролик ещё не дошёл до публикации"

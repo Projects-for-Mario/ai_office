@@ -148,6 +148,102 @@ def remotion_dir() -> Path:
     return Path(cfg().get("REMOTION_DIR", str(BASE / "remotion_studio")))
 
 
+# ======================================================================= видеокарта и Blender
+GPU: dict = {}
+
+
+def gpu_info() -> dict:
+    """Какая видеокарта на ПК (NVIDIA — по nvidia-smi). Кэш на час."""
+    if GPU.get("at", 0) > time.time() - 3600:
+        return GPU
+    info = {"nvidia": False, "name": "", "vram_gb": 0}
+    smi = shutil.which("nvidia-smi") or (r"C:\Windows\System32\nvidia-smi.exe" if os.name == "nt" and Path(r"C:\Windows\System32\nvidia-smi.exe").exists() else "")
+    if smi:
+        try:
+            out = subprocess.run([smi, "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"], capture_output=True,
+                                 text=True, timeout=15, creationflags=NOWIN).stdout.strip().splitlines()
+            if out:
+                name, mem = (out[0].split(",") + ["0"])[:2]
+                info.update(nvidia=True, name=name.strip(), vram_gb=round(int(float(mem.strip() or 0)) / 1024, 1))
+        except Exception:
+            pass
+    GPU.clear()
+    GPU.update(info, at=time.time())
+    return GPU
+
+
+def blender_exe() -> Path | None:
+    d = BASE / "tools" / "blender"
+    if not d.exists():
+        return None
+    exe = "blender.exe" if os.name == "nt" else "blender"
+    return next((p for p in sorted(d.glob(f"*/{exe}"), reverse=True)), None) or (d / exe if (d / exe).exists() else None)
+
+
+BLENDER_GPU_PY = r'''"""Подключить видеокарту в Blender. В начале своего скрипта сцены:
+    exec(open(r"<путь к этому файлу>", encoding="utf-8").read()); setup_render(scene, engine="EEVEE", fps=30)
+engine: "EEVEE" — быстро и красиво (мультики, 2D/2.5D, toon), "CYCLES" — фотореалистичнее, медленнее (GPU OptiX/CUDA)."""
+import bpy
+
+
+def setup_gpu():
+    """Cycles: включаем все видеокарты (OptiX → CUDA → HIP → oneAPI). EEVEE видеокарту берёт сам."""
+    try:
+        prefs = bpy.context.preferences.addons["cycles"].preferences
+        for kind in ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL"):
+            try:
+                prefs.compute_device_type = kind
+                prefs.get_devices()
+                devs = [d for d in prefs.devices if d.type == kind]
+                if devs:
+                    for d in prefs.devices:
+                        d.use = d.type == kind
+                    print("GPU:", kind, [d.name for d in devs])
+                    return kind
+            except Exception:
+                continue
+    except Exception as e:
+        print("GPU: нет", e)
+    return None
+
+
+def setup_render(scene=None, engine="EEVEE", fps=30, w=1080, h=1920, samples=None, toon=False):
+    scene = scene or bpy.context.scene
+    names = [e.identifier for e in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items]
+    if engine.upper().startswith("EEVEE"):
+        scene.render.engine = "BLENDER_EEVEE_NEXT" if "BLENDER_EEVEE_NEXT" in names else "BLENDER_EEVEE"
+        try:
+            scene.eevee.taa_render_samples = samples or 64
+            scene.eevee.use_gtao = True
+            scene.eevee.use_raytracing = True
+        except Exception:
+            pass
+    else:
+        scene.render.engine = "CYCLES"
+        kind = setup_gpu()
+        scene.cycles.device = "GPU" if kind else "CPU"
+        scene.cycles.samples = samples or 96
+        scene.cycles.use_denoising = True
+        try:
+            scene.cycles.denoiser = "OPTIX" if kind == "OPTIX" else "OPENIMAGEDENOISE"
+        except Exception:
+            pass
+    scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = w, h, 100
+    scene.render.fps = fps
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.film_transparent = False
+    scene.view_settings.view_transform = "Standard" if toon else "AgX" if "AgX" in [x.identifier for x in
+        bpy.types.ColorManagedViewSettings.bl_rna.properties["view_transform"].enum_items] else "Filmic"
+    if toon:                                   # мультяшный контур
+        scene.render.use_freestyle = True
+        try:
+            scene.render.line_thickness = 2.0
+        except Exception:
+            pass
+    return scene
+'''
+
+
 def builtin_tools() -> list[dict]:
     sp, tp, rd = studio_py(), tts_py(), remotion_dir()
     ytpy = ""
@@ -261,6 +357,22 @@ def builtin_tools() -> list[dict]:
          "how": f"прочитай {FFSKILL / 'SKILL.md'} и делай по нему; проверка возможностей — python3 {FFSKILL / 'scripts' / '_contract.py'} doctor. "
                 f"Если ok=false — установка со склада (скачает скилл и поставит ffmpeg)",
          "source": "https://github.com/kajisho5/ffmpeg-skill"},
+        {"id": "blender", "emoji": "🧊", "name": "Blender — 3D и качественное 2D на видеокарте",
+         "ok": bool(blender_exe()),
+         "what": "настоящие 3D-мультики (модели, свет, камера, анимация, мягкие тени), мультяшный toon-стиль с контуром, "
+                 "2D «как в студии»: Grease Pencil или 2.5D — картинки персонажей на слоях с параллаксом, камерой, светом, "
+                 "размытием движения и частицами. Рендер на видеокарте",
+         "how": f'"{blender_exe() or "blender.exe"}" -b -P сцена.py -- (без окна). В начале сцена.py: '
+                f'exec(open(r"{TOOLS / "blender_gpu.py"}", encoding="utf-8").read()); setup_render(bpy.context.scene, engine="EEVEE", fps=30) '
+                f'— EEVEE для мультиков (быстро), CYCLES для красоты (OptiX). Кадры → PNG в frames/, потом ffmpeg'
+                f'{" -c:v h264_nvenc -preset p5 -cq 19" if gpu_info().get("nvidia") else " -c:v libx264 -crf 18"} -pix_fmt yuv420p. '
+                f"Сначала отрендери 2–3 кадра (--render-frame) и посмотри их, потом весь ролик. Модель героя — hero/hero.blend "
+                f"(append), не моделируй заново. Если ok=false — установка со склада (Blender 4.5 LTS, без прав администратора)",
+         "source": "https://www.blender.org"},
+        {"id": "gpu", "emoji": "🎮", "name": "Видеокарта", "ok": True,
+         "what": (f"{gpu_info().get('name')} ({gpu_info().get('vram_gb')} ГБ)" if gpu_info().get("nvidia") else "NVIDIA не найдена — рендер на процессоре"),
+         "how": ("кодируй видео ffmpeg -c:v h264_nvenc -preset p5 -cq 19 (в разы быстрее), Blender — EEVEE/Cycles OptiX, "
+                 "распознавание речи — на видеокарте само" if gpu_info().get("nvidia") else "ffmpeg -c:v libx264 -preset veryfast")},
         {"id": "publish", "emoji": "📤", "name": "Публикация TikTok / YouTube", "ok": True,
          "what": "этап «Публикация» сам выкладывает final.mp4 по расписанию цеха (вход в аккаунты — в настройках цеха)",
          "how": "ничего делать не нужно: положи final.mp4 и publish.json {title, description, hashtags}."},
@@ -324,7 +436,7 @@ def _pixabay() -> str:
         return ""
 
 
-INSTALLABLE = {"contentskills", "jarvis", "hyperframes", "remotion_skills", "video_effects", "ffmpeg_skill", "find_skills"}
+INSTALLABLE = {"blender", "contentskills", "jarvis", "hyperframes", "remotion_skills", "video_effects", "ffmpeg_skill", "find_skills"}
 TESTABLE = {"p5brush"}
 
 
@@ -345,6 +457,7 @@ def tools_text() -> str:
     return "\n".join(f"- {t['emoji']} {t['name']}: {t['what']}. Как: {t['how']}" for t in tools_all() if t.get("ok"))
 
 
+TTS_PY_MARK = 1
 TTS_PY = r'''"""Озвучка для цехов: edge-tts (по умолчанию) или chatterbox (клон голоса).
 После синтеза — студийная обработка: срез гула, лёгкая компрессия, громкость -16 LUFS, 48 кГц (--raw — без неё).
 Многоязычные голоса (en-US-AndrewMultilingualNeural и др.) говорят по-русски живее обычных — подбирай на слух."""
@@ -719,8 +832,86 @@ def _skill_install(tid: str) -> str:
     return f"Ставлю «{name}» — ход видно на складе"
 
 
+def blender_install() -> str:
+    """Blender 4.5 LTS (portable zip, ~400 МБ) в tools/blender — без установщика и прав администратора."""
+    if blender_exe():
+        return "Blender уже установлен"
+    if STATE.get("install", "").startswith("⏳"):
+        return STATE["install"]
+
+    def run():
+        import zipfile
+        logf = BASE / "tools" / "blender_install.log"
+        logf.parent.mkdir(parents=True, exist_ok=True)
+
+        def say(m):
+            STATE["install"] = m
+            with open(logf, "a", encoding="utf-8") as lg:
+                lg.write(time.strftime("%d.%m %H:%M:%S  ") + m + "\n")
+        try:
+            say("⏳ Blender: ищу свежую версию 4.5 LTS…")
+            ver = "4.5.11"
+            try:
+                idx = urllib.request.urlopen(urllib.request.Request("https://download.blender.org/release/Blender4.5/",
+                                                                    headers={"User-Agent": "ai-office"}), timeout=60).read().decode("utf-8", "replace")
+                ns = re.findall(r"blender-4\.5\.(\d+)-windows-x64\.zip", idx)
+                if ns:
+                    ver = f"4.5.{max(map(int, ns))}"
+            except Exception:
+                pass
+            url = f"https://download.blender.org/release/Blender4.5/blender-{ver}-windows-x64.zip"
+            d = BASE / "tools" / "blender"
+            d.mkdir(parents=True, exist_ok=True)
+            zf = d / f"blender-{ver}.zip"
+            req = urllib.request.Request(url, headers={"User-Agent": "ai-office"})
+            with urllib.request.urlopen(req, timeout=120) as r, open(zf, "wb") as f:
+                total, got = int(r.headers.get("Content-Length") or 0), 0
+                while True:
+                    ch = r.read(1 << 20)
+                    if not ch:
+                        break
+                    f.write(ch)
+                    got += len(ch)
+                    if total:
+                        STATE["install"] = f"⏳ Blender {ver}: скачиваю {got * 100 // total}% ({got >> 20} из {total >> 20} МБ)"
+            say(f"⏳ Blender {ver}: распаковываю…")
+            with zipfile.ZipFile(zf) as z:
+                z.extractall(d)
+            zf.unlink(missing_ok=True)
+            exe = blender_exe()
+            if not exe:
+                say("⚠️ Blender: распаковал, но blender.exe не нашёл — нажми «Установить» ещё раз")
+                return
+            r = subprocess.run([str(exe), "-b", "--factory-startup", "--python-expr",
+                                "import bpy;exec(open(r'%s',encoding='utf-8').read());print('GPU_KIND',setup_gpu())" % (TOOLS / "blender_gpu.py")],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, creationflags=NOWIN)
+            kind = (re.search(r"GPU_KIND (\w+)", r.stdout or "") or [None, "None"])[1]
+            say(f"✅ Blender {ver} установлен" + (f" — рендер на видеокарте ({kind})" if kind != "None" else " — видеокарта для Cycles не найдена, EEVEE работает"))
+            log(f"склад: Blender {ver} установлен, GPU: {kind}")
+        except Exception as e:
+            say(f"⚠️ Blender: не получилось — {str(e)[:200]}")
+    STATE["install"] = "⏳ Blender: начинаю установку…"
+    threading.Thread(target=run, daemon=True).start()
+    return "Ставлю Blender (~400 МБ) — ход видно на складе"
+
+
+def blender_needed() -> bool:
+    """Какому-то цеху нужен Blender, а его нет — ставим сами (один раз за запуск)."""
+    if blender_exe() or STATE.get("blender_auto") or os.name != "nt":
+        return False
+    for w in ws_list():
+        if w.get("active", True) and any("blender" in (s.get("do") or "").lower() for s in w.get("stages", [])):
+            STATE["blender_auto"] = True
+            log(f"цеху «{w['name']}» нужен Blender — ставлю его сам")
+            blender_install()
+            return True
+    return False
+
+
 def tool_install(tid: str) -> str:
     """Установка большого инструмента склада в фоне: ход — в STATE['install'] и tools/<id>_install.log."""
+    if tid == "blender":
+        return blender_install()
     if tid == "jarvis":
         return jarvis_install()
     if tid in SKILL_TOOLS:
@@ -855,7 +1046,8 @@ def tool_test(tid: str) -> str:
 def ensure_tools():
     """Помощники склада и Python студии (ставится один раз в фоне: ~300 МБ)."""
     TOOLS.mkdir(parents=True, exist_ok=True)
-    for name, code in (("tts.py", TTS_PY), ("transcribe.py", TRANSCRIBE_PY), ("runner.py", RUNNER_PY)):
+    for name, code in (("tts.py", TTS_PY), ("transcribe.py", TRANSCRIBE_PY), ("runner.py", RUNNER_PY),
+                       ("blender_gpu.py", BLENDER_GPU_PY)):
         f = TOOLS / name
         if not f.exists() or f.read_text(encoding="utf-8") != code:
             f.write_text(code, encoding="utf-8")
@@ -933,6 +1125,32 @@ TEMPLATES = {
             st("anim", "Анимация и монтаж", "Аниматор", "🎬", "Собери мультик по script.md, art/ и timeline.json: движение персонажей (покачивание, моргание, рот при речи, переходы), фоны, субтитры крупно по центру снизу, звук реплик и тихий фон. Итог — final.mp4 (1080x1920, 30 fps, H.264+AAC). Проверь, что длительность и звук в порядке (ffprobe), сделай cover.jpg — самый яркий кадр.", approve=True),
             dict(PUBLISH),
         ]},
+    "cartoon3d": {
+        "name": "3D-мультики (Blender)", "emoji": "🧊", "icon": "🧊",
+        "about": "Объёмные мультики в Blender на видеокарте: герой-модель, свет, камера, анимация, озвучка",
+        "goal": "Короткие 3D-мультики с постоянным героем для TikTok/Shorts/Reels — мягкий мультяшный стиль, как в анимационных студиях.",
+        "format": "9:16", "duration": "30–60 секунд", "auto_per_day": 1, "hero": {"on": True},
+        "stages": [
+            st("idea", "Генератор идей", "Идейщик", "💡", "Придумай 5 идей серии в духе цеха (учти, что уже выходило), выбери лучшую. idea.md: крючок первых 2 секунд, сюжет, концовка, 4–8 сцен."),
+            st("script", "Сценарий", "Сценарист", "✍", "По idea.md напиши script.md: сцены по 3–8 сек — место, действие, камера (общий/крупный/наезд), реплики с именем персонажа и эмоцией. Отдельно voice.json [{scene, who, text, emotion}]."),
+            st("model", "Модели и сцены", "3D-художник", "🧊", "Сделай в Blender (скриптом сцена.py, запуск без окна) модели и окружение. Главный герой: если есть hero/hero.blend цеха — append его, НЕ моделируй заново; если нет — смоделируй его по описанию (простые мягкие формы, большая голова, выразительные глаза, 3–4 цвета, toon-материал) и сохрани копию в hero/hero.blend цеха. Риг: кости или shape keys для рта (открыт/закрыт), глаз, рук. Фоны — простые low-poly комнаты/улицы с тёплым светом. Отрендери по 1 кадру каждой сцены (art/scene_NN.png, EEVEE, видеокарта) — проверь, что красиво."),
+            st("voice", "Озвучка", "Диктор", "🎙", "Озвучь voice.json через tts.py со склада (голоса — из «Голоса цеха», если выбраны), voice/NN_кто.mp3, timeline.json с длительностями (ffprobe)."),
+            st("anim", "Анимация и рендер", "Аниматор", "🎬", "Анимируй в Blender по script.md и timeline.json: движение тела, моргание, рот по громкости реплики (shape key по огибающей звука), камера (плавные наезды, смена планов), мягкий свет, motion blur. Рендер EEVEE на видеокарте 1080×1920 30 fps в frames/, сначала 3 проверочных кадра — посмотри их. Собери video.mp4 ffmpeg (h264_nvenc, если есть NVIDIA), подложи озвучку и тихую музыку без авторских прав, субтитры крупно. Итог: final.mp4, cover.jpg (самый яркий кадр с героем + крупный текст-крючок), publish.json.", approve=True),
+            dict(PUBLISH),
+        ]},
+    "cartoon2d_blender": {
+        "name": "2D-мультики студийного качества (Blender)", "emoji": "🖼", "icon": "🖼",
+        "about": "2D-мультики через Blender: персонажи на слоях, параллакс, камера, свет, размытие движения — на видеокарте",
+        "goal": "Короткие 2D-мультики студийного качества с постоянными персонажами для TikTok/Shorts/Reels.",
+        "format": "9:16", "duration": "40–70 секунд", "auto_per_day": 1, "hero": {"on": True},
+        "stages": [
+            st("idea", "Генератор идей", "Идейщик", "💡", "Придумай 5 идей серии (учти, что уже выходило), выбери лучшую. idea.md: крючок, сюжет, концовка, 5–9 сцен."),
+            st("script", "Сценарий", "Сценарист", "✍", "По idea.md напиши script.md: сцены по 3–8 сек — место, действие, план камеры, реплики с именем персонажа и эмоцией. Отдельно voice.json [{scene, who, text, emotion}]."),
+            st("art", "Персонажи и сцены", "Художник", "🖌", "Нарисуй (Python: cairo/Pillow, сглаженные контуры) персонажей по частям на прозрачном фоне: тело, голова, рты (открыт/закрыт), глаза (открыты/закрыты), руки в позах — art/chars/. Главного героя бери из папки hero/ цеха, не перерисовывай заново. Фоны по слоям для параллакса: дальний, средний, передний — art/bg/<сцена>_far/mid/near.png."),
+            st("voice", "Озвучка", "Диктор", "🎙", "Озвучь voice.json через tts.py со склада (голоса — из «Голоса цеха», если выбраны), voice/NN_кто.mp3, timeline.json с длительностями (ffprobe)."),
+            st("anim", "Анимация и рендер", "Аниматор", "🎬", "Собери мультик в Blender (2.5D): слои фона и части персонажей — плоскости с картинками на разной глубине (параллакс), камера с плавными наездами и сменой планов, мягкий свет и лёгкая виньетка, motion blur, частицы (пыль, искры) где уместно. Анимация: покачивание, моргание, рот по громкости реплики, жесты по сценарию. Рендер EEVEE на видеокарте 1080×1920 30 fps в frames/, сначала 3 проверочных кадра. ffmpeg (h264_nvenc, если есть NVIDIA): озвучка, тихая музыка без авторских прав, субтитры-стикеры крупно. Итог: final.mp4, cover.jpg, publish.json.", approve=True),
+            dict(PUBLISH),
+        ]},
     "facts": {
         "name": "Ролики на стоках", "emoji": "📚", "icon": "📚", "about": "Факты/истории/топы: сценарий → стоковые кадры → озвучка → монтаж с субтитрами",
         "goal": "Познавательные короткие ролики с закадровым голосом на стоковых видео.",
@@ -981,6 +1199,10 @@ TEMPLATES = {
 for _k, _m in {"cartoon": {"idea": "design-visual-storyteller", "script": "marketing-content-creator",
                             "anim": "marketing-short-video-editing-coach"},
                "facts": {"idea": "marketing-tiktok-strategist", "edit": "marketing-short-video-editing-coach"},
+               "cartoon3d": {"idea": "design-visual-storyteller", "script": "marketing-content-creator",
+                             "anim": "marketing-short-video-editing-coach"},
+               "cartoon2d_blender": {"idea": "design-visual-storyteller", "script": "marketing-content-creator",
+                                     "anim": "marketing-short-video-editing-coach"},
                "clips": {"pick": "marketing-short-video-editing-coach"}}.items():
     for _s in TEMPLATES[_k]["stages"]:
         _s["persona"] = _m.get(_s["key"], "")
@@ -1312,6 +1534,24 @@ def hero_pin(wid: str, iid: str, rel: str, name: str = "", desc: str = "") -> st
     return f"Главный персонаж закреплён: {n} картинок. Дальше все ролики цеха — с ним"
 
 
+def _is3d(w: dict) -> bool:
+    return any(re.search(r"blender|3d|3д", (x.get("do") or "") + " " + (x.get("name") or ""), re.I) and
+               re.search(r"модел|3d|3д", (x.get("do") or "") + " " + (x.get("name") or ""), re.I) for x in w.get("stages", []))
+
+
+def _hero_how(w: dict) -> str:
+    if _is3d(w) and blender_exe():
+        return f"""Сделай героя в 3D в Blender ("{blender_exe()}" -b -P hero.py, в начале hero.py:
+exec(open(r"{TOOLS / 'blender_gpu.py'}", encoding="utf-8").read()); setup_render(bpy.context.scene, engine="EEVEE")):
+- модель: мягкие простые формы, большая голова, выразительные глаза, 3–4 цвета, toon-материал; риг или shape keys рта/глаз;
+- сохрани hero.blend в текущей папке (весь герой в коллекции "Hero");
+- hero_main.png 800×800 — рендер героя крупно, спокойная поза, мягкий свет;
+- hero_sheet.png 1600×900 — 4 рендера: анфас, три четверти, радость, испуг;"""
+    return """Сделай в текущей папке кодом (Python + Pillow или cairo — так, как цех рисует мультики):
+- hero_sheet.png 1600×900 — герой в полный рост: спокойная поза, радость, испуг, злость; одинаковые формы, цвета, одежда;
+- hero_main.png 800×800 — герой крупно, спокойная поза, прозрачный или однотонный фон;"""
+
+
 def hero_sketch(wid: str, comment: str = ""):
     """Художник рисует эскиз главного героя на одобрение: лист с позами и эмоциями в hero/."""
     w = ws_get(wid)
@@ -1331,9 +1571,7 @@ def hero_sketch(wid: str, comment: str = ""):
 {refs}
 {('Замечания владельца к прошлому эскизу — исправь: ' + comment) if comment else ''}
 
-Сделай в текущей папке кодом (Python + Pillow или cairo — так, как цех рисует мультики):
-- hero_sheet.png 1600×900 — герой в полный рост: спокойная поза, радость, испуг, злость; одинаковые формы, цвета, одежда;
-- hero_main.png 800×800 — герой крупно, спокойная поза, прозрачный или однотонный фон;
+{_hero_how(w)}
 - hero.md — описание внешности словами (рост, формы, цвета HEX, одежда, причёска, отличительные черты), чтобы любой художник повторил.
 Простые узнаваемые формы, толстые контуры, 3–4 основных цвета. Не трогай файлы ref_*. Ответь одной строкой: что нарисовал."""
     try:
@@ -1375,6 +1613,7 @@ def hero_prompt(w: dict) -> str:
 {imgs}
 Он — главный герой каждого ролика. Нужна новая поза или эмоция — дорисуй её в том же стиле, сохранив узнаваемость.
 Готовые картинки героя можно копировать в art/ ролика и использовать как есть.
+{('3D-модель героя: ' + str(hero_dir(w['id']) / 'hero.blend') + ' — в Blender только append (Object/Collection), не моделируй заново.') if (hero_dir(w['id']) / 'hero.blend').exists() else ''}
 """
     return f"""
 # Главный персонаж цеха — ещё не утверждён владельцем
@@ -2163,6 +2402,10 @@ def loop():
             watch_tick()
         except Exception as e:
             log(f"отслеживание каналов: {str(e)[:150]}")
+        try:
+            blender_needed()
+        except Exception:
+            pass
         time.sleep(15)
 
 

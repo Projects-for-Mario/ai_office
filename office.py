@@ -6525,7 +6525,7 @@ def kill_office_procs() -> int:
                 roots.add(str(Path(a["folder"]).resolve()).lower())
     except Exception:
         pass
-    ps = ("Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.CommandLine)\" }")
+    ps = ("Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.ExecutablePath) $($_.CommandLine)\" }")
     try:
         out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, encoding="utf-8",
                              errors="replace", timeout=60, creationflags=0x08000000).stdout
@@ -6550,19 +6550,22 @@ def kill_office_procs() -> int:
         p_ = parent.get(p_, 0)
     for pid, cmd in rows:
         c = cmd.lower()
-        if not c or pid in mine or "launcher.pyw" in c or "app_window" in c or "\\data\\window" in c or not any(r in c for r in roots):
+        if not c.strip() or pid in mine or "launcher.pyw" in c or "app_window" in c or "\\data\\window" in c or not any(r in c for r in roots):
             continue
         subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=0x08000000)   # вместе с детьми (ffmpeg, claude, браузер)
         n += 1
     return n
 
 
-def _kill_tray():
+def _kill_tray(windows: bool = False):
     """Закрыть значок офиса у часов (отдельный процесс launcher.pyw --tray). kill_office_procs его намеренно пропускает."""
     if not IS_WIN:
         return
     ps = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*launcher.pyw*' -and "
           "$_.CommandLine -like '*--tray*' } | ForEach-Object { $_.ProcessId }")
+    if windows:             # выключение: закрываем и окно офиса (launcher.pyw + его WebView2), не только значок
+        ps = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*launcher.pyw*' -or "
+              "$_.CommandLine -like '*app_window*' } | ForEach-Object { $_.ProcessId }")
     try:
         out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
                              encoding="utf-8", errors="replace", timeout=30, creationflags=0x08000000).stdout
@@ -6588,8 +6591,10 @@ def office_shutdown():
                 ometa(f"want:{a['id']}", "1")
         studio_ws.OFFLINE = True               # новые этапы цехов не начинаем
         n = kill_office_procs()
-        _kill_tray()                           # значок у часов — отдельный процесс, закрываем его сразу (не ждём авто-закрытия)
+        time.sleep(1)
+        n += kill_office_procs()               # то, что успело запуститься, пока закрывали первое (повторы загрузок, ffmpeg)
         log(f"офис выключен: остановлено процессов — {n}")
+        _kill_tray(windows=True)               # значок у часов и окно офиса — отдельные процессы, закрываем в самом конце
     except Exception as e:
         log(f"выключение: {e}")
     finally:

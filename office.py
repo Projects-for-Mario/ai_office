@@ -6575,6 +6575,11 @@ def _kill_tray():
 def office_shutdown():
     """Кнопка ⏻ / значок у часов: выключить всё — агенты, загрузки TikTok/YouTube, задания цехов, браузеры — и сам офис.
     Агенты запомнены как «работали» — при следующем открытии ярлыком они включатся снова."""
+    try:                       # выключение по кнопке — значок у часов не будет поднимать офис заново
+        STOP_FLAG.parent.mkdir(exist_ok=True)
+        STOP_FLAG.write_text(dt.datetime.now().isoformat(timespec="seconds"), encoding="utf-8")
+    except Exception:
+        pass
     try:
         for a in load_agents():
             if agent_pids(a):
@@ -9066,7 +9071,93 @@ def patch_agent_secrets():
                 log(f"патч расшифровки {name} для {a.get('name', '?')}: {e}")
 
 
+STOP_FLAG = BASE / "runtime" / "stopped.flag"
+CRASH: dict = {}
+
+
+def crash_guard():
+    """Офис не должен падать молча. Ошибка в любом потоке → в журнал и data/crash.log; падение самого Python
+    (вылет) → стеки всех потоков в crash.log; завис (не отвечает дольше 1,5 мин) → стеки в crash.log и перезапуск."""
+    import faulthandler, traceback
+    try:
+        (BASE / "data").mkdir(exist_ok=True)
+        cf = BASE / "data" / "crash.log"
+        if cf.exists() and cf.stat().st_size > 2_000_000:
+            cf.replace(cf.with_suffix(".old.log"))
+        f = open(cf, "a", encoding="utf-8")
+        f.write(f"\n=== старт офиса {dt.datetime.now():%d.%m %H:%M:%S} pid {os.getpid()} ===\n")
+        f.flush()
+        faulthandler.enable(f, all_threads=True)
+        CRASH["f"] = f
+    except Exception:
+        return
+
+    def _dump(head: str, exc=None):
+        try:
+            f.write(f"\n--- {dt.datetime.now():%d.%m %H:%M:%S} {head}\n")
+            if exc:
+                traceback.print_exception(*exc, file=f)
+            f.flush()
+        except Exception:
+            pass
+
+    def _eh(t, v, tb):
+        log(f"⚠️ сбой офиса: {t.__name__}: {str(v)[:200]} (подробности в data/crash.log)")
+        _dump("необработанная ошибка", (t, v, tb))
+    sys.excepthook = _eh
+
+    def _teh(a):
+        if a.exc_type is SystemExit:
+            return
+        log(f"⚠️ сбой в фоне ({a.thread.name if a.thread else '?'}): {a.exc_type.__name__}: {str(a.exc_value)[:200]}")
+        _dump(f"ошибка в потоке {a.thread.name if a.thread else '?'}", (a.exc_type, a.exc_value, a.exc_traceback))
+    threading.excepthook = _teh
+    CRASH["dump"] = _dump
+
+
+def hang_watch():
+    """Сам себя проверяет: сервер офиса не отвечает ~1,5 минуты — записываем, где застряли потоки, и перезапускаемся."""
+    import faulthandler
+    time.sleep(60)
+    miss = 0
+    while True:
+        time.sleep(15)
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{PORT}/api/whoami", timeout=15).read()
+            miss = 0
+        except Exception:
+            miss += 1
+        if miss >= 5:
+            log("⚠️ офис завис (не отвечает больше минуты) — записываю причину в data/crash.log и перезапускаюсь")
+            try:
+                CRASH["dump"]("ЗАВИС — стеки всех потоков:")
+                faulthandler.dump_traceback(CRASH["f"], all_threads=True)
+                CRASH["f"].flush()
+            except Exception:
+                pass
+            respawn()
+            return
+
+
+def ensure_tray():
+    """После перезапуска офиса значок у часов должен быть на месте (если его нет — поднимаем; второй не появится)."""
+    if not IS_WIN or not (BASE / "launcher.pyw").exists():
+        return
+    try:
+        exe = Path(sys.executable)
+        pw = exe.with_name("pythonw.exe") if exe.with_name("pythonw.exe").exists() else exe
+        subprocess.Popen([str(pw), str(BASE / "launcher.pyw"), "--tray"], cwd=str(BASE), stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x00000008 | 0x08000000)
+    except Exception as e:
+        log(f"значок у часов: {e}")
+
+
 def main():
+    crash_guard()
+    try:
+        STOP_FLAG.unlink(missing_ok=True)
+    except Exception:
+        pass
     try:
         patch_agent_login()
     except Exception as e:
@@ -9155,6 +9246,8 @@ def main():
     threading.Thread(target=staff_loop, args=(holder,), daemon=True).start()
     threading.Thread(target=notify_loop, daemon=True).start()
     threading.Thread(target=code_watcher, daemon=True).start()
+    threading.Thread(target=hang_watch, daemon=True, name="hang_watch").start()
+    threading.Timer(5, ensure_tray).start()
     start_channel_bots()
     if "--no-browser" not in sys.argv:
         threading.Timer(1.0, lambda: webbrowser.open(f"http://localhost:{PORT}")).start()
@@ -9162,6 +9255,14 @@ def main():
         srv.serve_forever()
     except KeyboardInterrupt:
         log("Офис закрыт. Агенты продолжают работать в своих окнах.")
+    except BaseException as e:            # сервер упал — не молча: записываем и поднимаемся заново
+        log(f"⚠️ сервер офиса упал: {type(e).__name__}: {str(e)[:200]} — перезапускаюсь")
+        try:
+            CRASH["dump"]("сервер упал", sys.exc_info())
+        except Exception:
+            pass
+        respawn()
+        time.sleep(3)
 
 
 if __name__ == "__main__":

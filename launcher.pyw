@@ -257,14 +257,40 @@ def tray():
                         menu=pystray.Menu(pystray.MenuItem("Открыть ИИ-офис", do_open, default=True),
                                           pystray.MenuItem("Выключить офис", do_stop)))
 
+    stop_flag = BASE / "runtime" / "stopped.flag"
+
+    def start_office():
+        _note("офис не отвечает и не поднялся сам — запускаю его заново (значок у часов)")
+        subprocess.Popen([pyw(), str(BASE / "office.py"), "--no-browser"], cwd=str(BASE), stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x00000008 | NOWIN)
+
     def watch():
-        miss = 0
+        """Значок — сторож офиса. Выключили кнопкой — значок уходит. Офис пропал сам (вылет, завис, обновление
+        не поднялось) — ждём до 1,5 мин (обычный перезапуск после обновления ~30 с), потом поднимаем его сами."""
+        down, restarts = 0.0, []
         while True:
-            time.sleep(2)
-            miss = 0 if alive(p) else miss + 1
-            if miss >= 2:                      # офис не отвечает ~4 сек — убираем значок из трея сами
+            time.sleep(3)
+            if alive(p):
+                if down:
+                    icon.title = "ИИ-офис — работает"
+                down = 0.0
+                continue
+            if stop_flag.exists():             # выключили по кнопке
                 icon.stop()
                 return
+            if not down:
+                down = time.time()
+                icon.title = "ИИ-офис — перезапускается…"
+            if time.time() - down < 90:
+                continue
+            restarts = [t for t in restarts if time.time() - t < 900]
+            if len(restarts) >= 3:             # 3 раза за 15 минут не поднялся — дальше не долбим
+                icon.title = "ИИ-офис не запускается — открой ярлык «ИИ-офис»"
+                time.sleep(60)
+                continue
+            restarts.append(time.time())
+            start_office()
+            down = time.time() - 30            # следующая попытка не раньше чем через минуту
     threading.Thread(target=watch, daemon=True).start()
     icon.run()
 

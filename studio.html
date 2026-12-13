@@ -336,14 +336,15 @@ async function viewWs(id){
     return ST[x.status] || x.status;
   };
   const VH = `
-    <div class="row" style="justify-content:space-between"><h2>${esc(w.emoji)} ${esc(w.name)} ${w.active ? '' : '<span class="pill paused">пауза</span>'}</h2>
-      <div class="row"><button class="btn go" onclick="newItem('${id}')">➕ Новый ролик / загрузить видео</button>
+    <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><h2>${esc(w.emoji)} ${esc(w.name)} ${w.active ? '' : '<span class="pill paused">пауза</span>'}</h2>
+      <div class="row ws-actions" style="flex:1 1 360px;max-width:100%;justify-content:flex-end;gap:6px"><button class="btn go" onclick="newItem('${id}')">➕ Новый ролик / загрузить видео</button>
         <button class="btn" onclick="wsAct('${id}','${w.active ? 'pause' : 'resume'}')">${w.active ? '⏸ Пауза' : '▶ Запустить'}</button>
+        <button class="btn" onclick="ideasOpen('${id}')" title="Добавить свою идею ролика или попросить агентов придумать">💡 Идеи роликов</button>
         <button class="btn" onclick="go('ws/${id}/voices')" title="Послушать все голоса и выбрать голос каждому персонажу">🎧 Голоса</button>
         <button class="btn" onclick="go('ws/${id}/hero')" title="Посмотреть, поменять или нарисовать главного героя цеха">🦸 Главный персонаж</button>
         <button class="btn" onclick="tuneBox('${id}')" title="Опиши словами, что добавить или поменять — архитектор перестроит цех">✨ Доработать цех</button>
-        <button class="btn" onclick="go('ws/${id}/settings')">🔑 Вход в соцсети и настройки</button>
-        <button class="btn bad" onclick="archiveWs('${id}')" title="Убрать этот цех в архив (файлы останутся в workshops/_archive)">🗑 Удалить цех</button></div></div>
+        <button class="btn" onclick="go('ws/${id}/settings')">⚙ Настройки и соцсети</button>
+        <button class="btn bad" onclick="archiveWs('${id}')" title="Убрать этот цех в архив (файлы останутся в workshops/_archive)">🗑 Удалить</button></div></div>
     ${w.goal ? `<p class="muted" style="margin:10px 0 4px">${esc(w.goal)}</p>` : ''}
     <div class="kpis">
       <div class="kpi ${attn.length ? 'hot' : ''}"><b>${attn.length}</b><span>ждут тебя</span></div>
@@ -352,7 +353,7 @@ async function viewWs(id){
       <div class="kpi ok"><b>${done.length}</b><span>готово</span></div>
     </div>
     <div id="newBox"></div>
-    <div id="heroBox">${HERO_HTML[id] || ''}</div><div id="ideasBox">${IDEAS_HTML[id] || ''}</div>
+    <div id="ideasBox">${IDEAS_HTML[id] || ''}</div><div id="heroBox">${HERO_HTML[id] || ''}</div>
     ${(inp.watch || (w.watch && w.watch.length)) ? `<details class="card" style="margin:8px 0" ${(w.watch && w.watch.length) ? 'open' : ''}>
       <summary style="cursor:pointer"><b>👀 Отслеживаемые каналы YouTube</b> — новый выпуск цех сам нарежет и опубликует</summary>
       <div style="margin-top:8px">
@@ -790,7 +791,7 @@ async function ideasBox(id){
         ${['proposed', 'approved'].includes(x.status) ? `<button class="btn" onclick="ideaSet('${id}','${x.id}','start')" title="Начать ролик по этой идее прямо сейчас">▶ Сейчас</button>` : ''}
         ${x.status === 'used' && x.iid ? `<button class="btn ghost" onclick="openItem('${id}','${x.iid}')">Открыть</button>` : ''}
         ${x.status !== 'used' ? `<button class="btn ghost" onclick="ideaSet('${id}','${x.id}','delete')" title="Удалить">🗑</button>` : ''}</div></div></div>`;
-  const open = IDEAS_OPEN[id] != null ? IDEAS_OPEN[id] : !!prop.length;
+  const open = IDEAS_OPEN[id] != null ? IDEAS_OPEN[id] : true;
   const html = `<details class="card" style="margin:10px 0" ${open ? 'open' : ''} ontoggle="IDEAS_OPEN['${id}']=this.open">
     <summary style="cursor:pointer"><b style="font-size:16px">💡 Идеи роликов</b> <span class="muted">${prop.length ? `· <b style="color:#ffb86b">${prop.length} ждут одобрения</b> ` : ''}· в очереди ${q.length}</span></summary>
     <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">${IMODES.map(([k, t]) => `<button class="btn ${m === k ? 'go' : 'ghost'}" onclick="ideasMode('${id}','${k}')">${t}</button>`).join('')}</div>
@@ -806,6 +807,11 @@ async function ideasBox(id){
   if (IDEAS_HTML[id] !== html) { IDEAS_HTML[id] = html; box.innerHTML = html; }   // без изменений — не перерисовываем (не мерцает)
 }
 const IDEAS_OPEN = {}, IDEAS_HTML = {}, HERO_HTML = {};
+async function ideasOpen(id){
+  IDEAS_OPEN[id] = true; IDEAS_HTML[id] = '';
+  await ideasBox(id);
+  const b = $('#ideasBox'); if (b) { b.scrollIntoView({ behavior: 'smooth', block: 'start' }); setTimeout(() => { const t = $('#idTitle'); if (t) t.focus(); }, 400); }
+}
 function ideasBusy(){ const a = document.activeElement; return !!(a && a.closest && a.closest('#ideasBox') && /INPUT|TEXTAREA/.test(a.tagName)) || !!((($('#idTitle') || {}).value || '') + (($('#idPitch') || {}).value || '')).trim(); }
 async function ideaAdd(id, start){
   const title = $('#idTitle').value.trim(), pitch = $('#idPitch').value.trim();

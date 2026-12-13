@@ -244,6 +244,31 @@ def setup_render(scene=None, engine="EEVEE", fps=30, w=1080, h=1920, samples=Non
 '''
 
 
+def free_mem_mb() -> int:
+    """Сколько свободной оперативной памяти (МБ). 0 — если не удалось измерить (тогда не ограничиваем)."""
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class MS(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            m = MS()
+            m.dwLength = ctypes.sizeof(MS)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
+                return int(m.ullAvailPhys // (1024 * 1024))
+        else:
+            for line in Path("/proc/meminfo").read_text().splitlines():
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) // 1024
+    except Exception:
+        pass
+    return 0
+
+
 def builtin_tools() -> list[dict]:
     sp, tp, rd = studio_py(), tts_py(), remotion_dir()
     ytpy = ""
@@ -2506,7 +2531,16 @@ def tick():
                     and (w.get("ideas_gen_at") or "") < (dt.datetime.now() - dt.timedelta(hours=6)).isoformat(timespec="minutes"):
                 threading.Thread(target=ideas_generate, args=(w["id"],), daemon=True).start()
     queue.sort(key=lambda x: (-x[0], x[1]))
-    for _, _, w, it in queue[:max(0, par - working)]:
+    slots = max(0, par - working)
+    free = free_mem_mb()
+    if free and free < 900 and working > 0:        # мало свободной памяти и что-то уже делается — новое не начинаем
+        if not STATE.get("lowmem_note"):
+            STATE["lowmem_note"] = True
+            log(f"мало свободной памяти ({free} МБ) — новые этапы подождут, пока освободится")
+        slots = 0
+    elif free and free >= 1100:
+        STATE["lowmem_note"] = False
+    for _, _, w, it in queue[:slots]:
         try:
             start_stage(w, it)
         except Exception as e:

@@ -92,6 +92,7 @@ def native_window(url: str) -> bool:
             for _ in range(50):
                 h = u.FindWindowW(None, title)
                 if h:
+                    u.ShowWindow(h, 3)        # SW_MAXIMIZE — на весь экран, но обычным окном
                     big = u.LoadImageW(None, ico, 1, 256, 256, 0x10)
                     small = u.LoadImageW(None, ico, 1, 32, 32, 0x10)
                     u.SendMessageW(h, 0x80, 1, big)
@@ -126,8 +127,10 @@ def native_window(url: str) -> bool:
             def full(self):          # кнопка ⛶ / F11 в офисе: полный экран ⇄ обычное окно
                 for w in list(webview.windows):
                     w.toggle_fullscreen()
+        # Обычное окно, развёрнутое на весь экран (с рамкой и панелью задач), а не режим киоска.
+        # Разворачиваем его через Windows API в set_icon (там окно уже найдено) — не зависим от версии pywebview.
         win = webview.create_window(title, url, width=1500, height=920, min_size=(900, 600), background_color="#15131D",
-                                    js_api=Api(), fullscreen=True)
+                                    js_api=Api())
 
         def on_start():
             set_icon()

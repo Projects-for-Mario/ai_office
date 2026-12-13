@@ -8934,6 +8934,10 @@ def ws_post(path: str, b: dict) -> dict:
             return W.voice_test_state(b.get("ws", ""))
         if path == "cover_upload":      # своя обложка ролика
             return {"msg": W.cover_upload(b.get("ws", ""), b.get("id", ""), b.get("img", ""))}
+        if path == "cover_gen":         # агент рисует обложку по пожеланию владельца (до минуты)
+            return {"msg": W.cover_generate(b.get("ws", ""), b.get("id", ""), str(b.get("hint") or "")[:500])}
+        if path == "cover_reset":       # вернуть обложку, которую сделал агент
+            return {"msg": W.cover_reset(b.get("ws", ""), b.get("id", ""))}
         if path == "pub_text":
             return W.publish_text(b.get("ws", ""), b.get("id", ""))
         if path == "pub_text_set":

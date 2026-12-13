@@ -2370,6 +2370,57 @@ def cover_upload(wid: str, iid: str, data_url: str) -> str:
     return "Твоя обложка поставлена — с ней ролик выйдет в TikTok, YouTube и Instagram"
 
 
+def cover_generate(wid: str, iid: str, hint: str = "") -> str:
+    """Агент рисует новую обложку cover.jpg по пожеланию владельца, в стиле цеха. Обложку агента сохраняем — можно вернуть."""
+    w, it = ws_get(wid), item_get(wid, iid)
+    if not w or not it:
+        return "Ролик не найден"
+    d = item_dir(wid, iid)
+    if not d.exists():
+        return "Ролик не найден"
+    cov = d / "cover.jpg"
+    if cov.exists() and not (d / "cover_auto.jpg").exists():
+        shutil.copy2(cov, d / "cover_auto.jpg")      # обложку агента не теряем — можно вернуть
+
+    def rd(name, n):
+        f = d / name
+        return f.read_text(encoding="utf-8", errors="replace")[:n] if f.exists() else ""
+    title = it.get("title") or publish_text(wid, iid).get("title") or ""
+    p = style_preset_of(w)
+    prompt = f"""Ты — художник канала «{w['name']}» (короткие вертикальные ролики). Сделай ПРИВЛЕКАТЕЛЬНУЮ обложку (превью) для этого ролика — файл cover.jpg 1080×1920 (9:16) в текущей папке. Перезапиши cover.jpg, больше ничего не трогай.
+Ролик: «{title}»
+О чём ролик: {rd('idea.md', 1200) or rd('script.md', 1500) or it.get('brief') or '—'}
+Стиль рисовки цеха: {p['name']} — {p['prompt']}
+{('Пожелание владельца по обложке: ' + hint) if hint.strip() else 'Сделай яркую обложку: крупный кадр героя/сцены плюс короткий цепляющий текст-крючок большими буквами.'}
+Как сделать: можно взять подходящий кадр из final.mp4 (ffmpeg -ss … -i final.mp4 -frames:v 1) и дорисовать крупный текст-крючок и акценты (Python: cairo или Pillow), либо нарисовать обложку целиком в стиле цеха. Текст — крупный, читаемый на телефоне, контрастный. Лицо/герой — крупно. Итог строго: cover.jpg, 1080×1920."""
+    O["_claude"](prompt, ["Bash", "Read", "Write", "Edit"], d, 600, light=False)
+    if not cov.exists():
+        return "Не получилось сделать обложку — попробуй ещё раз или опиши подробнее"
+    it = item_get(wid, iid)
+    if it:
+        it["cover_owner"] = True
+        item_save(wid, it)
+    return "Готово — обложка сделана по твоему пожеланию. Не нравится — верни обложку агента кнопкой рядом."
+
+
+def cover_reset(wid: str, iid: str) -> str:
+    """Вернуть обложку, которую сделал сам агент (cover_auto.jpg → cover.jpg)."""
+    d = item_dir(wid, iid)
+    if not d.exists():
+        return "Ролик не найден"
+    auto = d / "cover_auto.jpg"
+    if not auto.exists():
+        return "Сейчас и так стоит обложка агента"
+    shutil.copy2(auto, d / "cover.jpg")
+    for extra in ("cover_owner.jpg", "cover_owner.png", "cover_owner.webp"):
+        (d / extra).unlink(missing_ok=True)
+    it = item_get(wid, iid)
+    if it:
+        it["cover_owner"] = False
+        item_save(wid, it)
+    return "Вернул обложку, которую сделал агент"
+
+
 def publish_text(wid: str, iid: str) -> dict:
     pj = rj(item_dir(wid, iid) / "publish.json", None)
     if isinstance(pj, list):

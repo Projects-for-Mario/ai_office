@@ -325,6 +325,7 @@ async function viewWs(id){
   const inStage = i => its.filter(x => x.stage === i && !['done', 'ready'].includes(x.status));
   const flowF = f == null ? flow : flow.filter(x => x.stage === f);
   const attnF = f == null ? attn : attn.filter(x => x.stage === f);
+  const fixB = x => { const c = (x.comments || []).filter(c => FXS[c.state] && c.state !== 'done').pop(); return c ? `<div style="color:${FXS[c.state][2]};font-size:12px;margin-top:3px">${FXS[c.state][0]} замечание: ${FXS[c.state][1]}</div>` : ''; };
   const why = x => x.status === 'failed' ? friendlyErr(x.error) : x.status === 'owner' ? `✋ Твой шаг: ${esc(stg(x).name)}` : `👀 Проверь результат этапа «${esc(stg(x).name)}»`;
   const stTxt = x => {
     if (x.status === 'working') return `⚙️ ${esc(stg(x).who || 'сотрудник')} работает · ${ago(x.updated)}`;
@@ -349,6 +350,7 @@ async function viewWs(id){
       <div class="kpi ok"><b>${done.length}</b><span>готово</span></div>
     </div>
     <div id="newBox"></div>
+    <div id="heroBox"></div><div id="ideasBox"></div>
     ${(inp.watch || (w.watch && w.watch.length)) ? `<details class="card" style="margin:8px 0" ${(w.watch && w.watch.length) ? 'open' : ''}>
       <summary style="cursor:pointer"><b>👀 Отслеживаемые каналы YouTube</b> — новый выпуск цех сам нарежет и опубликует</summary>
       <div style="margin-top:8px">
@@ -370,7 +372,7 @@ async function viewWs(id){
         </div></div>`).join('')}</div>` : ''}
     <h3>⚙️ В производстве <span class="muted">${flowF.length}</span></h3>
     ${flowF.length ? `<div class="flist">${flowF.map(x => `<div class="frow ${x.status}" onclick="openItem('${id}','${x.id}')">${cover(x, 'fcov')}
-        <div class="fmain"><b>${title(x)}</b><div class="muted">${esc(stg(x).emoji)} ${esc(stg(x).name)} · этап ${x.stage + 1}/${N}</div>${prog(x)}</div>
+        <div class="fmain"><b>${title(x)}</b><div class="muted">${esc(stg(x).emoji)} ${esc(stg(x).name)} · этап ${x.stage + 1}/${N}</div>${prog(x)}${fixB(x)}</div>
         <div class="fst">${stTxt(x)}</div></div>`).join('')}</div>`
       : `<div class="empty">${f == null ? 'Сейчас ничего не производится. Нажми «➕ Новый ролик» — или цех сам возьмёт идею по расписанию.' : 'На этом этапе сейчас пусто.'}</div>`}
     <h3>✅ Готово <span class="muted">${done.length}</span></h3>
@@ -378,7 +380,8 @@ async function viewWs(id){
         <b>${title(x)}</b><div class="muted">${x.status === 'ready' ? '📦 готов, без публикации' : '✅ ' + esc(String(x.done_at || x.updated || '').slice(5, 16).replace('T', ' ').replace('-', '.'))}</div></div>`).join('')}</div>
       ${done.length > 12 && !WS_FILTER['all_' + id] ? `<button class="btn ghost" style="margin-top:10px" onclick="WS_FILTER['all_${id}']=1;viewWs('${id}')">Показать все ${done.length}</button>` : ''}`
       : '<div class="empty">Готовых роликов пока нет.</div>'}`;
-  timer = setInterval(() => { if (location.hash === '#ws/' + id && !document.querySelector('.modal.open') && !$('#newBox').innerHTML) viewWs(id); }, 10000);
+  ideasBox(id);
+  timer = setInterval(() => { if (location.hash === '#ws/' + id && !document.querySelector('.modal.open') && !$('#newBox').innerHTML && !ideasBusy()) viewWs(id); }, 10000);
 }
 function wsFilter(id, i){ WS_FILTER[id] = WS_FILTER[id] === i ? null : i; clearInterval(timer); viewWs(id); }
 async function wsAct(ws, action, id, text){
@@ -577,6 +580,7 @@ async function openItem(ws, id){
   const vids = files.filter(f => /\.(mp4|webm|mov)$/i.test(f.f) && !f.f.startsWith('input/')).sort((a, b) => (/^final/.test(b.f) - /^final/.test(a.f)));
   const auds = files.filter(f => /\.(mp3|wav|m4a)$/i.test(f.f)).slice(0, 12);
   const imgs = files.filter(f => /\.(png|jpe?g|webp)$/i.test(f.f)).slice(0, 12);
+  const chars = files.filter(f => /\.(png|webp)$/i.test(f.f) && /char|персонаж|hero/i.test(f.f)).slice(0, 16);
   const url = f => `/api/ws/file?ws=${ws}&id=${id}&f=${encodeURIComponent(f)}`;
   const st = it.status;
   $('#itemBox').innerHTML = `
@@ -607,13 +611,16 @@ async function openItem(ws, id){
       ${!['done'].includes(st) ? `<button class="btn ghost" onclick="wsAct('${ws}','skip','${id}')">⏭ Пропустить этап</button>` : ''}
       <button class="btn bad" onclick="if(confirm('Убрать ролик в корзину цеха?')){wsAct('${ws}','delete','${id}');closeItem();}">🗑 Убрать</button>
     </div>
+    ${chars.length ? `<details style="margin-top:14px"><summary style="cursor:pointer;color:var(--muted);font-size:13px">🦸 Персонажи этого ролика (${chars.length}) — можно закрепить главного героя</summary>
+      <div class="row" style="margin-top:8px;gap:10px;flex-wrap:wrap">${chars.map(f => `<div style="text-align:center"><img src="${url(f.f)}" style="height:100px;border-radius:8px;background:#fff" loading="lazy"><br>
+        <button class="btn ghost" style="margin-top:4px" onclick="heroPin('${ws}','${id}','${esc(f.f)}')">⭐ Главный герой</button></div>`).join('')}</div></details>` : ''}
     ${(imgs.length || auds.length) ? `<details style="margin-top:14px"><summary style="cursor:pointer;color:var(--muted);font-size:13px">🎛 Черновые материалы этапа (кадры, звуки) — ${imgs.length + auds.length}</summary>
       ${imgs.length ? `<div class="row" style="margin-top:8px">${imgs.map(f => `<a href="${url(f.f)}" target="_blank"><img src="${url(f.f)}" style="height:90px;border-radius:8px" loading="lazy"></a>`).join('')}</div>` : ''}
       ${auds.length ? `<div style="margin-top:8px">${auds.map(f => `<div class="row"><span class="muted" style="width:170px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${esc(f.f)}</span><audio controls preload="none" src="${url(f.f)}" style="height:30px"></audio></div>`).join('')}</div>` : ''}</details>` : ''}
     ${Object.keys(it.pub || {}).length ? `<h3>Публикация</h3>${Object.entries(it.pub).map(([k, v]) => `<div class="muted">${v.ok ? '✅' : '⚠️'} ${esc(k)} — ${esc(v.msg)} ${esc((v.at || '').replace('T', ' '))}</div>`).join('')}` : ''}
     <h3>Ход работы</h3>
     ${(it.history || []).slice().reverse().map(h => `<div class="hist ${h.ok ? '' : 'bad'}"><b>${esc(h.stage_name)}</b> · ${esc(h.who)} · <span class="muted">${esc((h.at || '').replace('T', ' '))}${h.sec ? ' · ' + Math.round(h.sec / 60) + ' мин' : ''}</span>\n${esc(h.text)}</div>`).join('') || '<p class="muted">Ещё не начинали.</p>'}
-    ${(it.comments || []).length ? `<h3>Твои замечания</h3>${it.comments.map(c => `<div class="muted">• ${esc(c.text)}</div>`).join('')}` : ''}
+    ${(it.comments || []).length ? `<h3>Твои замечания</h3>${it.comments.slice().reverse().map(fixRow).join('')}` : ''}
     ${(() => { const inF = files.filter(f => f.f.startsWith('input/')), oth = files.filter(f => !f.f.startsWith('input/')), lk = f => `<a href="${url(f.f)}" target="_blank">${esc(f.f)}</a>`;
       return `<h3>Файлы ролика (${oth.length})</h3><div class="files">${oth.map(lk).join('') || '—'}</div>
       ${inF.length ? `<details style="margin-top:10px"><summary style="cursor:pointer"><b>📁 Твои загруженные файлы — ${inF.length}</b> · ${(inF.reduce((a, f) => a + f.size, 0) / 1073741824).toFixed(2)} ГБ</summary><div class="files" style="margin-top:6px">${inF.map(lk).join('')}</div></details>` : ''}`; })()}`;
@@ -641,6 +648,110 @@ function mvStage(i, d){ const st = readStages(); const j = i + d; if (j < 0 || j
 function rmStage(i){ const st = readStages(); st.splice(i, 1); redrawStages(st); }
 function addStage(){ const st = readStages(); const pub = st.findIndex(s => s.type === 'publish'); const n = { emoji: '⚙', name: '', who: '', type: 'ai', approve: false, do: '' }; if (pub >= 0) st.splice(pub, 0, n); else st.push(n); redrawStages(st); }
 
+
+// ---------------- главный персонаж и идеи роликов
+let HERO_IMG = '';
+const IMODES = [['auto', '🤖 Цех сам придумывает идеи и делает ролики'], ['approve', '✋ Агенты предлагают идеи — я одобряю'], ['mine', '✍️ Только мои идеи']];
+function isCartoon(w){ return !!(w.hero && w.hero.on) || TPL === 'cartoon' || /мульт|анимац|персонаж|cartoon|герой/i.test([w.name, w.goal, w.style, ...((w.stages || []).map(s => s.name + ' ' + (s.do || '')))].join(' ')); }
+function heroForm(w){
+  const h = w.hero || {}, m = w.ideas_mode || 'auto';
+  return `<details class="card" style="margin:14px 0;border-color:var(--accent)" ${isCartoon(w) ? 'open' : ''}><summary style="cursor:pointer"><b style="font-size:16px">🦸 Главный персонаж и идеи роликов</b></summary>
+    <label style="margin-top:10px">Откуда берутся идеи роликов</label>
+    <div style="display:grid;gap:6px">${IMODES.map(([k, t]) => `<label style="margin:0;cursor:pointer"><input type="radio" name="f_imode" value="${k}"${m === k ? ' checked' : ''}> ${t}</label>`).join('')}</div>
+    <div class="muted" style="margin-top:4px">Свою идею можно добавить в любом режиме — кнопка «💡 Идеи» на странице цеха. Одобренные идеи цех берёт первыми.</div>
+    <label style="margin-top:14px;cursor:pointer;font-size:15px"><input type="checkbox" id="f_hero_on"${h.on ? ' checked' : ''} onchange="$('#heroFields').style.display=this.checked?'':'none'" style="width:18px;height:18px"> Нужен постоянный главный персонаж — во всех роликах один и тот же</label>
+    <div id="heroFields" style="${h.on ? '' : 'display:none'}">
+      <div class="two"><div><label>Имя героя</label><input type="text" id="f_hero_name" value="${esc(h.name || '')}" placeholder="Например: Макс"></div>
+        <div><label>Фото или картинка героя (необязательно)</label><input type="file" id="f_hero_img" accept="image/png,image/jpeg,image/webp" onchange="heroPick(this)"><div class="muted" id="heroImgMsg"></div></div></div>
+      <label>Опиши героя: внешность, одежда, характер</label><textarea id="f_hero_desc" placeholder="Рыжий кот-механик в синем комбинезоне, большие зелёные глаза, гаечный ключ за ухом. Добрый, но вечно всё ломает">${esc(h.desc || '')}</textarea>
+      <div class="muted">Цех нарисует эскиз героя и пришлёт тебе на одобрение. После одобрения внешность закрепляется — художники рисуют только его.</div></div>
+  </details>`;
+}
+function heroPick(inp){
+  const f = inp.files && inp.files[0]; if (!f) return;
+  if (f.size > 12 * 1024 * 1024) { toast('Картинка больше 12 МБ'); inp.value = ''; return; }
+  const r = new FileReader();
+  r.onload = async () => { HERO_IMG = r.result; $('#heroImgMsg').textContent = '✅ ' + f.name;
+    const id = (location.hash.match(/^#ws\/([^/]+)\/settings/) || [])[1];
+    if (id) { const x = await post('/api/ws/hero_upload', { ws: id, img: HERO_IMG }); HERO_IMG = ''; toast(x.msg); } };
+  r.readAsDataURL(f);
+}
+const HST = { none: 'эскиза ещё нет', drawing: '🎨 художник рисует эскиз…', review: '👀 эскиз ждёт твоего одобрения', approved: '✅ утверждён — во всех роликах он' };
+function heroCard(id, h){
+  if (!h || !h.on) return '';
+  const st = h.busy ? 'drawing' : (h.status || 'none'), files = h.files || [];
+  const main = files.filter(f => !/^ref_/.test(f)), refs = files.filter(f => /^ref_/.test(f));
+  const im = f => `<a href="/api/ws/hero?ws=${id}&f=${encodeURIComponent(f)}" target="_blank"><img src="/api/ws/hero?ws=${id}&f=${encodeURIComponent(f)}&t=${Date.now() >> 14}" style="height:${/sheet/.test(f) ? 150 : 110}px;border-radius:10px;background:#fff" loading="lazy"></a>`;
+  return `<div class="card hero-card" style="margin:10px 0;border-color:${st === 'review' ? '#ffb86b' : st === 'approved' ? '#55efc4' : 'var(--line)'}">
+    <div class="row" style="justify-content:space-between;align-items:flex-start"><div><b style="font-size:16px">🦸 Главный персонаж${h.name ? ': ' + esc(h.name) : ''}</b>
+      <div class="muted">${HST[st] || st}${h.note ? ' · ' + esc(h.note) : ''}</div></div>
+      <div class="row" style="gap:6px">${st === 'review' ? `<button class="btn ok" onclick="heroDo('${id}','hero_approve')">✅ Одобрить героя</button><button class="btn" onclick="heroRedo('${id}')">🔁 Исправить</button>` : ''}
+        ${st === 'none' ? `<button class="btn go" onclick="heroDo('${id}','hero_sketch')">🎨 Нарисовать эскиз</button>` : ''}
+        ${st === 'approved' ? `<button class="btn ghost" onclick="heroRedo('${id}')" title="Нарисовать героя заново — после одобрения новый заменит старого">🎨 Перерисовать</button>` : ''}</div></div>
+    ${main.length || refs.length ? `<div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">${main.slice(0, 8).map(im).join('')}${refs.length ? `<span class="muted" style="align-self:center">образец:</span>${refs.map(im).join('')}` : ''}</div>` : ''}
+    ${h.desc && st === 'approved' ? `<details style="margin-top:6px"><summary class="muted" style="cursor:pointer">Описание внешности</summary><div class="muted" style="white-space:pre-wrap">${esc(h.desc)}</div></details>` : ''}
+  </div>`;
+}
+async function heroDo(id, a, extra){ const r = await post('/api/ws/' + a, Object.assign({ ws: id }, extra || {})); toast(r.msg); setTimeout(() => route(), 600); }
+function heroRedo(id){ const c = prompt('Что исправить в герое? (можно оставить пустым — нарисует заново)'); if (c !== null) heroDo(id, 'hero_sketch', { comment: c }); }
+async function heroPin(ws, iid, f){
+  const name = prompt('Как зовут этого героя?', (f.split('/').pop().split(/[_\-.]/)[0] || '').replace(/^./, c => c.toUpperCase()));
+  if (name === null) return;
+  const r = await post('/api/ws/hero_pin', { ws, id: iid, f, name }); toast(r.msg);
+}
+const IST = { proposed: '💭 ждёт одобрения', approved: '✅ в очереди', rejected: '✖ отклонена', used: '🎬 в работе' };
+async function ideasBox(id){
+  const box = $('#ideasBox'); if (!box) return;
+  const d = await api('/api/ws/workshop?ws=' + id); if (!d.ws || !$('#ideasBox')) return;
+  $('#heroBox').innerHTML = heroCard(id, d.hero);
+  const L = d.ideas || [], m = d.ws.ideas_mode || 'auto';
+  const prop = L.filter(x => x.status === 'proposed'), q = L.filter(x => x.status === 'approved'), used = L.filter(x => x.status === 'used').slice(-6).reverse();
+  const row = x => `<div class="idea ${x.status}" style="padding:8px 10px;border:1px solid var(--line);border-radius:10px;margin-top:6px">
+    <div class="row" style="justify-content:space-between;align-items:flex-start;gap:8px"><div style="flex:1"><b>${esc(x.title)}</b> <span class="muted">${x.by === 'owner' ? '· моя' : '· от агентов'} · ${IST[x.status] || ''}</span>
+      ${x.pitch ? `<div class="muted" style="margin-top:2px">${esc(x.pitch)}</div>` : ''}</div>
+      <div class="row" style="gap:4px">${x.status === 'proposed' ? `<button class="btn ok" onclick="ideaSet('${id}','${x.id}','approved')">✅ Одобрить</button><button class="btn ghost" onclick="ideaSet('${id}','${x.id}','rejected')">✖</button>` : ''}
+        ${['proposed', 'approved'].includes(x.status) ? `<button class="btn" onclick="ideaSet('${id}','${x.id}','start')" title="Начать ролик по этой идее прямо сейчас">▶ Сейчас</button>` : ''}
+        ${x.status === 'used' && x.iid ? `<button class="btn ghost" onclick="openItem('${id}','${x.iid}')">Открыть</button>` : ''}
+        ${x.status !== 'used' ? `<button class="btn ghost" onclick="ideaSet('${id}','${x.id}','delete')" title="Удалить">🗑</button>` : ''}</div></div></div>`;
+  const open = IDEAS_OPEN[id] != null ? IDEAS_OPEN[id] : !!prop.length;
+  box.innerHTML = `<details class="card" style="margin:10px 0" ${open ? 'open' : ''} ontoggle="IDEAS_OPEN['${id}']=this.open">
+    <summary style="cursor:pointer"><b style="font-size:16px">💡 Идеи роликов</b> <span class="muted">${prop.length ? `· <b style="color:#ffb86b">${prop.length} ждут одобрения</b> ` : ''}· в очереди ${q.length}</span></summary>
+    <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">${IMODES.map(([k, t]) => `<button class="btn ${m === k ? 'go' : 'ghost'}" onclick="ideasMode('${id}','${k}')">${t}</button>`).join('')}</div>
+    <div class="card" style="margin-top:10px;background:rgba(255,255,255,.03)"><b>✍️ Моя идея</b>
+      <input type="text" id="idTitle" placeholder="Название ролика — например «Макс чинит летающую машину»" style="margin-top:6px">
+      <textarea id="idPitch" placeholder="Коротко, о чём ролик (необязательно): завязка, что происходит, чем кончается" style="min-height:60px"></textarea>
+      <div class="row" style="gap:6px"><button class="btn go" onclick="ideaAdd('${id}',true)">▶ Сделать ролик сейчас</button><button class="btn" onclick="ideaAdd('${id}',false)">＋ В очередь</button></div></div>
+    <div class="row" style="margin-top:10px;justify-content:space-between"><b>От агентов</b><button class="btn" id="idGen" onclick="ideasGen('${id}')">🧠 Придумать 5 идей</button></div>
+    ${prop.map(row).join('') || '<div class="muted" style="margin-top:4px">Предложений нет. Нажми «Придумать» — агенты предложат названия и сюжеты, ты одобришь лучшие.</div>'}
+    ${q.length ? `<div style="margin-top:10px"><b>Очередь цеха</b> <span class="muted">— цех возьмёт по порядку, мои идеи первыми</span></div>${q.map(row).join('')}` : ''}
+    ${used.length ? `<details style="margin-top:10px"><summary class="muted" style="cursor:pointer">Уже в работе / сделаны (${used.length})</summary>${used.map(row).join('')}</details>` : ''}
+  </details>`;
+}
+const IDEAS_OPEN = {};
+function ideasBusy(){ const a = document.activeElement; return !!(a && a.closest && a.closest('#ideasBox') && /INPUT|TEXTAREA/.test(a.tagName)) || !!((($('#idTitle') || {}).value || '') + (($('#idPitch') || {}).value || '')).trim(); }
+async function ideaAdd(id, start){
+  const title = $('#idTitle').value.trim(), pitch = $('#idPitch').value.trim();
+  if (!title) { toast('Напиши название ролика'); $('#idTitle').focus(); return; }
+  const r = await post('/api/ws/idea_add', { ws: id, title, pitch, start }); toast(r.msg);
+  $('#idTitle').value = ''; $('#idPitch').value = ''; start ? viewWs(id) : ideasBox(id);
+}
+async function ideaSet(id, x, status){ const r = await post('/api/ws/idea_set', { ws: id, id: x, status }); toast(r.msg); status === 'start' ? viewWs(id) : ideasBox(id); }
+async function ideasMode(id, m){ await post('/api/ws/update', { ws: id, patch: { ideas_mode: m } }); toast(IMODES.find(x => x[0] === m)[1]); ideasBox(id); }
+async function ideasGen(id){
+  const b = $('#idGen'); if (b) { b.disabled = true; b.textContent = '🧠 Придумывают…'; }
+  const r = await post('/api/ws/ideas_gen', { ws: id, n: 5 }); toast(r.msg);
+  let n = 0; const t = setInterval(async () => { n++; if (!$('#ideasBox') || n > 30) return clearInterval(t);
+    const d = await api('/api/ws/workshop?ws=' + id); if (d.ws && d.ws.ideas_gen_at && (d.ideas || []).some(x => x.status === 'proposed' && x.created >= d.ws.ideas_gen_at)) { clearInterval(t); ideasBox(id); } }, 6000);
+}
+const FXS = { new: ['📥', 'записано, ждёт исправления', '#ffb86b'], taken: ['🔧', 'прочитал и исправляет', '#74b9ff'], done: ['✅', 'исправлено', '#55efc4'] };
+function fixRow(c){
+  const f = FXS[c.state]; const t = x => esc(String(x || '').slice(5, 16).replace('T', ' ').replace('-', '.'));
+  if (!f) return `<div class="muted">• ${esc(c.text)}</div>`;
+  return `<div class="fix" style="border-left:3px solid ${f[2]};padding:6px 10px;margin:6px 0;background:rgba(255,255,255,.03);border-radius:6px">
+    <div>«${esc(c.text)}»</div>
+    <div style="color:${f[2]};font-size:13px;margin-top:3px">${f[0]} ${esc(c.who || 'Сотрудник')}: ${f[1]} · ${t(c.done_at || c.taken_at || c.at)}${c.src === 'tg' ? ' · из Telegram' : ''}</div>
+    ${c.answer ? `<div class="muted" style="margin-top:3px">🛠 ${esc(c.answer)}</div>` : ''}</div>`;
+}
 function wsForm(w, bible){
   const p = w.publish || {};
   return `<div class="two"><div><label>Название</label><input type="text" id="f_name" value="${esc(w.name)}"></div>
@@ -657,10 +768,11 @@ function wsForm(w, bible){
       <label style="margin:0"><input type="checkbox" id="f_yt"${p.youtube ? ' checked' : ''}> YouTube</label>
       <label style="margin:0"><input type="checkbox" id="f_ig"${p.instagram ? ' checked' : ''}> Instagram Reels</label></div>
     <div class="two"><div><label>Аккаунт Instagram (тот, где уже выполнен вход у агента)</label>
-      <select id="f_ig_agent"><option value="">— не выбран —</option>${((S && S.agents) || []).filter(a => a.instagram).map(a => `<option value="${esc(a.id)}"${p.instagram_agent === a.id ? ' selected' : ''}>${esc(a.name)} · @${esc(a.instagram)}</option>`).join('')}</select></div>
+      <select id="f_ig_agent"><option value="">— не выбран —</option><option value="self"${p.instagram_agent === 'self' ? ' selected' : ''}>📸 Свой аккаунт цеха (вход в настройках цеха)</option>${((S && S.agents) || []).filter(a => a.instagram).map(a => `<option value="${esc(a.id)}"${p.instagram_agent === a.id ? ' selected' : ''}>${esc(a.name)} · @${esc(a.instagram)}</option>`).join('')}</select></div>
       <div class="muted" style="align-self:end">Вход в Instagram делает агент (его настройки → Instagram). Цех публикует через этот же аккаунт.</div></div>
     <div class="two"><div><label>Время публикаций (через запятую)</label><input type="text" id="f_times" value="${esc((p.times || ['12:00', '19:00']).join(', '))}"></div>
       <div><label>Хэштеги всегда</label><input type="text" id="f_tags" value="${esc(p.hashtags || '')}"></div></div>
+    ${heroForm(w)}
     <h3>Поля в «Новый ролик»</h3>
     <div class="muted">Видео и фото с ПК можно загружать всегда. Включи, если цеху нужно ещё:</div>
     <div class="row" style="margin-top:6px"><label style="margin:0"><input type="checkbox" id="f_in_links"${inputsOf(w).links ? ' checked' : ''}> 🔗 Ссылки на видео (YouTube и др.) — для нарезок</label>
@@ -674,6 +786,8 @@ function readForm(){
     duration: $('#f_duration').value, lang: $('#f_lang').value, auto_per_day: +$('#f_auto').value || 0, backlog: +$('#f_backlog').value || 2,
     publish: { tiktok: $('#f_tt').checked, youtube: $('#f_yt').checked, instagram: $('#f_ig').checked, instagram_agent: $('#f_ig_agent').value, times: $('#f_times').value, hashtags: $('#f_tags').value },
     inputs: { links: $('#f_in_links').checked, watch: $('#f_in_watch').checked },
+    ideas_mode: (document.querySelector('input[name=f_imode]:checked') || {}).value || 'auto',
+    hero: { on: $('#f_hero_on').checked, name: $('#f_hero_name').value, desc: $('#f_hero_desc').value, img: HERO_IMG || '' },
     stages: readStages(), bible: $('#f_bible').value };
 }
 async function login(ws, platform){ const r = await post('/api/ws/login', { ws, platform }); toast(r.msg); setTimeout(() => viewSettings(ws), 1500); }
@@ -684,10 +798,10 @@ async function viewSettings(id){
   $('#view').innerHTML = `<div class="row" style="justify-content:space-between"><h2>⚙ ${esc(d.ws.emoji)} ${esc(d.ws.name)}</h2><button class="btn" onclick="go('ws/${id}')">← К роликам</button></div>
     <div class="card" style="margin-bottom:12px;border-color:var(--ok, #2ecc71)"><b>🔑 Вход в соцсети цеха</b>
       <div class="muted">Войди в аккаунт, на который цех публикует ролики. Логин и пароль вводишь сам в открывшемся окне — офис их не видит.</div>
-      <div class="row" style="margin-top:8px"><button class="btn" onclick="login('${id}','tiktok')">🔑 Войти в TikTok</button><button class="btn" onclick="login('${id}','youtube')">🔑 Войти в YouTube</button></div>
+      <div class="row" style="margin-top:8px"><button class="btn" onclick="login('${id}','tiktok')">🔑 Войти в TikTok</button><button class="btn" onclick="login('${id}','youtube')">🔑 Войти в YouTube</button><button class="btn" onclick="login('${id}','instagram')">🔑 Войти в Instagram</button></div>
       <div class="muted" style="margin-top:8px;white-space:pre-wrap">TikTok: ${esc(d.tt || 'ещё не входил')}
 YouTube: ${esc(d.yt || 'ещё не входил')}
-Instagram: вход делает агент (его настройки → Instagram); цех публикует через выбранный там аккаунт (блок «Публикация» ниже)</div></div>
+Instagram: ${d.ig_own ? '✅ свой аккаунт цеха подключён' + (d.ws.publish && d.ws.publish.instagram && d.ws.publish.instagram_agent === 'self' ? ' — публикация включена' : ' — включи Instagram Reels и выбери «Свой аккаунт цеха» в блоке «Публикация»') : esc(d.ig || 'свой аккаунт ещё не подключён — нажми «Войти в Instagram» (или выбери аккаунт агента ниже)')}</div></div>
     <div class="card" style="margin-bottom:12px"><b style="font-size:16px">🔔 Уведомления в Telegram</b>
       <div class="muted" style="margin:4px 0 10px">Ролик ждёт твоей проверки — бот <b>@new_ai_officebot</b> пришлёт его название и этап с кнопками «✅ Одобрить» и «🔁 Переделать». Решаешь с телефона, не подходя к ПК.</div>
       <div id="tgState" style="font-size:15px;font-weight:700;margin-bottom:10px">⏳ Проверяю, подключён ли Telegram…</div>
@@ -700,6 +814,7 @@ Instagram: вход делает агент (его настройки → Insta
     <div class="card" style="margin-bottom:12px;border-color:var(--accent)"><b>✨ Доработать цех словами</b>
       <div class="muted">Не хочешь копаться в этапах — напиши, что добавить или поменять, архитектор сам перестроит цех.</div>
       <button class="btn go" style="margin-top:8px" onclick="go('ws/${id}');setTimeout(()=>tuneBox('${id}'),400)">✨ Описать изменения</button></div>
+    <div id="heroBox">${heroCard(id, d.hero)}</div>
     <div class="card">${wsForm(d.ws, d.bible)}
       <div class="row" style="margin-top:14px"><button class="btn go" onclick="saveWs('${id}')">💾 Сохранить</button>
         <button class="btn bad" onclick="archiveWs('${id}')">Убрать цех в архив</button></div></div>
@@ -717,7 +832,12 @@ async function tgStatus(){
 async function tgNotifySet(id, on){ const r = await post('/api/ws/update', { ws: id, patch: { tg_notify: on } }); toast(on ? 'Уведомления цеха в Telegram включены' : 'Уведомления цеха в Telegram выключены'); }
 async function tgLink(){ tgMsg('⏳ готовлю ссылку…'); const r = await post('/api/ws/tg_link', {}); if (r.url) { tgMsg('Открыл Telegram: нажми там «Start» / «Запустить». Статус выше обновится сам.'); let n = 0; const t = setInterval(async () => { await tgStatus(); if (++n > 20 || ($('#tgState') || {}).textContent?.startsWith('✅')) clearInterval(t); }, 3000); } else tgMsg('⚠️ ' + (r.msg || 'не получилось'), true); }
 async function tgTest(){ const r = await post('/api/ws/tg_test', {}); tgMsg(r.msg, !/^Отправил/.test(r.msg || '')); }
-async function saveWs(id){ const r = await post('/api/ws/update', { ws: id, patch: readForm() }); toast(r.msg); }
+async function saveWs(id){
+  const f = readForm(), was = ((await api('/api/ws/workshop?ws=' + id)).hero || {});
+  const r = await post('/api/ws/update', { ws: id, patch: f }); toast(r.msg);
+  if (f.hero.on && !was.on && was.status !== 'approved') heroDo(id, 'hero_sketch');   // включил героя — сразу эскиз на одобрение
+  else viewSettings(id);
+}
 async function archiveWs(id){ if (!confirm('Убрать цех в архив? Файлы останутся в папке workshops/_archive.')) return; const r = await post('/api/ws/delete', { ws: id }); toast(r.msg); go(''); }
 async function wsWatchAdd(id){ const u = (($('#wch') || {}).value || '').trim(); if (!u) { toast('Вставь ссылку на канал'); return; } if ($('#wchMsg')) $('#wchMsg').textContent = '⏳ проверяю канал на YouTube…'; const r = await post('/api/ws/watch_add', { ws: id, url: u }); toast(r.msg); if ($('#wchMsg')) $('#wchMsg').textContent = r.msg; if (location.hash === '#ws/' + id) viewWs(id); }
 async function wsWatchDel(id, u){ const r = await post('/api/ws/watch_del', { ws: id, url: decodeURIComponent(u) }); toast(r.msg); if (location.hash === '#ws/' + id) viewWs(id); }
@@ -725,7 +845,7 @@ async function wsWatchDel(id, u){ const r = await post('/api/ws/watch_del', { ws
 // ---------------- мастер нового цеха
 let TPL = '';
 function viewNew(first){
-  DRAFT = null;
+  DRAFT = null; HERO_IMG = '';
   $('#view').innerHTML = `${first ? `<div class="card" style="margin-bottom:12px;background:#1e1e2a;color:#fff"><h2 style="margin-top:0">👋 Добро пожаловать в ИИ-студию</h2>
       Соберём твой первый цех. Опиши, какие видео хочешь делать — ИИ-архитектор предложит этапы и сотрудников, ты поправишь и запустишь.
       Потом можно добавлять сколько угодно цехов.</div>` : '<h2>Новый цех</h2>'}

@@ -1030,6 +1030,12 @@ def ws_create(data: dict) -> dict:
     w = ws_get(wid)
     if data.get("bible"):
         (ws_dir(wid) / "bible.md").write_text(str(data["bible"])[:20000], encoding="utf-8")
+    ws_update(wid, {k: data[k] for k in ("ideas_mode", "hero") if k in data})
+    if (data.get("hero") or {}).get("img"):              # картинка героя от владельца — образец для эскиза
+        hero_upload(wid, data["hero"]["img"])
+    w = ws_get(wid)
+    if hero_of(w)["on"]:
+        threading.Thread(target=hero_sketch, args=(wid,), daemon=True).start()
     log(f"создан цех «{w['name']}» ({wid}), этапов {len(clean)}")
     return w
 
@@ -1048,6 +1054,16 @@ def ws_update(wid: str, patch: dict) -> str:
         w["active"] = bool(patch["active"])
     if "tg_notify" in patch:
         w["tg_notify"] = bool(patch["tg_notify"])
+    if patch.get("ideas_mode") in IDEAS_MODES:
+        w["ideas_mode"] = patch["ideas_mode"]
+    if isinstance(patch.get("hero"), dict):
+        h = hero_of(w)
+        for k in ("name", "desc"):
+            if k in patch["hero"]:
+                h[k] = str(patch["hero"][k] or "").strip()[:2000]
+        if "on" in patch["hero"]:
+            h["on"] = bool(patch["hero"]["on"])
+        w["hero"] = h
     if isinstance(patch.get("inputs"), dict):         # какие поля показывать в «Новый ролик»: ссылки, слежка за каналами
         w["inputs"] = {k: bool(patch["inputs"].get(k)) for k in ("links", "watch")}
     if "publish" in patch and isinstance(patch["publish"], dict):
@@ -1056,7 +1072,7 @@ def ws_update(wid: str, patch: dict) -> str:
             if k in patch["publish"]:
                 p[k] = bool(patch["publish"][k])
         if "instagram_agent" in patch["publish"]:
-            p["instagram_agent"] = re.sub(r"[^\w\-]", "", str(patch["publish"]["instagram_agent"]))[:40]
+            p["instagram_agent"] = re.sub(r"[^\w\-]", "", str(patch["publish"]["instagram_agent"]))[:40]   # "self" — свой аккаунт цеха
         if "hashtags" in patch["publish"]:
             p["hashtags"] = str(patch["publish"]["hashtags"])[:500]
         if "times" in patch["publish"]:
@@ -1191,6 +1207,221 @@ def finals(wid: str, iid: str) -> list[Path]:
     return fs
 
 
+# ======================================================================= главный герой цеха и идеи роликов
+IDEAS_MODES = ("auto", "approve", "mine")      # цех придумывает сам · цех предлагает — владелец одобряет · только идеи владельца
+HERO_EXT = (".png", ".jpg", ".jpeg", ".webp")
+
+
+def hero_dir(wid: str) -> Path:
+    return ws_dir(wid) / "hero"
+
+
+def hero_of(w: dict) -> dict:
+    return dict({"on": False, "name": "", "desc": "", "status": "none", "note": "", "busy": False}, **(w.get("hero") or {}))
+
+
+def hero_files(wid: str) -> list[str]:
+    d = hero_dir(wid)
+    return sorted(p.name for p in d.iterdir() if p.suffix.lower() in HERO_EXT) if d.exists() else []
+
+
+def hero_set(wid: str, **kw):
+    w = ws_get(wid)
+    if w:
+        w["hero"] = dict(hero_of(w), **kw)
+        ws_save(w)
+
+
+def hero_upload(wid: str, data_url: str) -> str:
+    """Картинка героя от владельца (data:image/...;base64,…) — образец для художника."""
+    import base64
+    m = re.match(r"data:image/(png|jpe?g|webp);base64,(.+)", data_url or "", re.S)
+    if not m:
+        return "Нужна картинка PNG, JPG или WEBP"
+    raw = base64.b64decode(m.group(2))
+    if len(raw) > 12 * 1024 * 1024:
+        return "Картинка больше 12 МБ"
+    d = hero_dir(wid)
+    d.mkdir(parents=True, exist_ok=True)
+    ext = "jpg" if m.group(1).startswith("jp") else m.group(1)
+    (d / f"ref_owner.{ext}").write_bytes(raw)
+    return "Картинка героя загружена"
+
+
+def hero_pin(wid: str, iid: str, rel: str, name: str = "", desc: str = "") -> str:
+    """Зафиксировать героя по картинке из готового ролика цеха: копируем её и все его позы рядом (тот же префикс имени)."""
+    src = file_path(wid, iid, rel)
+    if not src or src.suffix.lower() not in HERO_EXT:
+        return "Картинка не найдена"
+    d = hero_dir(wid)
+    d.mkdir(parents=True, exist_ok=True)
+    for old in d.glob("hero_*"):
+        old.unlink()
+    prefix = re.split(r"[_\-]", src.stem)[0]
+    n = 0
+    for f in sorted(src.parent.glob(f"{prefix}*")):
+        if f.suffix.lower() in HERO_EXT and n < 24:
+            shutil.copy2(f, d / f"hero_{f.name}")
+            n += 1
+    shutil.copy2(src, d / f"hero_main{src.suffix.lower()}")
+    w = ws_get(wid)
+    h = hero_of(w)
+    hero_set(wid, on=True, status="approved", note="", name=(name or h["name"] or prefix.capitalize())[:80],
+             desc=(desc or h["desc"])[:2000])
+    log(f"{w['name']}: главный персонаж закреплён — {src.name} (+{n} поз)")
+    return f"Главный персонаж закреплён: {n} картинок. Дальше все ролики цеха — с ним"
+
+
+def hero_sketch(wid: str, comment: str = ""):
+    """Художник рисует эскиз главного героя на одобрение: лист с позами и эмоциями в hero/."""
+    w = ws_get(wid)
+    if not w:
+        return
+    h = hero_of(w)
+    hero_set(wid, busy=True, status="drawing", note="")
+    d = hero_dir(wid)
+    d.mkdir(parents=True, exist_ok=True)
+    refs = "\n".join(f"- {d / f}" for f in hero_files(wid) if f.startswith("ref_")) or "- нет, рисуй по описанию"
+    prompt = f"""Ты — художник цеха «{w['name']}» ИИ-студии. Нарисуй ГЛАВНОГО ПЕРСОНАЖА цеха на одобрение владельцу.
+Цель цеха: {w.get('goal') or '—'}
+Стиль цеха: {w.get('style') or '—'}
+Имя героя: {h['name'] or 'придумай короткое'}
+Описание от владельца: {h['desc'] or 'нет — придумай по цели цеха'}
+Образцы от владельца (открой и повтори внешность):
+{refs}
+{('Замечания владельца к прошлому эскизу — исправь: ' + comment) if comment else ''}
+
+Сделай в текущей папке кодом (Python + Pillow или cairo — так, как цех рисует мультики):
+- hero_sheet.png 1600×900 — герой в полный рост: спокойная поза, радость, испуг, злость; одинаковые формы, цвета, одежда;
+- hero_main.png 800×800 — герой крупно, спокойная поза, прозрачный или однотонный фон;
+- hero.md — описание внешности словами (рост, формы, цвета HEX, одежда, причёска, отличительные черты), чтобы любой художник повторил.
+Простые узнаваемые формы, толстые контуры, 3–4 основных цвета. Не трогай файлы ref_*. Ответь одной строкой: что нарисовал."""
+    try:
+        O["_claude"](prompt, ["Bash", "Read", "Write", "Edit"], d, 900, light=False)
+        ok = (d / "hero_main.png").exists() or (d / "hero_sheet.png").exists()
+        hero_set(wid, busy=False, status="review" if ok else "none",
+                 note="" if ok else "Художник не сохранил эскиз — нажми «Нарисовать эскиз» ещё раз")
+        if ok:
+            log(f"{w['name']}: эскиз главного персонажа готов — нужна твоя проверка")
+            try:
+                O["notify_hero"](w)
+            except Exception:
+                pass
+    except Exception as e:
+        hero_set(wid, busy=False, status="none", note=f"не получилось: {str(e)[:200]}")
+
+
+def hero_approve(wid: str) -> str:
+    d = hero_dir(wid)
+    md = d / "hero.md"
+    if md.exists():
+        hero_set(wid, desc=md.read_text(encoding="utf-8")[:2000])
+    hero_set(wid, status="approved", note="")
+    return "Главный персонаж утверждён — все новые ролики будут с ним"
+
+
+def hero_prompt(w: dict) -> str:
+    h = hero_of(w)
+    if not h["on"]:
+        return ""
+    files = hero_files(w["id"])
+    imgs = "\n".join(f"- {hero_dir(w['id']) / f}" for f in files) or "- картинок пока нет"
+    if h["status"] == "approved":
+        return f"""
+# Главный персонаж цеха — УТВЕРЖДЁН ВЛАДЕЛЬЦЕМ, внешность менять НЕЛЬЗЯ
+Имя: {h['name'] or '—'}
+Описание: {h['desc'] or '—'}
+Образцы (открой перед работой и рисуй героя ровно таким — те же формы, цвета, одежда, причёска):
+{imgs}
+Он — главный герой каждого ролика. Нужна новая поза или эмоция — дорисуй её в том же стиле, сохранив узнаваемость.
+Готовые картинки героя можно копировать в art/ ролика и использовать как есть.
+"""
+    return f"""
+# Главный персонаж цеха — ещё не утверждён владельцем
+Владелец хочет постоянного героя: {h['name'] or ''} — {h['desc'] or 'описание не задано'}. Образцы: {imgs}
+"""
+
+
+def ideas_file(wid: str) -> Path:
+    return ws_dir(wid) / "ideas.json"
+
+
+def ideas(wid: str) -> list[dict]:
+    try:
+        return json.loads(ideas_file(wid).read_text(encoding="utf-8"))
+    except Exception:
+        return []
+
+
+def ideas_save(wid: str, lst: list[dict]):
+    ideas_file(wid).write_text(json.dumps(lst[-300:], ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def idea_add(wid: str, title: str, pitch: str, by: str = "owner", status: str = "approved") -> dict:
+    lst = ideas(wid)
+    x = {"id": uuid.uuid4().hex[:8], "title": title.strip()[:120], "pitch": pitch.strip()[:1500], "by": by,
+         "status": status, "created": now()}
+    lst.append(x)
+    ideas_save(wid, lst)
+    return x
+
+
+def idea_set(wid: str, xid: str, status: str) -> str:
+    lst = ideas(wid)
+    for x in lst:
+        if x["id"] == xid:
+            if status == "delete":
+                lst.remove(x)
+            elif status == "start":
+                it = item_new(wid, f"{x['title']}\n{x['pitch']}", "idea", x["title"])
+                x.update(status="used", iid=it["id"])
+            else:
+                x["status"] = status
+            ideas_save(wid, lst)
+            return {"approved": "Идея одобрена — цех возьмёт её в работу по очереди",
+                    "rejected": "Идея отклонена", "delete": "Идея удалена",
+                    "start": "Ролик по идее запущен"}.get(status, "Готово")
+    return "Идея не найдена"
+
+
+def ideas_generate(wid: str, n: int = 5, hint: str = "") -> str:
+    """Агенты придумывают идеи будущих роликов — владелец одобряет или отклоняет."""
+    w = ws_get(wid)
+    if not w:
+        return "Нет такого цеха"
+    w["ideas_gen_at"] = now()
+    ws_save(w)
+    have = "\n".join(f"- {x['title']}" for x in ideas(wid) if x["status"] in ("proposed", "approved", "used")) or "—"
+    prompt = f"""Ты — идейщик цеха «{w['name']}». Придумай {n} идей для новых коротких роликов.
+Цель цеха: {w.get('goal') or '—'}
+Стиль: {w.get('style') or '—'}
+{hero_prompt(w)}
+Библия цеха (кратко): {bible(wid)[:2500] or '—'}
+Уже были или предложены (не повторяй темы):
+{have}
+Уже выходили ролики:
+{recent_titles(wid) or '—'}
+{('Пожелание владельца: ' + hint) if hint else ''}
+Каждая идея: цепляющее название (до 70 знаков) и пересказ в 2–3 предложениях — завязка, смешной поворот, концовка.
+Ответь ТОЛЬКО JSON: {{"ideas": [{{"title": "…", "pitch": "…"}}]}}"""
+    try:
+        data = O["_json_from"](O["_claude"](prompt, [], ws_dir(wid), 300, light=True))
+    except Exception as e:
+        return f"Идеи не получились: {str(e)[:160]}"
+    got = 0
+    for x in (data.get("ideas") or [])[:n]:
+        if (x.get("title") or "").strip():
+            idea_add(wid, x["title"], x.get("pitch") or "", "ai", "proposed")
+            got += 1
+    if got:
+        log(f"{w['name']}: агенты предложили {got} идей — ждут твоего одобрения")
+        try:
+            O["notify_ideas"](w, got)
+        except Exception:
+            pass
+    return f"Агенты предложили {got} идей — одобри подходящие" if got else "Идеи не получились — попробуй ещё раз"
+
+
 # ======================================================================= ИИ-этап
 
 def stage_cmd(tools: list[str], add_dirs: list[Path], cwd: Path, out_file: Path) -> tuple[list[str], str, dict]:
@@ -1245,11 +1476,12 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 # Библия цеха (персонажи, стиль, постоянные правила)
 {bible(w['id'])[-5000:] or 'пока пусто — если ты создаёшь что-то постоянное (персонажей, стиль), опиши это в bible_update.md'}
 
+{hero_prompt(w)}
 # Уроки цеха (выводы прошлых роликов и замечания владельца — соблюдай)
 {lessons(w['id'])[-3000:] or 'пока нет'}
 
 # Ролик
-Задание владельца: {it.get('brief') or 'нет — придумай сам в рамках цели цеха'}
+Задание владельца: {it.get('brief') or 'нет — придумай сам в рамках цели цеха'}{chr(10) + 'Идею выбрал владелец — НЕ придумывай другую: разверни именно её (название и сюжет сохрани).' if it.get('source') in ('idea', 'owner') and it.get('brief') else ''}
 Название: {it.get('title') or 'ещё нет'}
 Уже выходило в цехе (не повторяйся):
 {recent_titles(w['id']) or '—'}
@@ -1258,7 +1490,8 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 {history_text(w['id'], it) or 'это первый этап'}
 
 # Замечания владельца к этому этапу
-{chr(10).join('- ' + c['text'] for c in comments) or 'нет'}
+{chr(10).join(('- [НОВОЕ — исправь обязательно] ' if c.get('state') in ('new', 'taken') else '- ') + c['text'] for c in comments) or 'нет'}
+{'Это ПЕРЕДЕЛКА по замечаниям владельца: сначала исправь каждое [НОВОЕ] замечание, остальное не ломай. Первой строкой ответа напиши «ИСПРАВЛЕНО: …» — коротко, что именно изменил по каждому замечанию.' if any(c.get('state') in ('new', 'taken') for c in comments) else ''}
 
 {('# Твоя экспертиза (методика специалиста — применяй её к задаче этапа)' + chr(10) + persona_text(s.get('persona', ''))) if persona_text(s.get('persona', '')) else ''}
 
@@ -1302,7 +1535,14 @@ def start_stage(w: dict, it: dict):
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          creationflags=DETACH)
     it.update(status="working", pid=p.pid, job=str(job), started=time.time(), error="")
+    took = False
+    for c in it.get("comments", []):
+        if c.get("state") == "new" and c.get("stage") in (si, None):
+            c.update(state="taken", taken_at=now(), who=w["stages"][si]["who"])
+            took = True
     item_save(w["id"], it)
+    if took:
+        fix_notify(w, it, "taken")
     _staff(w, si, f"{it.get('title') or 'новый ролик'}: {w['stages'][si]['name'].lower()}…")
     log(f"{w['name']}: {w['stages'][si]['who']} взялся за «{it.get('title') or it['id']}» ({w['stages'][si]['name']})")
 
@@ -1333,6 +1573,15 @@ def finish_stage(w: dict, it: dict, res: dict):
             fh.write(f"\n\n## {dt.datetime.now():%d.%m.%Y} — {it.get('title') or it['id']}\n" +
                      bu.read_text(encoding="utf-8", errors="replace").strip()[:6000] + "\n")
         bu.rename(d / f"bible_update_{si}.md")
+    if res.get("ok"):
+        fx = re.search(r"ИСПРАВЛЕНО:\s*(.+?)(?:\n\s*\n|\nУРОК:|$)", text, re.S)
+        fixed = False
+        for c in it.get("comments", []):
+            if c.get("state") == "taken":
+                c.update(state="done", done_at=now(), answer=(fx.group(1).strip() if fx else text.strip().split("\n")[0])[:600])
+                fixed = True
+        if fixed:
+            fix_notify(w, it, "done")
     it["history"].append({"stage": si, "stage_name": s["name"], "who": s["who"], "at": now(), "ok": bool(res.get("ok")),
                           "text": text[:6000], "sec": int((res.get("ended") or time.time()) - (res.get("started") or time.time())),
                           "cost": res.get("cost")})
@@ -1495,18 +1744,24 @@ def publish_item(w: dict, it: dict):
                                        "url": r.get("url", "")}
                 ok_all &= bool(r.get("ok"))
             if p.get("instagram") and not (pub.get(f"instagram:{n}") or {}).get("ok"):
+                own = p.get("instagram_agent") == "self"            # свой аккаунт цеха (вход в настройках цеха)
                 ag = next((a for a in _agents() if a.get("id") == p.get("instagram_agent")), None)
+                if own:                                              # python с instagrapi берём у любого агента
+                    ag = next((a for a in _agents() if (Path(a["folder"]) / "venv").exists()), None)
                 fld = Path(ag["folder"]) if ag else None
                 py = fld / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python") if fld else None
-                sess = fld / "data" / "instagram_session.json" if fld else None
-                if not ag or not py or not py.exists() or not sess.exists():
+                sess = (ws_dir(w["id"]) / "instagram_session.json") if own else (fld / "data" / "instagram_session.json" if fld else None)
+                sid = O["ws_ig_sessionid"](w["id"]) if own else ""
+                if own and not sid and not sess.exists():
+                    r = {"ok": False, "msg": "нет входа в Instagram цеха: настройки цеха → «🔑 Войти в Instagram»"}
+                elif not ag or not py or not py.exists() or not (sess.exists() or sid):
                     r = {"ok": False, "msg": "не выбран аккаунт Instagram: в настройках цеха выбери агента, у которого уже есть вход в Instagram"}
                 else:
                     cf = jd / f"ig_caption_{n}.txt"
                     cf.write_text(meta["caption"], encoding="utf-8")
                     try:
                         out = subprocess.run([str(py), str(BASE / "ig_publish.py"), str(sess), str(f), str(cf)],
-                                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900,
+                                             env=dict(os.environ, PYTHONIOENCODING="utf-8", IG_SESSIONID=sid), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900,
                                              creationflags=0x08000000 if os.name == "nt" else 0)
                         js = next((json.loads(x) for x in reversed(out.stdout.splitlines()) if x.startswith("{")), {})
                         r = {"ok": bool(js.get("ok")), "msg": js.get("err") or (f"instagram.com/reel/{js['code']}" if js.get("code") else out.stderr[-200:])}
@@ -1586,11 +1841,22 @@ def tick():
             continue
         its = items(w["id"])
         today = dt.date.today().isoformat()
-        made = sum(1 for i in its if i.get("source") == "auto" and i.get("created", "").startswith(today))
+        made = sum(1 for i in its if i.get("source") in ("auto", "idea") and i.get("created", "").startswith(today))
         open_ = sum(1 for i in its if i.get("status") in ("queued", "working", "review", "owner"))
         if made < n and open_ < int(w.get("backlog") or 2):
-            it = item_new(w["id"], "", "auto")
-            queue.append((0, it["updated"], w, it))
+            mode = w.get("ideas_mode") or "auto"
+            ready = [x for x in ideas(w["id"]) if x["status"] == "approved"]
+            if ready:                                        # сначала одобренные идеи (владельца — первыми)
+                x = sorted(ready, key=lambda x: (x["by"] != "owner", x["created"]))[0]
+                idea_set(w["id"], x["id"], "start")
+                it = item_get(w["id"], [i for i in ideas(w["id"]) if i["id"] == x["id"]][0]["iid"])
+                queue.append((0, it["updated"], w, it))
+            elif mode == "auto":
+                it = item_new(w["id"], "", "auto")
+                queue.append((0, it["updated"], w, it))
+            elif mode == "approve" and sum(1 for x in ideas(w["id"]) if x["status"] == "proposed") < 3 \
+                    and (w.get("ideas_gen_at") or "") < (dt.datetime.now() - dt.timedelta(hours=6)).isoformat(timespec="minutes"):
+                threading.Thread(target=ideas_generate, args=(w["id"],), daemon=True).start()
     queue.sort(key=lambda x: (-x[0], x[1]))
     for _, _, w, it in queue[:max(0, par - working)]:
         try:
@@ -1706,7 +1972,14 @@ def start():
 
 # ======================================================================= действия владельца
 
-def action(wid: str, iid: str, act: str, text: str = "") -> str:
+def fix_notify(w: dict, it: dict, phase: str):
+    try:
+        O["notify_fix"](w, it, phase)
+    except Exception:
+        pass
+
+
+def action(wid: str, iid: str, act: str, text: str = "", src: str = "office") -> str:
     with LOCK:
         w = ws_get(wid)
         if not w:
@@ -1740,8 +2013,10 @@ def action(wid: str, iid: str, act: str, text: str = "") -> str:
             if st_ == "working":
                 kill_tree(it.get("pid", 0))
             if text.strip():
-                it["comments"].append({"at": now(), "stage": it["stage"], "text": text.strip()[:1000]})
+                it["comments"].append({"at": now(), "stage": it["stage"], "text": text.strip()[:1000], "state": "new",
+                                       "id": uuid.uuid4().hex[:6], "who": w['stages'][it['stage']]['who'], "src": src})
                 add_lesson(wid, f"Владелец ({w['stages'][it['stage']]['name']}): {text.strip()[:250]}")
+                fix_notify(w, it, "new")
             it.update(status="queued", tries=0, prio=1, error="")
             item_save(wid, it)
             return f"Отправил на переделку: {w['stages'][it['stage']]['who']} учтёт замечание"
@@ -1750,7 +2025,8 @@ def action(wid: str, iid: str, act: str, text: str = "") -> str:
                 kill_tree(it.get("pid", 0))
             it["stage"] = max(0, it["stage"] - 1)
             if text.strip():
-                it["comments"].append({"at": now(), "stage": it["stage"], "text": text.strip()[:1000]})
+                it["comments"].append({"at": now(), "stage": it["stage"], "text": text.strip()[:1000], "state": "new",
+                                       "id": uuid.uuid4().hex[:6], "who": w['stages'][it['stage']]['who'], "src": src})
             it.update(status="queued", tries=0, prio=1, error="")
             item_save(wid, it)
             return f"Вернул на этап «{w['stages'][it['stage']]['name']}»"

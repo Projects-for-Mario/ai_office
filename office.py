@@ -1760,6 +1760,38 @@ def tiktok_login(aid: str):
     log(f"TikTok вход ({aid}): {res['msg']}")
 
 
+def ws_ig_login(wid: str):
+    """Свой Instagram-аккаунт цеха: окно браузера, владелец сам входит; сессия (sessionid) — шифрованно в папке цеха."""
+    f = studio_ws.ws_dir(wid) / "ig_settings.txt"
+    if not f.exists():
+        f.write_text("IG_SESSIONID=\n", encoding="utf-8")
+    IG_LOGIN_MSG["ws:" + wid] = "🔑 открыл окно Instagram — войди в аккаунт мультиков сам (до 15 минут)…"
+    with TT_LOCK:
+        try:
+            subprocess.run([str(tt_python()), str(BASE / "ig_login.py"), str(f), "ws_" + wid], cwd=str(BASE), timeout=1000,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+                           env=dict(os.environ, PYTHONIOENCODING="utf-8"), creationflags=0x08000000 if IS_WIN else 0)
+        except Exception as e:
+            log(f"Instagram цеха {wid}: {e}")
+    sid = read_settings(f).get("IG_SESSIONID", "")
+    if sid and not sid.startswith(secure.PREFIX):
+        f.write_text(f"IG_SESSIONID={secure.enc(sid)}\n", encoding="utf-8")
+        (studio_ws.ws_dir(wid) / "instagram_session.json").unlink(missing_ok=True)   # новая сессия — старую забываем
+    if sid:                    # вошёл — сразу включаем публикацию Reels в этот аккаунт
+        w_ = studio_ws.ws_get(wid)
+        if w_ and (w_.get("publish") or {}).get("instagram_agent", "") in ("", "self"):
+            studio_ws.ws_update(wid, {"publish": {"instagram": True, "instagram_agent": "self"}})
+    IG_LOGIN_MSG["ws:" + wid] = "✅ вход в Instagram выполнен — цех публикует Reels в этот аккаунт" if sid else "⚠️ вход не выполнен — попробуй ещё раз"
+    log(f"Instagram цеха {wid}: {'вход выполнен' if sid else 'вход не выполнен'}")
+
+
+def ws_ig_sessionid(wid: str) -> str:
+    try:
+        return secure.dec(read_settings(studio_ws.ws_dir(wid) / "ig_settings.txt").get("IG_SESSIONID", ""))
+    except Exception:
+        return ""
+
+
 def tt_slots(a: dict, camp: bool = False) -> list[dt.datetime]:
     cfg = read_settings(SETTINGS)
     per_day = int(cfg.get("TIKTOK_PER_DAY", "2") or 0)
@@ -5660,6 +5692,11 @@ class Handler(BaseHTTPRequestHandler):
             w_, i_ = q.get("ws", [""])[0], q.get("id", [""])[0]
             it_ = studio_ws.item_get(w_, i_)
             self._json({"item": it_, "files": studio_ws.files_of(w_, i_) if it_ else []})
+        elif u.path == "/api/ws/hero":    # картинки главного персонажа цеха
+            wid_, f_ = q.get("ws", [""])[0], q.get("f", [""])[0]
+            if studio_ws.ws_get(wid_) and re.fullmatch(r"[\w\-. ]+", f_) and f_ in studio_ws.hero_files(wid_):
+                return self._send_file(studio_ws.hero_dir(wid_) / f_)
+            self.send_error(404)
         elif u.path == "/api/ws/file":
             f_ = studio_ws.file_path(q.get("ws", [""])[0], q.get("id", [""])[0], q.get("f", [""])[0])
             if f_:
@@ -5688,7 +5725,11 @@ class Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/ws/workshop":
             w_ = studio_ws.ws_get(q.get("ws", [""])[0])
             self._json({"ws": w_, "bible": studio_ws.bible(w_["id"]) if w_ else "", "lessons": studio_ws.lessons(w_["id"]) if w_ else "",
-                        "tt": TT_STATE["login"].get(w_["id"], "") if w_ else "", "yt": YT_STATE["login"].get(w_["id"], "") if w_ else ""})
+                        "hero": dict(studio_ws.hero_of(w_), files=studio_ws.hero_files(w_["id"])) if w_ else {},
+                        "ideas": studio_ws.ideas(w_["id"]) if w_ else [],
+                        "tt": TT_STATE["login"].get(w_["id"], "") if w_ else "",
+                        "ig": IG_LOGIN_MSG.get("ws:" + w_["id"], "") if w_ else "",
+                        "ig_own": bool(ws_ig_sessionid(w_["id"])) if w_ else False, "yt": YT_STATE["login"].get(w_["id"], "") if w_ else ""})
         elif u.path == "/api/state":
             self._json({"agents": [dict(state_of(a), phone=phone_info(a)) for a in load_agents()], "tasks": tasks_list(),
                         "time": f"{dt.datetime.now():%H:%M:%S}", "bot": bool(read_settings(SETTINGS).get("TG_BOT_TOKEN")),
@@ -8526,6 +8567,40 @@ def _post_video(path: Path, fields: dict) -> dict:
         return {"ok": False, "msg": str(e)[:120]}
 
 
+def notify_fix(w: dict, it: dict, phase: str):
+    """Путь замечания владельца: записано → сотрудник прочитал и исправляет → исправлено (что именно)."""
+    if not w.get("tg_notify"):
+        return
+    cs = [c for c in it.get("comments", []) if c.get("state") == {"new": "new", "taken": "taken", "done": "done"}[phase]]
+    if phase == "done":
+        cs = [c for c in cs if c.get("done_at", "") >= (dt.datetime.now() - dt.timedelta(minutes=5)).isoformat(timespec="minutes")]
+    if not cs:
+        return
+    t = _h(it.get("title") or "ролик")
+    q = "\n".join(f"«{_h(c['text'][:300])}»" for c in cs)
+    if phase == "new":
+        txt = f"📥 <b>Замечание записано</b> · {_h(w['name'])}\n🎬 {t}\n{q}\nВ очереди на исправление — {_h(cs[-1].get('who') or 'сотрудник')} возьмётся в ближайшие минуты."
+    elif phase == "taken":
+        txt = f"🔧 <b>{_h(cs[-1].get('who') or 'Сотрудник')} прочитал замечание и исправляет</b>\n🎬 {t}\n{q}"
+    else:
+        txt = f"✅ <b>Исправлено по замечанию</b> · {_h(w['name'])}\n🎬 {t}\n{q}\n\n🛠 {_h(cs[-1].get('answer') or '')}"
+    notify_call("/api/notify/send", {"text": txt})
+
+
+def notify_hero(w: dict):
+    """Эскиз главного персонажа готов — в Telegram картинку не шлём (бот принимает видео), только напоминание."""
+    if w.get("tg_notify"):
+        notify_call("/api/notify/send", {"text": f"🦸 <b>Эскиз главного персонажа готов</b>\n{_h(w.get('emoji') or '🏭')} {_h(w['name'])}\n"
+                                                  f"Открой офис → цех → «Главный персонаж» и одобри или попроси исправить."})
+
+
+def notify_ideas(w: dict, n: int):
+    if w.get("tg_notify"):
+        lst = [x for x in studio_ws.ideas(w["id"]) if x["status"] == "proposed"][-n:]
+        body = "\n".join(f"• <b>{_h(x['title'])}</b> — {_h(x['pitch'][:160])}" for x in lst)
+        notify_call("/api/notify/send", {"text": f"💡 <b>Новые идеи роликов</b> · {_h(w['name'])}\n{body}\n\nОдобри подходящие в офисе: цех → «Идеи»."})
+
+
 def notify_review(w: dict, it: dict, s: dict):
     """Ролик ждёт проверки владельца — в Telegram сам ролик (если этап его сделал) и кнопки «Одобрить / Переделать»."""
     if not w.get("tg_notify"):
@@ -8612,7 +8687,7 @@ def notify_loop():
             for x in r.get("actions") or []:
                 act = "approve" if x.get("act") == "approve" else "redo"
                 text = "" if act == "approve" else (x.get("text") or "Отправлено на переделку из Telegram")
-                msg = studio_ws.action(x.get("wid", ""), x.get("iid", ""), act, text)
+                msg = studio_ws.action(x.get("wid", ""), x.get("iid", ""), act, text, "tg")
                 log(f"Telegram: {'одобрено' if act == 'approve' else 'на переделку'} — {msg}")
             if not r.get("ok") and r.get("linked") is not False and time.time() - NOTIFY["warn"] > 3600:
                 NOTIFY["warn"] = time.time()
@@ -8646,6 +8721,49 @@ def ws_post(path: str, b: dict) -> dict:
             return {"msg": W.ws_watch_del(b.get("ws", ""), b.get("url", ""))}
         if path == "action":
             return {"msg": W.action(b.get("ws", ""), b.get("id", ""), b.get("action", ""), b.get("text", ""))}
+        if path == "hero_set":          # главный персонаж цеха: включить, имя, описание
+            return {"msg": W.ws_update(b.get("ws", ""), {"hero": b.get("hero") or {}}) and "Сохранено"}
+        if path == "hero_upload":       # картинка героя с ПК — образец для художника
+            return {"msg": W.hero_upload(b.get("ws", ""), b.get("img", ""))}
+        if path == "hero_sketch":       # художник рисует эскиз героя на одобрение
+            wid_ = b.get("ws", "")
+            w_ = W.ws_get(wid_)
+            if not w_:
+                return {"msg": "Нет такого цеха"}
+            if W.hero_of(w_).get("busy"):
+                return {"msg": "Художник уже рисует — подожди пару минут"}
+            W.hero_set(wid_, on=True, busy=True, status="drawing")
+            threading.Thread(target=W.hero_sketch, args=(wid_, str(b.get("comment") or "")[:1000]), daemon=True).start()
+            return {"msg": "Художник рисует эскиз главного персонажа — пришлю, когда будет готово"}
+        if path == "hero_approve":
+            return {"msg": W.hero_approve(b.get("ws", ""))}
+        if path == "hero_off":
+            W.hero_set(b.get("ws", ""), on=False)
+            return {"msg": "Главный персонаж отключён — цех придумывает героев сам"}
+        if path == "hero_pin":          # закрепить героя по картинке из готового ролика
+            return {"msg": W.hero_pin(b.get("ws", ""), b.get("id", ""), b.get("f", ""), b.get("name", ""))}
+        if path == "ideas":
+            w_ = W.ws_get(b.get("ws", ""))
+            return {"ideas": W.ideas(w_["id"]) if w_ else [], "mode": (w_ or {}).get("ideas_mode") or "auto"}
+        if path == "idea_add":          # идея владельца — сразу одобрена, цех возьмёт по очереди (или сразу, start=True)
+            if not W.ws_get(b.get("ws", "")) or not str(b.get("title") or "").strip():
+                return {"msg": "Напиши название ролика"}
+            x = W.idea_add(b["ws"], str(b["title"]), str(b.get("pitch") or ""), "owner", "approved")
+            if b.get("start"):
+                return {"msg": W.idea_set(b["ws"], x["id"], "start")}
+            return {"msg": "Идея добавлена — цех возьмёт её в работу по очереди"}
+        if path == "idea_set":
+            st = b.get("status", "")
+            if st not in ("approved", "rejected", "delete", "start", "proposed"):
+                return {"msg": "Неизвестное действие"}
+            return {"msg": W.idea_set(b.get("ws", ""), b.get("id", ""), st)}
+        if path == "ideas_gen":         # агенты придумывают идеи — фоном, владелец потом одобряет
+            wid_ = b.get("ws", "")
+            if not W.ws_get(wid_):
+                return {"msg": "Нет такого цеха"}
+            threading.Thread(target=W.ideas_generate, args=(wid_, max(1, min(10, int(b.get("n") or 5))), str(b.get("hint") or "")[:500]),
+                             daemon=True).start()
+            return {"msg": "Агенты придумывают идеи — через минуту появятся в списке"}
         if path == "tg_link":           # одноразовая ссылка: бот активации привяжет этот офис к Telegram владельца
             r = notify_call("/api/notify/link")
             if re.fullmatch(r"https://t\.me/\w+\?start=n_[a-z0-9]+", r.get("url", "")):
@@ -8714,6 +8832,11 @@ def ws_post(path: str, b: dict) -> dict:
                     return {"msg": "TikTok-модуль ещё не установлен — установи его в пульте (🎛 → TikTok)"}
                 bg(tiktok_login, wid)
                 return {"msg": "Открываю окно TikTok на этом ПК — войди в аккаунт сам (до 15 минут)"}
+            if b.get("platform") == "instagram":
+                if not tt_ready():
+                    return {"msg": "Модуль браузера ещё не установлен — установи его в пульте (🎛 → TikTok), он же нужен для входа в Instagram"}
+                bg(ws_ig_login, wid)
+                return {"msg": "Открываю окно Instagram на этом ПК — войди в аккаунт мультиков сам (до 15 минут)"}
             if b.get("platform") == "youtube":
                 bg(youtube_login, wid)
                 return {"msg": "Открываю окно Chrome — войди в Google и YouTube Studio нужного канала, потом закрой окно"}

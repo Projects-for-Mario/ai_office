@@ -11,9 +11,13 @@ try:
     from instagrapi import Client
     cl = Client()
     cl.delay_range = [2, 5]
-    if not sess.exists():
+    import os
+    if sess.exists():
+        cl.load_settings(sess)
+    elif os.environ.get("IG_SESSIONID"):       # свой аккаунт цеха: первый раз входим по сессии из браузера
+        cl.login_by_sessionid(os.environ["IG_SESSIONID"])
+    else:
         raise RuntimeError("у аккаунта нет сохранённой сессии — войди в Instagram через агента")
-    cl.load_settings(sess)
     caption = cap_file.read_text(encoding="utf-8")[:2200]
     media = cl.clip_upload(video, caption, thumb) if thumb and thumb.exists() else cl.clip_upload(video, caption)
     cl.dump_settings(sess)

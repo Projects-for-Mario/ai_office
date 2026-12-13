@@ -100,6 +100,12 @@ def native_window(url: str) -> bool:
                 time.sleep(0.2)
         except Exception:
             pass
+    # Окно офиса — панель управления, видеокарта ему не нужна. А при тяжёлом рендере на видеокарте (Blender)
+    # встроенный браузер терял её и чернел так, что помогал только полный перезапуск. Снимаем окно с видеокарты:
+    # Blender и кодирование видео её по-прежнему используют, а окну чернеть больше неоткуда.
+    os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
+        os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "") +
+        " --disable-gpu").strip()
     try:
         prof = BASE / "data" / "app_window"
         prof.mkdir(parents=True, exist_ok=True)
@@ -136,12 +142,11 @@ RAF_JS = ("(function(){if(!window.__aioRaf){window.__aioRaf={n:0};(function f(){
 
 
 def guard(win, url: str):
-    """Окно офиса иногда «чернеет»: процесс отрисовки или видеокарты WebView2 падает (тяжёлый рендер на видеокарте —
-    Blender, сон ПК, драйвер, переключение мониторов). Три проверки:
-    1) WebView2 сам сообщает о падении любого своего процесса — перезагружаем страницу;
-    2) страница не отвечает — перезагружаем;
-    3) страница отвечает, но перестала рисоваться (кадры не идут, хотя окно видно) — это и есть «чёрный экран» —
-       перезагружаем. Две перезагрузки не помогли — открываем окно заново. Офис и агенты работают дальше."""
+    """Окно офиса иногда «чернеет»: падает процесс отрисовки/видеокарты WebView2 (сон ПК, драйвер, смена мониторов).
+    Такой чёрный экран перезагрузкой страницы НЕ лечится — помогает только пересоздать окно, что мы и делаем сами.
+    Следим за тремя признаками: WebView2 сообщил о падении процесса; страница не отвечает; страница отвечает, но
+    перестала рисоваться (кадры стоят при видимом окне). При любом — пересоздаём окно. Офис и агенты работают дальше.
+    (С версии, где окно снято с видеокарты, этот сторож — подстраховка: чернеть окну почти неоткуда.)"""
     time.sleep(30)                         # окно и WebView2 успевают подняться
     failed = {"why": ""}
     try:                                   # падение процесса WebView2 → флаг; перезагрузку делаем из этого потока
@@ -155,19 +160,24 @@ def guard(win, url: str):
         core.ProcessFailed += on_fail
     except Exception:
         pass
-    bad, reloads, last_n, still = 0, 0, -1, 0
+    def respawn(why: str):
+        # Чёрный экран от потери видеокарты перезагрузкой страницы НЕ лечится (её процесс уже мёртв) — только
+        # заново пересоздать окно. Делаем это сами: для пользователя — как полный перезапуск, но автоматически.
+        _note(f"{why} — пересоздаю окно офиса")
+        try:
+            subprocess.Popen([sys.executable, str(BASE / "launcher.pyw"), "--reopen"], cwd=str(BASE))
+        except Exception:
+            pass
+        try:
+            win.destroy()
+        except Exception:
+            os._exit(0)
+
+    bad, last_n, still, reloaded = 0, -1, 0, False
     while win in webview.windows:
         time.sleep(10)
-        if failed["why"]:
-            _note(f"WebView2: {failed['why']} — перезагружаю страницу")
-            failed["why"] = ""
-            try:
-                win.load_url(url)
-            except Exception:
-                pass
-            last_n, still = -1, 0
-            time.sleep(15)
-            continue
+        if failed["why"]:                      # упал процесс отрисовки/видеокарты — страницу перезагружать бесполезно
+            return respawn(f"WebView2: {failed['why']}")
         box = {}
 
         def ping():
@@ -182,42 +192,29 @@ def guard(win, url: str):
         ok = len(parts) == 3 and parts[0] in ("complete", "interactive")
         if ok:
             n, hidden = int(parts[1] or 0), parts[2] == "1"
-            if hidden or n != last_n:          # окно свёрнуто — кадры и не должны идти; кадры идут — всё хорошо
+            bad = 0
+            if hidden or n != last_n:          # свёрнуто — кадры и не должны идти; кадры идут — всё хорошо
                 still = 0 if not hidden or n != last_n else still
                 last_n = n
-                bad = 0
-                if not hidden:
-                    reloads = 0 if n > 50 else reloads
                 continue
-            still += 1                         # страница жива, а кадры стоят ~30 с при видимом окне — экран чёрный
+            still += 1                         # страница жива, а кадры стоят ~30 с при видимом окне — чёрный экран
             if still < 3:
                 continue
-            _note("окно перестало рисоваться (чёрный экран) — перезагружаю страницу")
-            still, last_n = 0, -1
-        else:
-            bad += 1
-            if bad < 2:
-                continue
-            bad = 0
-            _note("перестало отвечать (чёрный экран) — перезагружаю страницу")
-        if reloads < 2:
-            reloads += 1
+            return respawn("окно перестало рисоваться (чёрный экран)")
+        bad += 1                               # страница не отвечает: один раз пробуем перезагрузить (вдруг завис скрипт)
+        if bad < 2:
+            continue
+        if not reloaded:
+            reloaded = True
+            bad, last_n, still = 0, -1, 0
+            _note("страница не отвечает — перезагружаю")
             try:
                 win.load_url(url)
             except Exception:
                 pass
             time.sleep(20)
             continue
-        _note("перезагрузка не помогла — открываю окно офиса заново")
-        try:
-            subprocess.Popen([sys.executable, str(BASE / "launcher.pyw"), "--reopen"], cwd=str(BASE))
-        except Exception:
-            pass
-        try:
-            win.destroy()
-        except Exception:
-            os._exit(0)
-        return
+        return respawn("перезагрузка не помогла")
 
 
 def open_window(url: str):

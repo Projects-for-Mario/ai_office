@@ -131,39 +131,77 @@ def _note(msg: str):
         pass
 
 
+RAF_JS = ("(function(){if(!window.__aioRaf){window.__aioRaf={n:0};(function f(){window.__aioRaf.n++;"
+          "requestAnimationFrame(f)})();}return [document.readyState, window.__aioRaf.n, document.hidden?1:0].join('|')})()")
+
+
 def guard(win, url: str):
-    """Окно офиса иногда «чернеет»: процесс отрисовки WebView2 падает или теряет видеокарту (долгая работа,
-    сон ПК, переключение мониторов). Каждые 15 с спрашиваем окно, живо ли оно; не отвечает — перезагружаем страницу,
-    не помогло — открываем окно заново. Сам офис и агенты при этом работают дальше."""
+    """Окно офиса иногда «чернеет»: процесс отрисовки или видеокарты WebView2 падает (тяжёлый рендер на видеокарте —
+    Blender, сон ПК, драйвер, переключение мониторов). Три проверки:
+    1) WebView2 сам сообщает о падении любого своего процесса — перезагружаем страницу;
+    2) страница не отвечает — перезагружаем;
+    3) страница отвечает, но перестала рисоваться (кадры не идут, хотя окно видно) — это и есть «чёрный экран» —
+       перезагружаем. Две перезагрузки не помогли — открываем окно заново. Офис и агенты работают дальше."""
     time.sleep(30)                         # окно и WebView2 успевают подняться
-    try:                                   # если WebView2 сам сообщает о падении процесса — сразу перезагрузка
+    failed = {"why": ""}
+    try:                                   # падение процесса WebView2 → флаг; перезагрузку делаем из этого потока
         core = win.native.webview.CoreWebView2
-        core.ProcessFailed += lambda s, a: s.Reload()
+
+        def on_fail(s, a):
+            try:
+                failed["why"] = str(a.ProcessFailedKind)
+            except Exception:
+                failed["why"] = "процесс WebView2 упал"
+        core.ProcessFailed += on_fail
     except Exception:
         pass
-    bad, reloads = 0, 0
+    bad, reloads, last_n, still = 0, 0, -1, 0
     while win in webview.windows:
-        time.sleep(15)
+        time.sleep(10)
+        if failed["why"]:
+            _note(f"WebView2: {failed['why']} — перезагружаю страницу")
+            failed["why"] = ""
+            try:
+                win.load_url(url)
+            except Exception:
+                pass
+            last_n, still = -1, 0
+            time.sleep(15)
+            continue
         box = {}
 
         def ping():
             try:
-                box["v"] = win.evaluate_js("document.readyState")
+                box["v"] = win.evaluate_js(RAF_JS)
             except Exception as e:
                 box["e"] = e
         t = threading.Thread(target=ping, daemon=True)
         t.start()
         t.join(10)
-        if box.get("v") in ("complete", "interactive"):
-            bad, reloads = 0, 0
-            continue
-        bad += 1
-        if bad < 2:
-            continue
-        bad = 0
+        parts = str(box.get("v") or "").split("|")
+        ok = len(parts) == 3 and parts[0] in ("complete", "interactive")
+        if ok:
+            n, hidden = int(parts[1] or 0), parts[2] == "1"
+            if hidden or n != last_n:          # окно свёрнуто — кадры и не должны идти; кадры идут — всё хорошо
+                still = 0 if not hidden or n != last_n else still
+                last_n = n
+                bad = 0
+                if not hidden:
+                    reloads = 0 if n > 50 else reloads
+                continue
+            still += 1                         # страница жива, а кадры стоят ~30 с при видимом окне — экран чёрный
+            if still < 3:
+                continue
+            _note("окно перестало рисоваться (чёрный экран) — перезагружаю страницу")
+            still, last_n = 0, -1
+        else:
+            bad += 1
+            if bad < 2:
+                continue
+            bad = 0
+            _note("перестало отвечать (чёрный экран) — перезагружаю страницу")
         if reloads < 2:
             reloads += 1
-            _note("перестало отвечать (чёрный экран) — перезагружаю страницу")
             try:
                 win.load_url(url)
             except Exception:

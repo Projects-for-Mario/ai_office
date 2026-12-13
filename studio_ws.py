@@ -1247,8 +1247,16 @@ for _k, _m in {"cartoon": {"idea": "design-visual-storyteller", "script": "marke
 
 # ======================================================================= цеха
 
+def _safe_id(part: str) -> str:
+    """Идентификатор цеха/ролика приходит из запроса — не пускаем «..», слэши и нули выше папки студии."""
+    part = str(part)
+    if not part or "/" in part or "\\" in part or part in (".", "..") or "\x00" in part:
+        return "__invalid__"
+    return part
+
+
 def ws_dir(wid: str) -> Path:
-    return WS / wid
+    return WS / _safe_id(wid)
 
 
 def ws_list() -> list[dict]:
@@ -1458,7 +1466,7 @@ def add_lesson(wid: str, text: str):
 # ======================================================================= карточки (ролики)
 
 def item_dir(wid: str, iid: str) -> Path:
-    return ws_dir(wid) / "items" / iid
+    return ws_dir(wid) / "items" / _safe_id(iid)
 
 
 def items(wid: str) -> list[dict]:

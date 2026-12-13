@@ -136,7 +136,7 @@ const renderer = new THREE.WebGLRenderer({ antialias: true });
 { let lostT = 0;
   renderer.domElement.addEventListener('webglcontextlost', () => { clearTimeout(lostT); lostT = setTimeout(() => location.reload(), 5000); });
   renderer.domElement.addEventListener('webglcontextrestored', () => clearTimeout(lostT)); }
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));   // меньше нагрузка на видеокарту, незаметно для глаза
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -1129,7 +1129,13 @@ function resetPose(u) {
   u.head.rotation.set(0, 0, 0); u.head.position.y = 1.12; u.body.rotation.set(0, 0, 0);
   u.mug.visible = u.phone.visible = u.paper.visible = false;
 }
-function step() {
+let _lastDraw = 0;
+function step(now) {
+  requestAnimationFrame(step);
+  // окно свёрнуто или открыта другая панель — не рисуем: экономим видеокарту и не мешаем рендеру Blender
+  if (document.hidden) return;
+  if (now && now - _lastDraw < 32) return;   // ~30 кадров/с достаточно для этой сцены, вдвое меньше нагрузка
+  _lastDraw = now || 0;
   const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
   for (const p of PEOPLE) {
     if (!p.g.visible) { p.mode = 'sit'; continue; }
@@ -1254,9 +1260,10 @@ function step() {
   renderer.render(scene, cam);
   labels.render(scene, cam);
   declutter();
-  requestAnimationFrame(step);
 }
-step();
+requestAnimationFrame(step);
+// вернулись к окну после простоя — сразу перерисовать
+document.addEventListener('visibilitychange', () => { if (!document.hidden) _lastDraw = 0; });
 window.office3d = { cam, controls, PEOPLE, SPOTS, findPath, grid, GW, GD, CELL };
 addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); labels.setSize(innerWidth, innerHeight); fitCam(); });
 </script>

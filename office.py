@@ -415,8 +415,12 @@ def db_query(a: dict, sql: str, args=()) -> list:
     if not p.exists():
         return []
     try:
-        con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=3)
+        con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=15)
         con.row_factory = sqlite3.Row
+        try:
+            con.execute("PRAGMA busy_timeout=15000")
+        except Exception:
+            pass
         rows = con.execute(sql, args).fetchall()
         con.close()
         return rows
@@ -556,8 +560,13 @@ def role_view(a: dict, role: str) -> dict:
 
 
 def db_write(a: dict, sql: str, args=()) -> int:
-    con = sqlite3.connect(apath(a, a.get("db", r"data\state.db")), timeout=15)
+    con = sqlite3.connect(apath(a, a.get("db", r"data\state.db")), timeout=30)
     try:
+        con.execute("PRAGMA busy_timeout=30000")
+        try:
+            con.execute("PRAGMA journal_mode=WAL")   # читатели не блокируют писателей — конец «database is locked»
+        except Exception:
+            pass
         cur = con.execute(sql, args)
         con.commit()
         return cur.rowcount
@@ -762,8 +771,13 @@ def channels_change(a: dict, action: str, value: str) -> str:
 
 # ---------------------------------------------------------------- задачи
 
-odb = sqlite3.connect(BASE / "office.db", check_same_thread=False)
+odb = sqlite3.connect(BASE / "office.db", check_same_thread=False, timeout=30)
 odb.row_factory = sqlite3.Row
+for _pragma in ("journal_mode=WAL", "busy_timeout=30000", "synchronous=NORMAL"):   # меньше блокировок при параллельной работе
+    try:
+        odb.execute(f"PRAGMA {_pragma}")
+    except Exception:
+        pass
 odb.executescript("""
 CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, agent TEXT,
     status TEXT DEFAULT 'todo', created TEXT, done_at TEXT);
@@ -5643,7 +5657,37 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return {}
 
+    _ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1", ""}
+
+    def _host_ok(self) -> bool:
+        h = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
+        return h in self._ALLOWED_HOSTS
+
+    def _origin_ok(self) -> bool:
+        o = self.headers.get("Origin") or self.headers.get("Referer") or ""
+        if not o:
+            return True                       # родное окно офиса шлёт запрос без Origin
+        try:
+            host = (urllib.parse.urlparse(o).hostname or "").lower()
+        except Exception:
+            return False
+        return host in self._ALLOWED_HOSTS
+
+    def _guard(self, post: bool) -> bool:
+        # Офис доступен только на этом ПК. Но браузер пользователя может открыть сторонний сайт,
+        # который попробует обратиться к 127.0.0.1 — через подмену DNS (чужое имя в Host) или
+        # отправив POST вслепую (CSRF). Отсекаем и то, и другое: чужой Host или чужой Origin — отказ.
+        if not self._host_ok():
+            self._json({"msg": "forbidden"}, 403)
+            return False
+        if post and not self._origin_ok():
+            self._json({"msg": "forbidden"}, 403)
+            return False
+        return True
+
     def do_GET(self):
+        if not self._guard(False):
+            return
         u = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(u.query)
         if u.path in ("/logo.png", "/favicon.ico"):
@@ -5937,6 +5981,8 @@ class Handler(BaseHTTPRequestHandler):
                 left -= len(chunk)
 
     def do_POST(self):
+        if not self._guard(True):
+            return
         u = urllib.parse.urlparse(self.path)
         if u.path.startswith("/api/license/"):
             r_ = license_api(u.path, self._body())
@@ -7498,7 +7544,15 @@ def _claude(prompt: str, tools: list[str], cwd: Path, timeout: int = 1200, light
             return AI.api_chat(prompt, timeout)
         raise RuntimeError("ИИ-агент не подключён — нажми 🧠 в офисе")
     with _brain_lock:
-        return AI.run_agent(prompt, tools, cwd, timeout, edit=edit, model=brain_model(light))
+        out = AI.run_agent(prompt, tools, cwd, timeout, edit=edit, model=brain_model(light))
+    # основной ИИ упёрся в лимит, а задача лёгкая (идея, описание, стиль — без правок файлов):
+    # добираем запасным провайдером на ключе владельца, чтобы студия не вставала
+    if not edit and not tools and AI._LIMIT_RX.search(out or "") and AI.api_ready():
+        try:
+            return AI.api_chat(prompt, timeout)
+        except Exception:
+            pass
+    return out
 
 
 def role_hire(request: str) -> dict:
@@ -8627,6 +8681,23 @@ def _review_video(w: dict, it: dict) -> Path | None:
         return None
 
 
+GPU_ENC = {"at": 0.0, "args": None}
+
+
+def gpu_encode_args(cq: str = "20") -> list[str]:
+    """Кодек видео: на NVIDIA — h264_nvenc (видеокарта, быстрее в разы), иначе libx264. Кэш 1 час."""
+    if GPU_ENC["args"] is None or GPU_ENC["at"] < time.time() - 3600:
+        nv = False
+        try:
+            nv = bool(studio_ws.gpu_info().get("nvidia"))
+        except Exception:
+            pass
+        GPU_ENC["args"] = ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", cq] if nv \
+            else ["-c:v", "libx264", "-preset", "veryfast", "-crf", cq]
+        GPU_ENC["at"] = time.time()
+    return list(GPU_ENC["args"])
+
+
 def _tg_preview(vid: Path) -> Path | None:
     """Лёгкая копия ролика для Telegram (540p, ~2–6 МБ): сервер бота не упирается в лимиты, телефон грузит быстро."""
     out = vid.parent / ".job" / "tg_preview.mp4"
@@ -8635,7 +8706,7 @@ def _tg_preview(vid: Path) -> Path | None:
             return out
         out.parent.mkdir(exist_ok=True)
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(vid), "-vf", "scale=-2:'min(960,ih)'",
-                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-c:a", "aac", "-b:a", "96k",
+                        *gpu_encode_args("28"), "-c:a", "aac", "-b:a", "96k",
                         "-movflags", "+faststart", str(out)], timeout=600, stdin=subprocess.DEVNULL,
                        capture_output=True, creationflags=0x08000000 if IS_WIN else 0)
         if out.exists() and 0 < out.stat().st_size <= 45 * 1024 * 1024:

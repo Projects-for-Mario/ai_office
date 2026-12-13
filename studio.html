@@ -91,11 +91,12 @@
   .steps { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0 }
   .step-chip { background:var(--card2); border:1px solid var(--line); border-radius:10px; padding:6px 11px; font-size:12.5px; display:flex; gap:6px; align-items:center }
   body.embed header .home3d { display:none; }
+  body.embed header .brand { display:none; }          /* в панели офиса заголовок «ИИ-студия» уже есть сверху */
 </style>
 </head>
 <body>
 <header>
-  <b>🏭 ИИ-СТУДИЯ</b>
+  <b class="brand">🏭 ИИ-СТУДИЯ</b>
   <button class="btn" onclick="go('')">Цеха</button>
   <button class="btn" onclick="go('new')">➕ Новый цех</button>
   <button class="btn" onclick="go('tools')">🧰 Склад</button>
@@ -780,7 +781,9 @@ const IST = { proposed: '💭 ждёт одобрения', approved: '✅ в о
 async function ideasBox(id){
   const box = $('#ideasBox'); if (!box) return;
   const d = await api('/api/ws/workshop?ws=' + id); if (!d.ws || !$('#ideasBox')) return;
-  const hh = heroCard(id, d.hero);
+  const h_ = d.hero || {}, st_ = h_.busy ? 'drawing' : h_.status;
+  const hh = h_.on && (st_ === 'review' || st_ === 'drawing') ? `<div class="card" style="margin:10px 0;border-color:#ffb86b;cursor:pointer" onclick="go('ws/${id}/hero')">
+    🦸 <b>Главный персонаж${h_.name ? ': ' + esc(h_.name) : ''}</b> — ${st_ === 'review' ? '👀 эскиз ждёт твоего одобрения' : '🎨 художник рисует эскиз…'} <span class="muted">· открыть →</span></div>` : '';
   if (HERO_HTML[id] !== hh || $('#heroBox').innerHTML === '' && hh) { HERO_HTML[id] = hh; $('#heroBox').innerHTML = hh; }
   const L = d.ideas || [], m = d.ws.ideas_mode || 'auto';
   const prop = L.filter(x => x.status === 'proposed'), q = L.filter(x => x.status === 'approved'), used = L.filter(x => x.status === 'used').slice(-6).reverse();

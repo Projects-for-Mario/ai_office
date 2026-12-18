@@ -5733,8 +5733,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
-        elif u.path in ("/", "/3d", "/office3d.html", "/studio", "/studio.html"):   # 3D-офис — главный экран
-            body = (BASE / ("studio.html" if u.path.startswith("/studio") else "office3d.html")).read_bytes()
+        elif u.path in ("/", "/home", "/home.html", "/3d", "/office3d.html", "/studio", "/studio.html"):   # главный экран — лёгкий home; 3D-офис по кнопке
+            _page = ("studio.html" if u.path.startswith("/studio")
+                     else "office3d.html" if u.path in ("/3d", "/office3d.html")
+                     else "home.html")
+            body = (BASE / _page).read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")

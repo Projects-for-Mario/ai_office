@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ИИ-офис</title>
+<style>
+  /* ---------- Темы (цвета меняются одной строкой data-theme) ---------- */
+  :root{
+    --bg:#0e0c15; --bg2:#15121d; --panel:#1a1626; --panel2:#211c30; --line:#2c2740;
+    --txt:#ECEAF3; --muted:#9a93b5; --accent:#8b5cf6; --accent2:#a78bfa; --on-accent:#ffffff;
+    --ok:#34d399; --warn:#f6c652; --bad:#fb7185; --radius:16px;
+  }
+  [data-theme="red"]{
+    --bg:#0a0a0a; --bg2:#101010; --panel:#161616; --panel2:#1d1d1d; --line:#2a2a2a;
+    --txt:#ffffff; --muted:#b4b4b4; --accent:#e11d2a; --accent2:#f43f4b; --on-accent:#ffffff;
+    --ok:#3ddc84; --warn:#ffb020; --bad:#ff6b6b;
+  }
+  [data-theme="ocean"]{
+    --bg:#0a1018; --bg2:#0e1521; --panel:#121b2b; --panel2:#182438; --line:#243247;
+    --txt:#eaf1fb; --muted:#8ea3bf; --accent:#2f6df6; --accent2:#5b8dff; --on-accent:#ffffff;
+    --ok:#34d399; --warn:#f6c652; --bad:#fb7185;
+  }
+  [data-theme="emerald"]{
+    --bg:#081210; --bg2:#0b1a16; --panel:#0f2220; --panel2:#15302b; --line:#203f39;
+    --txt:#e8f5ef; --muted:#8fb6ab; --accent:#10b981; --accent2:#34d399; --on-accent:#04140f;
+    --ok:#34d399; --warn:#f6c652; --bad:#fb7185;
+  }
+  [data-theme="graphite"]{
+    --bg:#0c0d10; --bg2:#121318; --panel:#171a20; --panel2:#1e222a; --line:#2a2f3a;
+    --txt:#eef1f6; --muted:#9aa3b2; --accent:#5b8dff; --accent2:#89abff; --on-accent:#ffffff;
+    --ok:#34d399; --warn:#f6c652; --bad:#fb7185;
+  }
+
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{background:var(--bg);color:var(--txt);font:15px/1.45 "Segoe UI",system-ui,Arial,sans-serif;
+       overflow:hidden;-webkit-user-select:none;user-select:none}
+  button{font:inherit;color:inherit;cursor:pointer}
+  .app{display:flex;flex-direction:column;height:100vh}
+
+  /* ---------- Шапка ---------- */
+  .top{display:flex;align-items:center;gap:14px;padding:12px 18px;background:var(--bg2);
+       border-bottom:1px solid var(--line);flex:0 0 auto}
+  .logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:19px;letter-spacing:.2px}
+  .logo .mark{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;
+       background:linear-gradient(135deg,var(--accent),var(--accent2));color:var(--on-accent);font-size:17px}
+  .ver{font-size:12px;color:var(--accent2);border:1px solid var(--line);border-radius:999px;padding:2px 9px;background:var(--panel)}
+  .tagline{color:var(--muted);font-size:13.5px}
+  .top .sp{flex:1}
+  .clock{color:var(--muted);font-variant-numeric:tabular-nums;font-size:15px}
+  .tbtn{display:flex;align-items:center;gap:7px;background:var(--panel);border:1px solid var(--line);
+        border-radius:11px;padding:8px 13px;color:var(--txt)}
+  .tbtn:hover{border-color:var(--accent)}
+
+  /* ---------- Каркас ---------- */
+  .body{display:flex;flex:1;min-height:0}
+  .side{flex:0 0 232px;background:var(--bg2);border-right:1px solid var(--line);
+        display:flex;flex-direction:column;padding:14px 12px}
+  .nav{display:flex;flex-direction:column;gap:4px}
+  .nav button{display:flex;align-items:center;gap:12px;width:100%;text-align:left;
+       background:transparent;border:none;border-radius:12px;padding:11px 13px;color:var(--muted);font-weight:600}
+  .nav button .ic{width:22px;text-align:center;font-size:17px}
+  .nav button:hover{background:var(--panel);color:var(--txt)}
+  .nav button.on{background:var(--panel2);color:var(--txt);box-shadow:inset 0 0 0 1px var(--line)}
+  .side .grow{flex:1}
+  /* блок статистики/лимитов внизу сайдбара */
+  .usage{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 13px}
+  .usage h4{margin:0 0 9px;font-size:12px;letter-spacing:.4px;color:var(--muted);text-transform:uppercase;font-weight:700}
+  .urow{display:flex;justify-content:space-between;align-items:center;margin:6px 0;font-size:13.5px}
+  .urow b{font-variant-numeric:tabular-nums}
+  .urow .dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:7px}
+  .uhint{margin-top:9px;font-size:11.5px;color:var(--muted);line-height:1.35}
+
+  /* ---------- Основная область ---------- */
+  .main{flex:1;min-width:0;overflow:auto;padding:22px 26px 40px}
+  .h1{font-size:23px;font-weight:800;margin:2px 0 4px}
+  .h1 b{color:var(--accent2)}
+  .sub{color:var(--muted);margin:0 0 20px;font-size:14px}
+  .sec{display:flex;align-items:center;gap:10px;margin:26px 0 12px;font-size:17px;font-weight:700}
+  .sec .ic{color:var(--accent2)}
+  .sec small{font-weight:500;color:var(--muted);font-size:13px}
+
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:16px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px 17px;
+        display:flex;flex-direction:column;min-height:150px;transition:border-color .15s}
+  .card:hover{border-color:var(--accent)}
+  .card.wait{box-shadow:0 0 0 2px var(--accent);border-color:transparent}
+  .chead{display:flex;align-items:center;gap:12px}
+  .cico{width:46px;height:46px;border-radius:12px;display:grid;place-items:center;font-size:23px;
+        background:var(--panel2);flex:0 0 auto}
+  .cname{font-weight:700;font-size:16px}
+  .badge{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;margin-top:3px}
+  .badge .dot{width:8px;height:8px;border-radius:50%}
+  .b-work{color:var(--accent2)} .b-work .dot{background:var(--accent2)}
+  .b-wait{color:var(--warn)} .b-wait .dot{background:var(--warn)}
+  .b-done{color:var(--ok)} .b-done .dot{background:var(--ok)}
+  .b-pause{color:var(--muted)} .b-pause .dot{background:var(--muted)}
+  .b-err{color:var(--bad)} .b-err .dot{background:var(--bad)}
+  .chead .st{margin-left:auto}
+  .cdesc{color:var(--muted);font-size:13.5px;margin:12px 0 14px;flex:1}
+  .crow{display:flex;gap:8px;flex-wrap:wrap}
+  .btn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);background:var(--panel2);
+       border-radius:11px;padding:9px 13px;font-size:13.5px;font-weight:600}
+  .btn:hover{border-color:var(--accent)}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+  .btn.primary:hover{filter:brightness(1.08)}
+
+  .ch{display:flex;align-items:center;gap:14px;background:var(--panel);border:1px solid var(--line);
+      border-radius:var(--radius);padding:14px 16px}
+  .ch .cico{width:52px;height:52px;border-radius:12px}
+  .ch .meta{flex:1;min-width:0}
+  .ch .meta .cname{font-size:16px}
+  .ch .meta .mt{color:var(--muted);font-size:13px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+  /* ---------- Настройки / темы ---------- */
+  .themes{display:flex;gap:12px;flex-wrap:wrap;margin-top:6px}
+  .th{width:120px;border:2px solid var(--line);border-radius:14px;padding:10px;background:var(--panel);text-align:center}
+  .th:hover{border-color:var(--accent)}
+  .th.on{border-color:var(--accent)}
+  .sw{height:40px;border-radius:9px;margin-bottom:8px;display:flex;overflow:hidden}
+  .sw i{flex:1}
+  .th .nm{font-size:13px;font-weight:600}
+  .hide{display:none!important}
+  .empty{color:var(--muted);padding:30px;text-align:center;border:1px dashed var(--line);border-radius:14px}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="top">
+    <div class="logo"><span class="mark">▶</span>ИИ-офис</div>
+    <span class="ver" id="ver"></span>
+    <span class="tagline">Автоматическое создание коротких видео для TikTok / YouTube / Instagram</span>
+    <span class="sp"></span>
+    <span class="clock" id="clock">--:--</span>
+    <button class="tbtn" id="btnTheme" title="Сменить цвета">🎨 Тема</button>
+    <button class="tbtn" id="btn3d" title="Открыть объёмный 3D-офис (тяжелее по памяти)">🧊 3D-офис</button>
+  </div>
+
+  <div class="body">
+    <aside class="side">
+      <nav class="nav" id="nav">
+        <button data-view="shops" class="on"><span class="ic">🏭</span>Цеха</button>
+        <button data-view="channels"><span class="ic">📺</span>Каналы</button>
+        <button data-go="/studio"><span class="ic">👥</span>Сотрудники</button>
+        <button data-go="/studio"><span class="ic">📦</span>Склад</button>
+        <button data-view="settings"><span class="ic">⚙️</span>Настройки</button>
+        <button data-view="updates"><span class="ic">🔄</span>Обновления</button>
+      </nav>
+      <div class="grow"></div>
+      <div class="usage">
+        <h4>Загрузка офиса</h4>
+        <div class="urow"><span><span class="dot" style="background:var(--warn)"></span>Ждут тебя</span><b id="u-wait">0</b></div>
+        <div class="urow"><span><span class="dot" style="background:var(--accent2)"></span>В работе</span><b id="u-work">0</b></div>
+        <div class="urow"><span><span class="dot" style="background:var(--muted)"></span>В очереди</span><b id="u-queue">0</b></div>
+        <div class="urow"><span><span class="dot" style="background:var(--ok)"></span>Готово</span><b id="u-done">0</b></div>
+        <div class="urow"><span><span class="dot" style="background:var(--accent)"></span>Каналов активно</span><b id="u-ch">0</b></div>
+        <div class="uhint" id="u-hint">Лимиты ИИ — это лимиты твоей подписки Claude; офис их тратит, когда сотрудники думают.</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <!-- ЦЕХА -->
+      <section id="v-shops">
+        <div class="h1"><b>Цеха</b> — автоматические ИИ-агенты для создания коротких видео</div>
+        <p class="sub">Генерация идей, сценариев, озвучки, монтажа и публикации в соцсети — полностью на автопилоте.</p>
+        <div class="crow" style="margin-bottom:16px">
+          <button class="btn primary" data-go="/studio">➕ Новый цех</button>
+          <button class="btn" data-go="/studio">📦 Склад</button>
+        </div>
+        <div class="grid" id="shops"><div class="empty">Загружаю цеха…</div></div>
+      </section>
+
+      <!-- КАНАЛЫ -->
+      <section id="v-channels" class="hide">
+        <div class="h1"><b>Каналы</b> — публикации агентов</div>
+        <p class="sub">Подключённые каналы и то, чем они сейчас заняты.</p>
+        <div class="grid" id="channels"><div class="empty">Загружаю каналы…</div></div>
+      </section>
+
+      <!-- НАСТРОЙКИ -->
+      <section id="v-settings" class="hide">
+        <div class="h1"><b>Настройки</b></div>
+        <p class="sub">Внешний вид офиса. Другие настройки — в разделе «Офис и обновления» студии.</p>
+        <div class="sec"><span class="ic">🎨</span>Цветовая тема</div>
+        <div class="themes" id="themes"></div>
+        <div class="crow" style="margin-top:22px">
+          <button class="btn" data-go="/studio">Открыть студию (цеха, склад, соцсети)</button>
+        </div>
+      </section>
+
+      <!-- ОБНОВЛЕНИЯ -->
+      <section id="v-updates" class="hide">
+        <div class="h1"><b>Обновления</b></div>
+        <p class="sub">Офис обновляется сам. Здесь — текущая версия и что нового.</p>
+        <div id="updbox" class="empty">Загружаю…</div>
+        <div class="crow" style="margin-top:16px">
+          <button class="btn" data-go="/studio">Подробнее в «Офис и обновления»</button>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const el = (t, c) => { const e = document.createElement(t); if (c) e.className = c; return e; };
+const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
+async function getJSON(u){ const r = await fetch(u, {cache:"no-store"}); if(!r.ok) throw 0; return r.json(); }
+async function post(u, b){ try{ const r = await fetch(u,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b||{})}); return await r.json(); }catch(e){ return {}; } }
+
+/* ---------- Темы ---------- */
+const THEMES = [
+  {id:"purple",   nm:"Фиолетовая", a:"#8b5cf6", b:"#1a1626", c:"#0e0c15"},
+  {id:"red",      nm:"Красно-чёрная", a:"#e11d2a", b:"#161616", c:"#0a0a0a"},
+  {id:"ocean",    nm:"Синяя",     a:"#2f6df6", b:"#121b2b", c:"#0a1018"},
+  {id:"emerald",  nm:"Зелёная",   a:"#10b981", b:"#0f2220", c:"#081210"},
+  {id:"graphite", nm:"Графит",    a:"#5b8dff", b:"#171a20", c:"#0c0d10"},
+];
+function applyTheme(id){
+  document.documentElement.setAttribute("data-theme", id === "purple" ? "" : id);
+  try{ localStorage.setItem("aio_theme", id); }catch(e){}
+  document.querySelectorAll("#themes .th").forEach(t => t.classList.toggle("on", t.dataset.id === id));
+}
+function buildThemes(){
+  const box = $("#themes"); box.innerHTML = "";
+  THEMES.forEach(t => {
+    const b = el("button", "th"); b.dataset.id = t.id;
+    b.innerHTML = `<div class="sw"><i style="background:${t.c}"></i><i style="background:${t.b}"></i><i style="background:${t.a}"></i></div><div class="nm">${t.nm}</div>`;
+    b.onclick = () => applyTheme(t.id);
+    box.appendChild(b);
+  });
+}
+function cycleTheme(){
+  const cur = (localStorage.getItem("aio_theme") || "purple");
+  const i = Math.max(0, THEMES.findIndex(t => t.id === cur));
+  applyTheme(THEMES[(i + 1) % THEMES.length].id);
+}
+
+/* ---------- Навигация ---------- */
+const VIEWS = ["shops","channels","settings","updates"];
+function show(view){
+  VIEWS.forEach(v => $("#v-" + v).classList.toggle("hide", v !== view));
+  document.querySelectorAll("#nav button[data-view]").forEach(b => b.classList.toggle("on", b.dataset.view === view));
+  if (view === "updates") loadUpdates();
+}
+$("#nav").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.go) { location.href = b.dataset.go; return; }
+  if (b.dataset.view) show(b.dataset.view);
+});
+$("#btn3d").onclick = () => location.href = "/3d";
+$("#btnTheme").onclick = cycleTheme;
+document.addEventListener("click", e => { const b = e.target.closest("[data-go]"); if (b) location.href = b.dataset.go; });
+
+/* ---------- Статус цеха ---------- */
+function shopBadge(w){
+  if (!w.active) return {cls:"b-pause", txt:"на паузе"};
+  if ((w.review||0) > 0) return {cls:"b-wait", txt:"ждёт тебя" + (w.review>1?` · ${w.review}`:"")};
+  if ((w.working||[]).length > 0) return {cls:"b-work", txt:"в работе"};
+  if ((w.queued||0) > 0) return {cls:"b-work", txt:`в очереди · ${w.queued}`};
+  return {cls:"b-done", txt:"готово"};
+}
+function shopDesc(w){
+  const parts = [];
+  if ((w.working||[]).length){ const t = w.working[0].title; parts.push(t ? "Сейчас: " + t : "Идёт работа над роликом"); }
+  else if ((w.review||0) > 0) parts.push(`${w.review} ролик(ов) ждут твоего одобрения`);
+  else if ((w.queued||0) > 0) parts.push(`${w.queued} в очереди на конвейере`);
+  else parts.push(`${(w.stages||[]).length} этапов · сотрудники свободны`);
+  if ((w.done||0) > 0) parts.push(`готово: ${w.done}`);
+  return parts.join(" · ");
+}
+function renderShops(ws){
+  const box = $("#shops"); box.innerHTML = "";
+  if (!ws || !ws.length){ box.innerHTML = '<div class="empty">Пока нет цехов. Создай первый в студии.</div>'; return; }
+  ws.forEach(w => {
+    const b = shopBadge(w);
+    const card = el("div", "card" + (b.cls === "b-wait" ? " wait" : ""));
+    card.innerHTML =
+      `<div class="chead">
+         <div class="cico" style="box-shadow:inset 0 0 0 2px ${esc(w.color||'var(--line)')}33">${esc(w.emoji||"🏭")}</div>
+         <div><div class="cname">${esc(w.name||"Цех")}</div>
+              <div class="badge ${b.cls}"><span class="dot"></span>${esc(b.txt)}</div></div>
+         <span class="st"></span>
+       </div>
+       <div class="cdesc">${esc(shopDesc(w))}</div>
+       <div class="crow">
+         <button class="btn primary" data-open>▶ Открыть</button>
+         <button class="btn" data-toggle>${w.active ? "❚❚ Пауза" : "▶ Запустить"}</button>
+         <button class="btn" data-cfg>⚙ Настроить</button>
+       </div>`;
+    card.querySelector("[data-open]").onclick = () => location.href = "/studio#ws=" + encodeURIComponent(w.id);
+    card.querySelector("[data-cfg]").onclick = () => location.href = "/studio#ws=" + encodeURIComponent(w.id);
+    card.querySelector("[data-toggle]").onclick = async (ev) => {
+      ev.target.disabled = true;
+      await post("/api/ws/action", {ws: w.id, action: w.active ? "pause" : "resume"});
+      tick();
+    };
+    box.appendChild(card);
+  });
+}
+
+/* ---------- Каналы ---------- */
+function chBadge(s){
+  if (s === "busy") return {cls:"b-work", txt:"в работе"};
+  if (s === "error") return {cls:"b-err", txt:"ошибка"};
+  if (s === "off") return {cls:"b-pause", txt:"выключен"};
+  return {cls:"b-done", txt:"ожидает"};
+}
+function platIcon(a){
+  if (a.instagram) return "📸";
+  const t = (a.type||"").toLowerCase();
+  if (t.indexOf("you") >= 0) return "▶";
+  return "📺";
+}
+function renderChannels(ags){
+  const box = $("#channels"); box.innerHTML = "";
+  if (!ags || !ags.length){ box.innerHTML = '<div class="empty">Нет подключённых каналов.</div>'; return; }
+  ags.forEach(a => {
+    const b = chBadge(a.status);
+    const row = el("div", "ch");
+    const handle = a.instagram ? ("@" + String(a.instagram).replace(/^@/, "")) : (a.type || "");
+    row.innerHTML =
+      `<div class="cico" style="box-shadow:inset 0 0 0 2px ${esc(a.color||'var(--line)')}55">${platIcon(a)}</div>
+       <div class="meta">
+         <div class="cname">${esc(a.name||"Канал")}</div>
+         <div class="mt"><span class="badge ${b.cls}"><span class="dot"></span>${esc(b.txt)}</span>${handle ? " · " + esc(handle) : ""}</div>
+       </div>
+       <button class="btn primary" data-open>▶ Открыть</button>`;
+    row.querySelector("[data-open]").onclick = () => location.href = "/studio";
+    box.appendChild(row);
+  });
+}
+
+/* ---------- Обновления ---------- */
+async function loadUpdates(){
+  const box = $("#updbox");
+  try{
+    const d = await getJSON("/api/changelog");
+    const list = (d.items || d.log || d.changelog || d || []);
+    const arr = Array.isArray(list) ? list : [];
+    if (!arr.length){ box.className = "empty"; box.textContent = "История обновлений недоступна."; return; }
+    box.className = "";
+    box.innerHTML = arr.slice(-6).reverse().map(e =>
+      `<div class="card" style="margin-bottom:12px"><div class="cname">${esc(e.title || ("Версия " + (e.version||e.id||"")))} <span class="sub" style="font-size:12px">${esc(e.date||"")}</span></div>
+       <div class="cdesc">${(Array.isArray(e.items) ? e.items.map(x => "• " + esc(x.x||x)).join("<br>") : esc(e.notes||""))}</div></div>`).join("");
+  }catch(e){ box.className = "empty"; box.textContent = "Не удалось загрузить историю обновлений."; }
+}
+async function loadVer(){
+  try{
+    const d = await getJSON("/api/dist");
+    const v = d.display || d.version || d.current || d.latest || (d.info && (d.info.display||d.info.version));
+    if (v) $("#ver").textContent = (String(v).match(/^\d/) ? "v" + v : String(v));
+  }catch(e){}
+}
+
+/* ---------- Опрос состояния ---------- */
+let TIMER = null;
+async function tick(){
+  try{
+    const s = await getJSON("/api/state");
+    if (s.time) $("#clock").textContent = s.time.slice(0,5);
+    const ws = s.ws || [];
+    renderShops(ws);
+    renderChannels(s.agents || []);
+    // статистика внизу сайдбара
+    let wait=0, work=0, queue=0, done=0;
+    ws.forEach(w => { wait += (w.review||0); work += (w.working||[]).length; queue += (w.queued||0); done += (w.done||0); });
+    $("#u-wait").textContent = wait; $("#u-work").textContent = work;
+    $("#u-queue").textContent = queue; $("#u-done").textContent = done;
+    $("#u-ch").textContent = (s.agents||[]).filter(a => a.running).length;
+  }catch(e){ /* сервер мог перезапускаться — молча ждём следующий тик */ }
+}
+
+/* ---------- Старт ---------- */
+window.__aioReady = true;   // метка для сторожа окна (launcher.pyw)
+buildThemes();
+applyTheme(localStorage.getItem("aio_theme") || "purple");
+loadVer();
+tick();
+TIMER = setInterval(tick, 5000);
+</script>
+</body>
+</html>

@@ -37,6 +37,7 @@
   "migrate_helper.py",
   "office.ico",
   "office.py",
+  "home.html",
   "office3d.html",
   "office_core.cp311-win_amd64.pyd",
   "office_dist.cp311-win_amd64.pyd",

@@ -150,7 +150,8 @@ def _note(msg: str):
 
 
 RAF_JS = ("(function(){if(!window.__aioRaf){window.__aioRaf={n:0};(function f(){window.__aioRaf.n++;"
-          "requestAnimationFrame(f)})();}return [document.readyState, window.__aioRaf.n, document.hidden?1:0].join('|')})()")
+          "requestAnimationFrame(f)})();}return [document.readyState, window.__aioRaf.n, document.hidden?1:0,"
+          "(window.__aioReady?1:0)].join('|')})()")
 
 
 def guard(win, url: str):
@@ -185,7 +186,7 @@ def guard(win, url: str):
         except Exception:
             os._exit(0)
 
-    bad, last_n, still, reloaded = 0, -1, 0, False
+    bad, last_n, still, reloaded, noapp = 0, -1, 0, False, 0
     while win in webview.windows:
         time.sleep(10)
         if failed["why"]:                      # упал процесс отрисовки/видеокарты — страницу перезагружать бесполезно
@@ -201,10 +202,17 @@ def guard(win, url: str):
         t.start()
         t.join(10)
         parts = str(box.get("v") or "").split("|")
-        ok = len(parts) == 3 and parts[0] in ("complete", "interactive")
+        ok = len(parts) >= 3 and parts[0] in ("complete", "interactive")
         if ok:
             n, hidden = int(parts[1] or 0), parts[2] == "1"
+            app = len(parts) >= 4 and parts[3] == "1"
             bad = 0
+            if not app and not hidden:         # страница отвечает, но это НЕ офис (экран «Out of Memory»/пустая) — пересоздаём
+                noapp += 1
+                if noapp >= 2:
+                    return respawn("окно офиса не загрузилось (мало памяти?)")
+                continue
+            noapp = 0
             if hidden or n != last_n:          # свёрнуто — кадры и не должны идти; кадры идут — всё хорошо
                 still = 0 if not hidden or n != last_n else still
                 last_n = n

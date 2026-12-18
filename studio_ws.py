@@ -213,9 +213,12 @@ def setup_render(scene=None, engine="EEVEE", fps=30, w=1080, h=1920, samples=Non
     if engine.upper().startswith("EEVEE"):
         scene.render.engine = "BLENDER_EEVEE_NEXT" if "BLENDER_EEVEE_NEXT" in names else "BLENDER_EEVEE"
         try:
-            scene.eevee.taa_render_samples = samples or 64
+            scene.eevee.taa_render_samples = samples or 24    # мультику хватает — экономим память и время
             scene.eevee.use_gtao = True
-            scene.eevee.use_raytracing = True
+            try:
+                scene.eevee.use_raytracing = False            # трассировка тяжёлая по памяти, для мультика не нужна
+            except Exception:
+                pass
         except Exception:
             pass
     else:
@@ -228,6 +231,11 @@ def setup_render(scene=None, engine="EEVEE", fps=30, w=1080, h=1920, samples=Non
             scene.cycles.denoiser = "OPTIX" if kind == "OPTIX" else "OPENIMAGEDENOISE"
         except Exception:
             pass
+    try:
+        scene.render.use_simplify = True                      # меньше геометрии в памяти при рендере
+        scene.render.simplify_subdivision_render = 2
+    except Exception:
+        pass
     scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = w, h, 100
     scene.render.fps = fps
     scene.render.image_settings.file_format = "PNG"
@@ -255,17 +263,20 @@ def _is_cartoon(w: dict) -> bool:
 
 # Добавляется к промпту этапа рисовки/анимации для стилей, которые рендерятся на видеокарте.
 _GPU_RENDER_DIRECTIVE = (
-    "\n# ⚙️ Рендер на ВИДЕОКАРТЕ через Blender — меньше нагрузки на оперативную память\n"
-    "Этот цех делает мультик в Blender на видеокарте (EEVEE). НЕ рисуй кадры на процессоре через cairo/Pillow — "
-    "это ест оперативную память и приводит к чёрному экрану офиса. Вместо этого:\n"
-    f"- Работай скриптом Blender без окна. В начале скрипта: "
-    f"exec(open(r\"{TOOLS / 'blender_gpu.py'}\", encoding=\"utf-8\").read()); "
-    "setup_render(bpy.context.scene, engine=\"EEVEE\", fps=30) — это включит видеокарту.\n"
-    "- Главного героя бери из hero/hero.blend цеха (append), заново не моделируй; если его нет — смоделируй один раз "
-    "и сохрани hero/hero.blend.\n"
-    "- Собери сцены и анимацию по script.md и timeline.json, отрендери EEVEE 1080×1920 30 fps в frames/ "
-    "(сначала 2–3 проверочных кадра — посмотри их), затем ffmpeg h264_nvenc (видеокарта): озвучка, тихая музыка без "
-    "авторских прав, крупные субтитры. Итог: final.mp4 + cover.jpg (яркий кадр с героем).\n"
+    "\n# ⚙️ Объёмный 3D-мультик в Blender на ВИДЕОКАРТЕ (EEVEE)\n"
+    "Этот цех делает НАСТОЯЩИЙ объёмный 3D-мультик в Blender, а не плоскую 2D-рисовку. НЕ рисуй кадры на процессоре "
+    "через cairo/Pillow. Работай скриптом Blender без окна (blender -b -P scene.py) — считает видеокарта.\n"
+    f"- В начале скрипта: exec(open(r\"{TOOLS / 'blender_gpu.py'}\", encoding=\"utf-8\").read()); "
+    "setup_render(bpy.context.scene, engine=\"EEVEE\", fps=30) — включает видеокарту и экономный режим памяти.\n"
+    "- Герой — объёмная 3D-модель: бери из hero/hero.blend цеха (append), заново не моделируй; если её нет — "
+    "смоделируй один раз (простые формы: сферы/капсулы, toon-материал) и сохрани в hero/hero.blend.\n"
+    "- Сцены объёмные: пол/стены/реквизит простыми 3D-формами, toon-материалы (2–3 ступени тени), мягкий свет, "
+    "лёгкий контур, движение камеры для ощущения объёма.\n"
+    "- БЕРЕГИ ПАМЯТЬ (на ПК её мало, иначе рендер убьёт нехватка памяти): рендери ПО ОДНОЙ сцене, кадры сразу в frames/; "
+    "после каждой сцены очищай данные (удаляй объекты + bpy.ops.outliner.orphans_purge(do_recursive=True)); не держи все "
+    "кадры в памяти; тяжёлые текстуры не грузи (бери цвет/материал); разрешение ровно 1080×1920; один процесс Blender за раз.\n"
+    "- Сначала отрендери 2–3 проверочных кадра и посмотри их, потом весь ролик. Собери ffmpeg h264_nvenc (видеокарта): "
+    "озвучка, тихая музыка без авторских прав, крупные субтитры. Итог: final.mp4 + cover.jpg (яркий кадр с героем).\n"
     "- Если Blender ещё не установлен — напиши об этом, офис поставит его сам.\n"
 )
 
@@ -2229,7 +2240,10 @@ def finish_stage(w: dict, it: dict, res: dict):
         with open(ws_dir(w["id"]) / "bible.md", "a", encoding="utf-8") as fh:
             fh.write(f"\n\n## {dt.datetime.now():%d.%m.%Y} — {it.get('title') or it['id']}\n" +
                      bu.read_text(encoding="utf-8", errors="replace").strip()[:6000] + "\n")
-        bu.rename(d / f"bible_update_{si}.md")
+        try:
+            os.replace(bu, d / f"bible_update_{si}.md")   # перезапись, не падаем если файл уже есть (переработка)
+        except OSError:
+            bu.unlink(missing_ok=True)
     if res.get("ok"):
         fx = re.search(r"ИСПРАВЛЕНО:\s*(.+?)(?:\n\s*\n|\nУРОК:|$)", text, re.S)
         fixed = False
@@ -2245,17 +2259,28 @@ def finish_stage(w: dict, it: dict, res: dict):
     it["pid"] = 0
     lim = None if res.get("ok") else _limit_reset(text)
     if lim:
-        # ИИ упёрся в лимит подписки — это не ошибка ролика: ждём сброса и продолжаем сами
-        it["status"], it["retry_at"] = "queued", lim.isoformat(timespec="minutes")
-        it["error"] = f"ИИ упёрся в лимит подписки — продолжу сам после {lim:%H:%M}"
-        _staff(w, si, f"жду сброса лимита ИИ до {lim:%H:%M}", 60)
-        log(f"{w['name']}: лимит ИИ — «{s['name']}» продолжится после {lim:%H:%M}")
+        it["limit_waits"] = it.get("limit_waits", 0) + 1
+        if it["limit_waits"] > 6:
+            # этап слишком долго не проходит (лимиты ИИ или нехватка памяти) — не крутим бесконечно, зовём владельца
+            it["status"], it["error"] = "failed", "этап долго не проходит (лимиты ИИ или мало памяти) — нужна твоя проверка"
+            it.pop("retry_at", None)
+            _staff(w, si, "завис на лимитах/памяти — нужна проверка", 300)
+            log(f"{w['name']}: этап «{s['name']}» завис ({it['limit_waits']} ожиданий лимита) — остановил, зову владельца")
+            _notify(f"🏭 {w['name']}: «{it.get('title') or 'ролик'}» застрял на этапе «{s['name']}» (лимиты ИИ или мало памяти). Нужна твоя проверка в офисе.")
+        else:
+            # ИИ упёрся в лимит подписки — это не ошибка ролика: ждём сброса и продолжаем сами
+            it["status"], it["retry_at"] = "queued", lim.isoformat(timespec="minutes")
+            it["error"] = f"ИИ упёрся в лимит подписки — продолжу сам после {lim:%H:%M}"
+            _staff(w, si, f"жду сброса лимита ИИ до {lim:%H:%M}", 60)
+            log(f"{w['name']}: лимит ИИ — «{s['name']}» продолжится после {lim:%H:%M}")
     elif not res.get("ok"):
         it["tries"] = it.get("tries", 0) + 1
         it["error"] = text[-600:] or "этап не получился"
         it["status"] = "queued" if it["tries"] < 2 else "failed"
         _staff(w, si, f"не получилось: {it['error'][:80]}", 60)
         log(f"{w['name']}: этап «{s['name']}» не получился ({it['tries']}) — {it['error'][:120]}")
+        if it["status"] == "failed":
+            _notify(f"🏭 {w['name']}: «{it.get('title') or 'ролик'}» — этап «{s['name']}» не прошёл: {it['error'][:110]}. Нужна твоя проверка в офисе.")
     else:
         it["tries"] = 0
         if s.get("approve"):
@@ -2302,6 +2327,12 @@ def _limit_reset(text: str):
 def advance(w: dict, it: dict):
     it["stage"] += 1
     it["error"] = ""
+    it["tries"] = 0
+    it["limit_waits"] = 0
+    it.pop("retry_at", None)
+    it.pop("limit_requeued", None)
+    it.pop("mem_waits", None)
+    it.pop("mem_noted", None)
     if it["stage"] >= len(w["stages"]):
         it["status"] = "done"
         it["stage"] = len(w["stages"]) - 1
@@ -2702,8 +2733,24 @@ def tick():
     elif free and free >= 1100:
         STATE["lowmem_note"] = False
     for _, _, w, it in queue[:slots]:
+        s = w["stages"][it["stage"]]
+        heavy = style_engine(w) == "blender" and bool(
+            re.search(r"анимац|монтаж|сцен|рисуй|render|blender|рендер", (s.get("name", "") + " " + s.get("do", "")).lower()))
+        if heavy and free and free < 1200:          # объёмный 3D-рендер требует памяти — иначе процесс убьёт нехватка ОЗУ
+            it["mem_waits"] = it.get("mem_waits", 0) + 1
+            if it["mem_waits"] == 25 and not it.get("mem_noted"):
+                it["mem_noted"] = True
+                item_save(w["id"], it)
+                _notify(f"🏭 {w['name']}: «{it.get('title') or 'ролик'}» ждёт свободной оперативной памяти для объёмного 3D-рендера. "
+                        f"Закрой лишние программы — или выбери лёгкий стиль (Стикман/Дудл/Комикс) в «🎨 Стиль», он рисуется без видеокарты.")
+            if not STATE.get("lowmem_note"):
+                STATE["lowmem_note"] = True
+                log(f"мало памяти ({free} МБ) для 3D-рендера «{s['name']}» — подождёт, пока освободится")
+            continue
         try:
             start_stage(w, it)
+            if free:
+                free = max(0, free - (900 if heavy else 400))   # стартовавший этап займёт память — не запускаем ещё тяжёлый
         except Exception as e:
             it["status"], it["error"] = "failed", f"не запустился: {e}"[:400]
             item_save(w["id"], it)

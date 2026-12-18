@@ -28,7 +28,7 @@ STATE = {"busy": False, "msg": "", "update": None, "checked": 0}
 NOWIN = 0x08000000 if os.name == "nt" else 0
 
 # код офиса (только эти файлы приходят обновлением)
-CODE = ["office.py", "studio_ws.py", "office_dist.py", "office3d.html", "studio.html", "index.html", "tiktok_worker.py",
+CODE = ["office.py", "studio_ws.py", "office_dist.py", "home.html", "office3d.html", "studio.html", "index.html", "tiktok_worker.py",
         "youtube_worker.py", "longvid.py", "tts_setup.py", "ig_login.py", "ig_probe.py", "ig_fetch.py", "ig_publish.py", "banner_dl.py",
         "bleep.py", "budget_check.py", "ext_prep.py", "start_office.bat", "stop_office_force.bat", "office_license.py",
         "activate.html", "license_public.txt", "contacts.json", "revoked.json", "migrate_helper.py", "launcher.pyw",

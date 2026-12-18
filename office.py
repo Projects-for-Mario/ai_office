@@ -5737,7 +5737,10 @@ class Handler(BaseHTTPRequestHandler):
             _page = ("studio.html" if u.path.startswith("/studio")
                      else "office3d.html" if u.path in ("/3d", "/office3d.html")
                      else "home.html")
-            body = (BASE / _page).read_bytes()
+            _pf = BASE / _page
+            if not _pf.exists():          # защита: если нового экрана нет в поставке — не падаем, открываем 3D-офис
+                _pf = BASE / "office3d.html"
+            body = _pf.read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")

@@ -1589,10 +1589,15 @@ async function showVersion(){ try { const d = await (await fetch('/api/changelog
 showVersion();
 function updMsg(t, d){ const b = document.getElementById('offBox'); b.style.display = 'grid'; document.getElementById('offA').style.display = 'none';
   document.getElementById('offT').textContent = t; document.getElementById('offD').innerHTML = d; }
+async function fetchT(u, o, ms){   // fetch с таймаутом — чтобы окно не висело, когда офис подтормаживает
+  const c = new AbortController(), t = setTimeout(() => c.abort(), ms || 15000);
+  try { return await fetch(u, Object.assign({signal: c.signal}, o || {})); } finally { clearTimeout(t); }
+}
 async function doUpdate(){
   updMsg('🔄 Проверяю обновления…', 'Секунду.');
   let srv = UPD;
-  try { await fetch('/api/ws/dist_check', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}); const d = await (await fetch('/api/dist', {cache:'no-store'})).json(); srv = d.update || srv; } catch {}
+  try { await fetchT('/api/ws/dist_check', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}, 15000); } catch {}
+  try { const d = await (await fetchT('/api/dist', {cache:'no-store'}, 8000)).json(); srv = d.update || srv; } catch {}
   if (!srv) { updMsg('🔄 Обновляю экран…', 'Новых версий на сервере нет — просто перезагружаю окно.'); setTimeout(() => location.reload(), 600); return; }
   const want = srv.version;
   updMsg('⬇️ Ставлю версию ' + verStr(want) + '…', (srv.notes ? srv.notes + '<br><br>' : '') + 'Агенты продолжают работать. Офис перезапустится сам — окно обновится автоматически.');

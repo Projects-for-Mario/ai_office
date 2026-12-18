@@ -399,6 +399,12 @@ async function wsAct(ws, action, id, text){
   if (CURITEM && id) openItem(ws, id); else route();
 }
 
+function sendRework(ws, id){
+  const c = $('#cmt'); const t = (c && c.value || '').trim();
+  if (!t){ if (c){ c.focus(); c.style.borderColor = 'var(--warn)'; c.placeholder = 'Напиши, что поправить — без замечания на переделку не отправить'; } toast('Напиши, что поправить'); return; }
+  wsAct(ws, 'redo', id, t);
+}
+
 // ---------------- доработка цеха по описанию
 let TUNE = null;
 function tuneBox(ws){
@@ -606,11 +612,10 @@ async function openItem(ws, id){
       <label style="margin-top:0">✍️ Что поправить? Напиши замечание сотруднику</label>
       <textarea id="cmt" placeholder="Например: «на последних кадрах звук взрыва искажён — убери искажение», «голос ниже и медленнее», «субтитры крупнее», «концовку смешнее»"></textarea>
       <div class="row" style="margin-top:10px">
-        ${['review', 'owner'].includes(st) ? `<button class="btn ok" onclick="wsAct('${ws}','approve','${id}',$('#cmt').value)">✅ Всё хорошо — одобрить</button>` : ''}
-        <button class="btn go" onclick="wsAct('${ws}','redo','${id}',$('#cmt').value)" title="Текущий сотрудник переделает этот этап с учётом замечания">↻ Переделать этот этап</button>
-        ${it.stage > 0 ? `<button class="btn" onclick="wsAct('${ws}','back','${id}',$('#cmt').value)" title="Вернуть на прошлый этап — например, если дело в звуке или монтаже раньше">⬅ Вернуть на прошлый этап</button>` : ''}
+        ${['review', 'owner'].includes(st) ? `<button class="btn ok" onclick="wsAct('${ws}','approve','${id}',$('#cmt').value)">✅ Одобрить</button>` : ''}
+        <button class="btn go" onclick="sendRework('${ws}','${id}')" title="Напиши замечание выше — сотрудник переделает ролик с учётом него">✍️ Отправить на переделку</button>
       </div>
-      <div class="muted" style="margin-top:8px">💡 «Переделать этот этап» — правит текущий сотрудник (${esc(s.who || '—')}). «Вернуть на прошлый этап» — если проблема появилась раньше (звук, монтаж, сценарий).</div>
+      <div class="muted" style="margin-top:8px">💡 Напиши выше, что поправить, и нажми «Отправить на переделку» — ${esc(s.who || 'сотрудник')} переделает ролик с учётом замечания.</div>
     </div>
     ${vids.length && ['review', 'owner'].includes(st) ? `<div class="card" style="margin-top:12px;border-color:var(--accent)">
       <b style="font-size:15px">🖼 Обложка перед публикацией</b>

@@ -135,6 +135,7 @@
     <span class="clock" id="clock">--:--</span>
     <button class="tbtn" id="btnTheme" title="Сменить цвета">🎨 Тема</button>
     <button class="tbtn" id="btn3d" title="Открыть объёмный 3D-офис (тяжелее по памяти)">🧊 3D-офис</button>
+    <button class="tbtn" id="btnOff" title="Выключить офис — остановить агентов, загрузки и рендеры">⏻ Выключить</button>
   </div>
 
   <div class="body">
@@ -245,6 +246,12 @@ $("#nav").addEventListener("click", e => {
 });
 $("#btn3d").onclick = () => location.href = "/3d";
 $("#btnTheme").onclick = cycleTheme;
+$("#btnOff").onclick = async () => {
+  if (!confirm("Выключить офис? Остановятся агенты, загрузки и рендеры роликов.")) return;
+  try { await post("/api/shutdown", {}); } catch(e) {}
+  if (TIMER) clearInterval(TIMER);
+  document.body.innerHTML = '<div style="color:var(--txt);font:17px system-ui;padding:60px;text-align:center">⏻ Офис выключается…<div style="color:var(--muted);font-size:14px;margin-top:10px">Можно закрыть это окно. Чтобы снова запустить — ярлык «ИИ-офис» на рабочем столе.</div></div>';
+};
 document.addEventListener("click", e => { const b = e.target.closest("[data-go]"); if (b) location.href = b.dataset.go; });
 
 /* ---------- Статус цеха ---------- */

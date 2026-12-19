@@ -1325,8 +1325,17 @@ async function officeStats(){                 // та же статистика,
   }catch(e){}
 }
 async function restartOffice(){
-  if (!confirm('Перезапустить офис? Окно и сервер поднимутся заново, агенты продолжат работу.')) return;
-  try { await post('/api/office/restart', {}); toast('Офис перезапускается…'); $('#view').innerHTML = '<div style="padding:60px;text-align:center;color:var(--ink);font:17px system-ui">🔄 Офис перезапускается…<div style="color:var(--muted);font-size:14px;margin-top:10px">Окно поднимется само через несколько секунд.</div></div>'; } catch(e){}
+  if (!confirm('Перезапустить офис? Сервер поднимется заново, агенты продолжат работу.')) return;
+  try { await post('/api/office/restart', {}); } catch(e){}
+  $('#view').innerHTML = '<div style="padding:60px;text-align:center;color:var(--ink);font:17px system-ui">🔄 Офис перезапускается…<div style="color:var(--muted);font-size:14px;margin-top:10px">Страница обновится сама через несколько секунд.</div></div>';
+  // ждём, пока новый бэкенд поднимется, затем перезагружаем страницу (без этого окно зависало на сообщении)
+  let n = 0;
+  const tryReload = async () => {
+    n++;
+    try { const r = await fetch('/api/whoami', { cache: 'no-store' }); if (r.ok) { location.reload(); return; } } catch (e) {}
+    if (n < 40) setTimeout(tryReload, 1500);
+  };
+  setTimeout(tryReload, 3000);
 }
 async function shutdownOffice(){
   if (!confirm('Выключить офис? Агенты, загрузки и рендеры остановятся.')) return;

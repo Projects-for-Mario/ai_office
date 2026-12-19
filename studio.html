@@ -7,7 +7,7 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite'];var c=
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ИИ-студия</title>
 <style>
-  :root { --bg:#15131d; --card:#1f1c2b; --card2:#262236; --ink:#ececf6; --muted:#9a96b0; --line:#2e2a40; --accent:#6c5ce7; --accent2:#8b7cff; --ok:#55efc4; --warn:#e17055; --rev:#fdcb6e; }
+  :root { --bg:#0e0c15; --card:#1a1626; --card2:#211c30; --ink:#ECEAF3; --muted:#9a93b5; --line:#2c2740; --accent:#8b5cf6; --accent2:#a78bfa; --ok:#34d399; --warn:#f6c652; --rev:#fdcb6e; }
   [data-theme="red"]      { --bg:#0a0a0a; --card:#161616; --card2:#1d1d1d; --ink:#ffffff; --muted:#b4b4b4; --line:#2a2a2a; --accent:#e11d2a; --accent2:#f43f4b; }
   [data-theme="ocean"]    { --bg:#0a1018; --card:#121b2b; --card2:#182438; --ink:#eaf1fb; --muted:#8ea3bf; --line:#243247; --accent:#2f6df6; --accent2:#5b8dff; }
   [data-theme="emerald"]  { --bg:#081210; --card:#0f2220; --card2:#15302b; --ink:#e8f5ef; --muted:#8fb6ab; --line:#203f39; --accent:#10b981; --accent2:#34d399; }
@@ -108,14 +108,13 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite'];var c=
 <body>
 <aside class="sidebar">
   <b class="brand"><span class="mark">▶</span>ИИ-офис</b>
-  <a class="nav" href="/">🏠 Главная</a>
-  <button class="nav" onclick="go('')">🏭 Цеха</button>
-  <button class="nav" onclick="go('new')">➕ Новый цех</button>
-  <button class="nav" onclick="go('tools')">🧰 Склад</button>
-  <button class="nav" onclick="go('office')">⚙ Офис и обновления</button>
+  <button class="nav" onclick="location.href='/'"><span class="ic">🏭</span>Цеха</button>
+  <button class="nav" onclick="go('tools')"><span class="ic">📦</span>Склад</button>
+  <button class="nav" onclick="location.href='/#settings'"><span class="ic">⚙️</span>Настройки</button>
+  <button class="nav" onclick="go('office')"><span class="ic">🔄</span>Обновления</button>
   <span class="sp"></span>
   <span id="setupMsg" class="muted" style="color:#ffeaa7;padding:0 10px"></span>
-  <button class="nav" onclick="cycleTheme()" title="Сменить цвета">🎨 Тема</button>
+  <button class="nav" onclick="cycleTheme()" title="Сменить цвета"><span class="ic">🎨</span>Тема</button>
 </aside>
 <main id="view">Загрузка…</main>
 
@@ -720,7 +719,11 @@ async function coverGen(ws, id){
 async function coverReset(ws, id){
   const r = await post('/api/ws/cover_reset', { ws, id }); toast(r.msg); openItem(ws, id);
 }
-function closeItem(){ $('#itemModal').classList.remove('open'); CURITEM = null; route(); }
+function closeItem(){
+  const m = $('#itemModal');
+  m.querySelectorAll('video,audio').forEach(v => { try { v.pause(); v.removeAttribute('src'); v.load(); } catch(e){} });
+  m.classList.remove('open'); $('#itemBox').innerHTML = ''; CURITEM = null; route();
+}
 
 // ---------------- настройки цеха / редактор этапов
 function stageEditor(stages){
@@ -1204,7 +1207,7 @@ async function viewOffice(){
   const d = await api('/api/dist');
   const v = d.version || {};
   $('#view').innerHTML = `<h2>⚙ Офис и обновления</h2>
-    <div class="card"><b>Версия офиса: ${v.display || verStr(v.version) || '—'}</b> <span class="muted">${esc(v.date || '')}</span>
+    <div class="card"><b>Версия офиса: ${v.display || verStr(v.version) || '—'}</b> <span class="muted">${v.date && v.date.length >= 16 ? esc(v.date.slice(8,10)+'.'+v.date.slice(5,7)+'.'+v.date.slice(0,4)+' '+v.date.slice(11,16)) : esc(v.date || '')}</span>
       ${d.self ? '<p class="muted">Этот офис — <b>источник обновлений</b>: он сам не обновляется, а раздаёт новые версии другим.</p>'
                : `<p class="muted">${d.auto ? 'Обновления приходят и ставятся сами.' : 'Обновления ставятся по кнопке.'}</p>`}
       ${d.update ? `<p>🔔 Есть новая версия ${verStr(d.update.version)}: ${esc(d.update.notes || '')} <button class="btn go" onclick="distAct('dist_apply')">Обновить</button></p>` : ''}
@@ -1240,7 +1243,7 @@ async function viewOffice(){
       <div class="two"><div><label>Почта</label><input type="text" id="ctMail"></div><div><label>Цена / как купить</label><input type="text" id="ctPrice" placeholder="Например: бесплатно для своих / 20 € в месяц"></div></div>
       <label>Сайт</label><input type="text" id="ctSite">
       <div class="row" style="margin-top:8px"><button class="btn" onclick="ctSave()">💾 Сохранить контакты</button></div></div>` : ''}
-    ${(d.migrate || []).length ? `<h3>Переезд папок</h3><div class="card" style="white-space:pre-wrap;font-size:12.5px">${esc(d.migrate.join('\n'))}</div>` : ''}`;
+    `;
   if (d.self) lcLoad();
 }
 async function lcLoad(){

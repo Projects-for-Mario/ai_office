@@ -142,10 +142,9 @@
     <aside class="side">
       <nav class="nav" id="nav">
         <button data-view="shops" class="on"><span class="ic">🏭</span>Цеха</button>
-        <button data-go="/studio"><span class="ic">👥</span>Сотрудники</button>
-        <button data-go="/studio"><span class="ic">📦</span>Склад</button>
+        <button data-go="/studio#tools"><span class="ic">📦</span>Склад</button>
         <button data-view="settings"><span class="ic">⚙️</span>Настройки</button>
-        <button data-view="updates"><span class="ic">🔄</span>Обновления</button>
+        <button data-go="/studio#office"><span class="ic">🔄</span>Обновления</button>
       </nav>
       <div class="grow"></div>
       <div class="usage">
@@ -253,6 +252,9 @@ $("#btnOff").onclick = async () => {
   document.body.innerHTML = '<div style="color:var(--txt);font:17px system-ui;padding:60px;text-align:center">⏻ Офис выключается…<div style="color:var(--muted);font-size:14px;margin-top:10px">Можно закрыть это окно. Чтобы снова запустить — ярлык «ИИ-офис» на рабочем столе.</div></div>';
 };
 document.addEventListener("click", e => { const b = e.target.closest("[data-go]"); if (b) location.href = b.dataset.go; });
+function openFromHash(){ const h = location.hash.replace("#",""); if (h === "settings" || h === "updates") show(h); }
+openFromHash();
+window.addEventListener("hashchange", openFromHash);
 
 /* ---------- Статус цеха ---------- */
 function shopBadge(w){
@@ -284,7 +286,7 @@ function agentBadge(a){
   return {cls:"b-done", txt:"работает"};
 }
 // --- порядок цехов (перетаскивание мышкой, сохраняется) ---
-let DRAGGING = false, DRAG = null;
+let DRAGGING = false, DRAG = null, suppressClick = false;
 function orderGet(){ try { return JSON.parse(localStorage.getItem("aio_order") || "[]"); } catch(e){ return []; } }
 function orderApply(items){
   const ord = orderGet();
@@ -298,17 +300,40 @@ function orderSaveFromDom(box){
   const ids = [...box.querySelectorAll(".card[data-id]")].map(c => c.dataset.id);
   try { localStorage.setItem("aio_order", JSON.stringify(ids)); } catch(e){}
 }
+// Перетаскивание на pointer-событиях — надёжно в окне офиса (WebView2), в отличие от HTML5 drag.
+// Короткое касание = открыть цех (клик), движение = изменить порядок (по горизонтали и вертикали).
 function dragify(card, box){
-  card.draggable = true;
   card.title = "Перетащи, чтобы изменить порядок";
-  card.addEventListener("dragstart", e => { DRAG = card; DRAGGING = true; card.style.opacity = "0.45"; e.dataTransfer.effectAllowed = "move"; });
-  card.addEventListener("dragend", () => { if (DRAG) DRAG.style.opacity = ""; DRAG = null; DRAGGING = false; orderSaveFromDom(box); });
-  card.addEventListener("dragover", e => {
-    e.preventDefault();
-    if (!DRAG || DRAG === card) return;
-    const r = card.getBoundingClientRect();
-    const before = e.clientX < r.left + r.width / 2;
-    box.insertBefore(DRAG, before ? card : card.nextSibling);
+  card.addEventListener("pointerdown", e => {
+    if (e.button !== 0 || e.target.closest("button")) return;
+    const sx = e.clientX, sy = e.clientY;
+    let dragging = false;
+    const onMove = ev => {
+      if (!dragging){
+        if (Math.abs(ev.clientX - sx) < 6 && Math.abs(ev.clientY - sy) < 6) return;
+        dragging = true; DRAGGING = true; card.style.opacity = "0.5"; card.style.cursor = "grabbing";
+      }
+      const tgt = (document.elementFromPoint(ev.clientX, ev.clientY) || {}).closest
+                ? document.elementFromPoint(ev.clientX, ev.clientY).closest(".card[data-id]") : null;
+      if (tgt && tgt !== card && tgt.parentNode === box){
+        const r = tgt.getBoundingClientRect();
+        const before = ev.clientY < r.top + r.height / 2
+                    || (Math.abs(ev.clientY - (r.top + r.height / 2)) < r.height / 2 && ev.clientX < r.left + r.width / 2);
+        box.insertBefore(card, before ? tgt : tgt.nextSibling);
+      }
+    };
+    const onUp = () => {
+      document.removeEventListener("pointermove", onMove);
+      document.removeEventListener("pointerup", onUp);
+      card.style.opacity = ""; card.style.cursor = "pointer";
+      if (dragging){
+        DRAGGING = false;
+        orderSaveFromDom(box);
+        suppressClick = true; setTimeout(() => { suppressClick = false; }, 60);
+      }
+    };
+    document.addEventListener("pointermove", onMove);
+    document.addEventListener("pointerup", onUp);
   });
 }
 function wsCard(w, box){
@@ -332,7 +357,7 @@ function wsCard(w, box){
   card.querySelector("[data-open]").onclick = openWs;
   card.querySelector("[data-cfg]").onclick = () => location.href = "/studio#ws/" + encodeURIComponent(w.id) + "/settings";
   card.style.cursor = "pointer";
-  card.addEventListener("click", e => { if (!e.target.closest("button")) openWs(); });
+  card.addEventListener("click", e => { if (!suppressClick && !e.target.closest("button")) openWs(); });
   card.querySelector("[data-toggle]").onclick = async (ev) => {
     ev.target.disabled = true;
     await post("/api/ws/action", {ws: w.id, action: w.active ? "pause" : "resume"});
@@ -361,7 +386,7 @@ function agCard(a, box){
   const openAg = () => location.href = "/classic?embed=1#go=agent:" + encodeURIComponent(a.id) + ":overview";
   card.querySelector("[data-open]").onclick = openAg;
   card.style.cursor = "pointer";
-  card.addEventListener("click", e => { if (!e.target.closest("button")) openAg(); });
+  card.addEventListener("click", e => { if (!suppressClick && !e.target.closest("button")) openAg(); });
   card.querySelector("[data-toggle]").onclick = async (ev) => {
     ev.target.disabled = true;
     await post("/api/action", {agent: a.id, action: a.running ? "stop" : "start"});

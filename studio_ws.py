@@ -148,6 +148,15 @@ def remotion_dir() -> Path:
     return Path(cfg().get("REMOTION_DIR", str(BASE / "remotion_studio")))
 
 
+def sculta_dir() -> Path:
+    return TOOLS / "sculta"
+
+
+def sculta_bin() -> Path:
+    d = sculta_dir() / "node_modules" / ".bin"
+    return d / ("sculta-3d.cmd" if os.name == "nt" else "sculta-3d")
+
+
 # ======================================================================= видеокарта и Blender
 GPU: dict = {}
 
@@ -406,6 +415,13 @@ def builtin_tools() -> list[dict]:
          "how": f"Проект: {rd} (там есть node_modules). Свою композицию делай в отдельной папке ролика, не ломая проект студии: "
                 f"скопируй package.json/remotion.config, сделай ссылку node_modules → {rd}\\node_modules "
                 f"(cmd /c mklink /J node_modules \"{rd}\\node_modules\"), рендер: npx remotion render <id> out.mp4."},
+        {"id": "sculta", "emoji": "🧊", "name": "3D-модели Sculta (без видеокарты)", "ok": sculta_bin().exists(),
+         "what": "быстрое 3D-моделирование без видеокарты: делает 3D-модели (.glb/.obj/.stl) и статичные картинки-превью "
+                 "(4 вида или один ракурс). Лёгкая альтернатива Blender для реквизита, предметов и статичных 3D-кадров. "
+                 "НЕ умеет анимацию и видео — для движения нужен ffmpeg/Remotion/Blender",
+         "how": f'Язык модели узнать: "{sculta_bin()}" spec   (темы: "{sculta_bin()}" spec -t scene). '
+                f'Собрать модель и превью: "{sculta_bin()}" eval --out деталь.glb --render превью.png --size 512 скрипт.sculta '
+                f'(вид: --view quad|front|iso). Пример скрипта: part = box(1,1,0.6) | bevel(all,0.08,2) | color(0.2,0.6,1)'},
         {"id": "stock", "emoji": "🗂", "name": "Стоковые видео и фото Pixabay", "ok": bool(_pixabay()),
          "what": "бесплатные футажи/фото по ключевым словам (лицензия Pixabay — можно в соцсетях)",
          "how": "Ключ в переменной окружения PIXABAY_KEY (не выводи его). API: https://pixabay.com/api/videos/?key=…&q=…"},
@@ -567,7 +583,7 @@ def _pixabay() -> str:
         return ""
 
 
-INSTALLABLE = {"blender", "voice_clone", "contentskills", "jarvis", "hyperframes", "remotion_skills", "video_effects", "ffmpeg_skill", "find_skills"}
+INSTALLABLE = {"blender", "voice_clone", "contentskills", "jarvis", "hyperframes", "remotion_skills", "video_effects", "ffmpeg_skill", "find_skills", "sculta"}
 TESTABLE = {"p5brush"}
 
 
@@ -739,6 +755,41 @@ def _node_ok() -> tuple[str, int]:
             except Exception:
                 continue
     return "", 0
+
+
+def sculta_install() -> str:
+    """Ставит 3D-движок Sculta (npm sculta-3d) в склад инструментов, в фоне."""
+    if STATE.get("install", "").startswith("⏳"):
+        return STATE["install"]
+
+    def run():
+        logf = BASE / "tools" / "sculta_install.log"
+        logf.parent.mkdir(parents=True, exist_ok=True)
+        lg = open(logf, "a", encoding="utf-8")
+
+        def say(m):
+            STATE["install"] = m
+            lg.write(time.strftime("%d.%m %H:%M:%S  ") + m + "\n"); lg.flush()
+        try:
+            node, ver = _node_ok()
+            if not node:
+                say("⚠️ Sculta: нужен Node.js — поставь Node.js LTS с nodejs.org и нажми «Установить» ещё раз")
+                return
+            d = sculta_dir(); d.mkdir(parents=True, exist_ok=True)
+            say("⏳ Sculta: ставлю 3D-движок через npm…")
+            cmd = ["npm", "install", "sculta-3d", "--no-fund", "--no-audit", "--loglevel=error"]
+            if os.name == "nt":
+                cmd = ["cmd", "/c", *cmd]
+            subprocess.run(cmd, cwd=str(d), stdout=lg, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                           timeout=1800, creationflags=NOWIN)
+            if sculta_bin().exists():
+                say("✅ Sculta установлена — агенты могут делать 3D-модели и превью без видеокарты")
+            else:
+                say("⚠️ Sculta: установка не завершилась — см. tools/sculta_install.log")
+        except Exception as e:
+            say(f"⚠️ Sculta: ошибка установки — {str(e)[:160]}")
+    threading.Thread(target=run, daemon=True).start()
+    return "⏳ Ставлю Sculta…"
 
 
 SKILLS_DIR = Path.home() / ".claude" / "skills"   # скиллы агентов (Claude Code читает их отсюда)
@@ -1083,6 +1134,8 @@ def tool_install(tid: str) -> str:
         return O["tts_setup_run"]()
     if tid == "jarvis":
         return jarvis_install()
+    if tid == "sculta":
+        return sculta_install()
     if tid in SKILL_TOOLS:
         return _skill_install(tid)
     if tid != "contentskills":

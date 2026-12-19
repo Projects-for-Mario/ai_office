@@ -7,30 +7,43 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite'];var c=
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ИИ-студия</title>
 <style>
-  :root { --bg:#0e0c15; --card:#1a1626; --card2:#211c30; --ink:#ECEAF3; --muted:#9a93b5; --line:#2c2740; --accent:#8b5cf6; --accent2:#a78bfa; --ok:#34d399; --warn:#f6c652; --rev:#fdcb6e; }
-  [data-theme="red"]      { --bg:#0a0a0a; --card:#161616; --card2:#1d1d1d; --ink:#ffffff; --muted:#b4b4b4; --line:#2a2a2a; --accent:#e11d2a; --accent2:#f43f4b; }
-  [data-theme="ocean"]    { --bg:#0a1018; --card:#121b2b; --card2:#182438; --ink:#eaf1fb; --muted:#8ea3bf; --line:#243247; --accent:#2f6df6; --accent2:#5b8dff; }
-  [data-theme="emerald"]  { --bg:#081210; --card:#0f2220; --card2:#15302b; --ink:#e8f5ef; --muted:#8fb6ab; --line:#203f39; --accent:#10b981; --accent2:#34d399; }
-  [data-theme="graphite"] { --bg:#0c0d10; --card:#171a20; --card2:#1e222a; --ink:#eef1f6; --muted:#9aa3b2; --line:#2a2f3a; --accent:#5b8dff; --accent2:#89abff; }
+  :root { --bg:#0e0c15; --bg2:#15121d; --card:#1a1626; --card2:#211c30; --ink:#ECEAF3; --muted:#9a93b5; --line:#2c2740; --accent:#8b5cf6; --accent2:#a78bfa; --ok:#34d399; --warn:#f6c652; --rev:#fdcb6e; }
+  [data-theme="red"]      { --bg:#0a0a0a; --bg2:#101010; --card:#161616; --card2:#1d1d1d; --ink:#ffffff; --muted:#b4b4b4; --line:#2a2a2a; --accent:#e11d2a; --accent2:#f43f4b; }
+  [data-theme="ocean"]    { --bg:#0a1018; --bg2:#0e1521; --card:#121b2b; --card2:#182438; --ink:#eaf1fb; --muted:#8ea3bf; --line:#243247; --accent:#2f6df6; --accent2:#5b8dff; }
+  [data-theme="emerald"]  { --bg:#081210; --bg2:#0b1a16; --card:#0f2220; --card2:#15302b; --ink:#e8f5ef; --muted:#8fb6ab; --line:#203f39; --accent:#10b981; --accent2:#34d399; }
+  [data-theme="graphite"] { --bg:#0c0d10; --bg2:#121318; --card:#171a20; --card2:#1e222a; --ink:#eef1f6; --muted:#9aa3b2; --line:#2a2f3a; --accent:#5b8dff; --accent2:#89abff; }
   * { box-sizing:border-box; }
-  html,body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.5 "Segoe UI", system-ui, sans-serif; }
+  html,body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 "Segoe UI", system-ui, sans-serif; }
   a { color:var(--accent2); }
   ::-webkit-scrollbar { height:10px; width:10px; } ::-webkit-scrollbar-thumb { background:#3a3550; border-radius:6px; } ::-webkit-scrollbar-track { background:transparent; }
   body { display:flex; min-height:100vh; align-items:flex-start; }
-  .sidebar { position:sticky; top:0; height:100vh; width:208px; flex:none; background:#120f1a; border-right:1px solid var(--line); display:flex; flex-direction:column; gap:4px; padding:14px 10px; overflow-y:auto; z-index:5; }
-  .sidebar .brand { font-size:16px; letter-spacing:.3px; padding:6px 8px 14px; display:flex; align-items:center; gap:9px; }
-  .sidebar .brand .mark { width:30px; height:30px; border-radius:9px; display:grid; place-items:center; background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#fff; font-size:15px; flex:none; }
+  .sidebar { position:sticky; top:0; height:100vh; width:232px; flex:none; background:var(--bg2); border-right:1px solid var(--line); display:flex; flex-direction:column; gap:4px; padding:14px 12px; overflow-y:auto; z-index:5; }
+  .sidebar .brand { font-size:18px; font-weight:800; letter-spacing:.2px; padding:4px 6px 14px; display:flex; align-items:center; gap:8px; }
+  .sidebar .brand .logo { display:flex; align-items:center; gap:10px; }
+  .sidebar .brand .mark { width:34px; height:34px; border-radius:10px; display:grid; place-items:center; background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#fff; font-size:17px; flex:none; }
+  .sidebar .ver { font-size:12px; font-weight:400; color:var(--accent2); border:1px solid var(--line); border-radius:999px; padding:2px 9px; background:var(--card); }
+  .h1 { font-size:23px; font-weight:800; margin:2px 0 4px; color:var(--accent); }
+  .h1 b, .h1 span { color:var(--accent2); }
+  .sub { color:var(--muted); margin:0 0 20px; font-size:14px; }
   .sidebar .sp { flex:1; }
-  .sidebar .nav { border:0; border-radius:10px; padding:10px 12px; font-weight:700; cursor:pointer; background:transparent; color:var(--ink); font-size:13.5px; text-align:left; text-decoration:none; display:block; width:100%; transition:background .1s; }
-  .sidebar .nav:hover { background:#ffffff14; }
-  .sidebar .nav.sel { background:var(--accent); color:#fff; }
+  .sidebar .nav { display:flex; align-items:center; gap:12px; border:0; border-radius:12px; padding:11px 13px; font-weight:600; cursor:pointer; background:transparent; color:var(--muted); font-size:15px; text-align:left; text-decoration:none; width:100%; transition:background .1s; }
+  .sidebar .nav .ic { width:22px; text-align:center; font-size:17px; }
+  .sidebar .nav:hover { background:var(--card); color:var(--ink); }
+  .sidebar .nav.sel { background:var(--card2); color:var(--ink); box-shadow:inset 0 0 0 1px var(--line); }
+  .sidebar .usage { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px 13px; margin-top:8px; }
+  .sidebar .usage h4 { margin:0 0 9px; font-size:12px; letter-spacing:.4px; color:var(--muted); text-transform:uppercase; font-weight:700; }
+  .sidebar .urow { display:flex; justify-content:space-between; align-items:center; font-size:13px; padding:3px 0; color:var(--ink); }
+  .sidebar .urow .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:7px; }
+  .sidebar .sfoot { display:flex; flex-direction:column; gap:6px; margin-top:10px; }
+  .sidebar .tbtn { display:flex; align-items:center; gap:7px; background:var(--card); border:1px solid var(--line); border-radius:11px; padding:9px 13px; color:var(--ink); cursor:pointer; width:100%; text-align:left; font-weight:600; font-size:13.5px; }
+  .sidebar .tbtn:hover { border-color:var(--accent); }
   @media (max-width:760px){ body{display:block} .sidebar{position:sticky;flex-direction:row;flex-wrap:wrap;width:auto;height:auto;border-right:0;border-bottom:1px solid var(--line)} .sidebar .brand{display:none} .sidebar .sp{display:none} .sidebar .nav{width:auto} }
   .btn { border:0; border-radius:10px; padding:8px 13px; font-weight:700; cursor:pointer; background:var(--card2); color:var(--ink); font-size:13px; transition:filter .1s, background .1s; }
   .btn:hover { filter:brightness(1.15); }
   .btn.go { background:linear-gradient(90deg,var(--accent2),var(--accent)); color:#fff; } .btn.ok { background:linear-gradient(90deg,#43e8b0,#1dd1a1); color:#06281f; } .btn.bad { background:#3a2130; color:#ff8da3; }
   .btn.ghost { background:transparent; border:1px solid var(--line); color:var(--muted); }
   header .btn { background:#ffffff14; color:#fff; } header .btn.sel { background:var(--accent); }
-  main { padding:18px; max-width:1420px; margin:0 auto; }
+  main { flex:1; min-width:0; overflow:auto; padding:22px 26px 40px; }
   h2 { margin:4px 0 14px; font-size:21px; } h3 { margin:18px 0 8px; font-size:15px; color:#cfc9ee; }
   .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:14px; }
   .card { background:var(--card); border-radius:16px; padding:16px; border:1px solid var(--line); }
@@ -107,14 +120,26 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite'];var c=
 </head>
 <body>
 <aside class="sidebar">
-  <b class="brand"><span class="mark">▶</span>ИИ-офис</b>
+  <div class="brand"><div class="logo"><span class="mark">▶</span>ИИ-офис</div><span class="ver" id="ver"></span></div>
   <button class="nav" onclick="location.href='/'"><span class="ic">🏭</span>Цеха</button>
   <button class="nav" onclick="go('tools')"><span class="ic">📦</span>Склад</button>
   <button class="nav" onclick="location.href='/#settings'"><span class="ic">⚙️</span>Настройки</button>
   <button class="nav" onclick="go('office')"><span class="ic">🔄</span>Обновления</button>
-  <span class="sp"></span>
-  <span id="setupMsg" class="muted" style="color:#ffeaa7;padding:0 10px"></span>
-  <button class="nav" onclick="cycleTheme()" title="Сменить цвета"><span class="ic">🎨</span>Тема</button>
+  <div class="sp" style="flex:1"></div>
+  <div class="usage">
+    <h4>Загрузка офиса</h4>
+    <div class="urow"><span><span class="dot" style="background:var(--warn)"></span>Ждут тебя</span><b id="u-wait">0</b></div>
+    <div class="urow"><span><span class="dot" style="background:var(--accent2)"></span>В работе</span><b id="u-work">0</b></div>
+    <div class="urow"><span><span class="dot" style="background:var(--muted)"></span>В очереди</span><b id="u-queue">0</b></div>
+    <div class="urow"><span><span class="dot" style="background:var(--ok)"></span>Готово</span><b id="u-done">0</b></div>
+    <div class="urow"><span><span class="dot" style="background:var(--accent)"></span>Каналов активно</span><b id="u-ch">0</b></div>
+  </div>
+  <span id="setupMsg" class="muted" style="color:#ffeaa7;padding:4px 6px 0;font-size:12px"></span>
+  <div class="sfoot">
+    <button class="tbtn" onclick="cycleTheme()" title="Сменить цвета">🎨 Тема</button>
+    <button class="tbtn" onclick="location.href='/3d'" title="Объёмный 3D-офис (тяжелее по памяти)">🧊 3D-офис</button>
+    <button class="tbtn" onclick="shutdownOffice()" title="Выключить офис">⏻ Выключить</button>
+  </div>
 </aside>
 <main id="view">Загрузка…</main>
 
@@ -838,8 +863,8 @@ function styleForm(w){
   const cur = (w && w.style_preset) || 'cartoon';
   const list = STYLES || [{id:'cartoon',emoji:'🎨',name:'Мультяшный',desc:''}];
   return `<details class="card" style="margin:14px 0;border-color:var(--accent)" open><summary style="cursor:pointer"><b style="font-size:16px">🎨 Стиль рисовки</b></summary>
-    <input type="hidden" id="f_style" value="${cur}">
-    <div class="row" style="gap:10px;flex-wrap:wrap;margin-top:10px">${list.map(p => `<div onclick="document.getElementById('f_style').value='${p.id}';document.querySelectorAll('.stpick').forEach(e=>e.style.borderColor='var(--line)');this.style.borderColor='var(--accent)'" class="stpick" data-id="${p.id}" style="cursor:pointer;border:2px solid ${p.id===cur?'var(--accent)':'var(--line)'};border-radius:10px;overflow:hidden;width:150px">
+    <input type="hidden" id="f_style_preset" value="${cur}">
+    <div class="row" style="gap:10px;flex-wrap:wrap;margin-top:10px">${list.map(p => `<div onclick="document.getElementById('f_style_preset').value='${p.id}';document.querySelectorAll('.stpick').forEach(e=>e.style.borderColor='var(--line)');this.style.borderColor='var(--accent)'" class="stpick" data-id="${p.id}" style="cursor:pointer;border:2px solid ${p.id===cur?'var(--accent)':'var(--line)'};border-radius:10px;overflow:hidden;width:150px">
       <img src="${SIMG[p.id]||''}" style="width:100%;display:block;aspect-ratio:16/9;object-fit:cover" loading="lazy">
       <div style="padding:5px 8px;font-size:13px"><b>${p.emoji} ${esc(p.name)}</b>${p.engine==='blender'?' 🎞':''}</div></div>`).join('')}</div>
     <div class="muted" style="margin-top:4px">Стиль можно сменить потом в цехе → «🎨 Стиль».</div></details>`;
@@ -1054,7 +1079,7 @@ function readForm(){
     duration: $('#f_duration').value, lang: $('#f_lang').value, auto_per_day: +$('#f_auto').value || 0, backlog: +$('#f_backlog').value || 2,
     publish: { tiktok: $('#f_tt').checked, youtube: $('#f_yt').checked, instagram: $('#f_ig').checked, instagram_agent: $('#f_ig_agent').value, times: $('#f_times').value, hashtags: $('#f_tags').value },
     inputs: { links: $('#f_in_links').checked, watch: $('#f_in_watch').checked },
-    style_preset: ($('#f_style') || {}).value || undefined,
+    style_preset: ($('#f_style_preset') || {}).value || undefined,
     ideas_mode: (document.querySelector('input[name=f_imode]:checked') || {}).value || 'auto',
     hero: { on: $('#f_hero_on').checked, name: $('#f_hero_name').value, desc: $('#f_hero_desc').value, img: HERO_IMG || '' },
     stages: readStages(), bible: $('#f_bible').value };
@@ -1064,6 +1089,7 @@ async function login(ws, platform){ const r = await post('/api/ws/login', { ws, 
 async function viewSettings(id){
   const d = await api('/api/ws/workshop?ws=' + id);
   if (!d.ws) { $('#view').innerHTML = 'Нет цеха'; return; }
+  if (isCartoon(d.ws)) { try { await loadStyles(id); } catch (e) {} }   // чтобы в «Стиль рисовки» всегда была полная сетка, а не запасной «Мультяшный»
   $('#view').innerHTML = `<div class="row" style="justify-content:space-between"><h2>⚙ ${esc(d.ws.emoji)} ${esc(d.ws.name)}</h2><button class="btn" onclick="go('ws/${id}')">← К роликам</button></div>
     <div class="card" style="margin-bottom:12px"><b>🎬 Как цех делает ролики</b>
       <div class="muted">Настрой, как выглядят и звучат ролики этого цеха.</div>
@@ -1178,7 +1204,7 @@ function renderToolGrid(){
 function viewTools(){
   const t = S.tools;
   const st = [S.install, S.tooltest].filter(Boolean).join(' · ');
-  $('#view').innerHTML = `<h2>🧰 Склад инструментов</h2><p class="muted">Всё, чем умеют пользоваться сотрудники цехов. ИИ-архитектор собирает цеха только из того, что здесь есть.</p>
+  $('#view').innerHTML = `<div class="h1">🧰 Склад инструментов</div><p class="sub">Всё, чем умеют пользоваться сотрудники цехов. ИИ-архитектор собирает цеха только из того, что здесь есть.</p>
     <div id="toolState" class="card" style="${st ? '' : 'display:none'}">${esc(st)}</div>
     <input type="text" id="toolQ" placeholder="🔎 Поиск по складу: название или назначение" value="${esc(STOCKQ)}" oninput="toolSearch(this.value)" style="width:100%;margin-bottom:12px">
     <div class="grid" id="toolGrid"></div>
@@ -1206,12 +1232,15 @@ async function addGh(){ const r = await post('/api/ws/tool_github', { url: $('#g
 async function viewOffice(){
   const d = await api('/api/dist');
   const v = d.version || {};
-  $('#view').innerHTML = `<h2>⚙ Офис и обновления</h2>
+  $('#view').innerHTML = `<div class="h1">⚙ Офис и обновления</div>
     <div class="card"><b>Версия офиса: ${v.display || verStr(v.version) || '—'}</b> <span class="muted">${v.date && v.date.length >= 16 ? esc(v.date.slice(8,10)+'.'+v.date.slice(5,7)+'.'+v.date.slice(0,4)+' '+v.date.slice(11,16)) : esc(v.date || '')}</span>
       ${d.self ? '<p class="muted">Этот офис — <b>источник обновлений</b>: он сам не обновляется, а раздаёт новые версии другим.</p>'
                : `<p class="muted">${d.auto ? 'Обновления приходят и ставятся сами.' : 'Обновления ставятся по кнопке.'}</p>`}
       ${d.update ? `<p>🔔 Есть новая версия ${verStr(d.update.version)}: ${esc(d.update.notes || '')} <button class="btn go" onclick="distAct('dist_apply')">Обновить</button></p>` : ''}
-      ${!d.self ? `<button class="btn" onclick="distAct('dist_check')">Проверить обновления</button>` : ''}</div>
+      <div class="row" style="margin-top:10px;gap:8px">
+        ${!d.self ? `<button class="btn" onclick="distAct('dist_check')">Проверить обновления</button>` : ''}
+        <button class="btn" onclick="restartOffice()" title="Перезапустить офис — окно и сервер поднимутся заново, агенты продолжат работу">🔄 Перезапустить офис</button>
+      </div></div>
     ${d.self ? `<h3>Раздать офис другим людям</h3>
     <div class="card"><p class="muted" style="margin-top:0">Собирается чистая копия: код, 3D-офис, студия, шаблоны цехов и агентов, склад (библиотека специалистов, навыки).
       <b>Без</b> твоих паролей, сессий, ботов, роликов, баз и настроек каналов — перед упаковкой каждый файл проверяется на ключи.
@@ -1279,7 +1308,56 @@ async function lcIssue(){
 }
 async function lcRevoke(id){ if (!confirm('Отозвать ключ #' + id + '? Офис у человека перестанет работать после ближайшего обновления.')) return; const r = await post('/api/license/revoke', { id }); toast(r.msg); lcLoad(); }
 async function ctSave(){ const r = await post('/api/license/contacts', { text: $('#ctText').value, telegram: $('#ctTg').value, discord: $('#ctDc').value, email: $('#ctMail').value, price: $('#ctPrice').value, site: $('#ctSite').value }); toast(r.msg); }
-async function distAct(a){ const r = await post('/api/ws/' + a, { notes: ($('#dNotes') || {}).value || '' }); toast(r.msg); setTimeout(viewOffice, 2000); }
+async function distAct(a){
+  const r = await post('/api/ws/' + a, { notes: ($('#dNotes') || {}).value || '' });
+  let msg = r.msg;
+  if (a === 'dist_check') {                       // не показываем сырой JSON — делаем понятную фразу
+    try { const j = JSON.parse(r.msg); msg = (j && j.update) ? '✅ Есть новая версия — ставится сама, подожди минуту' : '✔️ У тебя уже последняя версия'; }
+    catch (e) { msg = 'Проверка обновлений выполнена'; }
+  }
+  toast(msg); setTimeout(viewOffice, 2000);
+}
+
+async function officeStats(){                 // та же статистика, что на главном экране — для единого вида
+  try{
+    const s = await api('/api/state');
+    const ws = s.ws || [];
+    let wait=0, work=0, queue=0, done=0;
+    ws.forEach(w => { wait += (w.review||0); work += (w.working||[]).length; queue += (w.queued||0); done += (w.done||0); });
+    const set = (id,v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
+    set('u-wait',wait); set('u-work',work); set('u-queue',queue); set('u-done',done);
+    set('u-ch',(s.agents||[]).filter(a => a.running).length);
+  }catch(e){}
+}
+async function restartOffice(){
+  if (!confirm('Перезапустить офис? Сервер поднимется заново, агенты продолжат работу.')) return;
+  try { await post('/api/office/restart', {}); } catch(e){}
+  $('#view').innerHTML = '<div style="padding:60px;text-align:center;color:var(--ink);font:17px system-ui">🔄 Офис перезапускается…<div style="color:var(--muted);font-size:14px;margin-top:10px">Страница обновится сама через несколько секунд.</div></div>';
+  // ждём, пока новый бэкенд поднимется, затем перезагружаем страницу (без этого окно зависало на сообщении)
+  let n = 0;
+  const tryReload = async () => {
+    n++;
+    try { const r = await fetch('/api/whoami', { cache: 'no-store' }); if (r.ok) { location.reload(); return; } } catch (e) {}
+    if (n < 40) setTimeout(tryReload, 1500);
+  };
+  setTimeout(tryReload, 3000);
+}
+async function shutdownOffice(){
+  if (!confirm('Выключить офис? Агенты, загрузки и рендеры остановятся.')) return;
+  try { await post('/api/shutdown', {}); document.body.innerHTML = '<div style="color:var(--ink);font:17px system-ui;padding:60px;text-align:center">⏻ Офис выключается…<div style="color:var(--muted);font-size:14px;margin-top:10px">Можно закрыть окно. Запустить снова — ярлык «ИИ-офис».</div></div>'; } catch(e){}
+}
+async function loadVer(){
+  try{
+    const d = await api('/api/dist');
+    const vo = (d.version && typeof d.version === 'object') ? d.version : {};
+    const cand = [vo.display, vo.version, d.display, d.version, d.current, d.latest, d.now, (d.info && d.info.version)];
+    const v = cand.find(x => typeof x === 'number' || (typeof x === 'string' && /\d/.test(x)));
+    const e = document.getElementById('ver');
+    if (e && v != null) e.textContent = (/^\d/.test(String(v)) ? 'v' + v : String(v));
+  }catch(e){}
+}
+loadVer();
+officeStats(); setInterval(officeStats, 5000);
 
 (function start(n){ route().catch(() => { $('#view').textContent = 'Офис перезапускается…'; setTimeout(() => start(n + 1), 2500); }); })(0);
 </script>

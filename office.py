@@ -261,6 +261,25 @@ def agent_held(a: dict) -> bool:
         return False
 
 
+def ensure_wal(a: dict) -> None:
+    """Переводим базу агента в режим WAL, пока агент не запущен (режим хранится в самом файле и остаётся навсегда).
+    В WAL читатели и писатели — агент, офис, воркеры нарезки — не блокируют друг друга, и уходит «database is locked»."""
+    try:
+        p = apath(a, a.get("db", r"data\state.db"))
+        if not os.path.exists(p):
+            return
+        con = sqlite3.connect(p, timeout=30)
+        try:
+            con.execute("PRAGMA busy_timeout=30000")
+            con.execute("PRAGMA journal_mode=WAL")
+            con.execute("PRAGMA synchronous=NORMAL")
+            con.commit()
+        finally:
+            con.close()
+    except Exception:
+        pass
+
+
 def start_agent(a: dict, extra: list[str] | None = None) -> str:
     args = extra if extra is not None else a.get("args", [])
     if extra is None and agent_pids(a):
@@ -269,6 +288,8 @@ def start_agent(a: dict, extra: list[str] | None = None) -> str:
         return f"{a['name']}: идёт переезд папок — запущу сам через минуту"
     if extra is None and agent_held(a):
         return f"{a['name']}: подожду — Telegram занят сборкой длинного ролика, запущу сразу после"
+    if extra is None:
+        ensure_wal(a)                       # база агента свободна (ещё не запущен) — фиксируем WAL один раз
     try:
         mode = read_settings(SETTINGS).get("AGENT_WINDOWS", "hidden").lower()
         if IS_WIN and extra is None and mode == "hidden":
@@ -9417,6 +9438,9 @@ def main():
     threading.Thread(target=net_watch, daemon=True).start()
     if read_settings(SETTINGS).get("AUTOSTART_AGENTS", "1") == "1":
         fresh = "--no-browser" not in sys.argv     # start_office.bat (а не обновление офиса на лету)
+        # базы агентов → WAL даже у уже работающих агентов (они переживают обновление офиса): в фоне, чтобы не держать старт.
+        # В WAL офис, агент и воркеры нарезки не блокируют друг друга → уходит «database is locked».
+        bg(lambda: [ensure_wal(a) for a in load_agents() if Path(a["folder"]).exists()])
         for a in load_agents():      # запуск офиса через start_office.bat = запуск всех агентов
             if not Path(a["folder"]).exists() or agent_pids(a):
                 continue

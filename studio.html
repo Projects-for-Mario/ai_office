@@ -15,53 +15,57 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite'];var c=
   * { box-sizing:border-box; }
   html,body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 "Segoe UI", system-ui, sans-serif; }
   a { color:var(--accent2); }
-  ::-webkit-scrollbar { height:10px; width:10px; } ::-webkit-scrollbar-thumb { background:#3a3550; border-radius:6px; } ::-webkit-scrollbar-track { background:transparent; }
+  ::-webkit-scrollbar { height:10px; width:10px; } ::-webkit-scrollbar-thumb { background:var(--line); border-radius:6px; } ::-webkit-scrollbar-track { background:transparent; }
   body { display:flex; min-height:100vh; align-items:flex-start; }
   .sidebar { position:sticky; top:0; height:100vh; width:232px; flex:none; background:var(--bg2); border-right:1px solid var(--line); display:flex; flex-direction:column; gap:4px; padding:14px 12px; overflow-y:auto; z-index:5; }
   .sidebar .brand { font-size:18px; font-weight:800; letter-spacing:.2px; padding:4px 6px 14px; display:flex; align-items:center; gap:8px; }
-  .sidebar .brand .logo { display:flex; align-items:center; gap:10px; }
+  .sidebar .brand .logo { display:flex; align-items:center; gap:10px; white-space:nowrap; }
   .sidebar .brand .mark { width:34px; height:34px; border-radius:10px; display:grid; place-items:center; background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#fff; font-size:17px; flex:none; }
   .sidebar .ver { font-size:12px; font-weight:400; color:var(--accent2); border:1px solid var(--line); border-radius:999px; padding:2px 9px; background:var(--card); }
-  .h1 { font-size:23px; font-weight:800; margin:2px 0 4px; color:var(--accent); }
+  .h1 { font-size:23px; font-weight:800; margin:2px 0 4px; color:var(--ink); }
   .h1 b, .h1 span { color:var(--accent2); }
   .sub { color:var(--muted); margin:0 0 20px; font-size:14px; }
   .sidebar .sp { flex:1; }
-  .sidebar .nav { display:flex; align-items:center; gap:12px; border:0; border-radius:12px; padding:11px 13px; font-weight:600; cursor:pointer; background:transparent; color:var(--muted); font-size:15px; text-align:left; text-decoration:none; width:100%; transition:background .1s; }
+  .sidebar .nav { display:flex; align-items:center; gap:12px; border:0; border-radius:12px; padding:11px 13px; font-weight:600; cursor:pointer; background:transparent; color:var(--muted); font-family:inherit; font-size:15px; font-weight:600; line-height:1.45; text-align:left; text-decoration:none; width:100%; transition:background .1s; }
   .sidebar .nav .ic { width:22px; text-align:center; font-size:17px; }
   .sidebar .nav:hover { background:var(--card); color:var(--ink); }
   .sidebar .nav.sel { background:var(--card2); color:var(--ink); box-shadow:inset 0 0 0 1px var(--line); }
-  .sidebar .usage { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px 13px; margin-top:8px; }
+  .sidebar .usage { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px 13px; }
   .sidebar .usage h4 { margin:0 0 9px; font-size:12px; letter-spacing:.4px; color:var(--muted); text-transform:uppercase; font-weight:700; }
-  .sidebar .urow { display:flex; justify-content:space-between; align-items:center; font-size:13px; padding:3px 0; color:var(--ink); }
+  .sidebar .urow { display:flex; justify-content:space-between; align-items:center; margin:6px 0; font-size:13.5px; color:var(--ink); }
+  .sidebar .urow b { font-variant-numeric:tabular-nums; }
+  .sidebar .uhint { margin-top:9px; font-size:11.5px; color:var(--muted); line-height:1.35; }
   .sidebar .urow .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:7px; }
   .sidebar .sfoot { display:flex; flex-direction:column; gap:6px; margin-top:10px; }
-  .sidebar .tbtn { display:flex; align-items:center; gap:7px; background:var(--card); border:1px solid var(--line); border-radius:11px; padding:9px 13px; color:var(--ink); cursor:pointer; width:100%; text-align:left; font-weight:600; font-size:13.5px; }
+  .sidebar .tbtn { display:flex; align-items:center; gap:7px; background:var(--card); border:1px solid var(--line); border-radius:11px; padding:9px 13px; color:var(--ink); cursor:pointer; width:100%; text-align:left; font-weight:600; font-size:15px; font-family:inherit; }
   .sidebar .tbtn:hover { border-color:var(--accent); }
   @media (max-width:760px){ body{display:block} .sidebar{position:sticky;flex-direction:row;flex-wrap:wrap;width:auto;height:auto;border-right:0;border-bottom:1px solid var(--line)} .sidebar .brand{display:none} .sidebar .sp{display:none} .sidebar .nav{width:auto} }
-  .btn { border:0; border-radius:10px; padding:8px 13px; font-weight:700; cursor:pointer; background:var(--card2); color:var(--ink); font-size:13px; transition:filter .1s, background .1s; }
+  .btn { border:1px solid var(--line); border-radius:11px; padding:9px 13px; font-family:inherit; font-size:13.5px; font-weight:600; line-height:1.3; cursor:pointer; background:var(--card2); color:var(--ink); transition:filter .1s, background .1s, border-color .1s; }
+  .btn:hover { border-color:var(--accent); }
+  .btn.go { border-color:transparent; }
   .btn:hover { filter:brightness(1.15); }
   .btn.go { background:linear-gradient(90deg,var(--accent2),var(--accent)); color:#fff; } .btn.ok { background:linear-gradient(90deg,#43e8b0,#1dd1a1); color:#06281f; } .btn.bad { background:#3a2130; color:#ff8da3; }
   .btn.ghost { background:transparent; border:1px solid var(--line); color:var(--muted); }
   header .btn { background:#ffffff14; color:#fff; } header .btn.sel { background:var(--accent); }
   main { flex:1; min-width:0; overflow:auto; padding:22px 26px 40px; }
-  h2 { margin:4px 0 14px; font-size:21px; } h3 { margin:18px 0 8px; font-size:15px; color:#cfc9ee; }
+  h2 { margin:2px 0 14px; font-size:23px; font-weight:800; } h3 { margin:18px 0 8px; font-size:15px; color:var(--ink); }
   .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:14px; }
   .card { background:var(--card); border-radius:16px; padding:16px; border:1px solid var(--line); }
   .card.click { cursor:pointer; transition:border-color .12s, transform .12s; } .card.click:hover { border-color:var(--accent2); transform:translateY(-2px); }
   .ws-h { display:flex; align-items:center; gap:12px; } .ws-h .em { font-size:30px; width:52px; height:52px; display:grid; place-items:center; background:var(--card2); border-radius:13px; flex:none; }
   .muted { color:var(--muted); font-size:12.5px; }
-  .pill { display:inline-block; padding:3px 10px; border-radius:20px; font-size:11px; font-weight:700; background:#34304a; color:#cfc9ee; margin:2px 4px 2px 0; }
+  .pill { display:inline-block; padding:3px 10px; border-radius:20px; font-size:11px; font-weight:700; background:var(--card2); color:var(--muted); margin:2px 4px 2px 0; }
   .pill.working { background:#2f6fd0; color:#fff; } .pill.review,.pill.owner { background:var(--rev); color:#3a2c00; } .pill.done { background:#1dd1a1; color:#06281f; }
-  .pill.failed { background:#c0392b; color:#fff; } .pill.needs_login { background:#e67e22; color:#fff; } .pill.queued,.pill.pub_wait { background:#3a3550; } .pill.paused { background:#4a4660; color:#fff; } .pill.ready { background:#8b7cff; color:#fff; }
+  .pill.failed { background:#c0392b; color:#fff; } .pill.needs_login { background:#e67e22; color:#fff; } .pill.queued,.pill.pub_wait { background:var(--line); } .pill.paused { background:var(--muted); color:#fff; } .pill.ready { background:#8b7cff; color:#fff; }
   .board { display:flex; gap:12px; overflow-x:auto; padding-bottom:12px; align-items:flex-start; }
-  .col { min-width:240px; width:240px; background:#1a1726; border:1px solid var(--line); border-radius:14px; padding:10px; flex:none; }
+  .col { min-width:240px; width:240px; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:10px; flex:none; }
   .col.done-col { background:#15271f; border-color:#1dd1a133; }
-  .col h4 { margin:2px 4px 10px; font-size:13px; display:flex; justify-content:space-between; color:#cfc9ee; }
+  .col h4 { margin:2px 4px 10px; font-size:13px; display:flex; justify-content:space-between; color:var(--muted); }
   .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin:4px 0 14px; } @media (max-width:700px){ .kpis{grid-template-columns:1fr 1fr} }
   .kpi { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:10px 14px; } .kpi b { display:block; font-size:24px; line-height:1.1; } .kpi span { color:var(--muted); font-size:12.5px; }
   .kpi.hot { border-color:var(--rev); background:#2c2717; } .kpi.hot b { color:var(--rev); } .kpi.ok b { color:var(--ok); }
   .pipe { display:flex; flex-wrap:wrap; gap:6px; align-items:center; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:10px; }
-  .pipe .arr { color:#4a4660; font-size:18px; }
+  .pipe .arr { color:var(--muted); font-size:18px; }
   .pst { display:flex; align-items:center; gap:6px; border:1px solid var(--line); background:var(--card2); color:var(--ink); border-radius:11px; padding:6px 10px; cursor:pointer; font:inherit; font-size:12.5px; }
   .pst:hover { border-color:var(--accent2); } .pst.sel { background:var(--accent); border-color:var(--accent); color:#fff; }
   .pst .ct { background:#0003; border-radius:9px; padding:0 7px; font-weight:800; min-width:8px; } .pst .ct:empty { display:none; }
@@ -71,12 +75,12 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite'];var c=
   .acard { display:flex; gap:12px; background:var(--card); border:1px solid var(--rev); border-radius:14px; padding:12px; cursor:pointer; } .acard.failed { border-color:#c0392b; }
   .acard:hover { filter:brightness(1.08); } .acov { width:96px; height:150px; object-fit:cover; border-radius:10px; flex:none; background:var(--card2); }
   .abody { flex:1; min-width:0; } .abody b { font-size:14.5px; } .why { margin-top:6px; font-size:13px; color:#ffeaa7; } .acard.failed .why { color:#ff9f8a; }
-  .nocov { display:grid; place-items:center; font-size:26px; color:#4a4660; }
-  .prog { display:flex; gap:3px; margin-top:6px; max-width:260px; } .prog i { flex:1; height:5px; border-radius:3px; background:#2e2a40; } .prog i.p { background:var(--accent2); } .prog i.c { background:var(--rev); } .prog i.w { background:#4aa3ff; animation:pulse 1.4s infinite; }
+  .nocov { display:grid; place-items:center; font-size:26px; color:var(--muted); }
+  .prog { display:flex; gap:3px; margin-top:6px; max-width:260px; } .prog i { flex:1; height:5px; border-radius:3px; background:var(--line); } .prog i.p { background:var(--accent2); } .prog i.c { background:var(--rev); } .prog i.w { background:#4aa3ff; animation:pulse 1.4s infinite; }
   .flist { display:flex; flex-direction:column; gap:8px; }
   .frow { display:flex; align-items:center; gap:12px; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:8px 12px; cursor:pointer; } .frow:hover { border-color:var(--accent2); }
   .frow.working { border-left:4px solid #4aa3ff; } .fcov { width:44px; height:64px; object-fit:cover; border-radius:7px; flex:none; background:var(--card2); font-size:18px; }
-  .fmain { flex:1; min-width:0; } .fmain b { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; } .fst { flex:0 1 300px; text-align:right; font-size:12.5px; color:#cfc9ee; }
+  .fmain { flex:1; min-width:0; } .fmain b { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; } .fst { flex:0 1 300px; text-align:right; font-size:12.5px; color:var(--muted); }
   @media (max-width:700px){ .frow{flex-wrap:wrap} .fst{text-align:left; flex-basis:100%} }
   .dgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; }
   .dcard { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:8px; cursor:pointer; } .dcard:hover { border-color:var(--ok); }
@@ -85,11 +89,11 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite'];var c=
   .it { background:var(--card2); border-radius:11px; padding:10px 12px; margin-bottom:9px; cursor:pointer; border:1px solid transparent; transition:border-color .12s; }
   .it:hover { border-color:var(--accent2); } .it b { display:block; font-size:13px; margin-bottom:3px; }
   .it img { width:100%; border-radius:9px; margin-top:7px; max-height:160px; object-fit:cover; }
-  textarea, input[type=text], input[type=number], input[type=password], input[type=date], select { width:100%; border:1px solid var(--line); border-radius:10px; padding:9px 11px; font:inherit; background:#16131f; color:var(--ink); }
+  textarea, input[type=text], input[type=number], input[type=password], input[type=date], select { width:100%; border:1px solid var(--line); border-radius:10px; padding:9px 11px; font:inherit; background:var(--bg); color:var(--ink); }
   textarea:focus, input:focus, select:focus { outline:none; border-color:var(--accent2); }
   textarea { min-height:80px; resize:vertical; }
-  select option { background:#1f1c2b; }
-  label { display:block; font-weight:600; font-size:12.5px; margin:12px 0 5px; color:#cfc9ee; }
+  select option { background:var(--card); }
+  label { display:block; font-weight:600; font-size:12.5px; margin:12px 0 5px; color:var(--muted); }
   .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; } .row > * { flex:none; }
   .two { display:grid; grid-template-columns:1fr 1fr; gap:12px; } @media (max-width:700px){ .two{grid-template-columns:1fr} }
   .stage { border:1px solid var(--line); border-radius:13px; padding:12px; margin-bottom:10px; background:var(--card2); }
@@ -103,28 +107,31 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite'];var c=
   .hist.bad { border-color:#c0392b; }
   video { width:100%; max-height:70vh; background:#000; border-radius:11px; }
   .files a { display:inline-block; margin:2px 8px 2px 0; font-size:12.5px; }
-  .drop { border:2px dashed #3a3550; border-radius:13px; padding:20px; text-align:center; color:var(--muted); cursor:pointer; }
+  .drop { border:2px dashed var(--line); border-radius:13px; padding:20px; text-align:center; color:var(--muted); cursor:pointer; }
   .drop.on { border-color:var(--accent2); background:#6c5ce71a; }
   .tpl { text-align:left; }
   .tpl.sel { border-color:var(--accent2); box-shadow:0 0 0 2px var(--accent2) inset; }
-  .toast { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); background:#2b2740; color:#fff; padding:11px 18px; border-radius:11px; z-index:50; display:none; max-width:90vw; box-shadow:0 10px 30px #0008; }
+  .toast { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); background:var(--card2); color:#fff; padding:11px 18px; border-radius:11px; z-index:50; display:none; max-width:90vw; box-shadow:0 10px 30px #0008; }
   .tool { display:flex; gap:10px; align-items:flex-start; } .tool .em { font-size:22px; }
-  .ok-dot { color:var(--ok); font-weight:800; } .no-dot { color:var(--warn); font-weight:800; }
-  .bar { height:6px; background:#2e2a40; border-radius:6px; overflow:hidden; margin-top:6px; } .bar i { display:block; height:100%; background:var(--accent2); }
+  .tst { font-size:12.5px; margin:2px 0 4px; white-space:nowrap; } .ok-dot { color:var(--ok); font-weight:800; } .no-dot { color:var(--warn); font-weight:800; }
+  .bar { height:6px; background:var(--line); border-radius:6px; overflow:hidden; margin-top:6px; } .bar i { display:block; height:100%; background:var(--accent2); }
   .secnav { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:14px; }
   .secnav .btn { background:var(--card2); } .secnav .btn.sel { background:var(--accent); color:#fff; }
   .steps { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0 }
   .step-chip { background:var(--card2); border:1px solid var(--line); border-radius:10px; padding:6px 11px; font-size:12.5px; display:flex; gap:6px; align-items:center }
+  main.flush { padding:0; overflow:hidden; }
+  .chframe { display:block; width:100%; height:100vh; border:0; background:var(--bg); }
   body.embed .sidebar { display:none; }               /* в панели офиса своя шапка — боковое меню не нужно */
 </style>
 </head>
 <body>
 <aside class="sidebar">
   <div class="brand"><div class="logo"><span class="mark">▶</span>ИИ-офис</div><span class="ver" id="ver"></span></div>
-  <button class="nav" onclick="location.href='/'"><span class="ic">🏭</span>Цеха</button>
-  <button class="nav" onclick="go('tools')"><span class="ic">📦</span>Склад</button>
-  <button class="nav" onclick="location.href='/#settings'"><span class="ic">⚙️</span>Настройки</button>
-  <button class="nav" onclick="go('office')"><span class="ic">🔄</span>Обновления</button>
+  <button class="nav" data-nav="ws" onclick="location.href='/'"><span class="ic">🏭</span>Цеха</button>
+  <button class="nav" data-nav="tools" onclick="go('tools')"><span class="ic">📦</span>Склад</button>
+  <button class="nav" data-nav="ai" onclick="location.href='/#ai'"><span class="ic">🧠</span>Подключение ИИ</button>
+  <button class="nav" data-nav="settings" onclick="location.href='/#settings'"><span class="ic">⚙️</span>Настройки</button>
+  <button class="nav" data-nav="office" onclick="go('office')"><span class="ic">🔄</span>Обновления</button>
   <div class="sp" style="flex:1"></div>
   <div class="usage">
     <h4>Загрузка офиса</h4>
@@ -133,6 +140,7 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite'];var c=
     <div class="urow"><span><span class="dot" style="background:var(--muted)"></span>В очереди</span><b id="u-queue">0</b></div>
     <div class="urow"><span><span class="dot" style="background:var(--ok)"></span>Готово</span><b id="u-done">0</b></div>
     <div class="urow"><span><span class="dot" style="background:var(--accent)"></span>Каналов активно</span><b id="u-ch">0</b></div>
+    <div class="uhint">Лимиты ИИ — это лимиты твоей подписки Claude; офис их тратит, когда сотрудники думают.</div>
   </div>
   <span id="setupMsg" class="muted" style="color:#ffeaa7;padding:4px 6px 0;font-size:12px"></span>
   <div class="sfoot">
@@ -164,10 +172,17 @@ async function load(){ S = await api('/api/ws'); $('#setupMsg').textContent = S.
 
 async function route(){
   clearInterval(timer); $('#view').dataset.v = '';
+  $('#view').classList.toggle('flush', location.hash.startsWith('#ch/') || location.hash === '#ch');
   await load();
   const h = location.hash.slice(1).split('/');
+  // подсветка пункта бокового меню — как на главной
+  const navKey = h[0] === 'tools' ? 'tools' : h[0] === 'office' ? 'office' : 'ws';   // ch/… (каналы) — тоже «Цеха»
+  document.querySelectorAll('.sidebar .nav[data-nav]').forEach(b => b.classList.toggle('sel', b.dataset.nav === navKey));
   if (!h[0] && S.first_run) return viewNew(true);
+  // список цехов — один, на главной; старый список студии остаётся только внутри 3D-офиса и для пустого офиса
+  if (!h[0] && !document.body.classList.contains('embed') && (S.workshops.length || S.agents.length)) { location.replace('/'); return; }
   if (h[0] === 'ws' && h[1]) { CURWS = h[1]; if (h[2] === 'settings') return viewSettings(h[1]); if (h[2] === 'hero') return viewHero(h[1]); if (h[2] === 'voices') return viewVoices(h[1]); if (h[2] === 'style') return viewStyle(h[1]); if (h[2] === 'look') return viewLook(h[1]); return viewWs(h[1]); }
+  if (h[0] === 'ch') return viewChannel(location.hash.slice(4));
   if (h[0] === 'new') return viewNew(false);
   if (h[0] === 'tools') return viewTools();
   if (h[0] === 'office') return viewOffice();
@@ -210,7 +225,6 @@ function viewHome(){
             <button class="btn go" onclick="go('new')">Создать цех</button>
           </div>
         </div>
-        <div class="muted" style="margin-top:18px;font-size:13px">Нужна помощь или активация — «☰ Меню» → «Помощь» (там контакт в Telegram).</div>
       </div>`;
     timer = setInterval(async () => { if (!location.hash.slice(1) && !clipOpen()) { await load(); if (!document.querySelector('.modal.open') && (S.workshops.length || S.agents.length)) viewHome(); } }, 8000);
     return;
@@ -230,7 +244,7 @@ function viewHome(){
         <div class="muted" style="margin:6px 0 12px;min-height:18px">${esc((w.goal || '').slice(0, 130))}</div>
         <div class="row">
           <button class="btn go" onclick="go('ws/${w.id}')">📂 Открыть</button>
-          <button class="btn" onclick="event.stopPropagation();wsAct('${w.id}','${w.active ? 'pause' : 'resume'}')">${w.active ? '⏸ Пауза' : '▶ Запустить'}</button>
+          <button class="btn" onclick="event.stopPropagation();wsAct('${w.id}','${w.active ? 'pause' : 'resume'}')">${w.active ? '❚❚ Пауза' : '▶ Запустить'}</button>
           <button class="btn ghost" onclick="go('ws/${w.id}/settings')">⚙ Настроить</button>
         </div>
       </div>`).join('')}
@@ -243,8 +257,21 @@ function viewHome(){
       <div class="row" style="margin-top:12px"><button class="btn go" onclick="panel('agent:${a.id}:overview')">📂 Открыть</button><button class="btn" onclick="panel('instagram:${a.id}')">📸 Instagram</button><button class="btn" onclick="panel('tiktok:${a.id}')">🎵 TikTok</button><button class="btn" onclick="panel('youtube:${a.id}')">▶ YouTube</button><button class="btn" onclick="clipToggle('${a.id}')">🎬 Нарезки</button></div><div id="clip-${a.id}" style="display:none;margin-top:12px"></div></div>`).join('')}</div>` : ''}`;
   timer = setInterval(async () => { if (!location.hash.slice(1) && !clipOpen()) { await load(); if (!document.querySelector('.modal.open')) viewHome(); } }, 8000);
 }
+// каналы (старые агенты) — их пульт /classic во встроенном окне, но с тем же боковым меню, что у цехов
+function viewChannel(g){
+  const url = '/classic?embed=1' + (g ? '#go=' + g : '');
+  $('#view').innerHTML = `<iframe id="chFrame" class="chframe" src="${esc(url)}" title="Канал"></iframe>`;
+}
+addEventListener('message', e => {
+  if (e.origin !== location.origin || document.body.classList.contains('embed')) return;
+  const d = e.data || {};
+  if (d.closePanel) location.href = '/';
+  else if (d.studio) go(String(d.studio).trim());
+  else if (d.panel) go('ch/' + d.panel);
+  else if (d.aiwizard) location.href = '/#ai';
+});
 function panel(goTo){   // старые панели (TikTok, YouTube, агенты) — внутри офиса
-  if (parent !== window) parent.postMessage({ panel: goTo }, '*'); else location.href = '/classic?embed=1#go=' + goTo;
+  if (parent !== window) parent.postMessage({ panel: goTo }, '*'); else go('ch/' + goTo);   // канал — внутри студии, с общим меню
 }
 // ── Нарезки прямо в карточке канала (без старой панели) ──
 const CL_ST = {new:'⏳ в очереди', download:'⬇ скачиваю', transcribe:'📝 расшифровка', pick:'🧠 выбираю моменты', cut:'✂ режу', ready:'✅ готово', failed:'⚠️ ошибка'};
@@ -373,9 +400,9 @@ async function viewWs(id){
     return ST[x.status] || x.status;
   };
   const VH = `
-    <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><h2>${esc(w.emoji)} ${esc(w.name)} ${w.active ? '' : '<span class="pill paused">пауза</span>'}</h2>
+    <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><h2>${esc(w.emoji)} <span style="color:var(--accent2)">${esc(w.name)}</span> ${w.active ? '' : '<span class="pill paused">пауза</span>'}</h2>
       <div class="row ws-actions" style="flex:1 1 360px;max-width:100%;justify-content:flex-end;gap:6px"><button class="btn go" onclick="newItem('${id}')">➕ Новый ролик / загрузить видео</button>
-        <button class="btn" onclick="wsAct('${id}','${w.active ? 'pause' : 'resume'}')">${w.active ? '⏸ Пауза' : '▶ Запустить'}</button>
+        <button class="btn" onclick="wsAct('${id}','${w.active ? 'pause' : 'resume'}')">${w.active ? '❚❚ Пауза' : '▶ Запустить'}</button>
         <button class="btn" onclick="go('ws/${id}/settings')" title="Соцсети, Telegram, главный персонаж, стиль, эталон, голоса и доработка цеха">⚙ Настройки</button>
         <button class="btn bad" onclick="archiveWs('${id}')" title="Убрать этот цех в архив (файлы останутся в workshops/_archive)">🗑 Удалить</button></div></div>
     ${w.goal ? `<p class="muted" style="margin:10px 0 4px">${esc(w.goal)}</p>` : ''}
@@ -1090,7 +1117,7 @@ async function viewSettings(id){
   const d = await api('/api/ws/workshop?ws=' + id);
   if (!d.ws) { $('#view').innerHTML = 'Нет цеха'; return; }
   if (isCartoon(d.ws)) { try { await loadStyles(id); } catch (e) {} }   // чтобы в «Стиль рисовки» всегда была полная сетка, а не запасной «Мультяшный»
-  $('#view').innerHTML = `<div class="row" style="justify-content:space-between"><h2>⚙ ${esc(d.ws.emoji)} ${esc(d.ws.name)}</h2><button class="btn" onclick="go('ws/${id}')">← К роликам</button></div>
+  $('#view').innerHTML = `<div class="row" style="justify-content:space-between"><h2>⚙ Настройки цеха · ${esc(d.ws.emoji)} ${esc(d.ws.name)}</h2><button class="btn" onclick="go('ws/${id}')">← К роликам</button></div>
     <div class="card" style="margin-bottom:12px"><b>🎬 Как цех делает ролики</b>
       <div class="muted">Настрой, как выглядят и звучат ролики этого цеха.</div>
       <div class="row" style="margin-top:8px">
@@ -1150,7 +1177,7 @@ function viewNew(first){
   DRAFT = null; HERO_IMG = ''; if (!STYLES) loadStyles('');
   $('#view').innerHTML = `${first ? `<div class="card" style="margin-bottom:12px;background:#1e1e2a;color:#fff"><h2 style="margin-top:0">👋 Добро пожаловать в ИИ-студию</h2>
       Соберём твой первый цех. Опиши, какие видео хочешь делать — ИИ-архитектор предложит этапы и сотрудников, ты поправишь и запустишь.
-      Потом можно добавлять сколько угодно цехов.</div>` : '<h2>Новый цех</h2>'}
+      Потом можно добавлять сколько угодно цехов.</div>` : '<div class="h1"><b>Новый цех</b></div><p class="sub">Опиши словами, какие ролики нужны, — ИИ-архитектор соберёт этапы и сотрудников.</p>'}
     <div class="card"><label style="margin-top:0">1. Что хочешь делать? Опиши как видишь — подробно</label>
       <textarea id="wzText" style="min-height:120px" placeholder="Например: «Мультики про кота-механика и его друзей из гаража. 40–60 секунд, смешные, для детей и взрослых. Каждый день по одной серии, постоянные персонажи и голоса. Сначала показывай мне сценарий, потом готовое видео. Публиковать в TikTok и YouTube в 12:00 и 19:00»"></textarea>
       <label>2. С чего начать (необязательно)</label>
@@ -1197,14 +1224,14 @@ function renderToolGrid(){
   const q = STOCKQ.trim().toLowerCase();
   const t = (S.tools || []).filter(x => !q || (x.name + ' ' + (x.what || '')).toLowerCase().includes(q));
   const g = $('#toolGrid'); if (!g) return;
-  g.innerHTML = t.length ? t.map(x => `<div class="card"><div class="tool"><span class="em">${esc(x.emoji)}</span><div><b>${esc(x.name)}</b> ${x.ok ? '<span class="ok-dot">● готов</span>' : '<span class="no-dot">● не установлен</span>'}
+  g.innerHTML = t.length ? t.map(x => `<div class="card"><div class="tool"><span class="em">${esc(x.emoji)}</span><div><b>${esc(x.name)}</b><div class="tst">${x.ok ? '<span class="ok-dot">● готов</span>' : '<span class="no-dot">● не установлен</span>'}</div>
       <div class="muted">${esc(x.what)}</div>
       ${x.install || x.test ? `<div class="row" style="margin-top:8px">${x.install ? `<button class="btn go" onclick="toolAct('tool_install','${esc(x.id)}')">Установить</button>` : ''}${x.test ? `<button class="btn" onclick="toolAct('tool_test','${esc(x.id)}')">Проверить</button>` : ''}</div>` : ''}</div></div></div>`).join('') : `<div class="empty">Ничего не найдено по запросу «${esc(STOCKQ)}»</div>`;
 }
 function viewTools(){
   const t = S.tools;
   const st = [S.install, S.tooltest].filter(Boolean).join(' · ');
-  $('#view').innerHTML = `<div class="h1">🧰 Склад инструментов</div><p class="sub">Всё, чем умеют пользоваться сотрудники цехов. ИИ-архитектор собирает цеха только из того, что здесь есть.</p>
+  $('#view').innerHTML = `<div class="h1"><b>Склад</b> — инструменты сотрудников цехов</div><p class="sub">Всё, чем умеют пользоваться сотрудники цехов. ИИ-архитектор собирает цеха только из того, что здесь есть.</p>
     <div id="toolState" class="card" style="${st ? '' : 'display:none'}">${esc(st)}</div>
     <input type="text" id="toolQ" placeholder="🔎 Поиск по складу: название или назначение" value="${esc(STOCKQ)}" oninput="toolSearch(this.value)" style="width:100%;margin-bottom:12px">
     <div class="grid" id="toolGrid"></div>
@@ -1232,7 +1259,7 @@ async function addGh(){ const r = await post('/api/ws/tool_github', { url: $('#g
 async function viewOffice(){
   const d = await api('/api/dist');
   const v = d.version || {};
-  $('#view').innerHTML = `<div class="h1">⚙ Офис и обновления</div>
+  $('#view').innerHTML = `<div class="h1"><b>Обновления</b></div><p class="sub">Версия офиса, обновления и перезапуск. Цеха, агенты и настройки при обновлении не меняются.</p>
     <div class="card"><b>Версия офиса: ${v.display || verStr(v.version) || '—'}</b> <span class="muted">${v.date && v.date.length >= 16 ? esc(v.date.slice(8,10)+'.'+v.date.slice(5,7)+'.'+v.date.slice(0,4)+' '+v.date.slice(11,16)) : esc(v.date || '')}</span>
       ${d.self ? '<p class="muted">Этот офис — <b>источник обновлений</b>: он сам не обновляется, а раздаёт новые версии другим.</p>'
                : `<p class="muted">${d.auto ? 'Обновления приходят и ставятся сами.' : 'Обновления ставятся по кнопке.'}</p>`}
@@ -1255,6 +1282,7 @@ async function viewOffice(){
       <p class="muted">Установщик появится в папке офиса: dist\\AIOffice-Setup-vN.exe — его и отправляй (архив dist\\ai_office_vN.zip — запасной вариант).
       «Выпустить обновление» кладёт новую версию на твой сервер лицензий (Cloudflare): все копии с действующим ключом подхватят её сами в течение пары часов и увидят «Что нового». Их цеха, агенты и настройки не меняются.</p>
       ${d.msg ? `<p><b>${esc(d.msg)}</b></p>` : ''}</div>` : ''}
+    ${!d.self && d.msg ? `<div class="card" style="margin-top:12px"><b>${esc(d.msg)}</b></div>` : ''}
     ${d.self ? `<h3>🔑 Ключи активации</h3>
     <div class="card"><p class="muted" style="margin-top:0">Копия офиса у другого человека не запустится без ключа. Он видит экран активации с кодом своего ПК
       и твоими контактами, присылает код — ты выпускаешь ключ здесь. Ключ работает только на том ПК: если он передаст программу дальше, у следующего человека нужен новый ключ.</p>
@@ -1273,6 +1301,15 @@ async function viewOffice(){
       <label>Сайт</label><input type="text" id="ctSite">
       <div class="row" style="margin-top:8px"><button class="btn" onclick="ctSave()">💾 Сохранить контакты</button></div></div>` : ''}
     `;
+  $('#view').insertAdjacentHTML('beforeend', '<h3>🆕 Что нового</h3><div id="clBox" class="muted">Загружаю…</div>');
+  try {
+    const c = await api('/api/changelog');
+    const TT = { new: '🆕', fix: '🔧', improve: '✨' };
+    $('#clBox').className = '';
+    $('#clBox').innerHTML = (c.all || []).slice(0, 15).map(e => `<div class="card" style="margin-bottom:10px">
+      <b>${esc(e.title || 'Обновление')}</b> <span class="muted">· ${esc(e.date || '')}</span>
+      ${(e.items || []).map(i => `<div style="margin:3px 0;font-size:13.5px">${TT[i.t] || '•'} ${esc(i.x)}</div>`).join('')}</div>`).join('') || '<div class="empty">Пока нет записей.</div>';
+  } catch (e) { $('#clBox').textContent = 'История обновлений недоступна.'; }
   if (d.self) lcLoad();
 }
 async function lcLoad(){

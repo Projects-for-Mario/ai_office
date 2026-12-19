@@ -24,6 +24,13 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite'];var c=
   .sidebar .nav { border:0; border-radius:10px; padding:10px 12px; font-weight:700; cursor:pointer; background:transparent; color:var(--ink); font-size:13.5px; text-align:left; text-decoration:none; display:block; width:100%; transition:background .1s; }
   .sidebar .nav:hover { background:#ffffff14; }
   .sidebar .nav.sel { background:var(--accent); color:#fff; }
+  .sidebar .usage { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px 13px; margin-top:8px; }
+  .sidebar .usage h4 { margin:0 0 9px; font-size:12px; letter-spacing:.4px; color:var(--muted); text-transform:uppercase; font-weight:700; }
+  .sidebar .urow { display:flex; justify-content:space-between; align-items:center; font-size:13px; padding:3px 0; color:var(--ink); }
+  .sidebar .urow .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:7px; }
+  .sidebar .sfoot { display:flex; flex-direction:column; gap:6px; margin-top:10px; }
+  .sidebar .tbtn { display:flex; align-items:center; gap:7px; background:var(--card); border:1px solid var(--line); border-radius:11px; padding:9px 13px; color:var(--ink); cursor:pointer; width:100%; text-align:left; font-weight:600; font-size:13.5px; }
+  .sidebar .tbtn:hover { border-color:var(--accent); }
   @media (max-width:760px){ body{display:block} .sidebar{position:sticky;flex-direction:row;flex-wrap:wrap;width:auto;height:auto;border-right:0;border-bottom:1px solid var(--line)} .sidebar .brand{display:none} .sidebar .sp{display:none} .sidebar .nav{width:auto} }
   .btn { border:0; border-radius:10px; padding:8px 13px; font-weight:700; cursor:pointer; background:var(--card2); color:var(--ink); font-size:13px; transition:filter .1s, background .1s; }
   .btn:hover { filter:brightness(1.15); }
@@ -112,9 +119,21 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite'];var c=
   <button class="nav" onclick="go('tools')"><span class="ic">📦</span>Склад</button>
   <button class="nav" onclick="location.href='/#settings'"><span class="ic">⚙️</span>Настройки</button>
   <button class="nav" onclick="go('office')"><span class="ic">🔄</span>Обновления</button>
-  <span class="sp"></span>
-  <span id="setupMsg" class="muted" style="color:#ffeaa7;padding:0 10px"></span>
-  <button class="nav" onclick="cycleTheme()" title="Сменить цвета"><span class="ic">🎨</span>Тема</button>
+  <div class="sp" style="flex:1"></div>
+  <div class="usage">
+    <h4>Загрузка офиса</h4>
+    <div class="urow"><span><span class="dot" style="background:var(--warn)"></span>Ждут тебя</span><b id="u-wait">0</b></div>
+    <div class="urow"><span><span class="dot" style="background:var(--accent2)"></span>В работе</span><b id="u-work">0</b></div>
+    <div class="urow"><span><span class="dot" style="background:var(--muted)"></span>В очереди</span><b id="u-queue">0</b></div>
+    <div class="urow"><span><span class="dot" style="background:var(--ok)"></span>Готово</span><b id="u-done">0</b></div>
+    <div class="urow"><span><span class="dot" style="background:var(--accent)"></span>Каналов активно</span><b id="u-ch">0</b></div>
+  </div>
+  <span id="setupMsg" class="muted" style="color:#ffeaa7;padding:4px 6px 0;font-size:12px"></span>
+  <div class="sfoot">
+    <button class="tbtn" onclick="cycleTheme()" title="Сменить цвета">🎨 Тема</button>
+    <button class="tbtn" onclick="location.href='/3d'" title="Объёмный 3D-офис (тяжелее по памяти)">🧊 3D-офис</button>
+    <button class="tbtn" onclick="shutdownOffice()" title="Выключить офис">⏻ Выключить</button>
+  </div>
 </aside>
 <main id="view">Загрузка…</main>
 
@@ -1280,7 +1299,32 @@ async function lcIssue(){
 }
 async function lcRevoke(id){ if (!confirm('Отозвать ключ #' + id + '? Офис у человека перестанет работать после ближайшего обновления.')) return; const r = await post('/api/license/revoke', { id }); toast(r.msg); lcLoad(); }
 async function ctSave(){ const r = await post('/api/license/contacts', { text: $('#ctText').value, telegram: $('#ctTg').value, discord: $('#ctDc').value, email: $('#ctMail').value, price: $('#ctPrice').value, site: $('#ctSite').value }); toast(r.msg); }
-async function distAct(a){ const r = await post('/api/ws/' + a, { notes: ($('#dNotes') || {}).value || '' }); toast(r.msg); setTimeout(viewOffice, 2000); }
+async function distAct(a){
+  const r = await post('/api/ws/' + a, { notes: ($('#dNotes') || {}).value || '' });
+  let msg = r.msg;
+  if (a === 'dist_check') {                       // не показываем сырой JSON — делаем понятную фразу
+    try { const j = JSON.parse(r.msg); msg = (j && j.update) ? '✅ Есть новая версия — ставится сама, подожди минуту' : '✔️ У тебя уже последняя версия'; }
+    catch (e) { msg = 'Проверка обновлений выполнена'; }
+  }
+  toast(msg); setTimeout(viewOffice, 2000);
+}
+
+async function officeStats(){                 // та же статистика, что на главном экране — для единого вида
+  try{
+    const s = await api('/api/state');
+    const ws = s.ws || [];
+    let wait=0, work=0, queue=0, done=0;
+    ws.forEach(w => { wait += (w.review||0); work += (w.working||[]).length; queue += (w.queued||0); done += (w.done||0); });
+    const set = (id,v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
+    set('u-wait',wait); set('u-work',work); set('u-queue',queue); set('u-done',done);
+    set('u-ch',(s.agents||[]).filter(a => a.running).length);
+  }catch(e){}
+}
+async function shutdownOffice(){
+  if (!confirm('Выключить офис? Агенты, загрузки и рендеры остановятся.')) return;
+  try { await post('/api/shutdown', {}); document.body.innerHTML = '<div style="color:var(--ink);font:17px system-ui;padding:60px;text-align:center">⏻ Офис выключается…<div style="color:var(--muted);font-size:14px;margin-top:10px">Можно закрыть окно. Запустить снова — ярлык «ИИ-офис».</div></div>'; } catch(e){}
+}
+officeStats(); setInterval(officeStats, 5000);
 
 (function start(n){ route().catch(() => { $('#view').textContent = 'Офис перезапускается…'; setTimeout(() => start(n + 1), 2500); }); })(0);
 </script>

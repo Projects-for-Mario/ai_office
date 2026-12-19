@@ -50,8 +50,11 @@
   .top .sp{flex:1}
   .clock{color:var(--muted);font-variant-numeric:tabular-nums;font-size:15px}
   .tbtn{display:flex;align-items:center;gap:7px;background:var(--panel);border:1px solid var(--line);
-        border-radius:11px;padding:8px 13px;color:var(--txt)}
+        border-radius:11px;padding:9px 13px;color:var(--txt);cursor:pointer;width:100%;justify-content:flex-start;font-weight:600}
   .tbtn:hover{border-color:var(--accent)}
+  .side .brand{display:flex;align-items:center;gap:8px;padding:4px 6px 14px}
+  .side .brand .logo{font-size:18px}
+  .sfoot{display:flex;flex-direction:column;gap:6px;margin-top:10px}
 
   /* ---------- Каркас ---------- */
   .body{display:flex;flex:1;min-height:0}
@@ -127,19 +130,9 @@
 </head>
 <body>
 <div class="app">
-  <div class="top">
-    <div class="logo"><span class="mark">▶</span>ИИ-офис</div>
-    <span class="ver" id="ver"></span>
-    <span class="tagline">Автоматическое создание коротких видео для TikTok / YouTube / Instagram</span>
-    <span class="sp"></span>
-    <span class="clock" id="clock">--:--</span>
-    <button class="tbtn" id="btnTheme" title="Сменить цвета">🎨 Тема</button>
-    <button class="tbtn" id="btn3d" title="Открыть объёмный 3D-офис (тяжелее по памяти)">🧊 3D-офис</button>
-    <button class="tbtn" id="btnOff" title="Выключить офис — остановить агентов, загрузки и рендеры">⏻ Выключить</button>
-  </div>
-
   <div class="body">
     <aside class="side">
+      <div class="brand"><div class="logo"><span class="mark">▶</span>ИИ-офис</div><span class="ver" id="ver"></span></div>
       <nav class="nav" id="nav">
         <button data-view="shops" class="on"><span class="ic">🏭</span>Цеха</button>
         <button data-go="/studio#tools"><span class="ic">📦</span>Склад</button>
@@ -155,6 +148,12 @@
         <div class="urow"><span><span class="dot" style="background:var(--ok)"></span>Готово</span><b id="u-done">0</b></div>
         <div class="urow"><span><span class="dot" style="background:var(--accent)"></span>Каналов активно</span><b id="u-ch">0</b></div>
         <div class="uhint" id="u-hint">Лимиты ИИ — это лимиты твоей подписки Claude; офис их тратит, когда сотрудники думают.</div>
+      </div>
+      <div class="sfoot">
+        <button class="tbtn" id="btnTheme" title="Сменить цвета">🎨 Тема</button>
+        <button class="tbtn" id="btn3d" title="Открыть объёмный 3D-офис (тяжелее по памяти)">🧊 3D-офис</button>
+        <button class="tbtn" id="btnOff" title="Выключить офис">⏻ Выключить</button>
+        <span class="clock" id="clock" style="display:none">--:--</span>
       </div>
     </aside>
 

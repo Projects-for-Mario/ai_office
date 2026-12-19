@@ -19,7 +19,12 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite'];var c=
   body { display:flex; min-height:100vh; align-items:flex-start; }
   .sidebar { position:sticky; top:0; height:100vh; width:232px; flex:none; background:var(--bg2); border-right:1px solid var(--line); display:flex; flex-direction:column; gap:4px; padding:14px 12px; overflow-y:auto; z-index:5; }
   .sidebar .brand { font-size:18px; font-weight:800; letter-spacing:.2px; padding:4px 6px 14px; display:flex; align-items:center; gap:8px; }
-  .sidebar .brand .mark { width:34px; height:34px; border-radius:10px; display:grid; place-items:center; background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#fff; font-size:16px; flex:none; }
+  .sidebar .brand .logo { display:flex; align-items:center; gap:10px; }
+  .sidebar .brand .mark { width:34px; height:34px; border-radius:10px; display:grid; place-items:center; background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#fff; font-size:17px; flex:none; }
+  .sidebar .ver { font-size:12px; font-weight:400; color:var(--accent2); border:1px solid var(--line); border-radius:999px; padding:2px 9px; background:var(--card); }
+  .h1 { font-size:23px; font-weight:800; margin:2px 0 4px; color:var(--accent); }
+  .h1 b, .h1 span { color:var(--accent2); }
+  .sub { color:var(--muted); margin:0 0 20px; font-size:14px; }
   .sidebar .sp { flex:1; }
   .sidebar .nav { display:flex; align-items:center; gap:12px; border:0; border-radius:12px; padding:11px 13px; font-weight:600; cursor:pointer; background:transparent; color:var(--muted); font-size:15px; text-align:left; text-decoration:none; width:100%; transition:background .1s; }
   .sidebar .nav .ic { width:22px; text-align:center; font-size:17px; }
@@ -115,7 +120,7 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite'];var c=
 </head>
 <body>
 <aside class="sidebar">
-  <b class="brand"><span class="mark">▶</span>ИИ-офис</b>
+  <div class="brand"><div class="logo"><span class="mark">▶</span>ИИ-офис</div><span class="ver" id="ver"></span></div>
   <button class="nav" onclick="location.href='/'"><span class="ic">🏭</span>Цеха</button>
   <button class="nav" onclick="go('tools')"><span class="ic">📦</span>Склад</button>
   <button class="nav" onclick="location.href='/#settings'"><span class="ic">⚙️</span>Настройки</button>
@@ -1199,7 +1204,7 @@ function renderToolGrid(){
 function viewTools(){
   const t = S.tools;
   const st = [S.install, S.tooltest].filter(Boolean).join(' · ');
-  $('#view').innerHTML = `<h2>🧰 Склад инструментов</h2><p class="muted">Всё, чем умеют пользоваться сотрудники цехов. ИИ-архитектор собирает цеха только из того, что здесь есть.</p>
+  $('#view').innerHTML = `<div class="h1">🧰 Склад инструментов</div><p class="sub">Всё, чем умеют пользоваться сотрудники цехов. ИИ-архитектор собирает цеха только из того, что здесь есть.</p>
     <div id="toolState" class="card" style="${st ? '' : 'display:none'}">${esc(st)}</div>
     <input type="text" id="toolQ" placeholder="🔎 Поиск по складу: название или назначение" value="${esc(STOCKQ)}" oninput="toolSearch(this.value)" style="width:100%;margin-bottom:12px">
     <div class="grid" id="toolGrid"></div>
@@ -1227,7 +1232,7 @@ async function addGh(){ const r = await post('/api/ws/tool_github', { url: $('#g
 async function viewOffice(){
   const d = await api('/api/dist');
   const v = d.version || {};
-  $('#view').innerHTML = `<h2>⚙ Офис и обновления</h2>
+  $('#view').innerHTML = `<div class="h1">⚙ Офис и обновления</div>
     <div class="card"><b>Версия офиса: ${v.display || verStr(v.version) || '—'}</b> <span class="muted">${v.date && v.date.length >= 16 ? esc(v.date.slice(8,10)+'.'+v.date.slice(5,7)+'.'+v.date.slice(0,4)+' '+v.date.slice(11,16)) : esc(v.date || '')}</span>
       ${d.self ? '<p class="muted">Этот офис — <b>источник обновлений</b>: он сам не обновляется, а раздаёт новые версии другим.</p>'
                : `<p class="muted">${d.auto ? 'Обновления приходят и ставятся сами.' : 'Обновления ставятся по кнопке.'}</p>`}
@@ -1341,6 +1346,17 @@ async function shutdownOffice(){
   if (!confirm('Выключить офис? Агенты, загрузки и рендеры остановятся.')) return;
   try { await post('/api/shutdown', {}); document.body.innerHTML = '<div style="color:var(--ink);font:17px system-ui;padding:60px;text-align:center">⏻ Офис выключается…<div style="color:var(--muted);font-size:14px;margin-top:10px">Можно закрыть окно. Запустить снова — ярлык «ИИ-офис».</div></div>'; } catch(e){}
 }
+async function loadVer(){
+  try{
+    const d = await api('/api/dist');
+    const vo = (d.version && typeof d.version === 'object') ? d.version : {};
+    const cand = [vo.display, vo.version, d.display, d.version, d.current, d.latest, d.now, (d.info && d.info.version)];
+    const v = cand.find(x => typeof x === 'number' || (typeof x === 'string' && /\d/.test(x)));
+    const e = document.getElementById('ver');
+    if (e && v != null) e.textContent = (/^\d/.test(String(v)) ? 'v' + v : String(v));
+  }catch(e){}
+}
+loadVer();
 officeStats(); setInterval(officeStats, 5000);
 
 (function start(n){ route().catch(() => { $('#view').textContent = 'Офис перезапускается…'; setTimeout(() => start(n + 1), 2500); }); })(0);

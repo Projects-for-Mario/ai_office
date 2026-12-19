@@ -838,8 +838,8 @@ function styleForm(w){
   const cur = (w && w.style_preset) || 'cartoon';
   const list = STYLES || [{id:'cartoon',emoji:'🎨',name:'Мультяшный',desc:''}];
   return `<details class="card" style="margin:14px 0;border-color:var(--accent)" open><summary style="cursor:pointer"><b style="font-size:16px">🎨 Стиль рисовки</b></summary>
-    <input type="hidden" id="f_style" value="${cur}">
-    <div class="row" style="gap:10px;flex-wrap:wrap;margin-top:10px">${list.map(p => `<div onclick="document.getElementById('f_style').value='${p.id}';document.querySelectorAll('.stpick').forEach(e=>e.style.borderColor='var(--line)');this.style.borderColor='var(--accent)'" class="stpick" data-id="${p.id}" style="cursor:pointer;border:2px solid ${p.id===cur?'var(--accent)':'var(--line)'};border-radius:10px;overflow:hidden;width:150px">
+    <input type="hidden" id="f_style_preset" value="${cur}">
+    <div class="row" style="gap:10px;flex-wrap:wrap;margin-top:10px">${list.map(p => `<div onclick="document.getElementById('f_style_preset').value='${p.id}';document.querySelectorAll('.stpick').forEach(e=>e.style.borderColor='var(--line)');this.style.borderColor='var(--accent)'" class="stpick" data-id="${p.id}" style="cursor:pointer;border:2px solid ${p.id===cur?'var(--accent)':'var(--line)'};border-radius:10px;overflow:hidden;width:150px">
       <img src="${SIMG[p.id]||''}" style="width:100%;display:block;aspect-ratio:16/9;object-fit:cover" loading="lazy">
       <div style="padding:5px 8px;font-size:13px"><b>${p.emoji} ${esc(p.name)}</b>${p.engine==='blender'?' 🎞':''}</div></div>`).join('')}</div>
     <div class="muted" style="margin-top:4px">Стиль можно сменить потом в цехе → «🎨 Стиль».</div></details>`;
@@ -1054,7 +1054,7 @@ function readForm(){
     duration: $('#f_duration').value, lang: $('#f_lang').value, auto_per_day: +$('#f_auto').value || 0, backlog: +$('#f_backlog').value || 2,
     publish: { tiktok: $('#f_tt').checked, youtube: $('#f_yt').checked, instagram: $('#f_ig').checked, instagram_agent: $('#f_ig_agent').value, times: $('#f_times').value, hashtags: $('#f_tags').value },
     inputs: { links: $('#f_in_links').checked, watch: $('#f_in_watch').checked },
-    style_preset: ($('#f_style') || {}).value || undefined,
+    style_preset: ($('#f_style_preset') || {}).value || undefined,
     ideas_mode: (document.querySelector('input[name=f_imode]:checked') || {}).value || 'auto',
     hero: { on: $('#f_hero_on').checked, name: $('#f_hero_name').value, desc: $('#f_hero_desc').value, img: HERO_IMG || '' },
     stages: readStages(), bible: $('#f_bible').value };
@@ -1064,6 +1064,7 @@ async function login(ws, platform){ const r = await post('/api/ws/login', { ws, 
 async function viewSettings(id){
   const d = await api('/api/ws/workshop?ws=' + id);
   if (!d.ws) { $('#view').innerHTML = 'Нет цеха'; return; }
+  if (isCartoon(d.ws)) { try { await loadStyles(id); } catch (e) {} }   // чтобы в «Стиль рисовки» всегда была полная сетка, а не запасной «Мультяшный»
   $('#view').innerHTML = `<div class="row" style="justify-content:space-between"><h2>⚙ ${esc(d.ws.emoji)} ${esc(d.ws.name)}</h2><button class="btn" onclick="go('ws/${id}')">← К роликам</button></div>
     <div class="card" style="margin-bottom:12px"><b>🎬 Как цех делает ролики</b>
       <div class="muted">Настрой, как выглядят и звучат ролики этого цеха.</div>

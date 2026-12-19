@@ -283,59 +283,94 @@ function agentBadge(a){
   if (a.status === "busy") return {cls:"b-work", txt:"в работе"};
   return {cls:"b-done", txt:"работает"};
 }
+// --- порядок цехов (перетаскивание мышкой, сохраняется) ---
+let DRAGGING = false, DRAG = null;
+function orderGet(){ try { return JSON.parse(localStorage.getItem("aio_order") || "[]"); } catch(e){ return []; } }
+function orderApply(items){
+  const ord = orderGet();
+  return items.slice().sort((a, b) => {
+    let ia = ord.indexOf(a.id), ib = ord.indexOf(b.id);
+    if (ia < 0) ia = 1e9; if (ib < 0) ib = 1e9;
+    return ia - ib;
+  });
+}
+function orderSaveFromDom(box){
+  const ids = [...box.querySelectorAll(".card[data-id]")].map(c => c.dataset.id);
+  try { localStorage.setItem("aio_order", JSON.stringify(ids)); } catch(e){}
+}
+function dragify(card, box){
+  card.draggable = true;
+  card.title = "Перетащи, чтобы изменить порядок";
+  card.addEventListener("dragstart", e => { DRAG = card; DRAGGING = true; card.style.opacity = "0.45"; e.dataTransfer.effectAllowed = "move"; });
+  card.addEventListener("dragend", () => { if (DRAG) DRAG.style.opacity = ""; DRAG = null; DRAGGING = false; orderSaveFromDom(box); });
+  card.addEventListener("dragover", e => {
+    e.preventDefault();
+    if (!DRAG || DRAG === card) return;
+    const r = card.getBoundingClientRect();
+    const before = e.clientX < r.left + r.width / 2;
+    box.insertBefore(DRAG, before ? card : card.nextSibling);
+  });
+}
+function wsCard(w, box){
+  const b = shopBadge(w);
+  const card = el("div", "card" + (b.cls === "b-wait" ? " wait" : ""));
+  card.dataset.id = w.id;
+  card.innerHTML =
+    `<div class="chead">
+       <div class="cico" style="box-shadow:inset 0 0 0 2px ${esc(w.color||'var(--line)')}33">${esc(w.emoji||"🏭")}</div>
+       <div><div class="cname">${esc(w.name||"Цех")}</div>
+            <div class="badge ${b.cls}"><span class="dot"></span>${esc(b.txt)}</div></div>
+       <span class="st"></span>
+     </div>
+     <div class="cdesc">${esc(shopDesc(w))}</div>
+     <div class="crow">
+       <button class="btn primary" data-open>▶ Открыть</button>
+       <button class="btn" data-toggle>${w.active ? "❚❚ Пауза" : "▶ Запустить"}</button>
+       <button class="btn" data-cfg>⚙ Настроить</button>
+     </div>`;
+  card.querySelector("[data-open]").onclick = () => location.href = "/studio#ws/" + encodeURIComponent(w.id);
+  card.querySelector("[data-cfg]").onclick = () => location.href = "/studio#ws/" + encodeURIComponent(w.id) + "/settings";
+  card.querySelector("[data-toggle]").onclick = async (ev) => {
+    ev.target.disabled = true;
+    await post("/api/ws/action", {ws: w.id, action: w.active ? "pause" : "resume"});
+    tick();
+  };
+  dragify(card, box);
+  return card;
+}
+function agCard(a, box){
+  const b = agentBadge(a);
+  const handle = a.instagram ? ("@" + String(a.instagram).replace(/^@/, "")) : "";
+  const card = el("div", "card");
+  card.dataset.id = a.id;
+  card.innerHTML =
+    `<div class="chead">
+       <div class="cico" style="box-shadow:inset 0 0 0 2px ${esc(a.color||'var(--line)')}55">${platIcon(a)}</div>
+       <div><div class="cname">${esc(a.name||"Канал")}</div>
+            <div class="badge ${b.cls}"><span class="dot"></span>${esc(b.txt)}</div></div>
+       <span class="st"></span>
+     </div>
+     <div class="cdesc">Канал-нарезки — сам готовит и публикует ролики${handle ? " · " + esc(handle) : ""}.</div>
+     <div class="crow">
+       <button class="btn primary" data-open>▶ Открыть</button>
+       <button class="btn" data-toggle>${a.running ? "⏹ Стоп" : "▶ Запустить"}</button>
+     </div>`;
+  card.querySelector("[data-open]").onclick = () => location.href = "/classic?embed=1#go=agent:" + encodeURIComponent(a.id) + ":overview";
+  card.querySelector("[data-toggle]").onclick = async (ev) => {
+    ev.target.disabled = true;
+    await post("/api/action", {agent: a.id, action: a.running ? "stop" : "start"});
+    setTimeout(tick, 1500);
+  };
+  dragify(card, box);
+  return card;
+}
 function renderShops(ws, agents){
-  const box = $("#shops"); box.innerHTML = "";
-  if ((!ws || !ws.length) && (!agents || !agents.length)){ box.innerHTML = '<div class="empty">Пока нет цехов. Создай первый кнопкой «Новый цех».</div>'; return; }
-  (ws||[]).forEach(w => {
-    const b = shopBadge(w);
-    const card = el("div", "card" + (b.cls === "b-wait" ? " wait" : ""));
-    card.innerHTML =
-      `<div class="chead">
-         <div class="cico" style="box-shadow:inset 0 0 0 2px ${esc(w.color||'var(--line)')}33">${esc(w.emoji||"🏭")}</div>
-         <div><div class="cname">${esc(w.name||"Цех")}</div>
-              <div class="badge ${b.cls}"><span class="dot"></span>${esc(b.txt)}</div></div>
-         <span class="st"></span>
-       </div>
-       <div class="cdesc">${esc(shopDesc(w))}</div>
-       <div class="crow">
-         <button class="btn primary" data-open>▶ Открыть</button>
-         <button class="btn" data-toggle>${w.active ? "❚❚ Пауза" : "▶ Запустить"}</button>
-         <button class="btn" data-cfg>⚙ Настроить</button>
-       </div>`;
-    card.querySelector("[data-open]").onclick = () => location.href = "/studio#ws/" + encodeURIComponent(w.id);
-    card.querySelector("[data-cfg]").onclick = () => location.href = "/studio#ws/" + encodeURIComponent(w.id) + "/settings";
-    card.querySelector("[data-toggle]").onclick = async (ev) => {
-      ev.target.disabled = true;
-      await post("/api/ws/action", {ws: w.id, action: w.active ? "pause" : "resume"});
-      tick();
-    };
-    box.appendChild(card);
-  });
-  // Каналы-цеха (Рехаб, СМЕХОТЕРАПИЯ) — это агенты; показываем как цеха, управление через их родной /api/action
-  (agents||[]).forEach(a => {
-    const b = agentBadge(a);
-    const handle = a.instagram ? ("@" + String(a.instagram).replace(/^@/, "")) : "";
-    const card = el("div", "card");
-    card.innerHTML =
-      `<div class="chead">
-         <div class="cico" style="box-shadow:inset 0 0 0 2px ${esc(a.color||'var(--line)')}55">${platIcon(a)}</div>
-         <div><div class="cname">${esc(a.name||"Канал")}</div>
-              <div class="badge ${b.cls}"><span class="dot"></span>${esc(b.txt)}</div></div>
-         <span class="st"></span>
-       </div>
-       <div class="cdesc">Канал-нарезки — сам готовит и публикует ролики${handle ? " · " + esc(handle) : ""}.</div>
-       <div class="crow">
-         <button class="btn primary" data-open>▶ Открыть</button>
-         <button class="btn" data-toggle>${a.running ? "⏹ Стоп" : "▶ Запустить"}</button>
-       </div>`;
-    card.querySelector("[data-open]").onclick = () => location.href = "/classic?embed=1#go=agent:" + encodeURIComponent(a.id) + ":overview";
-    card.querySelector("[data-toggle]").onclick = async (ev) => {
-      ev.target.disabled = true;
-      await post("/api/action", {agent: a.id, action: a.running ? "stop" : "start"});
-      setTimeout(tick, 1500);
-    };
-    box.appendChild(card);
-  });
+  const box = $("#shops");
+  const items = [].concat((ws||[]).map(w => ({id: w.id, kind: "ws", data: w})),
+                          (agents||[]).map(a => ({id: a.id, kind: "ag", data: a})));
+  if (!items.length){ box.innerHTML = '<div class="empty">Пока нет цехов. Создай первый кнопкой «Новый цех».</div>'; return; }
+  box.innerHTML = "";
+  orderApply(items).forEach(it => box.appendChild(it.kind === "ws" ? wsCard(it.data, box) : agCard(it.data, box)));
 }
 
 /* ---------- Обновления ---------- */
@@ -368,7 +403,7 @@ async function tick(){
     const s = await getJSON("/api/state");
     if (s.time) $("#clock").textContent = s.time.slice(0,5);
     const ws = s.ws || [];
-    renderShops(ws, s.agents || []);
+    if (!DRAGGING) renderShops(ws, s.agents || []);
     // статистика внизу сайдбара
     let wait=0, work=0, queue=0, done=0;
     ws.forEach(w => { wait += (w.review||0); work += (w.working||[]).length; queue += (w.queued||0); done += (w.done||0); });

@@ -1,12 +1,17 @@
 <!doctype html>
 <html lang="ru">
 <head>
-<script>window.__aioReady=1;</script>
+<script>window.__aioReady=1;try{var _t=localStorage.getItem('aio_theme');if(_t&&_t!=='purple')document.documentElement.setAttribute('data-theme',_t);}catch(e){}
+function cycleTheme(){var T=['purple','red','ocean','emerald','graphite'];var c='purple';try{c=localStorage.getItem('aio_theme')||'purple';}catch(e){}var n=T[(T.indexOf(c)+1)%T.length];try{localStorage.setItem('aio_theme',n);}catch(e){}document.documentElement.setAttribute('data-theme',n==='purple'?'':n);}</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ИИ-студия</title>
 <style>
   :root { --bg:#15131d; --card:#1f1c2b; --card2:#262236; --ink:#ececf6; --muted:#9a96b0; --line:#2e2a40; --accent:#6c5ce7; --accent2:#8b7cff; --ok:#55efc4; --warn:#e17055; --rev:#fdcb6e; }
+  [data-theme="red"]      { --bg:#0a0a0a; --card:#161616; --card2:#1d1d1d; --ink:#ffffff; --muted:#b4b4b4; --line:#2a2a2a; --accent:#e11d2a; --accent2:#f43f4b; }
+  [data-theme="ocean"]    { --bg:#0a1018; --card:#121b2b; --card2:#182438; --ink:#eaf1fb; --muted:#8ea3bf; --line:#243247; --accent:#2f6df6; --accent2:#5b8dff; }
+  [data-theme="emerald"]  { --bg:#081210; --card:#0f2220; --card2:#15302b; --ink:#e8f5ef; --muted:#8fb6ab; --line:#203f39; --accent:#10b981; --accent2:#34d399; }
+  [data-theme="graphite"] { --bg:#0c0d10; --card:#171a20; --card2:#1e222a; --ink:#eef1f6; --muted:#9aa3b2; --line:#2a2f3a; --accent:#5b8dff; --accent2:#89abff; }
   * { box-sizing:border-box; }
   html,body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.5 "Segoe UI", system-ui, sans-serif; }
   a { color:var(--accent2); }
@@ -104,7 +109,8 @@
   <button class="btn" onclick="go('office')">⚙ Офис и обновления</button>
   <span class="sp"></span>
   <span id="setupMsg" class="muted" style="color:#ffeaa7"></span>
-  <a class="btn home3d" href="/" style="text-decoration:none">🧊 Офис</a>
+  <button class="btn" onclick="cycleTheme()" title="Сменить цвета">🎨 Тема</button>
+  <a class="btn home3d" href="/" style="text-decoration:none">🏠 Главная</a>
 </header>
 <main id="view">Загрузка…</main>
 

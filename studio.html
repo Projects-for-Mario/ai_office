@@ -1231,7 +1231,10 @@ async function viewOffice(){
       ${d.self ? '<p class="muted">Этот офис — <b>источник обновлений</b>: он сам не обновляется, а раздаёт новые версии другим.</p>'
                : `<p class="muted">${d.auto ? 'Обновления приходят и ставятся сами.' : 'Обновления ставятся по кнопке.'}</p>`}
       ${d.update ? `<p>🔔 Есть новая версия ${verStr(d.update.version)}: ${esc(d.update.notes || '')} <button class="btn go" onclick="distAct('dist_apply')">Обновить</button></p>` : ''}
-      ${!d.self ? `<button class="btn" onclick="distAct('dist_check')">Проверить обновления</button>` : ''}</div>
+      <div class="row" style="margin-top:10px;gap:8px">
+        ${!d.self ? `<button class="btn" onclick="distAct('dist_check')">Проверить обновления</button>` : ''}
+        <button class="btn" onclick="restartOffice()" title="Перезапустить офис — окно и сервер поднимутся заново, агенты продолжат работу">🔄 Перезапустить офис</button>
+      </div></div>
     ${d.self ? `<h3>Раздать офис другим людям</h3>
     <div class="card"><p class="muted" style="margin-top:0">Собирается чистая копия: код, 3D-офис, студия, шаблоны цехов и агентов, склад (библиотека специалистов, навыки).
       <b>Без</b> твоих паролей, сессий, ботов, роликов, баз и настроек каналов — перед упаковкой каждый файл проверяется на ключи.
@@ -1319,6 +1322,10 @@ async function officeStats(){                 // та же статистика,
     set('u-wait',wait); set('u-work',work); set('u-queue',queue); set('u-done',done);
     set('u-ch',(s.agents||[]).filter(a => a.running).length);
   }catch(e){}
+}
+async function restartOffice(){
+  if (!confirm('Перезапустить офис? Окно и сервер поднимутся заново, агенты продолжат работу.')) return;
+  try { await post('/api/office/restart', {}); toast('Офис перезапускается…'); $('#view').innerHTML = '<div style="padding:60px;text-align:center;color:var(--ink);font:17px system-ui">🔄 Офис перезапускается…<div style="color:var(--muted);font-size:14px;margin-top:10px">Окно поднимется само через несколько секунд.</div></div>'; } catch(e){}
 }
 async function shutdownOffice(){
   if (!confirm('Выключить офис? Агенты, загрузки и рендеры остановятся.')) return;

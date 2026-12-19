@@ -380,7 +380,33 @@ def already_open_note():
         pass
 
 
+def ensure_pin():
+    """Один раз проставляем ярлыку «ИИ-офис» нашу иконку и AppUserModelID, чтобы при закреплении на панели
+    задач показывались иконка и имя офиса, а не Python. Фоново, с защитой — на запуск офиса не влияет."""
+    try:
+        if os.name != "nt":
+            return
+        marker = BASE / "runtime" / ".pinfix"
+        want = "v1"
+        if marker.exists() and marker.read_text(encoding="utf-8", errors="replace").strip() == want:
+            return
+        ps1 = BASE / "fix_pin.ps1"
+        if not ps1.exists():
+            return
+        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1)],
+                       cwd=str(BASE), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, creationflags=NOWIN, timeout=60)
+        try:
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text(want, encoding="utf-8")
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
 def main():
+    threading.Thread(target=ensure_pin, daemon=True).start()
     if "--reopen" in sys.argv:             # окно открывается заново после «чёрного экрана»: ждём, пока старое закроется
         for _ in range(40):
             if first_window():

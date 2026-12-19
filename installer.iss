@@ -77,8 +77,8 @@ Name: "{app}\templates"; Attribs: hidden
 Name: "{app}\tools"; Attribs: hidden
 
 [Icons]
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\runtime\venv\Scripts\pythonw.exe"; Parameters: """{app}\launcher.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\office.ico"; Check: WantStart
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\runtime\venv\Scripts\pythonw.exe"; Parameters: """{app}\launcher.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\office.ico"; Check: WantDesktop
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\runtime\venv\Scripts\pythonw.exe"; Parameters: """{app}\launcher.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\office.ico"; AppUserModelID: "AIOffice.App"; Check: WantStart
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\runtime\venv\Scripts\pythonw.exe"; Parameters: """{app}\launcher.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\office.ico"; AppUserModelID: "AIOffice.App"; Check: WantDesktop
 
 [Run]
 ; свой Python 3.11 ставится в [Code] (ssPostInstall) с логом и повтором

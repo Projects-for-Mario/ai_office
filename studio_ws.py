@@ -2054,7 +2054,9 @@ def idea_set(wid: str, xid: str, status: str) -> str:
             if status == "delete":
                 lst.remove(x)
             elif status == "start":
-                it = item_new(wid, f"{x['title']}\n{x['pitch']}", "idea", x["title"])
+                it = item_new(wid, f"{x['title']}\n{x.get('pitch','')}", "idea", x["title"])
+                it["prio"] = 100                      # «Сейчас» — вперёд очереди, цех берёт сразу
+                item_save(wid, it)
                 x.update(status="used", iid=it["id"])
             else:
                 x["status"] = status

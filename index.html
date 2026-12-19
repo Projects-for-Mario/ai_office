@@ -473,7 +473,7 @@ function drawLaunch(){
       ${(STATE.roles || []).map(r => tile('🎓', esc(r.name), esc(r.title || 'ИИ-сотрудник'), 'role:' + r.id)).join('')}</div>`;
 }
 let DEEPLINK = false;                         // открыли конкретный канал/раздел прямо из 3D — закрытие вернёт в офис, а не в пульт
-function backOrClose(){ if (DEEPLINK && parent !== window) { DEEPLINK = false; parent.postMessage({ closePanel: true }, location.origin); return true; } return false; }
+function backOrClose(){ if (DEEPLINK && parent !== window) { DEEPLINK = false; parent.postMessage({ closePanel: true }, location.origin); return true; } if (DEEPLINK && parent === window) { DEEPLINK = false; location.href = '/'; return true; } return false; }
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 

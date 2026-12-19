@@ -16,9 +16,14 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite'];var c=
   html,body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.5 "Segoe UI", system-ui, sans-serif; }
   a { color:var(--accent2); }
   ::-webkit-scrollbar { height:10px; width:10px; } ::-webkit-scrollbar-thumb { background:#3a3550; border-radius:6px; } ::-webkit-scrollbar-track { background:transparent; }
-  header { position:sticky; top:0; z-index:5; background:#120f1a; border-bottom:1px solid var(--line); display:flex; gap:8px; align-items:center; padding:10px 14px; flex-wrap:wrap; }
-  header b { font-size:16px; letter-spacing:.5px; }
-  header .sp { flex:1; }
+  body { display:flex; min-height:100vh; align-items:flex-start; }
+  .sidebar { position:sticky; top:0; height:100vh; width:208px; flex:none; background:#120f1a; border-right:1px solid var(--line); display:flex; flex-direction:column; gap:4px; padding:14px 10px; overflow-y:auto; z-index:5; }
+  .sidebar .brand { font-size:16px; letter-spacing:.5px; padding:6px 10px 14px; }
+  .sidebar .sp { flex:1; }
+  .sidebar .nav { border:0; border-radius:10px; padding:10px 12px; font-weight:700; cursor:pointer; background:transparent; color:var(--ink); font-size:13.5px; text-align:left; text-decoration:none; display:block; width:100%; transition:background .1s; }
+  .sidebar .nav:hover { background:#ffffff14; }
+  .sidebar .nav.sel { background:var(--accent); color:#fff; }
+  @media (max-width:760px){ body{display:block} .sidebar{position:sticky;flex-direction:row;flex-wrap:wrap;width:auto;height:auto;border-right:0;border-bottom:1px solid var(--line)} .sidebar .brand{display:none} .sidebar .sp{display:none} .sidebar .nav{width:auto} }
   .btn { border:0; border-radius:10px; padding:8px 13px; font-weight:700; cursor:pointer; background:var(--card2); color:var(--ink); font-size:13px; transition:filter .1s, background .1s; }
   .btn:hover { filter:brightness(1.15); }
   .btn.go { background:linear-gradient(90deg,var(--accent2),var(--accent)); color:#fff; } .btn.ok { background:linear-gradient(90deg,#43e8b0,#1dd1a1); color:#06281f; } .btn.bad { background:#3a2130; color:#ff8da3; }
@@ -96,22 +101,21 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite'];var c=
   .secnav .btn { background:var(--card2); } .secnav .btn.sel { background:var(--accent); color:#fff; }
   .steps { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0 }
   .step-chip { background:var(--card2); border:1px solid var(--line); border-radius:10px; padding:6px 11px; font-size:12.5px; display:flex; gap:6px; align-items:center }
-  body.embed header .home3d { display:none; }
-  body.embed header .brand { display:none; }          /* в панели офиса заголовок «ИИ-студия» уже есть сверху */
+  body.embed .sidebar { display:none; }               /* в панели офиса своя шапка — боковое меню не нужно */
 </style>
 </head>
 <body>
-<header>
+<aside class="sidebar">
   <b class="brand">🏭 ИИ-СТУДИЯ</b>
-  <button class="btn" onclick="go('')">Цеха</button>
-  <button class="btn" onclick="go('new')">➕ Новый цех</button>
-  <button class="btn" onclick="go('tools')">🧰 Склад</button>
-  <button class="btn" onclick="go('office')">⚙ Офис и обновления</button>
+  <a class="nav" href="/">🏠 Главная</a>
+  <button class="nav" onclick="go('')">🏭 Цеха</button>
+  <button class="nav" onclick="go('new')">➕ Новый цех</button>
+  <button class="nav" onclick="go('tools')">🧰 Склад</button>
+  <button class="nav" onclick="go('office')">⚙ Офис и обновления</button>
   <span class="sp"></span>
-  <span id="setupMsg" class="muted" style="color:#ffeaa7"></span>
-  <button class="btn" onclick="cycleTheme()" title="Сменить цвета">🎨 Тема</button>
-  <a class="btn home3d" href="/" style="text-decoration:none">🏠 Главная</a>
-</header>
+  <span id="setupMsg" class="muted" style="color:#ffeaa7;padding:0 10px"></span>
+  <button class="nav" onclick="cycleTheme()" title="Сменить цвета">🎨 Тема</button>
+</aside>
 <main id="view">Загрузка…</main>
 
 <div class="modal" id="itemModal"><div class="card"><div id="itemBox"></div></div></div>
@@ -347,13 +351,7 @@ async function viewWs(id){
     <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><h2>${esc(w.emoji)} ${esc(w.name)} ${w.active ? '' : '<span class="pill paused">пауза</span>'}</h2>
       <div class="row ws-actions" style="flex:1 1 360px;max-width:100%;justify-content:flex-end;gap:6px"><button class="btn go" onclick="newItem('${id}')">➕ Новый ролик / загрузить видео</button>
         <button class="btn" onclick="wsAct('${id}','${w.active ? 'pause' : 'resume'}')">${w.active ? '⏸ Пауза' : '▶ Запустить'}</button>
-        ${hasIdeas(w) ? `<button class="btn" onclick="ideasOpen('${id}')" title="Добавить свою идею ролика или попросить агентов придумать">💡 Идеи роликов</button>` : ''}
-        <button class="btn" onclick="go('ws/${id}/style')" title="Загрузи видео или картинку — цех будет рисовать на этом уровне">🎯 Эталон</button>
-        ${hasVoice(w) ? `<button class="btn" onclick="go('ws/${id}/voices')" title="Послушать все голоса и выбрать голос каждому персонажу">🎧 Голоса</button>` : ''}
-        ${isCartoon(w) ? `<button class="btn" onclick="go('ws/${id}/hero')" title="Посмотреть, поменять или нарисовать главного героя цеха">🦸 Главный персонаж</button>` : ''}
-        ${isCartoon(w) ? `<button class="btn" onclick="go('ws/${id}/look')" title="Выбрать стиль рисовки мультиков">🎨 Стиль</button>` : ''}
-        <button class="btn" onclick="tuneBox('${id}')" title="Опиши словами, что добавить или поменять — архитектор перестроит цех">✨ Доработать цех</button>
-        <button class="btn" onclick="go('ws/${id}/settings')">⚙ Настройки и соцсети</button>
+        <button class="btn" onclick="go('ws/${id}/settings')" title="Соцсети, Telegram, главный персонаж, стиль, эталон, голоса и доработка цеха">⚙ Настройки</button>
         <button class="btn bad" onclick="archiveWs('${id}')" title="Убрать этот цех в архив (файлы останутся в workshops/_archive)">🗑 Удалить</button></div></div>
     ${w.goal ? `<p class="muted" style="margin:10px 0 4px">${esc(w.goal)}</p>` : ''}
     <div class="kpis">
@@ -1063,6 +1061,13 @@ async function viewSettings(id){
   const d = await api('/api/ws/workshop?ws=' + id);
   if (!d.ws) { $('#view').innerHTML = 'Нет цеха'; return; }
   $('#view').innerHTML = `<div class="row" style="justify-content:space-between"><h2>⚙ ${esc(d.ws.emoji)} ${esc(d.ws.name)}</h2><button class="btn" onclick="go('ws/${id}')">← К роликам</button></div>
+    <div class="card" style="margin-bottom:12px"><b>🎬 Как цех делает ролики</b>
+      <div class="muted">Настрой, как выглядят и звучат ролики этого цеха.</div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn" onclick="go('ws/${id}/style')" title="Загрузи видео или картинку — цех будет держать этот уровень качества">🎯 Эталон качества</button>
+        ${hasVoice(d.ws) ? `<button class="btn" onclick="go('ws/${id}/voices')" title="Послушать и выбрать голос каждому персонажу">🎧 Голоса</button>` : ''}
+        ${isCartoon(d.ws) ? `<button class="btn" onclick="go('ws/${id}/look')" title="Выбрать стиль рисовки мультиков">🎨 Стиль рисовки</button>` : ''}
+      </div></div>
     <div class="card" style="margin-bottom:12px;border-color:var(--ok, #2ecc71)"><b>🔑 Вход в соцсети цеха</b>
       <div class="muted">Войди в аккаунт, на который цех публикует ролики. Логин и пароль вводишь сам в открывшемся окне — офис их не видит.</div>
       <div class="row" style="margin-top:8px"><button class="btn" onclick="login('${id}','tiktok')">🔑 Войти в TikTok</button><button class="btn" onclick="login('${id}','youtube')">🔑 Войти в YouTube</button><button class="btn" onclick="login('${id}','instagram')" title="${d.ig_own ? 'Вход уже выполнен — нажми, только если нужно войти в другой аккаунт или сессия истекла' : ''}">${d.ig_own ? '✅ Instagram подключён · перевойти' : '🔑 Войти в Instagram'}</button></div>

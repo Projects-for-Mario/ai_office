@@ -328,8 +328,11 @@ function wsCard(w, box){
        <button class="btn" data-toggle>${w.active ? "❚❚ Пауза" : "▶ Запустить"}</button>
        <button class="btn" data-cfg>⚙ Настроить</button>
      </div>`;
-  card.querySelector("[data-open]").onclick = () => location.href = "/studio#ws/" + encodeURIComponent(w.id);
+  const openWs = () => location.href = "/studio#ws/" + encodeURIComponent(w.id);
+  card.querySelector("[data-open]").onclick = openWs;
   card.querySelector("[data-cfg]").onclick = () => location.href = "/studio#ws/" + encodeURIComponent(w.id) + "/settings";
+  card.style.cursor = "pointer";
+  card.addEventListener("click", e => { if (!e.target.closest("button")) openWs(); });
   card.querySelector("[data-toggle]").onclick = async (ev) => {
     ev.target.disabled = true;
     await post("/api/ws/action", {ws: w.id, action: w.active ? "pause" : "resume"});
@@ -355,7 +358,10 @@ function agCard(a, box){
        <button class="btn primary" data-open>▶ Открыть</button>
        <button class="btn" data-toggle>${a.running ? "⏹ Стоп" : "▶ Запустить"}</button>
      </div>`;
-  card.querySelector("[data-open]").onclick = () => location.href = "/classic?embed=1#go=agent:" + encodeURIComponent(a.id) + ":overview";
+  const openAg = () => location.href = "/classic?embed=1#go=agent:" + encodeURIComponent(a.id) + ":overview";
+  card.querySelector("[data-open]").onclick = openAg;
+  card.style.cursor = "pointer";
+  card.addEventListener("click", e => { if (!e.target.closest("button")) openAg(); });
   card.querySelector("[data-toggle]").onclick = async (ev) => {
     ev.target.disabled = true;
     await post("/api/action", {agent: a.id, action: a.running ? "stop" : "start"});

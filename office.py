@@ -560,18 +560,26 @@ def role_view(a: dict, role: str) -> dict:
 
 
 def db_write(a: dict, sql: str, args=()) -> int:
-    con = sqlite3.connect(apath(a, a.get("db", r"data\state.db")), timeout=30)
-    try:
-        con.execute("PRAGMA busy_timeout=30000")
+    last = None
+    for _attempt in range(4):                        # при «database is locked» ждём и повторяем, а не падаем
+        con = sqlite3.connect(apath(a, a.get("db", r"data\state.db")), timeout=30)
         try:
-            con.execute("PRAGMA journal_mode=WAL")   # читатели не блокируют писателей — конец «database is locked»
-        except Exception:
-            pass
-        cur = con.execute(sql, args)
-        con.commit()
-        return cur.rowcount
-    finally:
-        con.close()
+            con.execute("PRAGMA busy_timeout=30000")
+            try:
+                con.execute("PRAGMA journal_mode=WAL")   # читатели не блокируют писателей
+            except Exception:
+                pass
+            cur = con.execute(sql, args)
+            con.commit()
+            return cur.rowcount
+        except sqlite3.OperationalError as e:
+            last = e
+            if "locked" not in str(e).lower():
+                raise
+        finally:
+            con.close()
+        time.sleep(0.4 * (_attempt + 1))
+    raise last
 
 
 def ready_row(a: dict, name: str):

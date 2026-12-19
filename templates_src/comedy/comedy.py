@@ -320,8 +320,14 @@ def build_caption(src_row, words: list[dict], own: bool = False):
 
 # ---------------------------------------------------------------- база
 
-db = sqlite3.connect(DATA / "state.db", check_same_thread=False)
+db = sqlite3.connect(DATA / "state.db", check_same_thread=False, timeout=30)
 db.row_factory = sqlite3.Row
+db.execute("PRAGMA busy_timeout=30000")   # ждём блокировку, а не падаем с «database is locked»
+try:
+    db.execute("PRAGMA journal_mode=WAL")  # читатели и писатели не блокируют друг друга (офис и агент)
+    db.execute("PRAGMA synchronous=NORMAL")
+except Exception:
+    pass
 db.executescript("""
 CREATE TABLE IF NOT EXISTS sources (
     yt_id TEXT PRIMARY KEY, title TEXT, channel TEXT, channel_id TEXT, published TEXT,

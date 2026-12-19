@@ -83,8 +83,13 @@ async def fetch(agent: Path, work: Path, days: int, target: float, mx: float, us
     from telethon import TelegramClient
 
     used = set(json.loads(used_f.read_text(encoding="utf-8"))) if used_f.exists() else set()
-    db = sqlite3.connect(agent / "data" / "state.db")
+    db = sqlite3.connect(agent / "data" / "state.db", timeout=30)
     db.row_factory = sqlite3.Row
+    db.execute("PRAGMA busy_timeout=30000")
+    try:
+        db.execute("PRAGMA journal_mode=WAL")
+    except Exception:
+        pass
     removed = set()        # то, что владелец просил нигде не выставлять
     for r in db.execute("SELECT video_ids FROM prepared WHERE status='removed'"):
         try:

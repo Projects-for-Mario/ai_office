@@ -1529,7 +1529,7 @@ def ws_create(data: dict) -> dict:
     w = ws_get(wid)
     if data.get("bible"):
         (ws_dir(wid) / "bible.md").write_text(str(data["bible"])[:20000], encoding="utf-8")
-    ws_update(wid, {k: data[k] for k in ("ideas_mode", "hero", "style_preset") if k in data})
+    ws_update(wid, {k: data[k] for k in ("ideas_mode", "hero", "style_preset", "ai") if k in data})
     if (data.get("hero") or {}).get("img"):              # картинка героя от владельца — образец для эскиза
         hero_upload(wid, data["hero"]["img"])
     w = ws_get(wid)
@@ -1559,13 +1559,15 @@ def ws_update(wid: str, patch: dict) -> str:
             who = str(who).strip()[:40]
             if not x:
                 vs.pop(who, None)
-            elif who and re.fullmatch(r"(cb_)?[a-z]{2}-[A-Z]{2}-\w+Neural|el_[A-Za-z0-9]{10,40}", str(x.get("voice", ""))):
+            elif who and re.fullmatch(r"(cb_)?[a-z]{2}-[A-Z]{2}-\w+Neural|el_[A-Za-z0-9]{10,40}|oa_[a-z]{2,12}", str(x.get("voice", ""))):
                 vs[who] = {"voice": x["voice"], "rate": re.sub(r"[^\d+\-%]", "", str(x.get("rate") or "+0%"))[:5] or "+0%"}
                 if x["voice"].startswith("cb_"):      # образец тембра для Chatterbox храним в цехе (проба может смениться)
                     src = vt_dir(w["id"]) / f"{x['voice'][3:]}.mp3"
                     if src.exists():
                         (ws_dir(w["id"]) / "voices").mkdir(exist_ok=True)
                         shutil.copy2(src, ws_dir(w["id"]) / "voices" / f"{x['voice'][3:]}.mp3")
+    if "ai" in patch:                                  # свой ИИ и модель для этого цеха ("" — как в офисе)
+        w["ai"] = ai_clean(patch["ai"])
     if patch.get("style_preset") in STYLE_IDS:
         w["style_preset"] = patch["style_preset"]
     if patch.get("ideas_mode") in IDEAS_MODES:
@@ -2191,18 +2193,46 @@ def ideas_generate(wid: str, n: int = 5, hint: str = "") -> str:
 
 # ======================================================================= ИИ-этап
 
-def stage_cmd(tools: list[str], add_dirs: list[Path], cwd: Path, out_file: Path) -> tuple[list[str], str, dict]:
-    """Команда ИИ-этапа цеха для выбранного в мастере 🧠 агента (Claude / Codex / Gemini / Qwen)."""
+def ai_clean(x) -> dict:
+    """Выбор ИИ для цеха/ролика: {"engine": "claude|codex|gemini|qwen" или "" (как в офисе), "model": "" (по умолчанию)}."""
     import ai_engines as AI
-    eid = cfg().get("WS_ENGINE") or AI.current()
+    x = x if isinstance(x, dict) else {}
+    eng = str(x.get("engine") or "")
+    eng = eng if eng in AI.ENGINES else ""
+    model = re.sub(r"[^\w.:/\-]", "", str(x.get("model") or ""))[:80] if eng else ""
+    return {"engine": eng, "model": model}
+
+
+def ai_of(w: dict | None, it: dict | None = None) -> dict:
+    """Какой ИИ делает этапы: выбор ролика → выбор цеха → общий ИИ офиса."""
+    for src in (it, w):
+        a = ai_clean((src or {}).get("ai"))
+        if a["engine"]:
+            return a
+    return {"engine": "", "model": ""}
+
+
+def stage_cmd(tools: list[str], add_dirs: list[Path], cwd: Path, out_file: Path,
+              w: dict | None = None, it: dict | None = None) -> tuple[list[str], str, dict]:
+    """Команда ИИ-этапа: ИИ, выбранный для ролика или цеха, иначе агент из мастера 🧠 (Claude / Codex / Gemini / Qwen)."""
+    import ai_engines as AI
+    pick = ai_of(w, it)
+    eid = pick["engine"] or cfg().get("WS_ENGINE") or AI.current()
     if not eid:
         raise RuntimeError("ИИ-агент не подключён — нажми 🧠 в офисе")
-    model = ""
-    if eid == "claude":
+    if pick["engine"] and not AI.exe_of(eid):
+        mine = bool(ai_clean((it or {}).get("ai"))["engine"])
+        raise RuntimeError(f"Для этого {'ролика' if mine else 'цеха'} выбран {AI.ENGINES[eid]['name']}, но он не установлен — "
+                           f"подключи его в «Подключение ИИ» или выбери другой ИИ "
+                           f"{'в карточке ролика (🧠 ИИ этого ролика)' if mine else 'в настройках цеха (🧠 ИИ цеха)'}")
+    model = pick["model"] if pick["engine"] == eid else ""
+    if not model and eid == "claude":
         try:
             model = cfg().get("WS_MODEL") or O["brain_model"](False)
         except Exception:
             pass
+    if not model:
+        model = AI.engine_model(eid)
     return AI.agent_cmd(eid, tools, cwd, True, model, add_dirs, out_file)
 
 
@@ -2297,7 +2327,7 @@ def start_stage(w: dict, it: dict):
     adds = [TOOLS]
     if remotion_dir().exists():
         adds.append(remotion_dir())
-    cmd_, parse_, envx_ = stage_cmd(tools, adds, d, job / "last_message.txt")
+    cmd_, parse_, envx_ = stage_cmd(tools, adds, d, job / "last_message.txt", w, it)
     wj(job / "job.json", {"cmd": cmd_, "parse": parse_, "cwd": str(d), "timeout": STAGE_TIMEOUT})
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PIXABAY_KEY=_pixabay(), HF_HOME=str(BASE / "tts" / "hf"), **envx_)
     p = subprocess.Popen([sys.executable, str(TOOLS / "runner.py"), str(job)], cwd=str(d), env=env,
@@ -2975,7 +3005,7 @@ def fix_notify(w: dict, it: dict, phase: str):
         pass
 
 
-def action(wid: str, iid: str, act: str, text: str = "", src: str = "office") -> str:
+def action(wid: str, iid: str, act: str, text: str = "", src: str = "office", ai: dict | None = None) -> str:
     with LOCK:
         w = ws_get(wid)
         if not w:
@@ -2991,6 +3021,8 @@ def action(wid: str, iid: str, act: str, text: str = "", src: str = "office") ->
         if act == "new":
             it = item_new(wid, text, "owner")
             it["prio"] = 1
+            if ai is not None:
+                it["ai"] = ai_clean(ai)
             item_save(wid, it)
             return f"Принято в работу — первым этапом займётся {w['stages'][0]['who']}"
         it = item_get(wid, iid)
@@ -3065,6 +3097,8 @@ def action(wid: str, iid: str, act: str, text: str = "", src: str = "office") ->
                 if not it.get("title"):
                     it["title"] = it["brief"].split("\n")[0][:60]
             it.update(status="queued", tries=0, prio=1, error="")
+            if ai is not None:
+                it["ai"] = ai_clean(ai)
             it.pop("draft", None)
             item_save(wid, it)
             return f"Принято в работу — первым этапом займётся {w['stages'][it['stage']]['who']}"
@@ -3081,6 +3115,15 @@ def action(wid: str, iid: str, act: str, text: str = "", src: str = "office") ->
             dst.parent.mkdir(exist_ok=True)
             shutil.move(str(item_dir(wid, iid)), str(dst))
             return "Убрано в корзину цеха"
+        if act == "ai":                 # свой ИИ для одного ролика: text — JSON {"engine","model"}
+            try:
+                it["ai"] = ai_clean(json.loads(text or "{}"))
+            except Exception:
+                return "Не понял выбор ИИ"
+            item_save(wid, it)
+            import ai_engines as AI
+            return (f"Этот ролик дальше делает {AI.ENGINES[it['ai']['engine']]['name']}"
+                    + (f" ({it['ai']['model']})" if it["ai"]["model"] else "")) if it["ai"]["engine"] else "Ролик делает ИИ цеха"
         if act == "brief":
             it["brief"] = text.strip()[:4000]
             item_save(wid, it)

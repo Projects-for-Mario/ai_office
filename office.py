@@ -8948,7 +8948,8 @@ def ws_post(path: str, b: dict) -> dict:
         if path == "watch_del":
             return {"msg": W.ws_watch_del(b.get("ws", ""), b.get("url", ""))}
         if path == "action":
-            return {"msg": W.action(b.get("ws", ""), b.get("id", ""), b.get("action", ""), b.get("text", ""))}
+            return {"msg": W.action(b.get("ws", ""), b.get("id", ""), b.get("action", ""), b.get("text", ""),
+                                    ai=b.get("ai") if isinstance(b.get("ai"), dict) else None)}
         if path == "voice_test":        # одна фраза всеми голосами — подбор на слух
             wid_ = b.get("ws", "")
             if not W.ws_get(wid_):

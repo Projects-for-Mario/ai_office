@@ -2636,6 +2636,14 @@ def eleven_env():
         os.environ["ELEVENLABS_API_KEY"] = k
     else:
         os.environ.pop("ELEVENLABS_API_KEY", None)
+    try:                                     # ключ OpenAI для озвучки (голоса OpenAI TTS) — так же, зашифрованным
+        ko = secure.dec(read_settings(SETTINGS).get("OPENAI_TTS_KEY", ""))
+    except Exception:
+        ko = ""
+    if ko:
+        os.environ["OPENAI_TTS_KEY"] = ko
+    else:
+        os.environ.pop("OPENAI_TTS_KEY", None)
     return bool(k)
 
 
@@ -8965,6 +8973,13 @@ def ws_post(path: str, b: dict) -> dict:
             eleven_env()
             studio_ws.ELEVEN["at"] = 0
             return {"msg": "Ключ ElevenLabs сохранён — голоса ElevenLabs появятся в подборе" if k else "Ключ ElevenLabs удалён"}
+        if path == "openai_tts_key":    # ключ OpenAI для озвучки; храним зашифрованным, назад не показываем
+            k = re.sub(r"\s", "", str(b.get("key") or ""))
+            if k and not re.fullmatch(r"sk-[A-Za-z0-9_\-]{20,200}", k):
+                return {"msg": "Это не похоже на ключ OpenAI (начинается с sk-)"}
+            settings_set_office("OPENAI_TTS_KEY", k)
+            eleven_env()
+            return {"msg": "Ключ OpenAI сохранён — голоса OpenAI появятся в подборе" if k else "Ключ OpenAI удалён"}
         if path == "voice_state":
             return W.voice_test_state(b.get("ws", ""))
         if path == "cover_upload":      # своя обложка ролика

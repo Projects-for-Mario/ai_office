@@ -282,10 +282,12 @@ var P={purple:['#0e0c15','#15121d','#1a1626','#211c30','#2c2740','#ECEAF3','#9a9
   /* ===== Тёмная тема офиса для управления старыми каналами (встроенный пульт) ===== */
   body.embed { background:var(--e-bg); color:var(--e-ink); font-family:"Segoe UI",system-ui,sans-serif; }
   body.embed .drawer { background:var(--e-bg); }
-  body.embed .drawer-head { background:var(--e-bg2); border-bottom:1px solid var(--e-line); }
+  body.embed .drawer-head { background:var(--e-bg2); border-bottom:1px solid var(--e-line); padding:14px 26px; min-height:61px; }
   body.embed .drawer-head b.pix { font-family:"Segoe UI",system-ui,sans-serif !important; font-size:16px !important; letter-spacing:0; }
-  body.embed .drawer-body { padding:16px; }
-  body.embed .tabs { background:transparent; padding:12px 16px 4px; gap:8px; }
+  body.embed .drawer-body { padding:16px 26px 40px; }
+  body.embed .drawer-body h4 { margin:18px 0 10px; }
+  body.embed .drawer-body .note, body.embed .drawer-body p.note { margin:8px 0; }
+  body.embed .tabs { background:transparent; padding:14px 26px 4px; gap:8px; }
   body.embed .tab { font:600 13px "Segoe UI",system-ui,sans-serif; padding:8px 13px; border:0 !important; border-radius:10px; background:var(--e-card2); color:#cfc9ee; box-shadow:none; }
   body.embed .tab.on { background:var(--lacc, #6c5ce7); color:#fff; }
   body.embed .log { font:12px/1.55 ui-monospace,Consolas,monospace; color:#c7e7d8; background:var(--e-inp); border:1px solid var(--e-line) !important; border-radius:12px; padding:12px; }
@@ -1100,6 +1102,10 @@ async function pubNow(name,i){
 }
 async function delVid(name){ if(!confirm('Удалить этот ролик? Он не будет опубликован.')) return;
   const r = await post('/api/prepared/delete',{agent:CUR,name}); toast(r.msg); loadVideos(); }
+function openClips(){   // страница нарезок и слежки за каналами — в студии, с общим меню
+  const g = 'clips/' + encodeURIComponent(CUR);
+  if (parent !== window) parent.postMessage({studio: g}, '*'); else location.href = '/studio#' + g;
+}
 async function loadSettings(){
   const r = await (await fetch('/api/settings?agent='+CUR)).json();
   const ch = await (await fetch('/api/channels?agent='+CUR)).json();
@@ -1110,7 +1116,9 @@ async function loadSettings(){
       <button class="btn stop" onclick="chDel('${esc(c.raw)}')" title="Убрать канал">✕</button></div>`).join('')}
     <div style="display:flex;gap:6px;margin:6px 0 4px"><input id="ch_new" placeholder="t.me/имя, @имя или номер -100…">
       <button class="btn go" onclick="chAdd()">＋ Добавить</button></div>
-    <p class="note">Аккаунт агента в Telegram должен быть подписан на канал. Приватный канал — впиши его номер (-100…). После изменения агент перезапустится сам.</p><hr>` : '';
+    <p class="note">Аккаунт агента в Telegram должен быть подписан на канал. Приватный канал — впиши его номер (-100…). После изменения агент перезапустится сам.</p><hr>` : `<h4>🎬 Нарезки и YouTube-каналы для слежки</h4>
+    <p class="note">Добавь ссылку на видео или на YouTube-канал — офис скачает, выберет лучшие моменты, нарежет и поставит ролики в публикацию. За каналами следит сам: каждый новый выпуск пойдёт в нарезку.</p>
+    <div style="margin:6px 0 4px"><button class="btn go" onclick="openClips()">🎬 Открыть нарезки и каналы</button></div><hr>`;
   const loginHTML = `<h4>🔑 Вход в соцсети</h4>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 4px">
       <button class="btn go" onclick="openInsta(CUR)">📸 Instagram</button>

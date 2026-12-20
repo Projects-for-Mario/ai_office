@@ -50,19 +50,22 @@
   .top .sp{flex:1}
   .clock{color:var(--muted);font-variant-numeric:tabular-nums;font-size:15px}
   .tbtn{display:flex;align-items:center;gap:7px;background:var(--panel);border:1px solid var(--line);
-        border-radius:11px;padding:9px 13px;color:var(--txt);cursor:pointer;width:100%;justify-content:flex-start;font-weight:600}
+        border-radius:11px;padding:9px 13px;color:var(--txt);cursor:pointer;width:100%;justify-content:flex-start;font-weight:600;
+        font-family:inherit;font-size:15px;line-height:1.45;outline:none}
   .tbtn:hover{border-color:var(--accent)}
-  .side .brand{display:flex;align-items:center;gap:8px;padding:4px 6px 14px}
-  .side .brand .logo{font-size:18px}
+  .side .brand{display:flex;align-items:center;gap:6px;padding:4px 6px 14px;flex:none}
+  .side .brand .logo{font-size:18px;gap:8px}
   .sfoot{display:flex;flex-direction:column;gap:6px;margin-top:10px}
 
   /* ---------- Каркас ---------- */
   .body{display:flex;flex:1;min-height:0}
-  .side{flex:0 0 232px;background:var(--bg2);border-right:1px solid var(--line);
-        display:flex;flex-direction:column;padding:14px 12px}
+  .side{flex:0 0 232px;width:232px;max-width:232px;background:var(--bg2);border-right:1px solid var(--line);
+        display:flex;flex-direction:column;padding:14px 12px;overflow-x:hidden;overflow-y:auto}
   .nav{display:flex;flex-direction:column;gap:4px}
   .nav button{display:flex;align-items:center;gap:12px;width:100%;text-align:left;
-       background:transparent;border:none;border-radius:12px;padding:11px 13px;color:var(--muted);font-weight:600}
+       background:transparent;border:none;border-radius:12px;padding:11px 13px;color:var(--muted);font-weight:600;
+       font-family:inherit;font-size:15px;line-height:1.45;cursor:pointer;outline:none}
+  .nav button:focus-visible,.tbtn:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
   .nav button .ic{width:22px;text-align:center;font-size:17px}
   .nav button:hover{background:var(--panel);color:var(--txt)}
   .nav button.on{background:var(--panel2);color:var(--txt);box-shadow:inset 0 0 0 1px var(--line)}
@@ -175,8 +178,8 @@
         <button data-view="shops" class="on"><span class="ic">🏭</span>Цеха</button>
         <button data-go="/studio#tools"><span class="ic">📦</span>Склад</button>
         <button data-view="ai"><span class="ic">🧠</span>Подключение ИИ<span class="nbadge aiBadge" style="display:none">!</span></button>
-        <button data-view="settings"><span class="ic">⚙️</span>Настройки<span class="nbadge newsBadge" style="display:none"></span></button>
-        <button data-go="/studio#office"><span class="ic">🔄</span>Обновления</button>
+        <button data-view="settings"><span class="ic">⚙️</span>Настройки</button>
+        <button data-go="/studio#office"><span class="ic">🔄</span>Обновления<span class="nbadge newsBadge" style="display:none"></span></button>
       </nav>
       <div class="grow"></div>
       <div class="usage">
@@ -222,20 +225,14 @@
       <!-- НАСТРОЙКИ -->
       <section id="v-settings" class="hide">
         <div class="h1"><b>Настройки</b></div>
-        <p class="sub">Внешний вид, подключение ИИ, помощник и инструменты офиса.</p>
+        <p class="sub">Внешний вид, голосовой помощник, промпты и помощь.</p>
         <div class="sec"><span class="ic">🎨</span>Цветовая тема</div>
         <div class="themes" id="themes"></div>
         <div class="sec"><span class="ic">🧰</span>Инструменты офиса</div>
         <div class="tiles">
-          <button class="tile" onclick="show('ai')"><span class="ti">🧠</span><span><b>Подключение ИИ <span class="nbadge aiBadge" style="display:none;margin-left:4px">!</span></b><span class="td">Claude, ChatGPT, Gemini, Qwen или свой API-ключ; модель и основной ИИ</span></span></button>
-          <button class="tile" data-go="/studio#ch/jobs"><span class="ti">🧾</span><span><b>Что выполняется</b><span class="td">текущие работы, очередь и отчёты команд</span></span></button>
-          <button class="tile" data-go="/studio#ch/"><span class="ti">🎛</span><span><b>Пульт каналов</b><span class="td">задачи, найм агентов, окна агентов, Telegram</span></span></button>
           <button class="tile" onclick="openJarvis()"><span class="ti">🎙</span><span><b>Джарвис</b><span class="td">голосовой помощник офиса: сводки и управление голосом</span></span></button>
           <button class="tile" onclick="openPrompts()"><span class="ti">✍️</span><span><b>Промпты для видео</b><span class="td">хук, названия, обложки, сценарий, 30 идей</span></span></button>
-          <button class="tile" onclick="openNews()"><span class="ti">📰</span><span><b>Новости и что нового <span class="nbadge newsBadge" style="display:none;margin-left:4px"></span></b><span class="td">новости от автора и история версий</span></span></button>
           <button class="tile" onclick="openHelp()"><span class="ti">❓</span><span><b>Помощь</b><span class="td">как всё устроено и связь с автором</span></span></button>
-          <button class="tile" data-go="/studio#office"><span class="ti">🔄</span><span><b>Обновления</b><span class="td">версия офиса, проверка обновлений, перезапуск</span></span></button>
-          <button class="tile" data-go="/3d"><span class="ti">🧊</span><span><b>3D-офис и интерьер</b><span class="td">живой офис: сотрудники, цвета, пол, стены, свет</span></span></button>
         </div>
       </section>
 
@@ -455,10 +452,12 @@ function agCard(a, box){
      <div class="crow">
        <button class="btn primary" data-open>▶ Открыть</button>
        <button class="btn" data-toggle>${a.running ? "⏹ Стоп" : "▶ Запустить"}</button>
+       <button class="btn" data-clips title="Видео на нарезку и YouTube-каналы для слежки">🎬 Нарезки</button>
        <button class="btn" data-cfg>⚙ Настроить</button>
      </div>`;
   const openAg = () => location.href = "/studio#ch/agent:" + encodeURIComponent(a.id) + ":overview";
   card.querySelector("[data-open]").onclick = openAg;
+  card.querySelector("[data-clips]").onclick = () => location.href = "/studio#clips/" + encodeURIComponent(a.id);
   card.querySelector("[data-cfg]").onclick = () => location.href = "/studio#ch/agent:" + encodeURIComponent(a.id) + ":settings";
   card.style.cursor = "pointer";
   card.addEventListener("click", e => { if (!suppressClick && !e.target.closest("button")) openAg(); });

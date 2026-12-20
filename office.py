@@ -1635,6 +1635,31 @@ def tt_logged(aid: str) -> bool:
     return f.exists() and "sessionid" in f.read_text(encoding="utf-8", errors="ignore")
 
 
+def login_status(platform: str, aid: str) -> tuple[bool, str]:
+    """Статус входа для страницы: (вход сохранён?, текст). Текст сначала из идущего/последнего входа в этом запуске офиса,
+    иначе — с диска (сессия переживает перезапуск и обновление офиса, а сообщения в памяти — нет)."""
+    if platform == "tiktok":
+        ok, mem = tt_logged(aid), TT_STATE["login"].get(aid, "")
+        f = TT_DIR / aid / "cookies.txt"
+    else:
+        yl = yt_logged(aid)
+        ok, mem = bool(yl), YT_STATE["login"].get(aid, "")
+        f = YT_DIR / aid / "login.json"
+    if mem and not (mem.startswith("✅") and ok):
+        return ok, mem                       # вход идёт сейчас или последний вход не удался — это важнее
+    if not ok:
+        return False, "ещё не входил"
+    try:
+        when = dt.datetime.fromtimestamp(f.stat().st_mtime).strftime("%d.%m.%Y %H:%M")
+    except Exception:
+        when = ""
+    if platform == "tiktok":
+        return True, f"✅ вход сохранён{' · ' + when if when else ''}"
+    yl = yt_logged(aid)
+    who = yl.get("name") or yl.get("channel") or ""
+    return True, f"✅ вход сохранён{': ' + who if who else ''}{' · ' + when if when else ''}"
+
+
 # ---------------------------------------------------------------- вход в Instagram (данные — только на ПК пользователя)
 IG_LOGIN_MSG: dict[str, str] = {}
 
@@ -5860,9 +5885,12 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ws": w_, "bible": studio_ws.bible(w_["id"]) if w_ else "", "lessons": studio_ws.lessons(w_["id"]) if w_ else "",
                         "hero": dict(studio_ws.hero_of(w_), files=studio_ws.hero_files(w_["id"])) if w_ else {},
                         "ideas": studio_ws.ideas(w_["id"]) if w_ else [],
-                        "tt": TT_STATE["login"].get(w_["id"], "") if w_ else "",
+                        "tt": login_status("tiktok", w_["id"])[1] if w_ else "",
+                        "tt_ok": login_status("tiktok", w_["id"])[0] if w_ else False,
                         "ig": IG_LOGIN_MSG.get("ws:" + w_["id"], "") if w_ else "",
-                        "ig_own": bool(ws_ig_sessionid(w_["id"])) if w_ else False, "yt": YT_STATE["login"].get(w_["id"], "") if w_ else ""})
+                        "ig_own": bool(ws_ig_sessionid(w_["id"])) if w_ else False,
+                        "yt": login_status("youtube", w_["id"])[1] if w_ else "",
+                        "yt_ok": login_status("youtube", w_["id"])[0] if w_ else False})
         elif u.path == "/api/state":
             self._json({"agents": [dict(state_of(a), phone=phone_info(a)) for a in load_agents()], "tasks": tasks_list(),
                         "time": f"{dt.datetime.now():%H:%M:%S}", "bot": bool(read_settings(SETTINGS).get("TG_BOT_TOKEN")),

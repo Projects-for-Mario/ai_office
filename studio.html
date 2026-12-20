@@ -188,7 +188,7 @@ async function route(){
   if (!h[0] && S.first_run) return viewNew(true);
   // список цехов — один, на главной; старый список студии остаётся только внутри 3D-офиса и для пустого офиса
   if (!h[0] && !document.body.classList.contains('embed') && (S.workshops.length || S.agents.length)) { location.replace('/'); return; }
-  if (h[0] === 'ws' && h[1]) { CURWS = h[1]; if (h[2] === 'settings') return viewSettings(h[1]); if (h[2] === 'hero') return viewHero(h[1]); if (h[2] === 'voices') return viewVoices(h[1]); if (h[2] === 'style') return viewStyle(h[1]); if (h[2] === 'look') return viewLook(h[1]); return viewWs(h[1]); }
+  if (h[0] === 'ws' && h[1]) { CURWS = h[1]; if (h[2] === 'settings') return viewSettings(h[1]); if (h[2] === 'hero') return viewHero(h[1]); if (h[2] === 'voices') return viewVoices(h[1]); if (h[2] === 'style') return viewStyle(h[1]); if (h[2] === 'look') return viewLook(h[1]); if (h[2] === 'tune') { await viewWs(h[1]); history.replaceState(null, '', '#ws/' + h[1]); return tuneBox(h[1]); } return viewWs(h[1]); }
   if (h[0] === 'ch') return viewChannel(location.hash.slice(4));
   if (h[0] === 'new') return viewNew(false);
   if (h[0] === 'tools') return viewTools();
@@ -485,14 +485,15 @@ function sendRework(ws, id){
 // ---------------- доработка цеха по описанию
 let TUNE = null;
 function tuneBox(ws){
-  const w = S.workshops.find(x => x.id === ws);
-  $('#newBox').innerHTML = `<div class="card" style="margin-bottom:12px;border-color:var(--accent)"><b>✨ Доработать «${esc(w.name)}»</b>
+  const w = S.workshops.find(x => x.id === ws), box = $('#newBox');
+  if (!w || !box) return;
+  box.innerHTML = `<div class="card" style="margin-bottom:12px;border-color:var(--accent)"><b>✨ Доработать «${esc(w.name)}»</b>
     <div class="muted">Напиши своими словами, что добавить, убрать или поменять. Архитектор изменит только это — остальное останется как есть. Перед применением покажу, что именно поменяется.</div>
     <textarea id="tuText" style="min-height:100px;margin-top:8px" placeholder="Например: «добавь этап с субтитрами крупным жёлтым шрифтом», «перед публикацией показывай мне обложку», «делай ролики короче — до 30 секунд», «добавь озвучку мужским голосом», «публикуй ещё и в 21:00»"></textarea>
     <div class="row" style="margin-top:6px">${['добавь субтитры', 'ролики короче, до 30 сек', 'показывай мне сценарий перед монтажом', 'добавь музыку на фон', 'делай 2 ролика в день'].map(t => `<button class="btn ghost" style="font-size:12px;padding:5px 9px" onclick="$('#tuText').value += ($('#tuText').value ? ', ' : '') + '${t}'">+ ${t}</button>`).join('')}</div>
     <div class="row" style="margin-top:10px"><button class="btn go" id="tuGo" onclick="tuneGo('${ws}')">🧠 Перестроить цех</button><button class="btn ghost" onclick="$('#newBox').innerHTML=''">Отмена</button><span class="muted" id="tuMsg"></span></div>
     <div id="tuRes"></div></div>`;
-  $('#tuText').focus();
+  box.scrollIntoView({ block: 'start' }); $('#tuText').focus();
 }
 async function tuneGo(ws){
   const text = $('#tuText').value.trim();
@@ -1173,7 +1174,7 @@ Instagram: ${d.ig_own ? '✅ свой аккаунт цеха подключён
       <div id="tgMsg" class="muted" style="margin-top:10px"></div></div>
     <div class="card" style="margin-bottom:12px;border-color:var(--accent)"><b>✨ Доработать цех словами</b>
       <div class="muted">Не хочешь копаться в этапах — напиши, что добавить или поменять, архитектор сам перестроит цех.</div>
-      <button class="btn go" style="margin-top:8px" onclick="go('ws/${id}');setTimeout(()=>tuneBox('${id}'),400)">✨ Описать изменения</button></div>
+      <button class="btn go" style="margin-top:8px" onclick="go('ws/${id}/tune')">✨ Описать изменения</button></div>
     <div id="heroBox">${heroCard(id, d.hero)}</div>
     <div class="card">${wsForm(d.ws, d.bible)}
       <div class="row" style="margin-top:14px"><button class="btn go" onclick="saveWs('${id}')">💾 Сохранить</button>

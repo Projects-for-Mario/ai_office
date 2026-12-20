@@ -181,6 +181,7 @@ async function route(){
   clearInterval(timer); $('#view').dataset.v = '';
   $('#view').classList.toggle('flush', location.hash.startsWith('#ch/') || location.hash === '#ch');
   await load();
+  if (!AIST) await aiStatus();
   const h = location.hash.slice(1).split('/');
   // подсветка пункта бокового меню — как на главной
   const navKey = h[0] === 'tools' ? 'tools' : h[0] === 'office' ? 'office' : 'ws';   // ch/… (каналы) — тоже «Цеха»
@@ -426,7 +427,7 @@ async function viewWs(id){
         ${hasVoice(w) ? `<button class="btn" onclick="go('ws/${id}/voices')" title="Выбрать голос каждому персонажу: Microsoft, Chatterbox, ElevenLabs, OpenAI">🎧 Голоса</button>` : ''}
         <button class="btn" onclick="go('ws/${id}/settings')" title="Соцсети, Telegram, главный персонаж, стиль, эталон, голоса и доработка цеха">⚙ Настройки</button>
         <button class="btn bad" onclick="archiveWs('${id}')" title="Убрать этот цех в архив (файлы останутся в workshops/_archive)">🗑 Удалить</button></div></div>
-    ${w.goal ? `<p class="muted" style="margin:10px 0 4px">${esc(w.goal)}</p>` : ''}
+    ${w.goal || (w.ai && w.ai.engine) ? `<p class="muted" style="margin:10px 0 4px">${esc(w.goal || '')}${w.ai && w.ai.engine ? `${w.goal ? ' · ' : ''}<span title="ИИ цеха — меняется в ⚙ Настройках" style="color:var(--ink)">ИИ цеха: ${esc(aiLabel(w.ai))}</span>` : ''}</p>` : ''}
     <div class="kpis">
       <div class="kpi ${attn.length ? 'hot' : ''}"><b>${attn.length}</b><span>ждут тебя</span></div>
       <div class="kpi"><b>${flow.filter(x => x.status === 'working').length}</b><span>в работе сейчас</span></div>
@@ -482,16 +483,65 @@ function sendRework(ws, id){
   wsAct(ws, 'redo', id, t);
 }
 
+// ---------------- выбор ИИ для цеха / ролика (Claude, ChatGPT, Gemini, Qwen + модель)
+let AIST = null;
+async function aiStatus(force){ if (!AIST || force) { try { AIST = await api('/api/ai'); } catch (e) { AIST = AIST || { engines: [] }; } } return AIST; }
+function aiEngines(){ return (AIST && AIST.engines) || []; }
+function aiModelOpts(eng, model){
+  const e = aiEngines().find(x => x.id === eng);
+  if (!e) return '<option value="">—</option>';
+  const L = e.models || [], known = L.some(m => m.id === (model || ''));
+  return L.map(m => `<option value="${esc(m.id)}"${m.id === (model || '') ? ' selected' : ''}>${esc(m.name)}${m.cost && m.cost !== '—' ? ' · ' + esc(m.cost) : ''}</option>`).join('')
+    + `<option value="__custom"${known ? '' : ' selected'}>✏ Другая модель…</option>`;
+}
+function aiPick(pfx, cur, base){
+  cur = cur || {}; const eng = cur.engine || '', E = aiEngines();
+  const known = !eng || ((E.find(x => x.id === eng) || {}).models || []).some(m => m.id === (cur.model || ''));
+  return `<div class="row aipick" style="gap:8px;margin-top:6px">
+    <select id="${pfx}_eng" style="width:auto;min-width:240px" onchange="aiPickEng('${pfx}')"><option value="">${esc(base)}</option>${E.map(e => `<option value="${esc(e.id)}"${e.id === eng ? ' selected' : ''}>${e.emoji} ${esc(e.name)}${e.installed ? '' : ' — не установлен'}</option>`).join('')}</select>
+    <select id="${pfx}_mod" style="width:auto;min-width:220px;${eng ? '' : 'display:none'}" onchange="aiPickMod('${pfx}')">${aiModelOpts(eng, cur.model)}</select>
+    <input type="text" id="${pfx}_cust" placeholder="точное имя модели" value="${known ? '' : esc(cur.model || '')}" style="width:220px;${eng && !known ? '' : 'display:none'}">
+    <span class="muted" id="${pfx}_note" style="font-size:12.5px">${aiNote(eng)}</span></div>`;
+}
+function aiNote(eng){
+  const e = aiEngines().find(x => x.id === eng);
+  if (!eng) return '';
+  if (!e || !e.installed) return '⚠️ этот ИИ не установлен — подключи его в «🧠 Подключение ИИ»';
+  return e.logged === false ? '⚠️ похоже, вход не выполнен — проверь в «🧠 Подключение ИИ»' : '';
+}
+function aiPickEng(pfx){
+  const eng = $('#' + pfx + '_eng').value, m = $('#' + pfx + '_mod');
+  m.innerHTML = aiModelOpts(eng, ''); m.style.display = eng ? '' : 'none';
+  $('#' + pfx + '_cust').style.display = 'none'; $('#' + pfx + '_note').textContent = aiNote(eng);
+}
+function aiPickMod(pfx){ $('#' + pfx + '_cust').style.display = $('#' + pfx + '_mod').value === '__custom' ? '' : 'none'; }
+function aiRead(pfx){
+  const e = $('#' + pfx + '_eng'); if (!e) return undefined;
+  const mv = $('#' + pfx + '_mod').value;
+  return { engine: e.value, model: e.value ? (mv === '__custom' ? $('#' + pfx + '_cust').value.trim() : mv) : '' };
+}
+function aiLabel(a){
+  if (!a || !a.engine) return '';
+  const e = aiEngines().find(x => x.id === a.engine) || { name: a.engine, emoji: '🧠', models: [] };
+  const m = a.model ? ((e.models || []).find(x => x.id === a.model) || { name: a.model }).name : '';
+  return `${e.emoji} ${e.name}${m ? ' · ' + m : ''}`;
+}
+async function itemAi(ws, id){
+  const r = await post('/api/ws/action', { ws, id, action: 'ai', text: JSON.stringify(aiRead('it_ai')) }); toast(r.msg);
+  openItem(ws, id);   // обновить подпись «ИИ этого ролика»
+}
+
 // ---------------- доработка цеха по описанию
-let TUNE = null;
-function tuneBox(ws){
-  const w = S.workshops.find(x => x.id === ws), box = $('#newBox');
+let TUNE = null, TUNEBOX = '#newBox';
+function tuneBox(ws, where){
+  const w = S.workshops.find(x => x.id === ws), box = $(where || '#newBox');
   if (!w || !box) return;
-  box.innerHTML = `<div class="card" style="margin-bottom:12px;border-color:var(--accent)"><b>✨ Доработать «${esc(w.name)}»</b>
+  TUNEBOX = where || '#newBox';
+  box.innerHTML = `<div ${where ? 'style="padding-top:4px"' : 'class="card" style="margin-bottom:12px;border-color:var(--accent)"'}><b>✨ Доработать «${esc(w.name)}»</b>
     <div class="muted">Напиши своими словами, что добавить, убрать или поменять. Архитектор изменит только это — остальное останется как есть. Перед применением покажу, что именно поменяется.</div>
     <textarea id="tuText" style="min-height:100px;margin-top:8px" placeholder="Например: «добавь этап с субтитрами крупным жёлтым шрифтом», «перед публикацией показывай мне обложку», «делай ролики короче — до 30 секунд», «добавь озвучку мужским голосом», «публикуй ещё и в 21:00»"></textarea>
     <div class="row" style="margin-top:6px">${['добавь субтитры', 'ролики короче, до 30 сек', 'показывай мне сценарий перед монтажом', 'добавь музыку на фон', 'делай 2 ролика в день'].map(t => `<button class="btn ghost" style="font-size:12px;padding:5px 9px" onclick="$('#tuText').value += ($('#tuText').value ? ', ' : '') + '${t}'">+ ${t}</button>`).join('')}</div>
-    <div class="row" style="margin-top:10px"><button class="btn go" id="tuGo" onclick="tuneGo('${ws}')">🧠 Перестроить цех</button><button class="btn ghost" onclick="$('#newBox').innerHTML=''">Отмена</button><span class="muted" id="tuMsg"></span></div>
+    <div class="row" style="margin-top:10px"><button class="btn go" id="tuGo" onclick="tuneGo('${ws}')">🧠 Перестроить цех</button><button class="btn ghost" onclick="$(TUNEBOX).innerHTML=''">Отмена</button><span class="muted" id="tuMsg"></span></div>
     <div id="tuRes"></div></div>`;
   box.scrollIntoView({ block: 'start' }); $('#tuText').focus();
 }
@@ -526,7 +576,7 @@ function showTune(ws){
     ${gone.length ? `<div class="muted" style="color:var(--warn)">Убираются этапы: ${gone.map(s => esc(s.name)).join(', ')}</div>` : ''}
     ${(d.missing || []).length ? `<div class="muted">Не хватает на складе: ${d.missing.map(m => esc(m.name)).join(', ')} — цех будет работать без них.</div>` : ''}
     <div class="row" style="margin-top:10px"><button class="btn ok" onclick="tuneApply('${ws}')">✅ Применить</button>
-      <button class="btn" onclick="tuneGo('${ws}')">↻ Предложить по-другому</button><button class="btn ghost" onclick="$('#newBox').innerHTML=''">Не менять</button></div>
+      <button class="btn" onclick="tuneGo('${ws}')">↻ Предложить по-другому</button><button class="btn ghost" onclick="$(TUNEBOX).innerHTML=''">Не менять</button></div>
     <div class="muted" style="margin-top:6px">Ролики, которые уже в работе, останутся на своих этапах.</div></div>`;
 }
 async function tuneApply(ws){
@@ -534,7 +584,7 @@ async function tuneApply(ws){
   for (const k of ['name', 'emoji', 'goal', 'style', 'format', 'duration', 'lang', 'auto_per_day', 'stages', 'publish', 'inputs']) if (d[k] !== undefined && d[k] !== null) patch[k] = d[k];
   if (d.bible) patch.bible = d.bible;
   const r = await post('/api/ws/update', { ws, patch });
-  toast(r.msg === 'Сохранено' ? '✅ Цех доработан' : r.msg); $('#newBox').innerHTML = ''; TUNE = null; route();
+  toast(r.msg === 'Сохранено' ? '✅ Цех доработан' : r.msg); if ($(TUNEBOX)) $(TUNEBOX).innerHTML = ''; TUNE = null; route();
 }
 
 // какие поля нужны цеху: ссылки на чужие видео / слежка за каналами. Сохранено в цехе — берём оттуда, иначе угадываем по описанию
@@ -561,6 +611,8 @@ function newItem(ws){
     <div id="uplSum" class="muted" style="margin-top:8px"></div>
     <div id="upl" style="max-height:340px;overflow:auto"></div>
     <div id="uplErr"></div>
+    <label>🧠 ИИ для этого ролика</label>
+    ${aiPick('nb_ai', null, w.ai && w.ai.engine ? 'Как в цехе — ' + aiLabel(w.ai) : 'Как в цехе (основной ИИ офиса)')}
     <div class="row" style="margin-top:10px"><button class="btn go" id="nbGo" onclick="submitItem('${ws}')">▶ В работу</button><button class="btn ghost" onclick="upCancel()">Отмена</button></div></div>`;
   const d = $('#drop'), fi = $('#nbFiles');
   d.onclick = e => { if (e.target === d) fi.click(); };
@@ -655,17 +707,18 @@ async function submitItem(ws){
   const brief = [typed, links.length ? 'Ссылки на видео:\n' + links.join('\n') : ''].filter(Boolean).join('\n\n');
   const L = UP ? UP.list.filter(u => u.st !== 'del') : [];
   if (!brief && !L.length) { toast('Напиши, что сделать, вставь ссылку или добавь файл'); return; }
-  if (!L.length) { $('#nbGo').disabled = true; const r = await post('/api/ws/action', { ws, action: 'new', text: brief }); toast(r.msg); UP = null; $('#newBox').innerHTML = ''; return route(); }
+  UP && (UP.ai = aiRead('nb_ai'));
+  if (!L.length) { $('#nbGo').disabled = true; const r = await post('/api/ws/action', { ws, action: 'new', text: brief, ai: aiRead('nb_ai') }); toast(r.msg); UP = null; $('#newBox').innerHTML = ''; return route(); }
   UP.brief = brief; UP.go = true; upSum();             // если ещё грузится — запустим сами, как только всё загрузится
 }
 async function upStart(){
   const me = UP; if (!me || me.started) return; me.started = true;
-  const r = await post('/api/ws/action', { ws: me.ws, id: me.id, action: 'start', text: me.brief || 'Обработай загруженные файлы в духе цеха' });
+  const r = await post('/api/ws/action', { ws: me.ws, id: me.id, action: 'start', text: me.brief || 'Обработай загруженные файлы в духе цеха', ai: me.ai });
   toast(r.msg); UP = null; $('#newBox').innerHTML = ''; await load(); route();
 }
 
 async function openItem(ws, id){
-  CURITEM = id;
+  CURITEM = id; await aiStatus();
   const w = S.workshops.find(x => x.id === ws);
   const { item: it, files } = await api(`/api/ws/item?ws=${ws}&id=${id}`);
   if (!it) return;
@@ -684,6 +737,9 @@ async function openItem(ws, id){
       ${it.pub_at && st === 'pub_wait' ? ` · публикация ${esc(it.pub_at.replace('T', ' '))}` : ''}</div>
     ${it.error ? `<p style="color:var(--warn);margin-bottom:4px">${esc(friendlyErr(it.error))}</p>${friendlyErr(it.error).slice(2).trim() !== it.error.trim() ? `<details><summary class="muted" style="cursor:pointer">Технические подробности</summary><pre style="white-space:pre-wrap;font-size:11.5px;color:var(--muted);max-height:200px;overflow:auto">${esc(it.error)}</pre></details>` : ''}` : ''}
     ${it.brief ? `<p class="muted">Задание: ${esc(it.brief)}</p>` : ''}
+    <details style="margin:6px 0 10px"${it.ai && it.ai.engine ? ' open' : ''}><summary class="muted" style="cursor:pointer">🧠 ИИ этого ролика: <b>${esc(aiLabel(it.ai) || aiLabel(w.ai) || 'основной ИИ офиса')}</b>${it.ai && it.ai.engine ? '' : ' — сменить'}</summary>
+      ${aiPick('it_ai', it.ai, w.ai && w.ai.engine ? 'Как в цехе — ' + aiLabel(w.ai) : 'Как в цехе (основной ИИ офиса)')}
+      <div class="row" style="margin-top:8px"><button class="btn" onclick="itemAi('${ws}','${id}')">💾 Сохранить ИИ ролика</button><span class="muted" style="font-size:12.5px">Действует со следующего этапа.</span></div></details>
     ${vids.length ? `<video controls preload="metadata" src="${url(vids[0].f)}"></video><div class="files">${vids.map(v => `<a href="${url(v.f)}" target="_blank">🎞 ${esc(v.f)}</a>`).join('')}</div>`
       : `<p class="muted" style="margin:10px 0">Готового видео пока нет — сотрудник ещё работает над этим этапом.</p>`}
     <div style="background:${['review', 'owner'].includes(st) ? '#2f2a4d' : 'var(--card2)'};border:1px solid ${['review', 'owner'].includes(st) ? 'var(--accent)' : 'var(--line)'};border-radius:13px;padding:12px 14px;margin-top:12px">
@@ -1114,6 +1170,9 @@ function wsForm(w, bible){
       <div><label>Язык роликов</label><input type="text" id="f_lang" value="${esc(w.lang || 'ru')}"></div></div>
     <div class="two"><div><label>Сам начинает роликов в день (0 — только по заданиям)</label><input type="number" id="f_auto" min="0" max="20" value="${w.auto_per_day || 0}"></div>
       <div><label>Не больше роликов в работе одновременно</label><input type="number" id="f_backlog" min="1" max="20" value="${w.backlog || 2}"></div></div>
+    <h3>🧠 ИИ цеха</h3>
+    <div class="muted">Какой ИИ делает этапы этого цеха и на какой модели. «Как в офисе» — основной ИИ из «🧠 Подключение ИИ». Для отдельного ролика можно выбрать свой ИИ при его создании или в карточке ролика.</div>
+    ${aiPick('f_ai', w.ai, 'Как в офисе (основной ИИ)')}
     <h3>Публикация</h3>
     <div class="row"><label style="margin:0"><input type="checkbox" id="f_tt"${p.tiktok ? ' checked' : ''}> TikTok</label>
       <label style="margin:0"><input type="checkbox" id="f_yt"${p.youtube ? ' checked' : ''}> YouTube</label>
@@ -1141,13 +1200,14 @@ function readForm(){
     style_preset: ($('#f_style_preset') || {}).value || undefined,
     ideas_mode: (document.querySelector('input[name=f_imode]:checked') || {}).value || 'auto',
     hero: { on: $('#f_hero_on').checked, name: $('#f_hero_name').value, desc: $('#f_hero_desc').value, img: HERO_IMG || '' },
-    stages: readStages(), bible: $('#f_bible').value };
+    stages: readStages(), bible: $('#f_bible').value, ai: aiRead('f_ai') };
 }
 async function login(ws, platform){ const r = await post('/api/ws/login', { ws, platform }); toast(r.msg); setTimeout(() => viewSettings(ws), 1500); }
 
 async function viewSettings(id){
   const d = await api('/api/ws/workshop?ws=' + id);
   if (!d.ws) { $('#view').innerHTML = 'Нет цеха'; return; }
+  await aiStatus(true);
   if (isCartoon(d.ws)) { try { await loadStyles(id); } catch (e) {} }   // чтобы в «Стиль рисовки» всегда была полная сетка, а не запасной «Мультяшный»
   $('#view').innerHTML = `<div class="row" style="justify-content:space-between"><h2>⚙ Настройки цеха · ${esc(d.ws.emoji)} ${esc(d.ws.name)}</h2><button class="btn" onclick="go('ws/${id}')">← К роликам</button></div>
     <div class="card" style="margin-bottom:12px"><b>🎬 Как цех делает ролики</b>
@@ -1156,6 +1216,7 @@ async function viewSettings(id){
         <button class="btn" onclick="go('ws/${id}/style')" title="Загрузи видео или картинку — цех будет держать этот уровень качества">🎯 Эталон качества</button>
         <button class="btn" onclick="go('ws/${id}/voices')" title="Послушать и выбрать голос каждому персонажу; подключить ElevenLabs или OpenAI">🎧 Голоса и озвучка</button>
         ${isCartoon(d.ws) ? `<button class="btn" onclick="go('ws/${id}/look')" title="Выбрать стиль рисовки мультиков">🎨 Стиль рисовки</button>` : ''}
+        <button class="btn" onclick="const e=$('#f_ai_eng');if(e){e.scrollIntoView({block:'center'});e.focus();}" title="Какой ИИ (Claude, ChatGPT, Gemini, Qwen) и какая модель делают этапы этого цеха">🧠 ИИ цеха: ${esc(aiLabel(d.ws.ai) || 'как в офисе')}</button>
       </div></div>
     <div class="card" style="margin-bottom:12px;border-color:var(--ok, #2ecc71)"><b>🔑 Вход в соцсети цеха</b>
       <div class="muted">Войди в аккаунт, на который цех публикует ролики. Логин и пароль вводишь сам в открывшемся окне — офис их не видит.</div>
@@ -1174,7 +1235,8 @@ Instagram: ${d.ig_own ? '✅ свой аккаунт цеха подключён
       <div id="tgMsg" class="muted" style="margin-top:10px"></div></div>
     <div class="card" style="margin-bottom:12px;border-color:var(--accent)"><b>✨ Доработать цех словами</b>
       <div class="muted">Не хочешь копаться в этапах — напиши, что добавить или поменять, архитектор сам перестроит цех.</div>
-      <button class="btn go" style="margin-top:8px" onclick="go('ws/${id}/tune')">✨ Описать изменения</button></div>
+      <button class="btn go" style="margin-top:8px" onclick="this.style.display='none';tuneBox('${id}','#tuneHere')">✨ Описать изменения</button>
+      <div id="tuneHere" style="margin-top:10px"></div></div>
     <div id="heroBox">${heroCard(id, d.hero)}</div>
     <div class="card">${wsForm(d.ws, d.bible)}
       <div class="row" style="margin-top:14px"><button class="btn go" onclick="saveWs('${id}')">💾 Сохранить</button>
@@ -1447,6 +1509,7 @@ async function loadVer(){
 }
 loadVer();
 officeStats(); setInterval(officeStats, 5000);
+aiStatus();   // список ИИ и моделей — для выбора ИИ цеха и ролика
 if (!document.body.classList.contains("embed")) { newsBadge(); setInterval(newsBadge, 15 * 60 * 1000); }
 
 (function start(n){ route().catch(() => { $('#view').textContent = 'Офис перезапускается…'; setTimeout(() => start(n + 1), 2500); }); })(0);

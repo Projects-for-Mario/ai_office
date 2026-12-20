@@ -82,12 +82,13 @@ jobs:
           print(r)
 
       - uses: actions/upload-artifact@v4
+        continue-on-error: true      # запасная копия сборки: если квота хранилища GitHub закончилась — выпуск не останавливаем (установщик всё равно уходит в релиз)
         with:
           name: ai_office_v${{ steps.res.outputs.display }}
           path: |
             ${{ steps.res.outputs.installer }}
             ${{ steps.res.outputs.zip }}
-          retention-days: 30
+          retention-days: 3
 
       # ---------------- выпуск всем ----------------
       - name: Обновление на сервер лицензий (Cloudflare KV)

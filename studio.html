@@ -17,16 +17,20 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite'];var c=
   a { color:var(--accent2); }
   ::-webkit-scrollbar { height:10px; width:10px; } ::-webkit-scrollbar-thumb { background:var(--line); border-radius:6px; } ::-webkit-scrollbar-track { background:transparent; }
   body { display:flex; min-height:100vh; align-items:flex-start; }
-  .sidebar { position:sticky; top:0; height:100vh; width:232px; flex:none; background:var(--bg2); border-right:1px solid var(--line); display:flex; flex-direction:column; gap:4px; padding:14px 12px; overflow-y:auto; z-index:5; }
-  .sidebar .brand { font-size:18px; font-weight:800; letter-spacing:.2px; padding:4px 6px 14px; display:flex; align-items:center; gap:8px; }
-  .sidebar .brand .logo { display:flex; align-items:center; gap:10px; white-space:nowrap; }
+  .sidebar { position:sticky; top:0; height:100vh; width:232px; flex:none; background:var(--bg2); border-right:1px solid var(--line); display:flex; flex-direction:column; padding:14px 12px; overflow-x:hidden; overflow-y:auto; z-index:5; }
+  .sidebar .brand { font-size:18px; font-weight:800; letter-spacing:.2px; padding:4px 6px 14px; display:flex; align-items:center; gap:6px; flex:none; }
+  .sidebar .navg { display:flex; flex-direction:column; gap:4px; }
+  .sidebar .brand .logo { display:flex; align-items:center; gap:8px; white-space:nowrap; }
   .sidebar .brand .mark { width:34px; height:34px; border-radius:10px; display:grid; place-items:center; background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#fff; font-size:17px; flex:none; }
   .sidebar .ver { font-size:12px; font-weight:400; color:var(--accent2); border:1px solid var(--line); border-radius:999px; padding:2px 9px; background:var(--card); }
   .h1 { font-size:23px; font-weight:800; margin:2px 0 4px; color:var(--ink); }
   .h1 b, .h1 span { color:var(--accent2); }
   .sub { color:var(--muted); margin:0 0 20px; font-size:14px; }
   .sidebar .sp { flex:1; }
-  .sidebar .nav { display:flex; align-items:center; gap:12px; border:0; border-radius:12px; padding:11px 13px; font-weight:600; cursor:pointer; background:transparent; color:var(--muted); font-family:inherit; font-size:15px; font-weight:600; line-height:1.45; text-align:left; text-decoration:none; width:100%; transition:background .1s; }
+  .sidebar .nav { display:flex; align-items:center; gap:12px; border:0; border-radius:12px; padding:11px 13px; font-weight:600; cursor:pointer; background:transparent; color:var(--muted); font-family:inherit; font-size:15px; font-weight:600; line-height:1.45; text-align:left; text-decoration:none; width:100%; transition:background .1s; outline:none; }
+  .sidebar .nav:focus-visible, .sidebar .tbtn:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+  .nbadge { display:inline-block; min-width:8px; height:18px; line-height:18px; padding:0 6px; border-radius:9px; background:#e5484d; color:#fff; font-size:11px; font-weight:800; margin-left:auto; text-align:center; }
+  #setupMsg:empty { display:none; }
   .sidebar .nav .ic { width:22px; text-align:center; font-size:17px; }
   .sidebar .nav:hover { background:var(--card); color:var(--ink); }
   .sidebar .nav.sel { background:var(--card2); color:var(--ink); box-shadow:inset 0 0 0 1px var(--line); }
@@ -37,7 +41,7 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite'];var c=
   .sidebar .uhint { margin-top:9px; font-size:11.5px; color:var(--muted); line-height:1.35; }
   .sidebar .urow .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:7px; }
   .sidebar .sfoot { display:flex; flex-direction:column; gap:6px; margin-top:10px; }
-  .sidebar .tbtn { display:flex; align-items:center; gap:7px; background:var(--card); border:1px solid var(--line); border-radius:11px; padding:9px 13px; color:var(--ink); cursor:pointer; width:100%; text-align:left; font-weight:600; font-size:15px; font-family:inherit; }
+  .sidebar .tbtn { display:flex; align-items:center; gap:7px; background:var(--card); border:1px solid var(--line); border-radius:11px; padding:9px 13px; color:var(--ink); cursor:pointer; width:100%; text-align:left; font-weight:600; font-size:15px; font-family:inherit; line-height:1.45; outline:none; }
   .sidebar .tbtn:hover { border-color:var(--accent); }
   @media (max-width:760px){ body{display:block} .sidebar{position:sticky;flex-direction:row;flex-wrap:wrap;width:auto;height:auto;border-right:0;border-bottom:1px solid var(--line)} .sidebar .brand{display:none} .sidebar .sp{display:none} .sidebar .nav{width:auto} }
   .btn { border:1px solid var(--line); border-radius:11px; padding:9px 13px; font-family:inherit; font-size:13.5px; font-weight:600; line-height:1.3; cursor:pointer; background:var(--card2); color:var(--ink); transition:filter .1s, background .1s, border-color .1s; }
@@ -95,6 +99,7 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite'];var c=
   select option { background:var(--card); }
   label { display:block; font-weight:600; font-size:12.5px; margin:12px 0 5px; color:var(--muted); }
   .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; } .row > * { flex:none; }
+  .row > h2 { margin:0; } .row:has(> h2) { margin:2px 0 14px; }   /* заголовок страницы и кнопки справа — на одной линии */
   .two { display:grid; grid-template-columns:1fr 1fr; gap:12px; } @media (max-width:700px){ .two{grid-template-columns:1fr} }
   .stage { border:1px solid var(--line); border-radius:13px; padding:12px; margin-bottom:10px; background:var(--card2); }
   .stage .row input[type=text] { width:auto; flex:1; min-width:120px; } .stage .row input.s-emoji { flex:none; width:52px; min-width:0; }
@@ -127,11 +132,13 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite'];var c=
 <body>
 <aside class="sidebar">
   <div class="brand"><div class="logo"><span class="mark">▶</span>ИИ-офис</div><span class="ver" id="ver"></span></div>
+  <nav class="navg">
   <button class="nav" data-nav="ws" onclick="location.href='/'"><span class="ic">🏭</span>Цеха</button>
   <button class="nav" data-nav="tools" onclick="go('tools')"><span class="ic">📦</span>Склад</button>
   <button class="nav" data-nav="ai" onclick="location.href='/#ai'"><span class="ic">🧠</span>Подключение ИИ</button>
   <button class="nav" data-nav="settings" onclick="location.href='/#settings'"><span class="ic">⚙️</span>Настройки</button>
-  <button class="nav" data-nav="office" onclick="go('office')"><span class="ic">🔄</span>Обновления</button>
+  <button class="nav" data-nav="office" onclick="go('office')"><span class="ic">🔄</span>Обновления<span class="nbadge newsBadge" style="display:none"></span></button>
+  </nav>
   <div class="sp" style="flex:1"></div>
   <div class="usage">
     <h4>Загрузка офиса</h4>
@@ -142,7 +149,7 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite'];var c=
     <div class="urow"><span><span class="dot" style="background:var(--accent)"></span>Каналов активно</span><b id="u-ch">0</b></div>
     <div class="uhint">Лимиты ИИ — это лимиты твоей подписки Claude; офис их тратит, когда сотрудники думают.</div>
   </div>
-  <span id="setupMsg" class="muted" style="color:#ffeaa7;padding:4px 6px 0;font-size:12px"></span>
+  <span id="setupMsg" class="muted" style="color:var(--warn);padding:8px 6px 0;font-size:12px"></span>
   <div class="sfoot">
     <button class="tbtn" onclick="cycleTheme()" title="Сменить цвета">🎨 Тема</button>
     <button class="tbtn" onclick="location.href='/3d'" title="Объёмный 3D-офис (тяжелее по памяти)">🧊 3D-офис</button>
@@ -186,7 +193,7 @@ async function route(){
   if (h[0] === 'new') return viewNew(false);
   if (h[0] === 'tools') return viewTools();
   if (h[0] === 'office') return viewOffice();
-  if (h[0] === 'clips' && h[1]) { viewHome(); clipToggle(h[1]); const b = document.getElementById('clip-' + h[1]); if (b) b.scrollIntoView({block:'start'}); return; }
+  if (h[0] === 'clips' && h[1]) return viewClips(decodeURIComponent(h[1]));
   return viewHome();
 }
 
@@ -273,6 +280,18 @@ addEventListener('message', e => {
 function panel(goTo){   // старые панели (TikTok, YouTube, агенты) — внутри офиса
   if (parent !== window) parent.postMessage({ panel: goTo }, '*'); else go('ch/' + goTo);   // канал — внутри студии, с общим меню
 }
+// ── Нарезки и каналы для слежки — отдельная страница канала (/studio#clips/<id>) ──
+function viewClips(id){
+  const a = (S.agents || []).find(x => x.id === id);
+  if (!a) { $('#view').innerHTML = '<div class="card">Канал не найден. <button class="btn" onclick="location.href=\'/\'">← К цехам</button></div>'; return; }
+  $('#view').innerHTML = `
+    <div class="row" style="justify-content:space-between;align-items:flex-start;gap:12px">
+      <div><div class="h1"><b>🎬 Нарезки</b> · ${esc(a.name)}</div><p class="sub">Видео на нарезку и YouTube-каналы, за которыми офис следит: каждый новый выпуск сам скачает, нарежет и поставит в публикацию.</p></div>
+      <div class="row" style="gap:8px;flex-wrap:nowrap"><button class="btn" onclick="go('ch/agent:${esc(a.id)}:overview')">📂 Канал</button><button class="btn" onclick="location.href='/'">← К цехам</button></div>
+    </div>
+    <div class="card"><div id="clip-${esc(a.id)}"></div></div>`;
+  clipForm(a.id); clipLoad(a.id);
+}
 // ── Нарезки прямо в карточке канала (без старой панели) ──
 const CL_ST = {new:'⏳ в очереди', download:'⬇ скачиваю', transcribe:'📝 расшифровка', pick:'🧠 выбираю моменты', cut:'✂ режу', ready:'✅ готово', failed:'⚠️ ошибка'};
 const clMM = s => `${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
@@ -286,33 +305,34 @@ function clipForm(id){
   const box = document.getElementById('clip-' + id);
   if (box.dataset.ready) return; box.dataset.ready = '1';
   box.innerHTML = `
-    <div class="muted" style="font-size:13px;margin-bottom:8px">Вставь ссылку на видео YouTube (youtube.com/watch?v=… или youtu.be/…). Офис скачает видео, выберет лучшие моменты и поставит клипы в TikTok каждые 2 часа.</div>
+    <div style="margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--line)">
+      <b>👀 Слежу за каналами YouTube</b>
+      <div class="muted" style="font-size:13px;margin-top:2px">Вставь ссылку на канал (youtube.com/@имя). Каждый новый выпуск офис сам скачает, нарежет и поставит в публикацию.</div>
+      <div style="display:flex;gap:8px;margin-top:8px"><input type="text" id="cl-${id}-wurl" placeholder="Ссылка на канал, например youtube.com/@имя" style="flex:1"><button class="btn go" onclick="clipWatch('${id}')">＋ Следить</button></div>
+      <div id="cl-${id}-watch" style="margin-top:8px"></div>
+    </div>
+    <b>✂ Нарезать одно видео</b>
+    <div class="muted" style="font-size:13px;margin:2px 0 8px">Вставь ссылку на видео YouTube (youtube.com/watch?v=… или youtu.be/…). Офис скачает видео, выберет лучшие моменты и поставит клипы в TikTok каждые 2 часа.</div>
     <input type="text" id="cl-${id}-url" placeholder="Ссылка на видео YouTube" style="width:100%;margin-bottom:6px">
     <input type="text" id="cl-${id}-name" placeholder="Название (для себя)" style="width:100%;margin-bottom:6px">
     <input type="text" id="cl-${id}-tags" placeholder="Хэштеги, например #городкрыс #шоу" style="width:100%;margin-bottom:6px">
     <input type="text" id="cl-${id}-mention" placeholder="Упоминание в описании, например «Полный выпуск — на канале …»" style="width:100%;margin-bottom:6px">
     <input type="text" id="cl-${id}-rules" placeholder="Что брать и что нельзя (финал, спойлеры…)" style="width:100%;margin-bottom:6px">
-    <div style="display:flex;gap:6px;margin-bottom:6px"><input id="cl-${id}-count" type="number" value="12" style="width:90px" title="Сколько клипов"><input id="cl-${id}-ends" type="date" title="Конец кампании (необязательно)" style="flex:1"></div>
+    <div style="display:flex;gap:6px;margin-bottom:8px"><input id="cl-${id}-count" type="number" value="12" style="width:90px" title="Сколько клипов"><input id="cl-${id}-ends" type="date" title="Конец кампании (необязательно)" style="flex:1"></div>
     <button class="btn go" onclick="clipStart('${id}')">▶ Нарезать и поставить в TikTok</button>
-    <div id="cl-${id}-msg" class="muted" style="margin:6px 0;font-size:13px"></div>
-    <div id="cl-${id}-list"></div>
-    <div style="margin-top:12px;border-top:1px solid #2a2a3a;padding-top:10px">
-      <b>👀 Слежу за каналами YouTube</b>
-      <div class="muted" style="font-size:13px">Вставь ссылку на канал (youtube.com/@имя). Каждый новый выпуск офис сам нарежет.</div>
-      <div id="cl-${id}-watch" style="margin-top:6px"></div>
-      <div style="display:flex;gap:6px;margin-top:6px"><input type="text" id="cl-${id}-wurl" placeholder="Ссылка на канал, например youtube.com/@имя" style="flex:1"><button class="btn" onclick="clipWatch('${id}')">＋ Следить</button></div>
-    </div>`;
+    <div id="cl-${id}-msg" class="muted" style="margin:8px 0;font-size:13px"></div>
+    <div id="cl-${id}-list"></div>`;
 }
 function clipMsg(id, text, bad){
   const m = document.getElementById('cl-' + id + '-msg'); if (!m) return;
-  m.textContent = text; m.style.color = bad ? '#ff8a8a' : '#9ae6b4';
+  m.textContent = text; m.style.color = bad ? 'var(--bad,#ff8a8a)' : 'var(--ok)';
 }
 async function clipLoad(id){
   let m; try { m = await (await fetch('/api/campaigns?agent=' + encodeURIComponent(id), {cache:'no-store'})).json(); } catch(e) { return; }
   const list = document.getElementById('cl-' + id + '-list'), watch = document.getElementById('cl-' + id + '-watch');
   if (!list || !watch) return;
   list.innerHTML = (m.items || []).map(c => `
-    <div style="margin:8px 0;padding:8px;border-radius:8px;background:#161622;font-size:13px">
+    <div style="margin:8px 0;padding:10px 12px;border-radius:10px;background:var(--card2);font-size:13px">
       <b>${esc(c.name)}</b> · ${CL_ST[c.status] || c.status}${c.status !== 'ready' && c.note ? ' — ' + esc(c.note) : ''}${c.ends ? ' · до ' + esc(c.ends) : ''}
       ${(c.clips || []).map((k, i) => `<div>${String(i + 1).padStart(2)}. ${clMM(k.start)}–${clMM(k.end)} ${esc(k.title)} · ${k.tt === 'done' && k.tt_id ? `✅ <a href="https://www.tiktok.com/@${esc(m.user)}/video/${k.tt_id}" target="_blank">ссылка</a>` : k.tt === 'scheduled' ? '🗓 в очереди' : '⏳ ждёт'}</div>`).join('')}
       ${c.status === 'failed' ? `<button class="btn" onclick="clipRetry(${c.id},'${id}')">↻ Попробовать снова</button>` : ''}
@@ -403,6 +423,7 @@ async function viewWs(id){
     <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><h2>${esc(w.emoji)} <span style="color:var(--accent2)">${esc(w.name)}</span> ${w.active ? '' : '<span class="pill paused">пауза</span>'}</h2>
       <div class="row ws-actions" style="flex:1 1 360px;max-width:100%;justify-content:flex-end;gap:6px"><button class="btn go" onclick="newItem('${id}')">➕ Новый ролик / загрузить видео</button>
         <button class="btn" onclick="wsAct('${id}','${w.active ? 'pause' : 'resume'}')">${w.active ? '❚❚ Пауза' : '▶ Запустить'}</button>
+        ${hasVoice(w) ? `<button class="btn" onclick="go('ws/${id}/voices')" title="Выбрать голос каждому персонажу: Microsoft, Chatterbox, ElevenLabs, OpenAI">🎧 Голоса</button>` : ''}
         <button class="btn" onclick="go('ws/${id}/settings')" title="Соцсети, Telegram, главный персонаж, стиль, эталон, голоса и доработка цеха">⚙ Настройки</button>
         <button class="btn bad" onclick="archiveWs('${id}')" title="Убрать этот цех в архив (файлы останутся в workshops/_archive)">🗑 Удалить</button></div></div>
     ${w.goal ? `<p class="muted" style="margin:10px 0 4px">${esc(w.goal)}</p>` : ''}
@@ -789,12 +810,19 @@ function stageEditor(stages){
         <span class="muted">${esc(((S.personas || []).find(p => p.id === s.persona) || {}).name || '')}</span></div>
       <textarea class="s-do" placeholder="Что именно делает сотрудник на этом этапе">${esc(s.do || '')}</textarea></div>`).join('')}</div>
     <datalist id="personaList">${(S.personas || []).map(p => `<option value="${esc(p.id)}">${esc(p.emoji)} ${esc(p.name)}</option>`).join('')}</datalist>
-    <button class="btn" onclick="addStage()">➕ Этап</button>`;
+    <div class="row" style="gap:8px"><button class="btn" onclick="addStage()">➕ Этап</button><button class="btn" onclick="addVoiceStage()" title="Этап, где реплики озвучиваются выбранными голосами цеха">🎙 ＋ Озвучка</button></div>`;
 }
 function readStages(){ return [...document.querySelectorAll('#stages .stage')].map(d => ({ key: d.dataset.key || '', emoji: d.querySelector('.s-emoji').value, name: d.querySelector('.s-name').value, who: d.querySelector('.s-who').value, type: d.querySelector('.s-type').value, approve: d.querySelector('.s-approve').checked, do: d.querySelector('.s-do').value, persona: d.querySelector('.s-persona').value.trim() })); }
 function redrawStages(st){ $('#stagesBox').innerHTML = stageEditor(st); }
 function mvStage(i, d){ const st = readStages(); const j = i + d; if (j < 0 || j >= st.length) return; [st[i], st[j]] = [st[j], st[i]]; redrawStages(st); }
 function rmStage(i){ const st = readStages(); st.splice(i, 1); redrawStages(st); }
+function addVoiceStage(){   // готовый этап озвучки — перед монтажом/публикацией
+  const st = readStages();
+  if (st.some(x => /озвуч|голос|диктор|voice|tts/i.test(x.name + ' ' + x.do + ' ' + x.who))) return toast('Этап озвучки уже есть — голоса выбираются в «🎧 Голоса» цеха');
+  const n = { emoji: '🎙', name: 'Озвучка', who: 'Актёр озвучки', type: 'ai', approve: false, do: 'Озвучь все реплики сценария через tts.py со склада голосами цеха (каждому персонажу — свой голос из «Голосов цеха»). Каждую реплику — отдельным файлом voice/NN.mp3 и список voice/lines.json (кто, текст, файл, длительность) для монтажа.' };
+  let at = st.findIndex(x => /монтаж|сборк|edit/i.test(x.name)); if (at < 0) at = st.findIndex(x => x.type === 'publish'); if (at < 0) at = st.length;
+  st.splice(at, 0, n); redrawStages(st); toast('Добавлен этап «Озвучка» — после сохранения выбери голоса в «🎧 Голоса»');
+}
 function addStage(){ const st = readStages(); const pub = st.findIndex(s => s.type === 'publish'); const n = { emoji: '⚙', name: '', who: '', type: 'ai', approve: false, do: '' }; if (pub >= 0) st.splice(pub, 0, n); else st.push(n); redrawStages(st); }
 
 
@@ -935,10 +963,12 @@ async function viewVoices(id){
       <div style="margin-top:6px;display:grid;gap:4px">${cur || '<span class="muted">не выбраны — цех подбирает сам (обычно Дмитрий со сдвигом тона)</span>'}</div></div>
     <div class="card" style="margin-top:12px"><b style="font-size:16px">Движки озвучки</b>
       <div style="display:grid;gap:6px;margin-top:6px">
-        <div>🆓 Microsoft (обычные и многоязычные) — <span style="color:#55efc4">работают</span></div>
+        <div>🆓 Microsoft (обычные и многоязычные) — <span style="color:var(--ok)">работают</span></div>
         <div>🧬 Chatterbox — живая подача с эмоциями на видеокарте${st.gpu ? ' (' + esc(st.gpu) + ')' : ''} — ${st.chatterbox ? '<span style="color:#55efc4">установлен</span>' : st.gpu ? '<span style="color:#ffb86b">ставится сам в фоне (~6 ГБ)</span>' : 'нужна видеокарта NVIDIA'}</div>
-        <div>⭐ ElevenLabs — самый естественный голос (платно, есть бесплатный лимит) — ${st.eleven ? '<span style="color:#55efc4">ключ введён</span> <button class="btn ghost" onclick="elKey(\'\')">убрать ключ</button>' : `<input type="password" id="elKey" placeholder="ключ API с elevenlabs.io → Profile → API keys" style="width:320px" autocomplete="off"> <button class="btn" onclick="elKey($('#elKey').value)">Сохранить</button>`}</div>
-      </div></div>
+        <div>⭐ ElevenLabs — самый естественный голос (платно, есть бесплатный лимит) — ${st.eleven ? '<span style="color:var(--ok)">ключ введён</span> <button class="btn ghost" onclick="elKey(\'\')">убрать ключ</button>' : `<input type="password" id="elKey" placeholder="ключ API с elevenlabs.io → Profile → API keys" style="width:320px" autocomplete="off"> <button class="btn" onclick="elKey($('#elKey').value)">Сохранить</button>`}</div>
+        <div>🤖 OpenAI TTS — живые голоса, хорошо говорят по-русски (платно, по ключу API) — ${st.openai === undefined ? '<span class="muted">появится после перезапуска офиса</span>' : st.openai ? '<span style="color:var(--ok)">ключ введён</span> <button class="btn ghost" onclick="oaKey(\'\')">убрать ключ</button>' : `<input type="password" id="oaKey" placeholder="ключ API с platform.openai.com → API keys (sk-…)" style="width:320px" autocomplete="off"> <button class="btn" onclick="oaKey($('#oaKey').value)">Сохранить</button>`}</div>
+      </div>
+      <div class="muted" style="margin-top:8px;font-size:13px">После ввода ключа нажми «🎙 Озвучить всеми голосами» ниже — новые голоса появятся в списке, послушай и назначь персонажам.</div></div>
     <div class="card" style="margin-top:12px"><b style="font-size:16px">1. Фраза для пробы</b>
       <textarea id="vtText" style="min-height:60px">${esc(st.text || 'Я включил пылесос в воскресенье. Через четыре секунды у меня появился враг!')}</textarea>
       <div class="row" style="gap:8px;margin-top:6px"><button class="btn go" ${st.busy ? 'disabled' : ''} onclick="voiceTest('${id}')">🎙 Озвучить всеми голосами</button>
@@ -953,6 +983,7 @@ async function viewVoices(id){
         <button class="btn ghost" onclick="const n=prompt('Кому назначить этот голос? (имя персонажа)');if(n)voiceSet('${id}',n,'${v.id}')">→ другому…</button></div>`).join('')}</div></div>`;
   if (st.busy) { clearInterval(timer); timer = setInterval(() => { if (location.hash === '#ws/' + id + '/voices') viewVoices(id); }, 4000); }
 }
+async function oaKey(k){ const r = await post('/api/ws/openai_tts_key', { key: k }); toast(r.msg); const m = location.hash.match(/^#ws\/([^/]+)\/voices/); if (m) viewVoices(m[1]); }
 async function elKey(k){ const r = await post('/api/ws/eleven_key', { key: k }); toast(r.msg); const m = location.hash.match(/^#ws\/([^/]+)\/voices/); if (m) viewVoices(m[1]); }
 async function voiceTest(id){ const r = await post('/api/ws/voice_test', { ws: id, text: $('#vtText').value }); toast(r.msg); setTimeout(() => viewVoices(id), 1500); }
 async function voiceSet(id, who, voice){
@@ -1122,7 +1153,7 @@ async function viewSettings(id){
       <div class="muted">Настрой, как выглядят и звучат ролики этого цеха.</div>
       <div class="row" style="margin-top:8px">
         <button class="btn" onclick="go('ws/${id}/style')" title="Загрузи видео или картинку — цех будет держать этот уровень качества">🎯 Эталон качества</button>
-        ${hasVoice(d.ws) ? `<button class="btn" onclick="go('ws/${id}/voices')" title="Послушать и выбрать голос каждому персонажу">🎧 Голоса</button>` : ''}
+        <button class="btn" onclick="go('ws/${id}/voices')" title="Послушать и выбрать голос каждому персонажу; подключить ElevenLabs или OpenAI">🎧 Голоса и озвучка</button>
         ${isCartoon(d.ws) ? `<button class="btn" onclick="go('ws/${id}/look')" title="Выбрать стиль рисовки мультиков">🎨 Стиль рисовки</button>` : ''}
       </div></div>
     <div class="card" style="margin-bottom:12px;border-color:var(--ok, #2ecc71)"><b>🔑 Вход в соцсети цеха</b>
@@ -1215,7 +1246,13 @@ function showDraft(d, missing){
     <div class="row" style="margin-top:14px"><button class="btn go" onclick="createWs()">🏭 Создать цех</button></div></div>`;
   $('#wzEdit').scrollIntoView({ behavior: 'smooth' });
 }
-async function createWs(){ const r = await post('/api/ws/create', readForm()); toast(r.msg); if (r.id) { if (parent !== window) parent.postMessage({ reload3d: true }, '*'); go('ws/' + r.id); } }
+async function createWs(){
+  const f = readForm(); const r = await post('/api/ws/create', f); toast(r.msg);
+  if (!r.id) return;
+  if (parent !== window) parent.postMessage({ reload3d: true }, '*');
+  if (hasVoice(f)) { go('ws/' + r.id + '/voices'); setTimeout(() => toast('🎧 В цехе есть озвучка — выбери голоса персонажам (можно подключить ElevenLabs или OpenAI)'), 600); }
+  else go('ws/' + r.id);
+}
 
 // ---------------- склад
 let STOCKQ = '';
@@ -1256,6 +1293,13 @@ async function toolAct(path, id){
 async function addGh(){ const r = await post('/api/ws/tool_github', { url: $('#ghUrl').value.trim(), note: $('#ghNote').value.trim() }); toast(r.msg); }
 
 // ---------------- офис: версия, раздача другим, обновления
+async function newsBadge(){   // число непрочитанных новостей — на пункте «Обновления»
+  try {
+    const N = await api('/api/news');
+    const n = (N.items || []).filter(x => !x.read).length + (N.whatsnew ? 1 : 0);
+    document.querySelectorAll('.newsBadge').forEach(b => { b.textContent = n; b.style.display = n ? 'inline-block' : 'none'; });
+  } catch (e) {}
+}
 async function viewOffice(){
   const d = await api('/api/dist');
   const v = d.version || {};
@@ -1301,6 +1345,13 @@ async function viewOffice(){
       <label>Сайт</label><input type="text" id="ctSite">
       <div class="row" style="margin-top:8px"><button class="btn" onclick="ctSave()">💾 Сохранить контакты</button></div></div>` : ''}
     `;
+  // 📰 новости от автора (раньше — плитка в «Настройках»)
+  try {
+    const N = await api('/api/news');
+    const own = (N.whatsnew ? `<div class="card" style="margin-bottom:10px"><b>🆕 Офис обновлён до версии ${esc(N.whatsnew.version)}</b><div style="white-space:pre-wrap;margin-top:4px;font-size:13.5px">${esc(N.whatsnew.notes || '')}</div></div>` : '')
+      + (N.items || []).map(x => `<div class="card" style="margin-bottom:10px"><div class="muted" style="font-size:12px">${esc((x.at || '').replace('T', ' '))}${x.read ? '' : ' · <b style="color:var(--accent2)">новое</b>'}</div><div style="white-space:pre-wrap;margin-top:4px">${esc(x.text)}</div></div>`).join('');
+    if (own) { $('#view').insertAdjacentHTML('beforeend', '<h3>📰 Новости</h3>' + own); post('/api/news/read', {}).then(newsBadge).catch(() => {}); }
+  } catch (e) {}
   $('#view').insertAdjacentHTML('beforeend', '<h3>🆕 Что нового</h3><div id="clBox" class="muted">Загружаю…</div>');
   try {
     const c = await api('/api/changelog');
@@ -1395,6 +1446,7 @@ async function loadVer(){
 }
 loadVer();
 officeStats(); setInterval(officeStats, 5000);
+if (!document.body.classList.contains("embed")) { newsBadge(); setInterval(newsBadge, 15 * 60 * 1000); }
 
 (function start(n){ route().catch(() => { $('#view').textContent = 'Офис перезапускается…'; setTimeout(() => start(n + 1), 2500); }); })(0);
 </script>

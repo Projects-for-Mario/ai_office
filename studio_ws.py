@@ -605,7 +605,7 @@ def tools_text() -> str:
 
 
 TTS_PY_MARK = 1
-TTS_PY = r'''"""Озвучка для цехов: edge-tts (по умолчанию) или chatterbox (клон голоса).
+TTS_PY = r'''"""Озвучка для цехов: edge-tts (по умолчанию), chatterbox (клон голоса), ElevenLabs или OpenAI TTS.
 После синтеза — студийная обработка: срез гула, лёгкая компрессия, громкость -16 LUFS, 48 кГц (--raw — без неё).
 Многоязычные голоса (en-US-AndrewMultilingualNeural и др.) говорят по-русски живее обычных — подбирай на слух."""
 import argparse, asyncio, os, subprocess, sys
@@ -650,6 +650,21 @@ elif a.engine == "eleven":
         tmp.write_bytes(urllib.request.urlopen(req, timeout=120).read())
     except urllib.error.HTTPError as e:
         sys.exit(f"ElevenLabs: {e.code} {e.read()[:200].decode('utf-8', 'replace')}")
+elif a.engine == "openai":
+    import json, urllib.request
+    key = os.environ.get("OPENAI_TTS_KEY", "")
+    if not key:
+        sys.exit("нет ключа OpenAI (ввести: Голоса цеха → OpenAI)")
+    body = json.dumps({"model": os.environ.get("OPENAI_TTS_MODEL", "gpt-4o-mini-tts"), "voice": a.voice, "input": text,
+                       "response_format": "mp3",
+                       "instructions": "Говори живо и естественно, с эмоциями по смыслу текста, как диктор коротких роликов."}).encode()
+    req = urllib.request.Request("https://api.openai.com/v1/audio/speech", data=body,
+                                 headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+    tmp = tmp.with_suffix(".mp3")
+    try:
+        tmp.write_bytes(urllib.request.urlopen(req, timeout=120).read())
+    except urllib.error.HTTPError as e:
+        sys.exit(f"OpenAI TTS: {e.code} {e.read()[:200].decode('utf-8', 'replace')}")
 else:
     import torchaudio, perth
     if getattr(perth, "PerthImplicitWatermarker", None) is None:
@@ -1994,6 +2009,18 @@ def eleven_voices() -> list[tuple[str, str]]:
     return out
 
 
+OPENAI_VOICES = [("alloy", "Alloy — нейтральный"), ("ash", "Ash — мужской, бодрый"), ("coral", "Coral — женский, тёплый"),
+                 ("echo", "Echo — мужской, спокойный"), ("nova", "Nova — женский, живой"), ("onyx", "Onyx — мужской, низкий"),
+                 ("sage", "Sage — женский, мягкий"), ("shimmer", "Shimmer — женский, звонкий")]
+
+
+def openai_voices() -> list[tuple[str, str]]:
+    """Голоса OpenAI TTS (говорят по-русски), если владелец ввёл ключ OpenAI."""
+    if not os.environ.get("OPENAI_TTS_KEY"):
+        return []
+    return [(f"oa_{v}", f"{n} (OpenAI)") for v, n in OPENAI_VOICES]
+
+
 def voice_candidates() -> list[tuple[str, str]]:
     out = list(VOICE_CANDIDATES)
     if tts_py().exists():                  # Chatterbox на видеокарте: тот же тембр, но живая эмоциональная подача
@@ -2001,7 +2028,7 @@ def voice_candidates() -> list[tuple[str, str]]:
                 ("cb_en-US-BrianMultilingualNeural", "Брайан — живой, с эмоциями (Chatterbox, видеокарта)"),
                 ("cb_ru-RU-SvetlanaNeural", "Светлана — живая, с эмоциями (Chatterbox, видеокарта)"),
                 ("cb_en-US-AvaMultilingualNeural", "Ава — живая, с эмоциями (Chatterbox, видеокарта)")]
-    return out + eleven_voices()
+    return out + eleven_voices() + openai_voices()
 
 
 def vt_dir(wid: str) -> Path:
@@ -2033,7 +2060,7 @@ def voice_test(wid: str, text: str):
 
 
 def voice_cmd(v: str, text_file: Path, out: Path, ref_dir: Path, rate: str = "+0%") -> list[str]:
-    """Команда озвучки для голоса v: edge (ru-RU-…Neural), cb_<edge> — Chatterbox с тембром этого голоса, el_<id> — ElevenLabs."""
+    """Команда озвучки для голоса v: edge (ru-RU-…Neural), cb_<edge> — Chatterbox с тембром этого голоса, el_<id> — ElevenLabs, oa_<voice> — OpenAI."""
     tts = str(TOOLS / "tts.py")
     if v.startswith("cb_"):
         ref = ref_dir / f"{v[3:]}.mp3"
@@ -2041,6 +2068,8 @@ def voice_cmd(v: str, text_file: Path, out: Path, ref_dir: Path, rate: str = "+0
                 "--text-file", str(text_file), "--out", str(out)]
     if v.startswith("el_"):
         return [str(studio_py()), tts, "--engine", "eleven", "--voice", v[3:], "--text-file", str(text_file), "--out", str(out)]
+    if v.startswith("oa_"):
+        return [str(studio_py()), tts, "--engine", "openai", "--voice", v[3:], "--text-file", str(text_file), "--out", str(out)]
     return [str(studio_py()), tts, "--text-file", str(text_file), "--voice", v, "--rate", rate, "--out", str(out)]
 
 
@@ -2050,6 +2079,7 @@ def voice_test_state(wid: str) -> dict:
     have = {f.stem for f in d.glob("*.mp3")} if d.exists() else set()
     st["voices"] = [{"id": v, "name": n, "ok": v in have} for v, n in voice_candidates()]
     st["eleven"] = bool(os.environ.get("ELEVENLABS_API_KEY"))
+    st["openai"] = bool(os.environ.get("OPENAI_TTS_KEY"))
     st["chatterbox"] = tts_py().exists()
     st["gpu"] = gpu_info().get("name", "")
     st["text"] = (d / "text.txt").read_text(encoding="utf-8") if (d / "text.txt").exists() else ""
@@ -2069,7 +2099,7 @@ def voices_prompt(w: dict) -> str:
 # Голоса цеха — ВЫБРАНЫ ВЛАДЕЛЬЦЕМ НА СЛУХ, используй ровно их
 {lines}
 Команды выше — готовые: меняй только файлы реплики. Chatterbox (--engine chatterbox) — играет эмоции, --emotion 0.4 спокойно …
-0.9 крик/истерика: подбирай под эмоцию реплики. ElevenLabs (--engine eleven) — самый живой; --stability 0.25 для сильных эмоций.
+0.9 крик/истерика: подбирай под эмоцию реплики. ElevenLabs (--engine eleven) — самый живой; --stability 0.25 для сильных эмоций. OpenAI (--engine openai) — живой, ровный.
 Если команда голоса упала (нет ключа, лимит, нет видеокарты) — озвучь эту реплику обычным голосом ru-RU-DmitryNeural/SvetlanaNeural
 и напиши в отчёте, что случилось. Все команды сами чистят звук и выравнивают громкость. Не сдвигай тон больше чем на ±4Hz
 и не добавляй эхо/фильтры — от этого голос звучит роботом. Эмоцию передавай текстом: восклицания, многоточия, короткие фразы.
@@ -3156,7 +3186,10 @@ cover.jpg и publish.json). Этапы выполняет ИИ (Claude Code) н�
 с пересказом, владелец одобряет — если владелец хочет контролировать темы), "mine" (только идеи владельца).
 "hero" — постоянный главный персонаж: {{"on": true, "name": "…", "desc": "внешность, одежда, характер"}}, если владелец
 говорит о постоянном герое/персонаже/маскоте или это мультики с одним героем; иначе {{"on": false}}.
-Озвучку этапы делают только через tts.py со склада (голоса владелец выберет на слух в «Голосах цеха»).
+Озвучку этапы делают только через tts.py со склада (голоса владелец выберет на слух в «Голосах цеха»: Microsoft, Chatterbox,
+ElevenLabs, OpenAI — выбранные голоса подставятся в этап сами). Если в роликах звучит речь (диктор, закадровый голос,
+персонажи говорят) — ОБЯЗАТЕЛЬНО отдельный этап озвучки: "name":"Озвучка", "who":"Актёр озвучки", "emoji":"🎙",
+в "do" — озвучить реплики через tts.py голосами цеха (каждому персонажу свой голос) и сложить файлы для монтажа.
 
 Пример формата (другой цех):
 {example}

@@ -2353,10 +2353,37 @@ def _staff(w: dict, si: int, msg: str, sec: int = 1800):
         pass
 
 
+_NO_ACCESS_RX = re.compile(r"approval request failed|approval.{0,20}(denied|rejected|failed)|sandbox.{0,40}(denied|blocked)|"
+                           r"не (удалось|смог\w*) (оформить|получить) (разрешение|доступ)|нужен (рабочий )?доступ к папке", re.I)
+
+
+def stage_needs_video(w: dict, si: int) -> bool:
+    """Этап обязан оставить готовое видео: монтаж прямо перед публикацией или этап, которому велено сделать final.mp4."""
+    s = w["stages"][si]
+    if s.get("type", "ai") != "ai":
+        return False
+    nxt = w["stages"][si + 1] if si + 1 < len(w["stages"]) else None
+    return bool(nxt and nxt.get("type") == "publish") or "final.mp4" in (s.get("do") or "")
+
+
+def check_stage_result(w: dict, it: dict, res: dict) -> dict:
+    """ИИ сказал «готово», но результата нет — это провал этапа, а не «ждёт одобрения» с пустым роликом."""
+    if not res.get("ok"):
+        return res
+    si, text = it["stage"], (res.get("text") or "")
+    if _NO_ACCESS_RX.search(text):
+        return dict(res, ok=False, text=text + "\n\nИИ не получил доступ к папке ролика (запрос разрешения не прошёл) — файлы не созданы. "
+                    "Если это ChatGPT (Codex) — обнови офис: в новой версии Codex работает в папке ролика без запросов разрешения.")
+    if stage_needs_video(w, si) and not finals(w["id"], it["id"]):
+        return dict(res, ok=False, text=text + "\n\nЭтап закончился, но готового видео (final.mp4) в папке ролика нет — повторяю этап.")
+    return res
+
+
 def finish_stage(w: dict, it: dict, res: dict):
     si = it["stage"]
     s = w["stages"][si]
     d = item_dir(w["id"], it["id"])
+    res = check_stage_result(w, it, res)
     text = (res.get("text") or "").strip()
     m = re.search(r"УРОК:\s*(.+)$", text, re.M)
     if m and res.get("ok"):
@@ -3032,6 +3059,8 @@ def action(wid: str, iid: str, act: str, text: str = "", src: str = "office", ai
         if act == "approve":
             if st_ not in ("review", "owner"):
                 return "Этот ролик сейчас не ждёт одобрения"
+            if stage_needs_video(w, it["stage"]) and not finals(wid, iid):
+                return "Видео ещё нет (final.mp4 не создан) — одобрять нечего. Нажми «🔁 Повторить этап» или отправь на переделку"
             if text.strip():
                 it["comments"].append({"at": now(), "stage": None, "text": text.strip()[:1000]})
             advance(w, it)
@@ -3058,6 +3087,13 @@ def action(wid: str, iid: str, act: str, text: str = "", src: str = "office", ai
             it.update(status="queued", tries=0, prio=1, error="")
             item_save(wid, it)
             return f"Вернул на этап «{w['stages'][it['stage']]['name']}»"
+        if act == "restart":            # заново с первого этапа (прошлые этапы не оставили файлов); задание и замечания остаются
+            if st_ == "working":
+                kill_tree(it.get("pid", 0))
+            it.update(stage=0, status="queued", tries=0, error="", pid=0, prio=1)
+            it.pop("retry_at", None)
+            item_save(wid, it)
+            return f"Начинаю ролик заново — первым этапом займётся {w['stages'][0]['who']}"
         if act == "retry":
             it.update(status="queued" if w["stages"][it["stage"]].get("type") != "publish" else "pub_wait",
                       tries=0, error="", pub_at=now()[:16])

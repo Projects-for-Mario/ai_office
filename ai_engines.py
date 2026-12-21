@@ -289,8 +289,10 @@ def agent_cmd(eid: str, tools: list[str] | None, cwd: Path, edit: bool, model: s
     if eid == "codex":
         of = out_file or Path(tempfile.gettempdir()) / f"codex_{int(time.time() * 1000)}.txt"
         args = ["exec", "--skip-git-repo-check", "--cd", str(cwd), "-o", str(of)]
-        # правки: песочница «запись в рабочей папке» + сеть (цехам нужно качать видео/пакеты); тексты — только чтение
-        args += ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"] if edit else ["--sandbox", "read-only"]
+        # Запуск без окна: спросить подтверждение некому, поэтому запросы отключены. Раньше была песочница «запись в папке»:
+        # на Windows она не пускала даже читать папку ролика, Codex просил разрешение → «approval request failed», и этап
+        # заканчивался без файлов. Правки — как у Gemini/Qwen (--yolo) и Claude (Bash): без песочницы, в папке ролика.
+        args += ["--dangerously-bypass-approvals-and-sandbox"] if edit else ["--sandbox", "read-only", "-c", "approval_policy=never"]
         for d in add_dirs:
             args += ["--add-dir", str(d)]
         if model:

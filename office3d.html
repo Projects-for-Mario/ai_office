@@ -1285,7 +1285,7 @@ function modelBlock(e){
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
       <span style="color:#9a96b0">Модель</span>
       <select class="inp" style="max-width:280px" id="mdl_${e.id}" onchange="aiModelPick('${e.id}')">${opts}</select></div>
-    <input class="inp" id="mdlc_${e.id}" style="display:${(!known && cur) ? '' : 'none'};margin-top:6px;max-width:280px" value="${H(!known ? cur : '')}" placeholder="точное имя модели из CLI, напр. gpt-6.2-astra">
+    <input class="inp" id="mdlc_${e.id}" style="display:${(!known && cur) ? '' : 'none'};margin-top:6px;max-width:280px" value="${H(!known ? cur : '')}" placeholder="точное имя модели из CLI, напр. gpt-6.3-astra">
     <div id="mdlf_${e.id}" style="color:#b9b4d4;font-size:12px;margin-top:4px">${H(pick ? pick.for : 'впиши имя модели')}</div>
     <button class="ib" style="margin-top:6px" onclick="aiModelSave('${e.id}')">💾 Сохранить модель</button></div>`;
 }
@@ -1310,7 +1310,7 @@ function aiRender(){
   const card = e => {
     const [col, st] = engColor(e);
     return `<div style="background:${e.current ? '#2f2a4d' : '#262236'};border:2px solid ${col};border-radius:14px;padding:12px 14px;margin:8px 0;box-shadow:${e.current ? '0 0 0 1px ' + col + '55' : 'none'}">
-      <div style="display:flex;align-items:center;gap:8px"><b style="font-size:15px">${e.emoji} ${H(e.name)}</b><span style="color:#9a96b0;font-size:12px">${H(e.vendor)}</span>
+      <div style="display:flex;align-items:center;gap:8px"><b style="font-size:15px">${e.emoji} ${H(e.name)}</b><span style="color:#9a96b0;font-size:12px">${H(e.vendor)}${e.version ? ' · версия ' + H(e.version) : ''}</span>
         ${e.current ? '<span style="margin-left:auto;background:#6c5ce7;border-radius:8px;padding:2px 8px;font-size:12px;font-weight:700">основной</span>' : ''}</div>
       <div style="color:#b9b4d4;font-size:13px;margin:4px 0">${H(e.about)}</div>
       <div style="font-size:13px"><span style="color:${col};font-weight:600">${st}</span>${e.msg && !/вход выполнен/.test(st) ? ' · ' + H(e.msg) : ''}</div>
@@ -1320,6 +1320,7 @@ function aiRender(){
         ${e.installed && e.supports_key && e.logged ? `<button class="ib" onclick="aiKeyForm('${e.id}')" title="Ввести другой ключ">🔑 Сменить ключ</button>` : ''}
         ${e.installed && !e.logged && !e.supports_key ? `<button class="ib" onclick="aiAct('login','${e.id}')">🔑 Войти</button>` : ''}
         ${e.installed && !e.current ? `<button class="ib main" onclick="aiAct('use','${e.id}')">Сделать основным</button>` : ''}
+        ${e.installed && e.update ? `<button class="ib main" ${e.busy ? 'disabled' : ''} onclick="aiAct('install','${e.id}')" title="Новые модели работают только в свежей версии">⬆ Обновить до ${H(e.latest)}</button>` : ''}
         ${e.installed ? `<button class="ib" onclick="aiAct('test','${e.id}')">✔ Проверить</button>` : ''}
         ${e.installed && e.logged ? `<button class="ib" onclick="aiAct('logout','${e.id}')">Отключить</button>` : ''}
         ${e.installed ? `<button class="ib" style="background:#3a2030;border:1px solid #e74c3c;color:#ff9b8a" ${e.busy ? 'disabled' : ''} onclick="aiUninstall('${e.id}','${H(e.name)}',${e.current})" title="Удалить этот ИИ с ПК">🗑 Удалить</button>` : ''}
@@ -1339,6 +1340,10 @@ function aiRender(){
     ${d.node ? '' : '<div class="hrow">⚠️ Не найден Node.js — без него ИИ-агенты не ставятся. Переустанови офис свежим установщиком.</div>'}
     <h3 style="margin:14px 0 4px">ИИ-агенты <span style="color:#9a96b0;font-weight:400;font-size:13px">— делают всё: цеха, монтаж, публикации, задачи</span></h3>
     ${(d.engines || []).map(card).join('')}
+    <div style="background:#262236;border:1px solid #3a3553;border-radius:14px;padding:12px 14px;margin:8px 0">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>⭐ Качество работы ИИ</b>
+        <select class="inp" style="max-width:260px" onchange="aiPost('effort',{effort:this.value}).then(r=>{toastAI(r.msg);aiLoad().then(aiRender)})">${[['low','⚡ Экономно — меньше расход лимита'],['high','⭐ Высокое — рекомендую'],['max','💎 Максимум — думает дольше всего']].map(o => `<option value="${o[0]}" ${o[0] === (d.effort || 'high') ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></div>
+      <div style="color:#9a96b0;font-size:13px;margin-top:4px">Насколько глубоко ИИ продумывает сценарии и монтаж. ChatGPT без этой настройки работал на самом низком уровне. Для отдельного цеха или ролика можно выбрать своё.</div></div>
     <p style="color:#9a96b0;font-size:13px">Порядок: «Установить» → вход («Войти по ключу» — вставь ключ по ссылке, или «Войти» через аккаунт) → «Проверить» → «Сделать основным». Ненужный ИИ можно удалить с ПК кнопкой 🗑.</p>
     <h3 style="margin:16px 0 4px">API-ключ <span style="color:#9a96b0;font-weight:400;font-size:13px">— для текстов: подписи, идеи, сценарии (дешевле)</span></h3>
     <div style="background:#262236;border-radius:14px;padding:12px 14px">
@@ -1524,10 +1529,11 @@ const HELP = {
 <div class="hrow">• <b>Пауза</b> — цех перестаёт брать новые ролики, начатое доделывает</div>
 <p style="color:#9a96b0">Пропал интернет — цеха и агенты сами встают на паузу и сами продолжают.</p>`],
   jarvis: ['🎙 Джарвис', `
-<p>Голосовой помощник офиса. Нажми 🎙 — откроется его окно: «INITIALISE» → разреши микрофон → скажи <b>«Джарвис, …»</b>.</p>
-<div class="hrow">«Джарвис, сводка за неделю» · «сколько набрали ролики в TikTok вчера?» · «какой ролик лучше всех зашёл?»</div>
-<div class="hrow">«что сейчас делают цеха?» · «поставь новый ролик в цех про машины» · «выключи агента нарезок»</div>
-<p style="color:#9a96b0">Цифры показывает на экране, вслух — коротко. Ничего не удаляет и не публикует сам.</p>`],
+<p>Помощник живёт прямо в офисе: круглая кнопка <b>🎙 справа внизу</b> на любой странице (или <b>Alt+J</b>). Нажми на неё и скажи или напиши, что нужно.</p>
+<div class="hrow">«Сводка за неделю» · «что сейчас делают цеха?» · «какой ролик лучше всех зашёл?»</div>
+<div class="hrow">«Поставь ролик в цех про машины: гонка на льду» · «пауза цеху мультиков» · «включи канал» · «открой настройки» · «запиши задачу …»</div>
+<div class="hrow">Включи <b>«Отзываться на имя»</b> — и руки не нужны: просто скажи «Джарвис, …».</div>
+<p style="color:#9a96b0">Голос распознаётся на твоём ПК, запись никуда не отправляется. При первой фразе один раз скачается модель распознавания (~500 МБ). Ничего не удаляет и не публикует сам.</p>`],
   news: ['🆕 Что нового', ''],
   help: ['💬 Связь', ''],
 };
@@ -1631,14 +1637,7 @@ window.toggleFull = () => {      // своё окно программы — ч�
 addEventListener('keydown', e => { if (e.key === 'F11') { e.preventDefault(); toggleFull(); } });
 addEventListener('keydown', e => { if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && (e.key === 'r' || e.key === 'к'))) { e.preventDefault(); location.reload(); } });
 
-async function openJarvis(){
-  updMsg('🎙 Запускаю Джарвиса…', 'Первый запуск — до минуты. Откроется отдельное окно: нажми INITIALISE, разреши микрофон и скажи «Джарвис, …».');
-  let m = '';
-  try { m = (await (await fetch('/api/jarvis/start', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})).json()).msg; } catch { m = 'Офис не ответил'; }
-  updMsg('🎙 Джарвис', m);
-  document.getElementById('offA').style.display = 'flex';
-  document.getElementById('offA').innerHTML = '<button onclick="document.getElementById(\'offBox\').style.display=\'none\'" style="flex:1;border:0;border-radius:12px;padding:12px;font-weight:700;font-size:14px;cursor:pointer;background:#34304a;color:#fff">Понятно</button>';
-}
+function openJarvis(){ if (window.Jarvis) Jarvis.open(); }
 const OFF0 = {};
 function askOff(){
   const ids = ['offT', 'offD', 'offA'];
@@ -1682,5 +1681,6 @@ async function doOff(){
 .menu-dd .mdsep{height:1px;background:#2e2a40;margin:5px 8px}
 #menuBadge{margin-left:2px}
 </style>
+<script src="/jarvis.js" defer></script>
 </body>
 </html>

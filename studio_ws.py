@@ -307,52 +307,112 @@ _GPU_RENDER_DIRECTIVE = (
 
 
 STYLE_PRESETS = [
-    {"id": "cartoon", "emoji": "🎨", "name": "Объёмный мультик", "engine": "blender",
+    {"id": "cartoon", "emoji": "🧊", "name": "Объёмный 3D", "engine": "blender",
      "desc": "Мягкий 3D-мультяшный стиль на видеокарте: большая голова, крупные глаза, toon-свет, тёплые цвета — как в анимационных студиях.",
      "prompt": "Объёмный мультяшный стиль (3D toon): мягкие округлые формы, большая голова, большие выразительные глаза, toon-материал с 2–3 ступенями тени, тёплый мягкий свет, 3–4 насыщенных цвета, лёгкий контур."},
-    {"id": "anime", "emoji": "🌸", "name": "Аниме", "engine": "blender",
+    {"id": "anime", "emoji": "🗾", "name": "Аниме 3D", "engine": "blender",
      "desc": "Аниме на видеокарте: cell-shading, большие блестящие глаза, острые причёски, чёткие тени.",
      "prompt": "Стиль аниме (3D cell-shading): большие блестящие глаза, острые пряди волос, клеточная закраска с чёткими границами теней, тонкий контур (freestyle), выразительные позы и эмоции."},
     {"id": "clay", "emoji": "🟠", "name": "Пластилин", "engine": "blender",
      "desc": "Пластилиновая анимация на видеокарте: объёмные фигурки, мягкий свет, округлые формы с фактурой пластилина.",
      "prompt": "Пластилиновый стиль (claymation): округлые объёмные формы с мягкими бликами, фактура пластилина (лёгкая шероховатость, отпечатки пальцев), тёплый мягкий свет, уютные цвета."},
-    {"id": "flat", "emoji": "⬜", "name": "Плоский", "engine": "blender",
+    {"id": "flat", "emoji": "⬜", "name": "Плоский 3D", "engine": "blender",
      "desc": "Плоский чистый стиль на видеокарте: простые формы, ровные заливки, flat-свет без градиентов.",
      "prompt": "Плоский (flat) стиль в 3D: простые геометричные формы, ровные однотонные материалы без бликов (flat/emission shading), тонкий контур, глаза-точки, минимум деталей — чисто и современно."},
     {"id": "studio2d", "emoji": "🖼", "name": "Параллакс 2.5D", "engine": "blender",
      "desc": "Слоистый 2.5D на видеокарте: персонажи и фоны — плоскости на разной глубине, параллакс, движение камеры, мягкий свет, размытие движения.",
      "prompt": "Слоистый 2.5D-стиль (в Blender): персонажи и фоны — плоскости-слои на разной глубине для параллакса, плавные наезды камеры, мягкий свет и лёгкая виньетка, motion blur, частицы (пыль, искры) где уместно."},
-    {"id": "comic", "emoji": "💥", "name": "Комикс", "engine": "2d",
-     "desc": "Как страница комикса: жирные контуры, точки-растр, яркие поп-арт цвета, надписи-взрывы. Рисуется на процессоре.",
-     "prompt": "Рисуй в стиле комикса / поп-арт (cairo/Pillow): жирные чёрные контуры, растр из точек (halftone) в тенях, яркие насыщенные цвета, надписи-взрывы (БАМ!, ХЛОП!), динамичные линии движения."},
-    {"id": "pixel", "emoji": "👾", "name": "Пиксель-арт", "engine": "2d",
-     "desc": "Ретро-игра: крупные пиксели, ограниченная палитра, 8-бит. Рисуется на процессоре.",
-     "prompt": "Рисуй в стиле пиксель-арт (cairo/Pillow): всё из крупных квадратных пикселей (сетка 4–8px), ограниченная палитра, без сглаживания, ретро 8–16-битный вид. Фоны и персонажи пиксельные."},
-    {"id": "doodle", "emoji": "✏️", "name": "Дудл", "engine": "2d",
-     "desc": "Нарисовано от руки на бумаге: неровные линии, скетч, простые человечки. Рисуется на процессоре.",
-     "prompt": "Рисуй в стиле дудл / скетч от руки (cairo/Pillow): неровные живые линии ручкой, простые человечки и предметы, фон как лист тетради, 1–2 цвета-акцента, весёлая небрежность."},
-    {"id": "stickman", "emoji": "🏃", "name": "Стикман", "engine": "2d",
-     "desc": "Человечки из палочек: чёрные линии-тело и кружок-голова на простом фоне — динамично и минималистично. Рисуется на процессоре.",
-     "prompt": "Рисуй в стиле «стикман» (cairo/Pillow): персонажи — человечки из палочек (линии-конечности толщиной 8–12px, круглая голова, точки-глаза), чёткие чёрные линии на светлом однотонном фоне, выразительные динамичные позы и жесты, минимум деталей, акцентные цвета только на ключевых предметах."},
+    {"id": "classic", "emoji": "🎨", "name": "Рисованный мультик", "engine": "toon", "toon": "classic",
+     "desc": "Классический 2D-мультфильм: живая мимика, жирный тёплый контур, губы по голосу, смена планов. Быстро и на любом ПК.",
+     "prompt": "Классический рисованный мультфильм: сочные цвета, выразительная мимика и жесты, комедийный тайминг."},
+    {"id": "anime2d", "emoji": "🌸", "name": "Аниме", "engine": "toon", "toon": "anime",
+     "desc": "Рисованное аниме: большие блестящие глаза, тонкий контур, чёткие тени.",
+     "prompt": "Рисованное аниме: крупные планы глаз, сильные эмоции, драматичные паузы, speedlines в напряжённых местах."},
+    {"id": "soft", "emoji": "🧸", "name": "Мягкий", "engine": "toon", "toon": "soft",
+     "desc": "Без контуров, мягкие объёмные тени и свечение — для малышей и добрых историй.",
+     "prompt": "Мягкий детский мультфильм: округлые герои-зверята, тёплый свет, добрый юмор, понятная мораль без нравоучений."},
+    {"id": "flat2d", "emoji": "🟦", "name": "Плоский", "engine": "toon", "toon": "flat",
+     "desc": "Современная плоская графика: чистые заливки, глаза-точки, минимум деталей.",
+     "prompt": "Современная плоская графика: 3–4 цвета в кадре, чистая композиция, лаконичный юмор."},
+    {"id": "comic", "emoji": "💥", "name": "Комикс", "engine": "toon", "toon": "comic",
+     "desc": "Страница комикса: жирные контуры, точки-растр, надписи-взрывы «БАМ!».",
+     "prompt": "Комикс / поп-арт: яркие насыщенные цвета, частые крупные планы, fx boom со словами-взрывами, speedlines на ударах."},
+    {"id": "pixel", "emoji": "👾", "name": "Пиксель-арт", "engine": "toon", "toon": "pixel",
+     "desc": "Ретро-игра: крупные пиксели и ограниченная палитра.",
+     "prompt": "Ретро-игра 8–16 бит: простые силуэты, контрастные цвета, отсылки к играм (жизни, уровни, боссы) — без чужих персонажей."},
+    {"id": "doodle", "emoji": "✏️", "name": "Дудл", "engine": "toon", "toon": "doodle",
+     "desc": "Нарисовано ручкой в тетради: живые неровные линии и штриховка.",
+     "prompt": "Скетч от руки: простые герои, весёлая небрежность, школьно-тетрадное настроение."},
+    {"id": "stickman", "emoji": "🏃", "name": "Стикман", "engine": "toon", "toon": "stickman",
+     "desc": "Человечки из палочек — чистая динамика и юмор жестов.",
+     "prompt": "Стикман: юмор держится на позах, движении и тайминге; простые фоны (gradient, burst, park)."},
+    {"id": "cutout", "emoji": "✂️", "name": "Аппликация", "engine": "toon", "toon": "cutout",
+     "desc": "Вырезано из цветной бумаги: слои с тенями, как театр из картона.",
+     "prompt": "Бумажная аппликация: спокойные тёплые цвета, простые формы, уютный театральный тон."},
+    {"id": "watercolor", "emoji": "🖌️", "name": "Акварель", "engine": "toon", "toon": "watercolor",
+     "desc": "Нежная акварель на бумаге — для сказок и добрых историй.",
+     "prompt": "Акварельная сказка: мягкие пастельные цвета, природа, неторопливый добрый ритм."},
+    {"id": "noir", "emoji": "🕵️", "name": "Нуар", "engine": "toon", "toon": "noir",
+     "desc": "Чёрно-белый детектив: тени, контраст, драма.",
+     "prompt": "Чёрно-белый нуар: детективная ирония, ночь, дождь, крупные планы; цвета героев выбирай контрастные по светлоте."},
+    {"id": "neon", "emoji": "🌃", "name": "Неон", "engine": "toon", "toon": "neon",
+     "desc": "Ночной неон: свечение, фиолетово-синий город.",
+     "prompt": "Неоновая ночь: night_city, lab, space; светлая одежда героев, киберпанк-настроение."},
 ]
 STYLE_IDS = {x["id"] for x in STYLE_PRESETS}
 
 
 def style_preset_of(w: dict) -> dict:
-    pid = w.get("style_preset") or "cartoon"
-    return next((x for x in STYLE_PRESETS if x["id"] == pid), STYLE_PRESETS[0])
+    pid = w.get("style_preset") or default_style(w)
+    return next((x for x in STYLE_PRESETS if x["id"] == pid), None) or next(x for x in STYLE_PRESETS if x["id"] == "classic")
+
+
+def _blender_stages(w: dict) -> bool:
+    return any("blender" in (x.get("do") or "").lower() for x in w.get("stages", []))
+
+
+def default_style(w: dict) -> str:
+    """Стиль, когда владелец его не выбирал: рисованный мультик; 3D — только если этапы цеха сами написаны под Blender."""
+    if not _blender_stages(w):
+        return "classic"
+    return "studio2d" if any("2.5d" in (x.get("do") or "").lower() for x in w.get("stages", [])) else "cartoon"
+
+
+def is_toon(w: dict) -> bool:
+    """Цех рисует мультики встроенным 2D-движком toon.py."""
+    if not w.get("style_preset") and not _cartoon_strict(w):
+        return False
+    return _is_cartoon(w) and style_preset_of(w).get("engine") == "toon"
+
+
+def _cartoon_strict(w: dict) -> bool:
+    """Точно мультики (а не ролики, где в тексте этапа просто мелькнуло слово «герой» или «персонаж»)."""
+    txt = " ".join([w.get("name") or "", w.get("goal") or ""] + [x.get("name") or "" for x in w.get("stages", [])])
+    return bool((w.get("hero") or {}).get("on") or re.search(r"мульт(?!и-?(язы|медиа|форм))|cartoon|аниме", txt, re.I))
+
+
+def migrate_styles():
+    """Один раз: форма настроек раньше сама записывала цеху стиль «cartoon» (3D из примитивов), хотя владелец его не выбирал,
+    а этапы написаны под рисованный мультик. Противоречивое задание и дало провал качества — возвращаем рисованный стиль."""
+    for w in ws_list():
+        if w.get("style_v2"):
+            continue
+        w["style_v2"] = True
+        if w.get("style_preset") == "cartoon" and not _blender_stages(w) and not (hero_dir(w["id"]) / "hero.blend").exists() and _cartoon_strict(w):
+            w["style_preset"] = "classic"
+            log(f"{w['name']}: стиль переключён на «Рисованный мультик» (новый движок). Вернуть 3D — в «Оформлении» цеха")
+        ws_save(w)
 
 
 def style_engine(w: dict) -> str:
     """Движок выбранного стиля: 'blender' (видеокарта) или '2d' (процессор)."""
-    if not w.get("style_preset") and not _is_cartoon(w):
+    if not w.get("style_preset") and not _cartoon_strict(w):
         return "2d"
     return style_preset_of(w).get("engine") or "2d"
 
 
 def style_preset_prompt(w: dict) -> str:
-    # для мультяшного цеха стиль по умолчанию — первый пресет (видеокарта), даже если ещё не выбран
-    if not w.get("style_preset") and not _is_cartoon(w):
+    if not w.get("style_preset") and not _cartoon_strict(w):
         return ""
     p = style_preset_of(w)
     look = f"\n# Стиль мультиков цеха — «{p['name']}»\n{p['prompt']}\n"
@@ -399,6 +459,10 @@ def builtin_tools() -> list[dict]:
          "what": "рисование кадров (Pillow), анимация кадр за кадром, numpy, moviepy, requests",
          "how": f'"{sp}" — Python 3.11 студии с pillow, numpy, moviepy, requests, edge-tts, faster-whisper. '
                 f"Свои пакеты ставь только туда: \"{sp}\" -m pip install <пакет>."},
+        {"id": "toon", "emoji": "🎨", "name": "Мультяшный движок toon.py", "ok": sp.exists() and toon_ready(),
+         "what": "рисованные 2D-мультики целиком: персонажи (люди, звери, роботы) с мимикой, позами и губами по голосу, 17 фонов, "
+                 "12 стилей, камера и смена планов, эффекты, субтитры по словам, музыка и звуки. Описываешь ролик в movie.json — движок рисует",
+         "how": f'"{sp}" "{TOOLS / "toon.py"}" docs — полная инструкция; check | chars | sheet | render movie.json --out final.mp4'},
         {"id": "voice", "emoji": "🎙", "name": "Озвучка edge-tts", "ok": sp.exists(),
          "what": "живые голоса Microsoft (нужен интернет): ru-RU-DmitryNeural, ru-RU-SvetlanaNeural, ru-RU-DariyaNeural, "
                  "uk-UA-OstapNeural, en-US-GuyNeural и др.; скорость и тон настраиваются",
@@ -447,12 +511,6 @@ def builtin_tools() -> list[dict]:
                  "бренд-дизайнер, гейм-дизайнер…) — сотрудник этапа может работать «в роли» специалиста",
          "how": "в настройках этапа выбери «специалиста» — его методика добавится в инструкцию сотрудника",
          "source": ""},
-        {"id": "jarvis", "emoji": "🎙", "name": "Джарвис — голосовой помощник офиса (русский)",
-         "ok": (JRV / "package.json").exists(),
-         "what": "говоришь голосом — он отвечает и управляет офисом: сводка по каналам, запуск задач, статус. "
-                 "Мозг — основной ИИ офиса, лицо — окно в браузере (нужен микрофон)",
-         "how": "кнопка 🎙 в пульте запускает Джарвиса; если ok=false — нажми «Установить» здесь (нужен Node.js 20+)",
-         "source": "https://github.com/adewaskar/jarvis"},
         {"id": "contentskills", "emoji": "🎬", "name": "ContentSkills — видеоредактор для ИИ (темы, эффекты, субтитры, раскадровка)",
          "ok": (CSK / ".tools").exists() and (CSK / "package.json").exists(),
          "what": "полноценный монтаж шортсов агентом: 17 тем (comic, gta6, tech, horror, chalkboard…), десятки эффектов, 6 стилей "
@@ -583,7 +641,7 @@ def _pixabay() -> str:
         return ""
 
 
-INSTALLABLE = {"blender", "voice_clone", "contentskills", "jarvis", "hyperframes", "remotion_skills", "video_effects", "ffmpeg_skill", "find_skills", "sculta"}
+INSTALLABLE = {"blender", "voice_clone", "contentskills", "hyperframes", "remotion_skills", "video_effects", "ffmpeg_skill", "find_skills", "sculta"}
 TESTABLE = {"p5brush"}
 
 
@@ -813,65 +871,11 @@ def sculta_install() -> str:
 SKILLS_DIR = Path.home() / ".claude" / "skills"   # скиллы агентов (Claude Code читает их отсюда)
 VFX = SKILLS_DIR / "effects"                       # claude-video-effects: 51 эффект для роликов «говорю в камеру»
 FFSKILL = SKILLS_DIR / "ffmpeg-skill"              # kajisho5/ffmpeg-skill: 42 локальных ffmpeg-инструмента, без ключей
-JRV = BASE / "tools" / "jarvis"            # Джарвис: голосовой помощник офиса (русский, мозг — Claude Code)
-JRV_PATCH = (BASE / "tools" / "g2") if (BASE / "tools" / "g2").exists() else (BASE / "tools" / "jarvis_patch")
-
-
-def jarvis_install() -> str:
-    if STATE.get("install_j", "").startswith("⏳"):
-        return STATE["install_j"]
-
-    def run():
-        logf = BASE / "tools" / "jarvis_install.log"
-        lg = open(logf, "a", encoding="utf-8")
-
-        def say(m):
-            STATE["install_j"] = m
-            lg.write(time.strftime("%d.%m %H:%M:%S  ") + m + "\n"); lg.flush()
-        try:
-            node, ver = _node_ok()
-            if ver < 20:
-                say(f"⚠️ Джарвис: нужен Node.js 20+ (сейчас {ver or 'нет'})")
-                return
-            commit = (JRV_PATCH / "COMMIT").read_text().strip() if (JRV_PATCH / "COMMIT").exists() else "main"
-            if not (JRV / "package.json").exists():
-                say("⏳ Джарвис: скачиваю с GitHub…")
-                import zipfile, io
-                data = urllib.request.urlopen(urllib.request.Request(
-                    f"https://codeload.github.com/adewaskar/jarvis/zip/{commit}", headers={"User-Agent": "ai-office"}), timeout=600).read()
-                tmp = JRV.with_name("jarvis_tmp")
-                shutil.rmtree(tmp, ignore_errors=True)
-                zipfile.ZipFile(io.BytesIO(data)).extractall(tmp)
-                shutil.move(str(next(tmp.iterdir())), str(JRV))
-                shutil.rmtree(tmp, ignore_errors=True)
-            say("⏳ Джарвис: ставлю русский язык и связь с офисом…")
-            for f in JRV_PATCH.rglob("*"):
-                if f.is_file() and f.name != "COMMIT":
-                    dst = JRV / f.relative_to(JRV_PATCH)
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(f, dst)
-            say("⏳ Джарвис: npm install (2–5 минут)…")
-            npm = str(Path(node).with_name("npm.cmd")) if os.name == "nt" else "npm"
-            r = subprocess.run(["cmd", "/c", npm, "install", "--no-audit", "--no-fund"] if os.name == "nt" else [npm, "install"],
-                               cwd=str(JRV), stdout=lg, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=1800, creationflags=NOWIN)
-            if r.returncode != 0 or not (JRV / "node_modules" / "@anthropic-ai" / "claude-agent-sdk").exists():
-                say(f"⚠️ Джарвис: npm install не прошёл — лог {logf}")
-                return
-            say("✅ Джарвис установлен — кнопка 🎙 в офисе")
-        except Exception as e:
-            say(f"⚠️ Джарвис: {e}")
-        finally:
-            lg.close()
-    STATE["install_j"] = "⏳ Джарвис: начинаю установку…"
-    threading.Thread(target=run, daemon=True).start()
-    return "Ставлю Джарвиса — 3–6 минут"
-
-
 def _migrate_legacy():
     """Переезд со старых версий: папки с чужими именами переименовываем (node_modules сохраняем),
     открытые копии ролей и навыков удаляем — теперь они в зашифрованном пакете pk."""
     try:
-        for old, new in (("p5brush", "g1"), ("jarvis_patch", "g2")):
+        for old, new in (("p5brush", "g1"),):
             a, b = BASE / "tools" / old, BASE / "tools" / new
             if a.exists() and not b.exists():
                 shutil.move(str(a), str(b))
@@ -1150,8 +1154,6 @@ def tool_install(tid: str) -> str:
         return blender_install()
     if tid == "voice_clone":
         return O["tts_setup_run"]()
-    if tid == "jarvis":
-        return jarvis_install()
     if tid == "sculta":
         return sculta_install()
     if tid in SKILL_TOOLS:
@@ -1283,6 +1285,40 @@ def tool_test(tid: str) -> str:
     return "Проверяю p5.brush — 1–2 минуты"
 
 
+PIP = ["pillow", "numpy", "moviepy", "requests", "edge-tts", "faster-whisper", "skia-python"]
+
+
+def toon_ready() -> bool:
+    return any((TOOLS / "venv").rglob("skia_python*.dist-info")) or any((TOOLS / "venv").rglob("skia/__init__.py"))
+
+
+def _pip_studio(pkgs: list[str], fh) -> int:
+    """Пакеты в Python студии: через uv, если он есть (в его venv нет pip), иначе обычным pip."""
+    uv = next((p for p in (BASE / "tts" / "uvpkg").rglob("uv.exe" if os.name == "nt" else "uv") if p.is_file()), None)
+    env = dict(os.environ, UV_PYTHON_INSTALL_DIR=str(BASE / "tts" / "python"), UV_CACHE_DIR=str(BASE / "tts" / "uv_cache"))
+    rc = 1
+    if uv:
+        rc = subprocess.run([str(uv), "pip", "install", "--python", str(studio_py()), *pkgs], stdout=fh, stderr=fh, env=env,
+                            creationflags=NOWIN, timeout=3600).returncode
+    if rc:
+        rc = subprocess.run([str(studio_py()), "-m", "pip", "install", *pkgs], stdout=fh, stderr=fh,
+                            creationflags=NOWIN, timeout=3600).returncode
+    return rc
+
+
+def _setup_toon():
+    """У старых установок Python студии уже есть, а рисовалки skia в нём нет — доставляем (~10 МБ)."""
+    STATE["toon"] = "⏳"
+    try:
+        with open(TOOLS / "setup.log", "a", encoding="utf-8") as fh:
+            ok = _pip_studio(["skia-python", "numpy"], fh) == 0
+        STATE["toon"] = "✅" if ok else "⚠️"
+        log("мультяшный движок готов" if ok else "⚠️ мультяшный движок не поставился — см. workshops/_tools/setup.log")
+    except Exception as e:
+        STATE["toon"] = "⚠️"
+        log(f"мультяшный движок: {str(e)[:160]}")
+
+
 def ensure_tools():
     """Помощники склада и Python студии (ставится один раз в фоне: ~300 МБ)."""
     TOOLS.mkdir(parents=True, exist_ok=True)
@@ -1301,7 +1337,18 @@ def ensure_tools():
                                  stdin=subprocess.DEVNULL, creationflags=NOWIN)
             except Exception:
                 pass
-    if studio_py().exists() or STATE["setup"].startswith("⏳"):
+    try:
+        src = (BASE / "tools" / "g3" / "toon.src").read_text(encoding="utf-8")
+        dst = TOOLS / "toon.py"
+        if not dst.exists() or dst.read_text(encoding="utf-8") != src:
+            dst.write_text(src, encoding="utf-8")
+    except OSError as e:
+        log(f"мультяшный движок не скопирован: {e}")
+    if STATE["setup"].startswith("⏳"):
+        return
+    if studio_py().exists():
+        if not STATE.get("toon") and not toon_ready():
+            threading.Thread(target=_setup_toon, daemon=True).start()
         return
     threading.Thread(target=_setup_venv, daemon=True).start()
 
@@ -1330,14 +1377,12 @@ def _setup_venv():
                     shutil.rmtree(TOOLS / "venv", ignore_errors=True)
                     uv = None
             if uv:
-                r = subprocess.run([str(uv), "pip", "install", "--python", str(studio_py()), "pillow", "numpy", "moviepy",
-                                    "requests", "edge-tts", "faster-whisper"], stdout=fh, stderr=fh, env=env,
+                r = subprocess.run([str(uv), "pip", "install", "--python", str(studio_py()), *PIP], stdout=fh, stderr=fh, env=env,
                                    creationflags=NOWIN, timeout=3600)
             else:
                 subprocess.run([sys.executable, "-m", "venv", str(TOOLS / "venv")], stdout=fh, stderr=fh,
                                creationflags=NOWIN, timeout=900)
-                r = subprocess.run([str(studio_py()), "-m", "pip", "install", "pillow", "numpy", "moviepy", "requests",
-                                    "edge-tts", "faster-whisper"], stdout=fh, stderr=fh, creationflags=NOWIN, timeout=3600)
+                r = subprocess.run([str(studio_py()), "-m", "pip", "install", *PIP], stdout=fh, stderr=fh, creationflags=NOWIN, timeout=3600)
         STATE["setup"] = "✅ Python студии готов" if r.returncode == 0 else "⚠️ не всё поставилось — см. workshops/_tools/setup.log"
     except Exception as e:
         STATE["setup"] = f"⚠️ {str(e)[:200]}"
@@ -1360,9 +1405,9 @@ TEMPLATES = {
         "stages": [
             st("idea", "Генератор идей", "Идейщик", "💡", "Придумай 5 идей серии в духе цеха (учти, что уже выходило — список в истории цеха), выбери лучшую по силе крючка в первые 2 секунды и пиши её в idea.md: название, логлайн, крючок, поворот, концовка/панчлайн."),
             st("script", "Сценарий", "Сценарист", "✍", "По idea.md напиши script.md: сцены по 3–8 сек, для каждой — место, действие, реплики с именем персонажа и эмоцией, звуки. Плюс voice.json: [{\"who\":…, \"text\":…, \"emotion\":…}] в порядке звучания."),
-            st("art", "Персонажи и сцены", "Художник", "🖌", "Сделай визуал: если персонажей ещё нет в «Библии цеха» — придумай их (простые, узнаваемые формы, 2–3 цвета) и опиши в bible_update.md. Нарисуй персонажей и фоны кодом (Python/Pillow, SVG или Remotion) в папку art/, сделай storyboard.png — по кадру на сцену."),
+            st("art", "Персонажи и сцены", "Художник", "🖌", "Постоянных персонажей бери из «Библии цеха» (новых — придумай и опиши в bible_update.md вместе с их JSON). Собери movie.json: персонажи, сцены, фоны, свет, свои предметы. Посмотри лист персонажей и раскадровку, исправь слабое."),
             st("voice", "Озвучка", "Диктор", "🎙", "Озвучь voice.json через tts.py со склада: у каждого персонажа свой голос — если владелец выбрал голоса (блок «Голоса цеха»), только их. Эмоцию передавай текстом и скоростью, тон сдвигай не больше ±4Hz, без эхо и фильтров. Файлы voice/NN_кто.mp3, затем timeline.json с длительностями (ffprobe)."),
-            st("anim", "Анимация и монтаж", "Аниматор", "🎬", "Собери мультик по script.md, art/ и timeline.json: движение персонажей (покачивание, моргание, рот при речи, переходы), фоны, субтитры крупно по центру снизу, звук реплик и тихий фон. Итог — final.mp4 (1080x1920, 30 fps, H.264+AAC). Проверь, что длительность и звук в порядке (ffprobe), сделай cover.jpg — самый яркий кадр.", approve=True),
+            st("anim", "Анимация и монтаж", "Аниматор", "🎬", "Поставь мультик по script.md и timeline.json: игра персонажей, смена планов, эффекты и звуки, субтитры, музыка. Посмотри раскадровку, исправь слабые места, отрендери final.mp4 (1080x1920, 30 fps) и cover.jpg, проверь готовое видео.", approve=True),
             dict(PUBLISH),
         ]},
     "cartoon3d": {
@@ -1436,13 +1481,8 @@ TEMPLATES = {
 }
 
 
-for _k, _m in {"cartoon": {"idea": "design-visual-storyteller", "script": "marketing-content-creator",
-                            "anim": "marketing-short-video-editing-coach"},
+for _k, _m in {"cartoon": {},
                "facts": {"idea": "marketing-tiktok-strategist", "edit": "marketing-short-video-editing-coach"},
-               "cartoon3d": {"idea": "design-visual-storyteller", "script": "marketing-content-creator",
-                             "anim": "marketing-short-video-editing-coach"},
-               "cartoon2d_blender": {"idea": "design-visual-storyteller", "script": "marketing-content-creator",
-                                     "anim": "marketing-short-video-editing-coach"},
                "clips": {"pick": "marketing-short-video-editing-coach"}}.items():
     for _s in TEMPLATES[_k]["stages"]:
         _s["persona"] = _m.get(_s["key"], "")
@@ -1807,6 +1847,14 @@ exec(open(r"{TOOLS / 'blender_gpu.py'}", encoding="utf-8").read()); setup_render
 - сохрани hero.blend в текущей папке (весь герой в коллекции "Hero");
 - hero_main.png 800×800 — рендер героя крупно, спокойная поза, мягкий свет;
 - hero_sheet.png 1600×900 — 4 рендера: анфас, три четверти, радость, испуг;"""
+    if is_toon(w):
+        run = f'"{studio_py()}" "{TOOLS / "toon.py"}"'
+        return f"""Героя рисует встроенный мультяшный движок (не Pillow и не SVG). Сначала прочитай: {run} docs
+- movie.json: "style":"{style_preset_of(w).get('toon', 'classic')}", "subs": false, в chars — один герой: подбери вид, причёску, одежду, цвета и аксессуары под описание и образцы
+  (чего нет в движке — дорисуй в ext.py: def acc_имя(c, b, t) — аксессуар в координатах головы, и добавь имя в acc); одна сцена с фоном "gradient" и этим героем;
+- {run} chars movie.json --out hero_sheet.png — герой с разными эмоциями и позами; ОТКРОЙ, сравни с описанием, поправь;
+- {run} still movie.json --t 1 --out hero_main.png — герой крупно (shots: medium);
+- в hero.md обязательно вставь JSON героя из chars целиком — по нему он будет одинаковым во всех роликах;"""
     return """Сделай в текущей папке кодом (Python + Pillow или cairo — так, как цех рисует мультики):
 - hero_sheet.png 1600×900 — герой в полный рост: спокойная поза, радость, испуг, злость; одинаковые формы, цвета, одежда;
 - hero_main.png 800×800 — герой крупно, спокойная поза, прозрачный или однотонный фон;"""
@@ -1834,7 +1882,7 @@ def hero_sketch(wid: str, comment: str = ""):
 
 {_hero_how(w)}
 - hero.md — описание внешности словами (рост, формы, цвета HEX, одежда, причёска, отличительные черты), чтобы любой художник повторил.
-Простые узнаваемые формы, толстые контуры, 3–4 основных цвета. Не трогай файлы ref_*. Ответь одной строкой: что нарисовал."""
+Простые узнаваемые формы, чёткий контур, 3–4 основных цвета. Не трогай файлы ref_*. Ответь одной строкой: что нарисовал."""
     try:
         O["_claude"](prompt, ["Bash", "Read", "Write", "Edit"], d, 900, light=False)
         ok = (d / "hero_main.png").exists() or (d / "hero_sheet.png").exists()
@@ -2173,11 +2221,13 @@ def ideas_generate(wid: str, n: int = 5, hint: str = "") -> str:
 Уже выходили ролики:
 {recent_titles(wid) or '—'}
 {('Пожелание владельца: ' + hint) if hint else ''}
+{_SCRIPT_CRAFT if _cartoon_strict(w) else 'Избегай общих мест: конкретный факт, человек, число или ситуация вместо «интересные факты о…».'}
+Сначала молча набросай втрое больше идей, вычеркни банальные и похожие, оставь только те, ради которых сам остановил бы ленту.
 Каждая идея: цепляющее название (до 70 знаков) и пересказ в 2–3 предложениях — крючок, что происходит, чем цепляет концовка
 (в стиле и формате этого цеха: для мультиков — сюжет с поворотом, для познавательных — факт и интрига, для нарезок — тема/герой).
 Ответь ТОЛЬКО JSON: {{"ideas": [{{"title": "…", "pitch": "…"}}]}}"""
     try:
-        data = O["_json_from"](O["_claude"](prompt, [], ws_dir(wid), 300, light=True))
+        data = O["_json_from"](think(w, prompt, [], ws_dir(wid), 600))
     except Exception as e:
         return f"Идеи не получились: {str(e)[:160]}"
     got = 0
@@ -2203,20 +2253,29 @@ def ai_clean(x) -> dict:
     eng = str(x.get("engine") or "")
     eng = eng if eng in AI.ENGINES else ""
     model = re.sub(r"[^\w.:/\-]", "", str(x.get("model") or ""))[:80] if eng else ""
-    return {"engine": eng, "model": model}
+    eff = str(x.get("effort") or "")
+    return {"engine": eng, "model": model, "effort": eff if eff in AI.EFFORTS else ""}
 
 
 def ai_of(w: dict | None, it: dict | None = None) -> dict:
     """Какой ИИ делает этапы: выбор ролика → выбор цеха → общий ИИ офиса."""
-    for src in (it, w):
-        a = ai_clean((src or {}).get("ai"))
-        if a["engine"]:
-            return a
-    return {"engine": "", "model": ""}
+    lst = [ai_clean((src or {}).get("ai")) for src in (it, w)]
+    eff = next((a["effort"] for a in lst if a["effort"]), "")
+    a = next((a for a in lst if a["engine"]), {"engine": "", "model": ""})
+    return dict(a, effort=eff)
+
+
+def think(w: dict, prompt: str, tools: list[str], cwd: Path, timeout: int) -> str:
+    """Творческая задача цеха (идеи): тем же ИИ и той же моделью, что делают ролики, — «экономная» модель даёт пресные идеи."""
+    import ai_engines as AI
+    a = ai_of(w)
+    if a["engine"] and AI.exe_of(a["engine"]):
+        return AI.run_agent(prompt, tools, cwd, timeout, model=a["model"], eid=a["engine"], effort=a["effort"] or AI.effort_default())
+    return O["_claude"](prompt, tools, cwd, timeout, light=False)
 
 
 def stage_cmd(tools: list[str], add_dirs: list[Path], cwd: Path, out_file: Path,
-              w: dict | None = None, it: dict | None = None) -> tuple[list[str], str, dict]:
+              w: dict | None = None, it: dict | None = None, kind: str = "") -> tuple[list[str], str, dict]:
     """Команда ИИ-этапа: ИИ, выбранный для ролика или цеха, иначе агент из мастера 🧠 (Claude / Codex / Gemini / Qwen)."""
     import ai_engines as AI
     pick = ai_of(w, it)
@@ -2236,7 +2295,10 @@ def stage_cmd(tools: list[str], add_dirs: list[Path], cwd: Path, out_file: Path,
             pass
     if not model:
         model = AI.engine_model(eid)
-    return AI.agent_cmd(eid, tools, cwd, True, model, add_dirs, out_file)
+    eff = pick["effort"] or AI.effort_default()
+    if kind == "voice" and eff == "high":
+        eff = "medium"                            # озвучка — запуск готовых команд, глубоко думать не о чем
+    return AI.agent_cmd(eid, tools, cwd, True, model, add_dirs, out_file, effort=eff)
 
 
 def history_text(wid: str, it: dict) -> str:
@@ -2248,6 +2310,101 @@ def history_text(wid: str, it: dict) -> str:
 
 def recent_titles(wid: str, n: int = 25) -> str:
     return "\n".join(f"- {i['title']}" for i in items(wid)[:n] if i.get("title"))
+
+
+def stage_kind(s: dict) -> str:
+    """Что это за этап по смыслу: idea | script | art | voice | anim | '' — ключи и названия у цехов разные."""
+    k, n = (s.get("key") or "").lower(), (s.get("name") or "").lower()
+    if s.get("type", "ai") != "ai":
+        return ""
+    for kind, keys, rx in (("anim", ("anim", "edit", "cut", "make", "montage"), r"анимац|монтаж|рендер|сборк"),
+                           ("voice", ("voice",), r"озвуч|голос|диктор"), ("script", ("script",), r"сценари"),
+                           ("idea", ("idea",), r"иде[яий]|тема и крючок"), ("art", ("art", "model", "characters"), r"персонаж|художн|модел|визуал")):
+        if k in keys or re.search(rx, n):
+            return kind
+    return ""
+
+
+_SCRIPT_CRAFT = """
+Ты пишешь как комедийный сценарист и режиссёр анимации, а не как маркетолог. Зрителя держит ИСТОРИЯ, не «польза».
+- Одна сцена-ситуация, один понятный конфликт: герой ОЧЕНЬ чего-то хочет → ему мешают → каждая попытка хуже прошлой → поворот.
+  Проверка: перескажи одной фразой «Герой хочет …, но …, поэтому …, и в итоге …». Не получается — сюжета нет, переделай.
+- Первая реплика — сразу внутри конфликта (без «Привет», «Однажды», «Знаете ли вы»). К 2-й секунде ясно, что не так.
+- Нарастание: минимум 3 ступени, каждая неожиданнее и абсурднее предыдущей. Каждые 5–7 секунд — новое событие, а не разговор.
+- Концовка: поворот, который переворачивает смысл начала, и короткий панчлайн ПОСЛЕДНЕЙ репликой. Лучше — петля к началу.
+- Герои разные: у каждого своя цель, слабость и манера речи (словечки, темп). По реплике без имени понятно, кто говорит.
+- Реплики живые, разговорные, 2–9 слов. Герои не объясняют чувства («я злюсь»), а показывают делом. Никакой морали и канцелярита.
+- Показывай, а не рассказывай: в каждой сцене есть действие, предмет или реакция, смешные без звука.
+Запрещено: «в мире, где…», сон/«это всё приснилось», объяснение шутки, чужие персонажи и бренды, общие слова, ИИ-штампы."""
+
+
+def persona_block(w: dict, si: int) -> str:
+    s = w["stages"][si]
+    # методики маркетологов делали из мультиков рекламные посты: в мультцехе идею и сценарий ведёт блок «Как сделать хорошо»
+    if s.get("persona", "").startswith(("marketing-", "design-visual")) and craft(w, si):
+        return ""
+    t = persona_text(s.get("persona", ""))
+    return f"# Твоя экспертиза (методика специалиста — применяй её к задаче этапа)\n{t}\n" if t else ""
+
+
+def craft(w: dict, si: int) -> str:
+    """Как сделать этап хорошо. Важнее старых описаний этапов: цеха, созданные раньше, тоже должны работать по-новому."""
+    kind = stage_kind(w["stages"][si])
+    if not kind or not (_cartoon_strict(w) and _is_cartoon(w)):
+        return ""
+    toon, sp, tp = is_toon(w), studio_py(), TOOLS / "toon.py"
+    run = f'"{sp}" "{tp}"'
+    style = style_preset_of(w).get("toon", "classic")
+    t = ""
+    if kind == "idea":
+        t = _SCRIPT_CRAFT + """
+Порядок: 1) набросай 12 идей одной строкой, 2) вычеркни похожие друг на друга, на вышедшее и первое, что пришло в голову (оно приходит всем),
+3) оставшиеся оцени по 10 баллам: крючок · конфликт · неожиданность концовки · смешно ли это БЕЗ слов · хватит ли 2–3 героев,
+4) лучшую доведи: в idea.md — название, пересказ одной фразой, первая реплика, 3 ступени нарастания, поворот, последняя реплика.
+Идея ниже 8 по любому пункту — придумай другую. Если идею дал владелец — эти же вопросы задай ей и усиль, сюжет не меняй."""
+    elif kind == "script":
+        t = _SCRIPT_CRAFT + """
+Порядок: 1) напиши черновик; 2) прочитай вслух глазами скучающего зрителя и отметь места, где он листнёт дальше; 3) перепиши: выкинь 20% слов,
+усиль поворот, проверь, что каждая реплика двигает конфликт или смешит; 4) только после этого сохрани script.md.
+Для каждой сцены: место и время суток, кто где стоит, действие, план камеры, реплики «Имя (эмоция): текст», звуки и эффекты.
+voice.json — [{"n":1,"scene":1,"who":"Имя","text":"…","emotion":"…"}]. Эмоции: neutral happy laugh sad cry angry furious scared surprised smug
+think love tired disgust shy dead — у соседних реплик одного героя по возможности разные. Всего 9–18 реплик, 2–3 героя, 3–6 сцен, 25–60 секунд."""
+        if toon:
+            t += f"\nСцены пиши под возможности движка (фоны, позы, эффекты): {run} docs"
+    elif kind == "voice":
+        t = """
+- Каждому герою — свой голос, заметно отличающийся (мужской/женский, темп). Один и тот же голос во всём ролике — брак.
+- Темп живой: обычно --rate +8%…+18%, испуг и злость быстрее, грусть медленнее (-5%). Сильные эмоции — знаками «?!», «…», короткими фразами.
+- Слова с неоднозначным ударением и числа пиши словами; ё ставь обязательно. Файлы: voice/01_имя.mp3 … по порядку voice.json.
+- Проверь каждый файл ffprobe: пустых и длиннее 6 секунд быть не должно (длинную реплику раздели на две)."""
+    elif kind == "art" and toon:
+        t = f"""
+Мультик рисует встроенный движок — НЕ рисуй персонажей и фоны через Pillow, SVG, cairo или Remotion (так получаются «каляки»).
+1) {run} docs — прочитай инструкцию целиком. 2) Собери movie.json ("style":"{style}"): chars — все герои, scenes — по script.md (фон, время суток,
+кто где стоит, эмоции, props, fx), lines с text/who/emotion и audio «voice/01_имя.mp3» (озвучка появится на следующем этапе — пока поле audio не пиши).
+3) Героев делай непохожими СИЛУЭТОМ и цветом: разные build, причёска, одежда, аксессуар; одежда контрастна фону. Постоянных героев бери из библии один в один.
+4) Важный предмет истории, которого в движке нет, нарисуй в ext.py (prop_…, bg_…) аккуратно: 3–6 форм, те же кисти b.shape/b.limb.
+5) {run} chars movie.json --out chars.png и {run} sheet movie.json --out storyboard.png — ОТКРОЙ обе картинки и посмотри: герои различимы, эмоция читается,
+ничего не перекрыто и не обрезано, фон в тему. Исправь и посмотри ещё раз. JSON персонажей сохрани в bible_update.md, если они новые."""
+    elif kind == "anim" and toon:
+        t = f"""
+Мультик рисует встроенный движок — НЕ рисуй кадры через Pillow, SVG, cairo, Remotion или Blender, даже если так написано в задаче этапа.
+1) {run} docs — прочитай инструкцию целиком. 2) Возьми movie.json прошлого этапа (нет — собери по script.md, "style":"{style}"), каждой реплике впиши audio —
+файл из voice/. Длительности, губы, моргание, жесты, смену планов и субтитры движок делает сам.
+3) Режиссура — то, что делаешь ты: "hook" (3–5 слов на первые секунды); вход/уход/пробежки героев (keys с x); реакция молчащего героя (keys с emotion в момент
+чужой реплики); пауза 0.3–0.6 с перед панчлайном (pause); fx и sfx на каждом ударе, испуге и шутке (но не чаще раза в 2 секунды); shots с close на главной реплике;
+смена фона или времени суток между сценами; музыка под настроение (music).
+4) {run} check movie.json — исправь ВСЕ «ОШИБКА» и «СОВЕТ». 5) {run} sheet movie.json --out sheet.png — ОТКРОЙ и посмотри каждый план придирчиво:
+понятно ли без звука, что происходит? читается ли эмоция? нет ли пустых, одинаковых подряд, обрезанных планов? Запиши минимум 3 слабых места, исправь, посмотри снова.
+6) {run} render movie.json --out final.mp4. 7) {run} cover movie.json --t СЕКУНДА --text "ДВА-ТРИ СЛОВА" --out cover.jpg — самый эмоциональный кадр; открой и проверь.
+8) publish.json. Если skia не найдена: "{sp}" -m pip install skia-python numpy (или uv pip)."""
+    elif kind in ("anim", "art"):
+        t = """
+- Сначала 3 проверочных кадра (общий, средний, крупный) — ОТКРОЙ их и сравни с хорошим мультфильмом: силуэт героя понятен, лицо живое, свет объёмный, фон не пустой.
+  Запиши 3 слабых места, исправь и посмотри снова; только потом рендери весь ролик.
+- Планы меняются каждые 2–4 секунды: общий → средний → крупный на эмоции. Герой не стоит столбом: моргает, жестикулирует, реагирует на чужие реплики.
+- Готовое видео проверь по кадрам (сетка из 12 кадров ffmpeg tile): нет чёрных и застывших мест, субтитры читаются, губы двигаются на репликах."""
+    return f"\n# КАК СДЕЛАТЬ ЭТОТ ЭТАП ХОРОШО (важнее задачи этапа ниже, если они противоречат)\n{t.strip()}\n" if t else ""
 
 
 def build_prompt(w: dict, it: dict, si: int) -> str:
@@ -2293,8 +2450,8 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 {chr(10).join(('- [НОВОЕ — исправь обязательно] ' if c.get('state') in ('new', 'taken') else '- ') + c['text'] for c in comments) or 'нет'}
 {'Это ПЕРЕДЕЛКА по замечаниям владельца: сначала исправь каждое [НОВОЕ] замечание, остальное не ломай. Первой строкой ответа напиши «ИСПРАВЛЕНО: …» — коротко, что именно изменил по каждому замечанию.' if any(c.get('state') in ('new', 'taken') for c in comments) else ''}
 
-{('# Твоя экспертиза (методика специалиста — применяй её к задаче этапа)' + chr(10) + persona_text(s.get('persona', ''))) if persona_text(s.get('persona', '')) else ''}
-
+{persona_block(w, si)}{craft(w, si)}
+{('# ПРОШЛАЯ ПОПЫТКА ЭТОГО ЭТАПА НЕ ПРИНЯТА — причина (исправь именно это, готовые файлы не переделывай зря):' + chr(10) + str(it.get('last_fail'))[-1500:] + chr(10)) if it.get('last_fail') else ''}
 # Твоя задача на этом этапе
 {s['do'] or s['name']}
 Следующий этап: «{nxt}» — оставь ему всё нужное в файлах.
@@ -2331,7 +2488,7 @@ def start_stage(w: dict, it: dict):
     adds = [TOOLS]
     if remotion_dir().exists():
         adds.append(remotion_dir())
-    cmd_, parse_, envx_ = stage_cmd(tools, adds, d, job / "last_message.txt", w, it)
+    cmd_, parse_, envx_ = stage_cmd(tools, adds, d, job / "last_message.txt", w, it, stage_kind(w["stages"][si]))
     wj(job / "job.json", {"cmd": cmd_, "parse": parse_, "cwd": str(d), "timeout": STAGE_TIMEOUT})
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PIXABAY_KEY=_pixabay(), HF_HOME=str(BASE / "tts" / "hf"), **envx_)
     p = subprocess.Popen([sys.executable, str(TOOLS / "runner.py"), str(job)], cwd=str(d), env=env,
@@ -2370,6 +2527,46 @@ def stage_needs_video(w: dict, si: int) -> bool:
     return bool(nxt and nxt.get("type") == "publish") or "final.mp4" in (s.get("do") or "")
 
 
+def qc_video(f: Path) -> list[str]:
+    """Техническая проверка мультика: размер, звук, чёрные и застывшие места. Не смогли проверить — не придираемся."""
+    if not f.exists():
+        return []
+    bad = []
+    try:
+        p = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration", "-of", "json", str(f)],
+                           capture_output=True, text=True, timeout=60, creationflags=NOWIN)
+        d = json.loads(p.stdout or "{}")
+        dur = float((d.get("format") or {}).get("duration") or 0)
+        v = next((x for x in d.get("streams", []) if x.get("codec_type") == "video"), None)
+        if not v or dur <= 0:
+            return ["видео не открывается"]
+        if min(v.get("width") or 0, v.get("height") or 0) < 700:
+            bad.append(f"маленький размер кадра {v.get('width')}×{v.get('height')} (нужно 1080×1920)")
+        if dur < 8:
+            bad.append(f"слишком короткое ({dur:.0f} с)")
+        sound = any(x.get("codec_type") == "audio" for x in d.get("streams", []))
+        if not sound:
+            bad.append("нет звука")
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(f), "-vf", "fps=6,scale=180:-2,blackdetect=d=1:pix_th=0.08,freezedetect=n=0.0006:d=4",
+                            *(["-af", "volumedetect"] if sound else ["-an"]), "-f", "null", "-"], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=240, creationflags=NOWIN)
+        e = r.stderr or ""
+        black = sum(float(x) for x in re.findall(r"black_duration:([\d.]+)", e))
+        frz = sum(float(x) for x in re.findall(r"freeze_duration: ([\d.]+)", e))
+        if len(re.findall("freeze_start", e)) > len(re.findall("freeze_end", e)):
+            frz += dur - float(re.findall(r"freeze_start: ([\d.]+)", e)[-1])
+        if black > max(2, dur * .12):
+            bad.append(f"{black:.0f} с чёрного экрана")
+        if frz > max(4, dur * .2):
+            bad.append(f"{frz:.0f} с картинка стоит неподвижно — нужна анимация и смена планов")
+        m = re.search(r"mean_volume: (-?[\d.]+)", e)
+        if m and float(m.group(1)) < -45:
+            bad.append("звук почти не слышен")
+    except Exception as ex:
+        log(f"проверка видео пропущена: {str(ex)[:120]}")
+    return bad
+
+
 def check_stage_result(w: dict, it: dict, res: dict) -> dict:
     """ИИ сказал «готово», но результата нет — это провал этапа, а не «ждёт одобрения» с пустым роликом."""
     if not res.get("ok"):
@@ -2382,6 +2579,13 @@ def check_stage_result(w: dict, it: dict, res: dict) -> dict:
                     "Если это ChatGPT (Codex) — обнови офис: в новой версии Codex работает в папке ролика без запросов разрешения.")
     if stage_needs_video(w, si) and not finals(w["id"], it["id"]):
         return dict(res, ok=False, text=text + "\n\nЭтап закончился, но готового видео (final.mp4) в папке ролика нет — повторяю этап.")
+    if stage_needs_video(w, si) and _cartoon_strict(w):
+        bad = qc_video(item_dir(w["id"], it["id"]) / "final.mp4")
+        if bad and not it.get("qc_redo"):
+            it["qc_redo"] = True                  # один повтор: вечно гонять ролик по кругу нельзя, дальше решает владелец
+            return dict(res, ok=False, text="Проверка качества готового видео нашла брак: " + "; ".join(bad) + ". Исправь и отрендери заново.")
+        if bad:
+            return dict(res, text=text + "\n\n⚠️ Проверка качества: " + "; ".join(bad))
     return res
 
 
@@ -2421,6 +2625,10 @@ def finish_stage(w: dict, it: dict, res: dict):
                           "text": text[:6000], "sec": int((res.get("ended") or time.time()) - (res.get("started") or time.time())),
                           "cost": res.get("cost")})
     it["pid"] = 0
+    if res.get("ok"):
+        it.pop("last_fail", None)
+        if stage_needs_video(w, si):
+            it.pop("qc_redo", None)
     lim = None if res.get("ok") else _limit_reset(text)
     if lim:
         it["limit_waits"] = it.get("limit_waits", 0) + 1
@@ -2439,6 +2647,7 @@ def finish_stage(w: dict, it: dict, res: dict):
             log(f"{w['name']}: лимит ИИ — «{s['name']}» продолжится после {lim:%H:%M}")
     elif not res.get("ok"):
         it["tries"] = it.get("tries", 0) + 1
+        it["last_fail"] = text[-1500:]
         it["error"] = text[-600:] or "этап не получился"
         it["status"] = "queued" if it["tries"] < 2 else "failed"
         _staff(w, si, f"не получилось: {it['error'][:80]}", 60)
@@ -3036,6 +3245,10 @@ def watch_tick():
 
 def loop():
     ensure_tools()
+    try:
+        migrate_styles()
+    except Exception as e:
+        log(f"стили цехов: {e}")
     while True:
         try:
             with LOCK:
@@ -3295,7 +3508,7 @@ cover.jpg и publish.json). Этапы выполняет ИИ (Claude Code) н�
 {tools_text()}
 
 Нельзя: платные сервисы, которых нет на складе; чужой контент без прав; нейросетевое видео (нет такой видеокарты) —
-анимацию делаем кодом (Pillow-кадры, SVG, Remotion). Если владельцу явно нужен инструмент, которого нет, — укажи его
+мультики рисует движок toon.py со склада, графику и титры — Remotion. Если владельцу явно нужен инструмент, которого нет, — укажи его
 в "missing" (название и зачем), но цех спроектируй из того, что есть.
 Где нужен вкус владельца — ставь "approve": true (обычно на этапе перед публикацией и, при желании, на идее/сценарии).
 Каждому ИИ-этапу можно дать "persona" — id специалиста из библиотеки (его методика добавится к инструкции):
@@ -3307,7 +3520,10 @@ cover.jpg и publish.json). Этапы выполняет ИИ (Claude Code) н�
 (новый выпуск цех сам берёт в работу). Если цех работает с СОБСТВЕННЫМИ видео/фото владельца (он загружает файлы) или
 придумывает ролики сам — оба false. Файлы владелец может загрузить всегда.
 "style" — постоянные правила стиля, "bible" — стартовая библия (персонажи, мир, тон), если уместно.
-"style_preset" — стиль рисовки из набора. На видеокарте (Blender, меньше нагрузки на память): cartoon=объёмный мультик, anime=аниме, clay=пластилин, flat=плоский, studio2d=параллакс 2.5D. На процессоре (рисовка): comic=комикс, pixel=пиксель-арт, doodle=дудл, stickman=стикман. По умолчанию cartoon (видеокарта), но подбери под пожелание владельца — если он не против нагрузки на видеокарту, предпочитай стили на видеокарте.\n"ideas_mode" — откуда берутся идеи роликов: "auto" (цех придумывает и делает сам), "approve" (агенты предлагают названия
+"style_preset" — стиль мультиков (только если цех делает мультики). Рисованные, быстрый движок со склада (toon.py): {', '.join(x['id'] + '=' + x['name'].lower() for x in STYLE_PRESETS if x['engine'] == 'toon')}.
+3D в Blender (медленно, нужна видеокарта; только если владелец прямо просит 3D или пластилин): {', '.join(x['id'] + '=' + x['name'].lower() for x in STYLE_PRESETS if x['engine'] == 'blender')}. По умолчанию classic.
+Для рисованных мультиков этапы: идея, сценарий, персонажи и сцены, озвучка, анимация и монтаж (рисует toon.py, а не Pillow/SVG).
+"ideas_mode" — откуда берутся идеи роликов: "auto" (цех придумывает и делает сам), "approve" (агенты предлагают названия
 с пересказом, владелец одобряет — если владелец хочет контролировать темы), "mine" (только идеи владельца).
 "hero" — постоянный главный персонаж: {{"on": true, "name": "…", "desc": "внешность, одежда, характер"}}, если владелец
 говорит о постоянном герое/персонаже/маскоте или это мультики с одним героем; иначе {{"on": false}}.

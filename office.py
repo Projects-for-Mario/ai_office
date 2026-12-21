@@ -5787,6 +5787,15 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if u.path == "/jarvis.js":
+            body = (BASE / "jarvis.js").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/javascript; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if u.path in ("/classic", "/index.html"):           # старые панели — только внутри 3D-офиса (?embed=1)
             body = (BASE / "index.html").read_bytes()
             self.send_response(200)
@@ -5828,6 +5837,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"new": [e for e in cl if e.get("id", "") > seen], "all": cl[::-1][:30], "contacts": ct or {},
                         "first_run": ometa("help_seen") != "1",
                         "version": office_dist.version().get("display")})
+        elif u.path == "/api/jarvis/state":
+            self._json(jarvis.state())
         elif u.path == "/api/jarvis/report":
             self._json(jarvis_report(int((q.get("days") or ["7"])[0] or 7), (q.get("agent") or [""])[0]))
         elif u.path == "/api/ws":
@@ -6060,6 +6071,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(r_ if r_ is not None else {"msg": "?"})
         if not license_ok():
             return self._json({"locked": True, "msg": "офис не активирован"}, 403)
+        if u.path == "/api/jarvis/listen":      # фраза с микрофона (WAV) → текст
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 8_000_000:
+                self.close_connection = True
+                return self._json({"ok": False, "msg": "Слишком длинная запись"}, 400)
+            return self._json(jarvis.listen(self.rfile.read(n)))
         if u.path == "/api/ws/style_upload":    # эталон качества цеха (видео или картинка) — потоком
             q = urllib.parse.parse_qs(u.query)
             n = int(self.headers.get("Content-Length") or 0)
@@ -6507,6 +6524,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"msg": "Модель: только латиница, цифры и . _ : / -"})
                 settings_set_office(f"AI_MODEL_{eid_}", m_)
                 return self._json({"msg": f"Модель: {m_ or 'по умолчанию'}"})
+            if op_ == "effort":
+                e_ = str(b.get("effort", ""))
+                if e_ not in AI.EFFORTS:
+                    return self._json({"msg": "Не знаю такой уровень"})
+                settings_set_office("AI_EFFORT", e_)
+                return self._json({"msg": f"Качество работы ИИ: {AI.EFFORTS[e_].lower()}"})
             if op_ == "text":
                 settings_set_office("AI_TEXT", "api" if b.get("mode") == "api" else "agent")
                 return self._json({"msg": "Сохранено"})
@@ -6550,19 +6573,24 @@ class Handler(BaseHTTPRequestHandler):
                 webbrowser.open(url_)
                 return self._json({"ok": True})
             return self._json({"ok": False, "msg": "Эту ссылку не открываю"})
-        if u.path == "/api/jarvis/start":
-            return self._json({"msg": jarvis_start()})
-        if u.path == "/api/jarvis/new_video":
-            w_ = studio_ws.ws_get(b.get("ws", "")) if hasattr(studio_ws, "ws_get") else None
-            if not w_:
-                ids_ = {w["id"]: w for w in studio_ws.ws_list()}
-                key_ = (b.get("ws") or "").lower()
-                w_ = ids_.get(b.get("ws", "")) or next((w for w in ids_.values() if key_ and key_ in w["name"].lower()), None)
-            if not w_:
-                return self._json({"msg": "Нет такого цеха", "workshops": [w["name"] for w in studio_ws.ws_list()]})
-            it_ = studio_ws.item_new(w_["id"], b.get("text", ""), "jarvis")
-            log(f"🎙 Джарвис: новый ролик в «{w_['name']}» — {it_['title'] or 'без темы'}")
-            return self._json({"msg": f"Новый ролик поставлен в очередь цеха «{w_['name']}»", "id": it_["id"]})
+        if u.path == "/api/jarvis/ask":
+            return self._json(jarvis.ask(b.get("text", ""), b.get("history"), b.get("page", "")))
+        if u.path == "/api/jarvis/voice":
+            v_ = str(b.get("voice", ""))
+            if v_ not in [x[0] for x in jarvis.VOICES]:
+                return self._json({"ok": False})
+            settings_set_office("JARVIS_VOICE", v_)
+            return self._json({"ok": True})
+        if u.path == "/api/jarvis/say":
+            mp3 = jarvis.speak(b.get("text", ""))
+            if not mp3:                        # нет интернета или голоса — страница прочитает голосом Windows
+                return self._json({"ok": False})
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.send_header("Content-Length", str(len(mp3)))
+            self.end_headers()
+            self.wfile.write(mp3)
+            return
         if u.path == "/api/shutdown":
             log("выключаю офис по кнопке — останавливаю агентов, загрузки, цеха и их браузеры")
             threading.Thread(target=office_shutdown, daemon=True).start()
@@ -6836,48 +6864,6 @@ def jarvis_report(days: int = 7, agent: str = "") -> dict:
         out["tasks_open"] = []
     out["internet"] = "нет — агенты на паузе" if NET["off"] else "есть"
     return out
-
-
-JARVIS = {"proc": None}
-JARVIS_DIR = BASE / "tools" / "jarvis"
-
-
-def jarvis_start() -> str:
-    """Кнопка 🎙: поднимает Джарвиса (мозг + лицо: npm start в tools/jarvis) и открывает его в окне Chrome/Edge (нужен микрофон)."""
-    if not (JARVIS_DIR / "node_modules").exists():
-        return "Джарвис ещё не установлен — Студия → Склад → «Установить» у Джарвиса"
-    def up(port):
-        for host in ("127.0.0.1", "[::1]", "localhost"):     # vite слушает «localhost» — на Windows это часто только ::1
-            try:
-                urllib.request.urlopen(f"http://{host}:{port}/", timeout=2)
-                return True
-            except urllib.error.HTTPError:
-                return True
-            except Exception:
-                continue
-        return False
-    if not up(5173):
-        npm = shutil.which("npm.cmd") or shutil.which("npm") or r"C:\Program Files\nodejs\npm.cmd"
-        env = dict(os.environ, JARVIS_OFFICE_URL=f"http://127.0.0.1:{PORT}", BROWSER="none",
-                   JARVIS_EFFORT=read_settings(SETTINGS).get("JARVIS_EFFORT", "low"))   # голосу важна скорость ответа
-        logf = open(JARVIS_DIR / "jarvis.log", "a", encoding="utf-8")
-        JARVIS["proc"] = subprocess.Popen(["cmd", "/c", npm, "start"] if IS_WIN else [npm, "start"], cwd=str(JARVIS_DIR), env=env,
-                                          stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                          creationflags=0x08000000 if IS_WIN else 0)
-        for _ in range(60):
-            time.sleep(1)
-            if up(5173):
-                break
-    prof = BASE / "data" / "jarvis_window"
-    prof.mkdir(parents=True, exist_ok=True)
-    for c in (Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / r"Google\Chrome\Application\chrome.exe",
-              Path(os.environ.get("LOCALAPPDATA", "")) / r"Google\Chrome\Application\chrome.exe",
-              Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / r"Microsoft\Edge\Application\msedge.exe"):
-        if c.exists():
-            subprocess.Popen([str(c), "--app=http://localhost:5173", f"--user-data-dir={prof}", "--window-size=1400,900",
-                              "--no-first-run", "--no-default-browser-check", "--disable-sync"])
-            return "🎙 Джарвис открыт. Нажми INITIALISE, разреши микрофон и скажи «Джарвис…»"
-    return "Джарвис запущен: открой http://localhost:5173 в Chrome"
 
 
 def guard_check(bot=None):
@@ -7615,7 +7601,7 @@ def _claude(prompt: str, tools: list[str], cwd: Path, timeout: int = 1200, light
             return AI.api_chat(prompt, timeout)
         raise RuntimeError("ИИ-агент не подключён — нажми 🧠 в офисе")
     with _brain_lock:
-        out = AI.run_agent(prompt, tools, cwd, timeout, edit=edit, model=brain_model(light))
+        out = AI.run_agent(prompt, tools, cwd, timeout, edit=edit, model=brain_model(light), effort="" if light else AI.effort_default())
     # основной ИИ упёрся в лимит, а задача лёгкая (идея, описание, стиль — без правок файлов):
     # добираем запасным провайдером на ключе владельца, чтобы студия не вставала
     if not edit and not tools and AI._LIMIT_RX.search(out or "") and AI.api_ready():
@@ -8628,6 +8614,7 @@ AI.CFG["read"] = lambda: read_settings(SETTINGS)
 AI.CFG["write"] = settings_set_office
 import office_dist  # noqa: E402
 import office_license  # noqa: E402
+import jarvis  # noqa: E402
 
 LICENSE = {"ok": None}
 
@@ -8989,7 +8976,7 @@ def ws_post(path: str, b: dict) -> dict:
             return {"msg": "Озвучиваю фразу всеми голосами — примерно минута"}
         if path == "style_presets":
             return {"presets": studio_ws.STYLE_PRESETS,
-                    "current": (W.ws_get(b.get("ws", "")) or {}).get("style_preset") or "cartoon"}
+                    "current": studio_ws.style_preset_of(W.ws_get(b.get("ws", "")) or {})["id"]}
         if path == "style_state":
             return W.style_state(b.get("ws", ""))
         if path == "style_del":
@@ -9428,6 +9415,8 @@ def main():
     load_runtime()
     locked = not license_ok()
     studio_ws.setup(globals())
+    jarvis.O = globals()
+    threading.Thread(target=jarvis.cleanup_old, args=(BASE,), daemon=True).start()
     if not locked:
         studio_ws.start()
     office_dist.setup(globals())

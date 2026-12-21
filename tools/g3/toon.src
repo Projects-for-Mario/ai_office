@@ -1,0 +1,2341 @@
+"""Мультдвижок студии: рисованные мультики из одного файла movie.json (персонажи, сцены, реплики) → final.mp4.
+
+  toon.py docs                                — справочник: все поля movie.json, позы, эмоции, фоны, эффекты
+  toon.py check movie.json                    — проверка файла: ошибки и советы по режиссуре
+  toon.py chars movie.json --out chars.png    — лист персонажей с эмоциями
+  toon.py sheet movie.json --out sheet.png    — раскадровка: по кадру на каждый план
+  toon.py still movie.json --t 3.2 --out f.png
+  toon.py cover movie.json --t 3.2 --text "КРЮЧОК" --out cover.jpg
+  toon.py render movie.json --out final.mp4   — готовый ролик: анимация, губы по звуку, монтаж, субтитры, музыка, звуки
+
+Нужны skia-python, numpy и ffmpeg. Своё (предметы, фоны, причёски) дорисовывается в ext.py рядом с movie.json.
+"""
+import argparse
+import importlib.util
+import json
+import math
+import os
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import skia
+
+W, H = 1080, 1920
+GROUND = 1560
+NOWIN = 0x08000000 if os.name == "nt" else 0
+
+
+# ─────────────────────────────────────────────────────────── цвет и кисти
+def col(c, a=1.0):
+    if isinstance(c, (tuple, list)):
+        r, g, b = c[:3]
+    else:
+        s = str(c).lstrip("#")
+        if len(s) == 3:
+            s = "".join(x * 2 for x in s)
+        try:
+            r, g, b = int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
+        except ValueError:
+            r, g, b = 200, 80, 160
+    return (r, g, b, max(0, min(255, int(a * 255))))
+
+
+def mix(a, b, k):
+    a, b = col(a), col(b)
+    return tuple(int(a[i] + (b[i] - a[i]) * k) for i in range(3))
+
+
+def shadow_of(c, k=0.26):          # тень теплее и насыщеннее, а не просто «темнее»
+    return mix(c, (58, 24, 84), k)
+
+
+def light_of(c, k=0.3):
+    return mix(c, (255, 248, 225), k)
+
+
+def C4(c, a=1.0):
+    r, g, b, al = col(c, a)
+    return skia.Color(r, g, b, al)
+
+
+def fill(c, a=1.0, blur=0.0):
+    p = skia.Paint(AntiAlias=True, Color=C4(c, a))
+    if blur:
+        p.setMaskFilter(skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, blur))
+    return p
+
+
+def pen(c, w, a=1.0):
+    return skia.Paint(AntiAlias=True, Color=C4(c, a), Style=skia.Paint.kStroke_Style, StrokeWidth=w,
+                      StrokeCap=skia.Paint.kRound_Cap, StrokeJoin=skia.Paint.kRound_Join)
+
+
+def grad(x0, y0, x1, y1, cs, pos=None):
+    return skia.Paint(AntiAlias=True, Shader=skia.GradientShader.MakeLinear(
+        [skia.Point(x0, y0), skia.Point(x1, y1)], [C4(c) for c in cs], pos))
+
+
+def rgrad(x, y, r, cs, alphas=None):
+    al = alphas or [1] * len(cs)
+    return skia.Paint(AntiAlias=True, Shader=skia.GradientShader.MakeRadial(
+        skia.Point(x, y), r, [C4(c, a) for c, a in zip(cs, al)]))
+
+
+def oval(x, y, rx, ry):
+    p = skia.Path()
+    p.addOval(skia.Rect.MakeLTRB(x - rx, y - ry, x + rx, y + ry))
+    return p
+
+
+def rrect(x, y, w, h, r):
+    p = skia.Path()
+    p.addRoundRect(skia.Rect.MakeXYWH(x, y, w, h), r, r)
+    return p
+
+
+def poly(pts, close=True):
+    p = skia.Path()
+    p.moveTo(*pts[0])
+    for q in pts[1:]:
+        p.lineTo(*q)
+    if close:
+        p.close()
+    return p
+
+
+def smooth(pts, close=True, k=0.5):
+    """Плавный контур через точки (Катмулл — Ром)."""
+    n = len(pts)
+    p = skia.Path()
+    p.moveTo(*pts[0])
+    rng = range(n if close else n - 1)
+    g = (lambda i: pts[i % n]) if close else (lambda i: pts[max(0, min(n - 1, i))])
+    for i in rng:
+        a, b, c, d = g(i - 1), g(i), g(i + 1), g(i + 2)
+        t = k / 3 * 2
+        p.cubicTo(b[0] + (c[0] - a[0]) * t / 2, b[1] + (c[1] - a[1]) * t / 2,
+                  c[0] - (d[0] - b[0]) * t / 2, c[1] - (d[1] - b[1]) * t / 2, c[0], c[1])
+    if close:
+        p.close()
+    return p
+
+
+def clamp(x, a=0.0, b=1.0):
+    return max(a, min(b, x))
+
+
+def lerp(a, b, k):
+    return a + (b - a) * k
+
+
+def ease(k):
+    k = clamp(k)
+    return k * k * (3 - 2 * k)
+
+
+def back(k, s=1.6):                 # выход с лёгким перелётом — «живое» движение
+    k = clamp(k) - 1
+    return k * k * ((s + 1) * k + s) + 1
+
+
+# ─────────────────────────────────────────────────────────── стили
+STYLES = {
+    # line — толщина контура, lc — цвет контура (None — тёмный тон заливки), shade: soft | cel | none
+    "classic": dict(line=8, lc="#3a1f2b", shade="cel", sk=0.24, rim=True, eye="big", post=None),
+    "anime": dict(line=5, lc="#33203f", shade="cel", sk=0.30, rim=True, eye="anime", post="bloom"),
+    "soft": dict(line=0, lc=None, shade="soft", sk=0.34, rim=True, eye="big", post="bloom"),
+    "flat": dict(line=0, lc=None, shade="half", sk=0.14, rim=False, eye="dot", post=None),
+    "comic": dict(line=11, lc="#120d14", shade="cel", sk=0.32, rim=False, eye="big", post="halftone"),
+    "doodle": dict(line=6, lc="#27304f", shade="hatch", sk=0.0, rim=False, eye="dot", post="paper"),
+    "pixel": dict(line=10, lc="#241a33", shade="cel", sk=0.3, rim=False, eye="big", post="pixel"),
+    "cutout": dict(line=0, lc=None, shade="paper", sk=0.18, rim=False, eye="dot", post="paper"),
+    "noir": dict(line=8, lc="#0b0b10", shade="cel", sk=0.42, rim=True, eye="big", post="noir"),
+    "neon": dict(line=5, lc="#120a2a", shade="cel", sk=0.36, rim=True, eye="big", post="neon"),
+    "watercolor": dict(line=4, lc="#54433f", shade="soft", sk=0.22, rim=False, eye="big", post="watercolor"),
+    "stickman": dict(line=0, lc="#15131c", shade="none", sk=0, rim=False, eye="dot", post=None),
+}
+
+
+class Brush:
+    """Рисует любую форму в стиле ролика: заливка, тень по форме, световой кант, контур."""
+
+    def __init__(self, c, style):
+        self.c, self.s, self.name = c, STYLES.get(style, STYLES["classic"]), style if style in STYLES else "classic"
+        self.wob = 0
+
+    def shape(self, path, color, line=1.0, shade=1.0, off=(16, 12), rim=None):
+        c, s = self.c, self.s
+        mode = s["shade"]
+        if mode == "paper":
+            c.save(); c.translate(7, 9); c.drawPath(path, fill("#241a2e", 0.28, 7)); c.restore()
+        if mode == "none" or shade <= 0:
+            c.drawPath(path, fill(color))
+        elif mode == "hatch":
+            c.drawPath(path, fill(mix(color, "#fffdf4", 0.35)))
+            c.save(); c.clipPath(path, skia.ClipOp.kIntersect, True)
+            b = path.getBounds()
+            x = b.left() - b.height()
+            pn = pen(shadow_of(color, 0.35), 3, 0.42)
+            while x < b.right():
+                if x > b.left() + b.width() * 0.42 - b.height():
+                    c.drawLine(x, b.bottom(), x + b.height(), b.top(), pn)
+                x += 15
+            c.restore()
+        else:
+            k = s["sk"] * shade
+            c.save(); c.clipPath(path, skia.ClipOp.kIntersect, True)
+            c.drawPath(path, fill(shadow_of(color, k)))
+            c.save(); c.translate(-off[0], -off[1])
+            c.drawPath(path, fill(color, 1, 15 if mode == "soft" else 0))
+            c.restore()
+            if mode == "soft":
+                b = path.getBounds()
+                r = max(b.width(), b.height()) * 0.55
+                c.drawPath(path, rgrad(b.left() + b.width() * .3, b.top() + b.height() * .2, r, ["#fff8e6", "#fff8e6"], [.5, 0]))
+            if (s["rim"] if rim is None else rim):
+                c.drawPath(path, pen(light_of(color, .6), 9 if mode == "soft" else 7, .0))
+                c.save(); c.translate(9, 8)
+                q = pen(light_of(color, .55), 7, .55)
+                c.clipPath(path, skia.ClipOp.kDifference, True); c.translate(-9, -8)
+                c.drawPath(path, fill(light_of(color, .5), .6)) if mode != "soft" else c.drawPath(path, q)
+                c.restore()
+            c.restore()
+        self.outline(path, color, line)
+
+    def outline(self, path, color="#000", line=1.0):
+        w = self.s["line"] * line
+        if w > 0:
+            p = pen(self.s["lc"] or shadow_of(color, .6), w)
+            if self.s["shade"] == "hatch":
+                p.setPathEffect(skia.DiscretePathEffect.Make(26, 3.2, self.wob))
+            self.c.drawPath(path, p)
+
+    def limb(self, pts, width, color, end=None):
+        """Рука/нога/хвост: толстая гнутая линия с контуром и тенью."""
+        c, s = self.c, self.s
+        path = smooth(pts, close=False, k=1.0)
+        lw = s["line"]
+        if lw:
+            c.drawPath(path, pen(s["lc"], width + lw * 2))
+        k = s["sk"]
+        c.drawPath(path, pen(shadow_of(color, k) if k else color, width))
+        if k and s["shade"] != "none":
+            c.save(); c.translate(-width * .1, -width * .08)
+            q = pen(color, width * .78)
+            if s["shade"] == "soft":
+                q.setMaskFilter(skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 6))
+            c.drawPath(path, q); c.restore()
+
+
+# ─────────────────────────────────────────────────────────── эмоции и позы
+# brow: (поднятие, наклон внутрь), lid: верхнее веко 0..1 (закрыто), low: нижнее веко, pup: размер зрачка, mouth: (изгиб, ширина, открыт в покое)
+EMO = {
+    "neutral": dict(brow=(0, 0), lid=.08, low=0, pup=1, mouth=(.25, 1, 0)),
+    "happy": dict(brow=(12, -4), lid=.05, low=.22, pup=1.05, mouth=(1, 1.15, .18)),
+    "laugh": dict(brow=(18, -6), lid=.86, low=.3, pup=1, mouth=(1, 1.3, .85), arc=True),
+    "sad": dict(brow=(4, -20), lid=.28, low=0, pup=1.05, mouth=(-.8, .8, 0)),
+    "cry": dict(brow=(8, -24), lid=.34, low=.2, pup=1.1, mouth=(-1, 1.05, .4), tears=True),
+    "angry": dict(brow=(-14, 26), lid=.24, low=.16, pup=.82, mouth=(-.7, 1.05, .12), teeth=True),
+    "furious": dict(brow=(-20, 34), lid=.2, low=.2, pup=.55, mouth=(-.8, 1.35, .7), teeth=True, red=True),
+    "scared": dict(brow=(26, -20), lid=0, low=0, pup=.5, mouth=(-.5, 1.1, .34), teeth=True, sweat=True),
+    "surprised": dict(brow=(34, 0), lid=0, low=0, pup=.68, mouth=(0, .62, .7)),
+    "smug": dict(brow=(4, 10), lid=.42, low=.14, pup=1, mouth=(.8, .9, 0), skew=1, browskew=22),
+    "think": dict(brow=(6, 6), lid=.2, low=.05, pup=.95, mouth=(-.15, .6, 0), skew=.6, browskew=18, look=(.6, -.8)),
+    "love": dict(brow=(16, -8), lid=.02, low=.2, pup=1.35, mouth=(1, 1, .3), blush=True, hearts=True),
+    "tired": dict(brow=(-4, -10), lid=.55, low=.1, pup=.9, mouth=(-.3, .7, 0), bags=True),
+    "disgust": dict(brow=(-8, 14), lid=.36, low=.3, pup=.8, mouth=(-.9, .9, .1), skew=-.7),
+    "shy": dict(brow=(10, -14), lid=.2, low=.15, pup=1.1, mouth=(.5, .55, 0), blush=True, look=(-.5, .6)),
+    "dead": dict(brow=(0, 0), lid=0, low=0, pup=0, mouth=(-.2, .9, .3), cross=True),
+}
+# руки — цели кистей от плеч (в долях длины руки): (правая, левая). r — рука со стороны взгляда
+POSES = {
+    "idle": dict(r=(.22, .93), l=(-.22, .93)),
+    "talk": dict(r=(.62, .38), l=(-.30, .86), gest=.16),
+    "explain": dict(r=(.72, .20), l=(-.70, .22), gest=.2),
+    "point": dict(r=(.98, -.06), l=(-.22, .9), lean=5, finger=True),
+    "point_up": dict(r=(.42, -.82), l=(-.38, .7), finger=True),
+    "wave": dict(r=(.66, -.66), l=(-.22, .93), wave=True),
+    "hands_up": dict(r=(.52, -.84), l=(-.52, -.84), gest=.1, stretch=.05),
+    "hips": dict(r=(.34, .62), l=(-.34, .62), elbow=1.5),
+    "think": dict(r=(.02, -.22), l=(.12, .52), tilt=6),
+    "facepalm": dict(r=(-.02, -.52), l=(-.2, .9), tilt=10, lean=4, front=True),
+    "shrug": dict(r=(.78, .10), l=(-.78, .10), tilt=8, stretch=.02),
+    "cross": dict(r=(-.24, .36), l=(.24, .40), front=True),
+    "hold": dict(r=(.46, .30), l=(-.28, .9)),
+    "phone": dict(r=(.36, .14), l=(-.2, .9), prop="phone", look=(.5, .7), tilt=7),
+    "scared": dict(r=(.20, -.24), l=(-.20, -.24), lean=-7, stretch=-.05, shake=4, front=True),
+    "sad": dict(r=(.10, .97), l=(-.10, .97), lean=6, stretch=-.07, tilt=8, look=(0, .9)),
+    "angry": dict(r=(.30, .80), l=(-.30, .80), lean=8, stretch=.03, shake=2.2),
+    "run": dict(run=1.9, lean=15), "walk": dict(run=1.0, lean=4),
+    "jump": dict(r=(.72, -.55), l=(-.72, -.55), hop=1),
+    "dance": dict(r=(.6, -.5), l=(-.55, .3), dance=True),
+    "sneak": dict(r=(.42, .02), l=(-.05, .12), lean=16, stretch=-.12, run=.45),
+    "sit": dict(r=(.26, .72), l=(-.26, .72), sit=True),
+    "lie": dict(r=(.3, .8), l=(-.3, .8), lie=True),
+}
+HAIR = ("short", "spiky", "curly", "long", "bob", "bun", "ponytail", "mohawk", "slick", "messy", "bald", "grandpa", "afro")
+KINDS = ("human", "cat", "dog", "bear", "bunny", "fox", "robot", "blob", "stickman")
+ACCS = ("glasses", "sunglasses", "cap", "beanie", "crown", "beard", "mustache", "headphones", "tie", "scarf", "apron", "cape",
+        "bow", "freckles", "earrings", "helmet", "backpack")
+BUILD = {"adult": (1, 1, 1), "kid": (.80, .66, .96), "tall": (.94, 1.22, .92), "round": (1.36, .94, 1.03), "strong": (1.34, 1.06, .92),
+         "slim": (.80, 1.06, .96), "granny": (1.1, .78, 1)}
+BGS = ("room", "kitchen", "bedroom", "office", "school", "shop", "street", "night_city", "park", "forest", "beach", "space", "winter",
+       "castle", "lab", "burst", "gradient")
+FX = ("shake", "flash", "speedlines", "stars", "sparkles", "hearts", "confetti", "rain", "snow", "dust", "smoke", "sparks", "exclaim",
+      "question", "anger", "zzz", "sweat", "notes", "money", "boom")
+SFX = ("pop", "whoosh", "boing", "ding", "thud", "hit", "slide", "sad", "tada", "tick", "scream", "magic")
+MOODS = ("fun", "chill", "sad", "tense", "epic", "sneaky")
+
+
+def anim_params(e):
+    d = EMO.get(e or "neutral", EMO["neutral"])
+    return dict(browY=d["brow"][0], browA=d["brow"][1], lid=d["lid"], low=d["low"], pup=d["pup"], curve=d["mouth"][0], width=d["mouth"][1],
+                rest=d["mouth"][2], skew=d.get("skew", 0), bskew=d.get("browskew", 0), lx=d.get("look", (0, 0))[0], ly=d.get("look", (0, 0))[1])
+
+
+def pose_params(name, side):
+    d = POSES.get(name or "idle", POSES["idle"])
+    run = d.get("run", 0)
+    r, l = d.get("r", (.3, .6)), d.get("l", (-.3, .6))
+    return dict(rx=r[0], ry=r[1], lx_=l[0], ly_=l[1], lean=d.get("lean", 0), tilt=d.get("tilt", 0), st=d.get("stretch", 0),
+                gest=d.get("gest", 0.03), run=run, hop=d.get("hop", 0), sit=1.0 if d.get("sit") else 0, lie=1.0 if d.get("lie") else 0,
+                shk=d.get("shake", 0), plx=d.get("look", (0, 0))[0], ply=d.get("look", (0, 0))[1])
+
+
+# ─────────────────────────────────────────────────────────── персонаж
+def ik(sx, sy, hx, hy, l1, l2, bend):
+    dx, dy = hx - sx, hy - sy
+    d = max(1e-3, math.hypot(dx, dy))
+    m = (l1 + l2) * .995
+    if d > m:
+        hx, hy, dx, dy, d = sx + dx / d * m, sy + dy / d * m, dx / d * m, dy / d * m, m
+    a = (l1 * l1 - l2 * l2 + d * d) / (2 * d)
+    h = math.sqrt(max(0, l1 * l1 - a * a)) * bend
+    return (sx + dx * a / d - dy * h / d, sy + dy * a / d + dx * h / d), (hx, hy)
+
+
+def draw_char(c, spec, st, style, t=0.0, seed=0):
+    """spec — внешность, st — состояние кадра (эмоция, поза, рот…). Начало координат — точка на полу между ступнями."""
+    b = Brush(c, style)
+    S = b.s
+    b.wob = int(t * 8)
+    kind = spec.get("kind", "human")
+    stick = style == "stickman" or kind == "stickman"
+    animal = kind in ("cat", "dog", "bear", "bunny", "fox")
+    bw, bh, hs = BUILD.get(spec.get("build", "adult"), BUILD["adult"])
+    skin = spec.get("skin", {"cat": "#f0a04b", "dog": "#c98a55", "bear": "#8a5a3c", "bunny": "#e9e3ee", "fox": "#ef7d3a",
+                             "robot": "#b8c6d8", "blob": "#6fd08c"}.get(kind, "#ffc9a3"))
+    top, bottom, shoes = spec.get("top", "#3f7bff"), spec.get("bottom", "#39405e"), spec.get("shoes", "#f4f1ea")
+    hairc, accs = spec.get("hair_color", "#6b3d24"), spec.get("acc", [])
+    e, p = st["emo"], st["pose"]
+    E = EMO.get(st.get("emotion"), EMO["neutral"])
+    PZ = POSES.get(st.get("posename"), POSES["idle"])
+    talk = st.get("open", 0.0)
+    face = 1 if st.get("face", 1) >= 0 else -1
+
+    leg = 235 * bh
+    torso = 300 * (0.72 + .28 * bh)
+    # дыхание, пружинка при смене позы, подпрыгивание речи
+    breath = math.sin(t * 2.3 + seed) * .012
+    sq = breath + p["st"] + st.get("squash", 0) + talk * .018
+    hop = 0.0
+    run = p["run"]
+    phase = st.get("phase", t * 9 * max(run, .6))
+    if run > .05:
+        hop = abs(math.sin(phase)) * 26 * min(1, run)
+    if p["hop"] > .01:
+        k = (t * 1.7 + seed) % 1
+        hop = 4 * k * (1 - k) * 190 * p["hop"]
+        sq += (.10 if .1 < k < .9 else -.13) * p["hop"]
+    dance = 1 if PZ.get("dance") else 0
+    sway = math.sin(t * 1.3 + seed * 2) * 5 + (math.sin(t * 7) * 26 if dance else 0)
+    shake = math.sin(t * 61) * p["shk"]
+
+    c.save()
+    # тень на полу
+    if not st.get("noshadow"):
+        k = 1 - min(.6, hop / 320)
+        c.drawOval(skia.Rect.MakeLTRB(-165 * bw * k, -18, 165 * bw * k, 26), fill("#1c1030", .26 * k, 10))
+    c.scale(face, 1)
+    c.translate(shake, -hop)
+    if p["lie"] > .5:
+        c.translate(300 * p["lie"], -115 * p["lie"]); c.rotate(-90 * p["lie"])
+    c.rotate(p["lean"] * .35)
+    sit = p["sit"]
+    hipy = -leg * (1 - .52 * sit)
+    sy, sx = 1 + sq, 1 - sq * .7
+    lc = S["lc"] or shadow_of(bottom, .5)
+
+    # ── ноги
+    lw = 60 * (0.86 + .14 * bw)
+    hipx = 44 * bw
+    for i, side in ((0, -1), (1, 1)):
+        hx, hy = side * hipx * (0 if stick else 1), hipy + 4
+        fx, fy = side * hipx * 1.08, 0.0
+        fa = 0.0
+        if run > .05:
+            a = phase + (math.pi if side > 0 else 0)
+            fx = math.cos(a) * 118 * min(1.25, .55 + run * .4)
+            fy = -max(0, math.sin(a)) * 86 * min(1, .5 + run * .4) + hop * .6
+            fa = math.sin(a) * 22
+        elif p["hop"] > .01 and hop > 12:
+            fx, fy, fa = side * hipx * 1.5, 0, side * 14
+        elif dance:
+            fx += math.sin(t * 7 + side) * 24; fy = -max(0, math.sin(t * 7 + side * 1.5)) * 34
+        if sit > .5:
+            fx, fy = side * hipx * 1.1 + 96, 0
+        knee, foot = ik(hx, hy, fx, fy - 26, (leg - 16) * .505, (leg - 16) * .505, -1)
+        if stick:
+            c.drawPath(smooth([(hx, hy), knee, foot], False, 1), pen(lc, 20))
+            continue
+        lcol = shadow_of(bottom, .16) if side < 0 else bottom
+        if kind == "blob":
+            lcol = shadow_of(skin, .1)
+        elif animal and not spec.get("bottom"):
+            lcol = shadow_of(skin, .16) if side < 0 else skin
+        elif kind == "robot":
+            lcol = "#76859b"
+        b.limb([(hx, hy), knee, foot], lw, lcol)
+        c.save(); c.translate(foot[0], foot[1]); c.rotate(fa)
+        sc = shoes if not animal or spec.get("shoes") else light_of(skin, .25)
+        sh = smooth([(-34, -16), (4, -26), (40, -8), (74, 6), (76, 26), (30, 29), (-32, 28)])
+        b.shape(sh, sc, off=(6, 8))
+        if not animal and S["shade"] not in ("hatch", "none"):
+            c.save(); c.clipPath(sh, skia.ClipOp.kIntersect, True)
+            c.drawRect(skia.Rect.MakeLTRB(-50, 18, 90, 40), fill(shadow_of(sc, .45)))
+            c.restore(); b.outline(sh, sc)
+        c.restore()
+
+    # ── корпус (общая система: сжатие-растяжение от таза)
+    c.translate(0, hipy)
+    c.scale(sx, sy)
+    c.rotate(p["lean"] * .65 + sway * .16)
+    shy = -torso
+    wsh, whp = 104 * bw, 92 * bw * (1.22 if spec.get("build") == "round" else 1)
+    AL = 262 * (0.7 + .3 * bh)
+
+    def arm(side, front):
+        k = "r" if side > 0 else "l"
+        tx, ty = (p["rx"], p["ry"]) if k == "r" else (p["lx_"], p["ly_"])
+        g = p["gest"] * (1 + 1.6 * talk)
+        tx += math.sin(t * 4.1 + side + seed) * g * .5
+        ty += math.sin(t * 5.3 + side * 2 + seed) * g
+        if run > .05 and "r" not in PZ:
+            a = phase + (0 if side > 0 else math.pi)
+            tx, ty = math.cos(a) * .52 + .1, .55 - abs(math.cos(a)) * .22
+        if PZ.get("wave") and side > 0:
+            tx += math.sin(t * 13) * .16
+        if dance:
+            tx += math.sin(t * 7 + side) * .2; ty += math.cos(t * 7) * .35 * side
+        SX, SY = side * (wsh - 14), shy + 42
+        HX, HY = side * (wsh - 14) * .55 + tx * AL, SY + ty * AL
+        el, hd = ik(SX, SY, HX, HY, AL * .52, AL * .52, (1 - 2 * clamp((ty - .2 - .45 * max(0, tx * side - .25)) / .15)) * side)
+        if stick:
+            c.drawPath(smooth([(SX * .15, SY), el, hd], False, 1), pen(lc, 18))
+            return
+        aw = 46 * (.88 + .12 * bw)
+        sleeve = top if kind == "human" else (spec["top"] if spec.get("top") and kind != "robot" else ("#8d9cb2" if kind == "robot" else skin))
+        if side < 0 and not front:
+            sleeve = shadow_of(sleeve, .16)
+        if spec.get("sleeves", "long") == "short" and kind == "human":
+            b.limb([(SX, SY), el, hd], aw * .82, skin)
+            mid = (lerp(SX, el[0], .72), lerp(SY, el[1], .72))
+            b.limb([(SX, SY), mid], aw * 1.12, sleeve)
+        else:
+            b.limb([(SX, SY), el, hd], aw, sleeve)
+        ang = math.atan2(hd[1] - el[1], hd[0] - el[0])
+        c.save(); c.translate(*hd); c.rotate(math.degrees(ang))
+        hc = skin if kind != "robot" else "#dbe5f0"
+        fing = PZ.get("finger") and side > 0
+        if True:
+            m = 1 if side > 0 else -1
+            if fing:
+                b.limb([(18, -8 * m), (68, -10 * m)], 17, hc)
+            th = smooth([(4, -14 * m), (20, -40 * m), (32, -36 * m), (30, -10 * m)])
+            b.shape(th, hc, off=(3, 3), line=.9)
+            hand = smooth([(-14, -20), (12, -29), (40, -22), (50, 0), (40, 22), (12, 28), (-14, 20)])
+            b.shape(hand, hc, off=(5, 7))
+            if S["line"] and not animal and not fing:
+                for yy in (-8, 7):
+                    c.drawLine(30, yy, 46, yy * 1.1, pen(S["lc"], S["line"] * .5, .7))
+        pr = PZ.get("prop") if side > 0 else None
+        pr = pr or (st.get("hold") if side > 0 else None)
+        if pr:
+            c.rotate(-math.degrees(ang)); c.translate(24, -20)
+            draw_prop(b, pr, t)
+        c.restore()
+
+    look = (clamp(e["lx"] + p["plx"] + st.get("lookx", 0), -1, 1), clamp(e["ly"] + p["ply"] + st.get("looky", 0), -1, 1))
+    nod = math.sin(t * 6.1 + seed) * 2.4 * min(1, talk * 2) + talk * -5
+
+    def headspace(neck=False):
+        c.translate(look[0] * 8, shy - 6)
+        c.rotate(p["tilt"] + math.sin(t * .9 + seed) * 1.6 + st.get("headrot", 0) + nod * .5 - p["lean"] * .55)
+        if not neck:
+            k = hs * spec.get("head", 1) * (1.28 if stick else 1)
+            c.scale(k, k); c.translate(0, nod - (134 if stick else 160))
+
+    if not stick and kind == "human":
+        c.save(); headspace(); back_hair(b, spec, st, t, seed); c.restore()
+    front_both = PZ.get("front")
+    if "cape" in accs:
+        w1 = math.sin(t * 3.4) * 18
+        b.shape(smooth([(-wsh + 10, shy + 16), (wsh - 10, shy + 16), (whp + 40 + w1, 60), (0 + w1, 92), (-whp - 60 + w1, 66)]), spec.get("cape", "#d8323f"))
+    if "backpack" in accs:
+        b.shape(rrect(-wsh - 44, shy + 30, 90, 190, 34), spec.get("backpack", "#e2572f"))
+    if animal:                                   # хвост
+        w1 = math.sin(t * 3.1 + seed) * 34
+        if kind in ("cat", "fox", "dog"):
+            tw = {"cat": 30, "fox": 62, "dog": 36}[kind]
+            b.limb([(-whp + 20, -24), (-whp - 74, -34 + w1 * .3), (-whp - 104 + w1 * .4, -150 + w1)], tw, skin)
+            if kind == "fox":
+                b.shape(oval(-whp - 104 + w1 * .4, -158 + w1, 28, 32), "#fff3e4")
+        else:
+            b.shape(oval(-whp - 10, -34, 30, 30), light_of(skin, .4))
+    if not front_both:
+        arm(-1, False)
+
+    if stick:
+        c.drawPath(smooth([(0, 0), (4, shy * .5), (0, shy)], False, 1), pen(lc, 22))
+    else:
+        tpath = smooth([(-wsh * .62, shy - 4), (0, shy - 16), (wsh * .62, shy - 4), (wsh + 2, shy + 44), (wsh * (1.0 if bw < 1.2 else 1.12), shy * .5),
+                        (whp, -8), (whp * .6, 26), (-whp * .6, 26), (-whp, -8), (-wsh * (1.0 if bw < 1.2 else 1.12), shy * .5), (-wsh - 2, shy + 44)])
+        tc = top if kind == "human" else spec.get("top", "#9fb0c6" if kind == "robot" else skin)
+        if kind == "human" or spec.get("bottom"):
+            b.shape(smooth([(-whp, -40), (whp, -40), (whp + 3, 6), (hipx + 38, 48), (0, 34), (-hipx - 38, 48), (-whp - 3, 6)]), bottom)
+        b.shape(tpath, tc, off=(24, 10))
+        c.save(); c.clipPath(tpath, skia.ClipOp.kIntersect, True)
+        pat = spec.get("pattern")
+        pc = spec.get("pattern_color", light_of(tc, .65))
+        if pat == "stripes":
+            y = shy + 52
+            while y < 30:
+                c.drawRect(skia.Rect.MakeXYWH(-200, y, 400, 24), fill(pc, .85)); y += 58
+        elif pat == "dots":
+            for iy in range(9):
+                for ix in range(-4, 5):
+                    c.drawCircle(ix * 52 + (iy % 2) * 26, shy + 40 + iy * 42, 9, fill(pc, .9))
+        elif pat == "hoodie":
+            c.drawPath(smooth([(-54, -86), (54, -86), (74, -14), (-74, -14)]), pen(shadow_of(tc, .5), 7))
+        elif pat == "suit":
+            c.drawPath(poly([(-44, shy - 20), (44, shy - 20), (0, shy * .42)]), fill("#fbfaf6"))
+            c.drawPath(poly([(-60, shy - 22), (-28, shy - 20), (2, shy * .4), (-6, 40), (-10, 40), (-46, shy * .62)], False), pen(shadow_of(tc, .5), 7))
+            c.drawPath(poly([(60, shy - 22), (28, shy - 20), (2, shy * .4)], False), pen(shadow_of(tc, .5), 7))
+        elif pat == "heart":
+            c.drawPath(heart(0, shy * .55, 40), fill(pc))
+        elif pat == "star":
+            c.drawPath(star(0, shy * .55, 46), fill(pc))
+        if animal and not spec.get("top"):
+            c.drawPath(oval(10, shy * .36, 66 * bw, -shy * .36), fill(light_of(skin, .55)))
+        if kind == "robot":
+            c.drawPath(rrect(-52, shy * .72, 104, 78, 14), fill("#26324a"))
+            for i in range(3):
+                c.drawCircle(-28 + i * 28, shy * .72 + 40, 9, fill(["#ff5d5d", "#ffd34d", "#5dff9b"][(i + int(t * 3)) % 3]))
+        if "apron" in accs:
+            q = smooth([(-46, shy + 40), (46, shy + 40), (78, shy * .45), (84, 60), (-84, 60), (-78, shy * .45)])
+            c.drawPath(q, fill(spec.get("apron", "#fff6ea")))
+            for z in (-1, 1):
+                c.drawLine(z * 44, shy + 44, z * 60, shy - 20, pen(shadow_of(spec.get("apron", "#fff6ea"), .2), 13))
+            c.drawPath(q, pen(S["lc"] or shadow_of(tc, .6), max(4, S["line"] * .7)))
+            c.drawPath(smooth([(-40, shy * .42), (40, shy * .42), (34, shy * .2), (-34, shy * .2)]), pen(shadow_of(spec.get("apron", "#fff6ea"), .35), 6))
+        c.restore()
+        b.outline(tpath, tc)
+        if "tie" in accs or pat == "suit":
+            b.shape(poly([(-13, shy + 6), (13, shy + 6), (21, shy * .5), (0, shy * .38), (-21, shy * .5)]), spec.get("tie", "#d33a4b"), line=.7, off=(5, 3))
+        if "scarf" in accs:
+            sc = spec.get("scarf", "#e8433f")
+            b.limb([(34, shy + 18), (52, shy + 80), (40 + math.sin(t * 3) * 10, shy + 140)], 40, sc)
+
+    # ── голова
+    c.save(); headspace()
+    if not stick and kind in ("human", "robot"):
+        c.restore(); c.save(); headspace(neck=True)
+        b.limb([(0, 14), (0, -34)], 50, shadow_of(skin, .16) if kind == "human" else "#76859b")
+        c.restore(); c.save(); headspace()
+    draw_head(c, b, spec, st, e, E, kind, skin, hairc, accs, look, talk, t, seed, animal, stick, style)
+    c.restore()
+    if "scarf" in accs and not stick:
+        b.shape(rrect(-72, shy - 20, 144, 46, 23), spec.get("scarf", "#e8433f"), off=(4, 10))
+    if front_both:
+        arm(-1, True)
+    arm(1, True)
+    c.restore()
+
+
+def _shift(p, dx, dy):
+    q = skia.Path(p); q.offset(dx, dy)
+    return q
+
+
+def heart(x, y, r):
+    p = skia.Path(); p.moveTo(x, y + r)
+    p.cubicTo(x - r * 1.7, y - r * .1, x - r * .9, y - r * 1.3, x, y - r * .4)
+    p.cubicTo(x + r * .9, y - r * 1.3, x + r * 1.7, y - r * .1, x, y + r); p.close()
+    return p
+
+
+def star(x, y, r, n=5, k=.46, rot=-90):
+    return poly([(x + math.cos(math.radians(rot + i * 180 / n)) * (r if i % 2 == 0 else r * k),
+                  y + math.sin(math.radians(rot + i * 180 / n)) * (r if i % 2 == 0 else r * k)) for i in range(n * 2)])
+
+
+def back_hair(b, spec, st, t, seed):
+    """Задние волосы рисуются ДО корпуса, чтобы длинные лежали за спиной."""
+    hair, hairc = spec.get("hair", "short"), spec.get("hair_color", "#6b3d24")
+    swing = math.sin(t * 2.6 + seed) * 7 + st.get("vx", 0) * -14
+    if hair == "long":
+        b.shape(smooth([(-150, -70), (0, -168), (150, -70), (168 + swing, 120), (128 + swing, 250), (0, 214), (-134 + swing, 254), (-172 + swing, 120)]), shadow_of(hairc, .14))
+    elif hair == "bob":
+        b.shape(smooth([(-152, -60), (0, -160), (152, -60), (174, 92), (112, 140), (-118, 140), (-176, 92)]), shadow_of(hairc, .14))
+    elif hair == "ponytail":
+        b.limb([(-96, -96), (-196 + swing, -52), (-206 + swing * 2, 92)], 74, hairc)
+    elif hair == "bun":
+        b.shape(oval(-34, -172, 62, 56), hairc)
+    elif hair == "afro":
+        b.shape(smooth([(-176, 20), (-206, -76), (-150, -190), (0, -238), (150, -190), (206, -76), (176, 20), (0, 40)]), hairc)
+
+
+def draw_head(c, b, spec, st, e, E, kind, skin, hairc, accs, look, talk, t, seed, animal, stick, style):
+    S = b.s
+    lc = S["lc"] or shadow_of(skin, .7)
+    fx, fy = look[0] * 20 + 14, look[1] * 13           # лицо в лёгкий три-четверти: черты смещены в сторону взгляда
+    hair = spec.get("hair", "short") if kind == "human" else "bald"
+    anime = S["eye"] == "anime"
+    if E.get("red"):
+        skin = mix(skin, "#ff3b30", .30)
+    swing = math.sin(t * 2.6 + seed) * 7 + st.get("vx", 0) * -14
+
+    if stick:
+        c.drawPath(oval(0, 26, 104, 104), fill("#ffffff" if style != "stickman" or not spec.get("head_color") else spec["head_color"]))
+        c.drawPath(oval(0, 26, 104, 104), pen(lc, 18))
+        fy += 22
+    else:
+        # уши
+        if kind in ("human",):
+            for s in (-1, 1):
+                b.shape(oval(s * 146 - look[0] * 10, 22, 27, 36), skin, off=(5, 6))
+                c.drawPath(oval(s * 146 - look[0] * 10, 24, 11, 18), fill(shadow_of(skin, .3), .6))
+                if "earrings" in accs:
+                    b.shape(oval(s * 150 - look[0] * 10, 66, 9, 9), "#ffd34d", line=.6, off=(2, 2))
+        elif kind == "bear":
+            for s in (-1, 1):
+                b.shape(oval(s * 112, -112, 50, 50), skin); c.drawPath(oval(s * 112, -108, 26, 26), fill(light_of(skin, .4)))
+        elif kind in ("cat", "fox"):
+            tw = math.sin(t * 5 + seed) * 4 if int(t + seed) % 3 == 0 else 0
+            for s in (-1, 1):
+                b.shape(smooth([(s * 142, -34), (s * (134 + tw), -196), (s * 34, -128)], k=.45), skin)
+                c.drawPath(smooth([(s * 122, -64), (s * (120 + tw), -156), (s * 62, -118)], k=.45), fill("#ffb3b8" if kind == "cat" else "#3a2430"))
+        elif kind == "bunny":
+            for s in (-1, 1):
+                b.limb([(s * 58, -112), (s * 74, -210), (s * (92 + swing), -300)], 58, skin)
+                c.drawPath(smooth([(s * 62, -140), (s * 74, -210), (s * (88 + swing), -286)], False, 1), pen("#ffb3c4", 22))
+        elif kind == "robot":
+            c.drawLine(0, -130, 0, -196, pen(lc, 12))
+            b.shape(oval(0, -204, 20, 20), ["#ff5d5d", "#ffd34d"][int(t * 2) % 2])
+            for s in (-1, 1):
+                b.shape(rrect(s * 158 - 20, -10, 40, 76, 12), "#76859b")
+        # голова
+        if kind == "robot":
+            hp = rrect(-150, -132, 300, 272, 56)
+        elif anime and kind == "human":
+            hp = smooth([(-138, -60), (-84, -142), (0, -160), (84, -142), (138, -60), (134, 40), (84, 112), (6, 156), (-76, 112), (-134, 40)])
+        elif kind == "blob":
+            hp = smooth([(-160, 30), (-126, -98), (0, -160), (126, -98), (160, 30), (132, 122), (0, 150), (-132, 122)])
+        else:
+            hp = smooth([(-146, -34), (-112, -124), (0, -160), (112, -124), (146, -34), (150, 46), (106, 122), (0, 148), (-106, 122), (-150, 46)])
+        b.shape(hp, skin, off=(26, 16))
+        c.save(); c.clipPath(hp, skia.ClipOp.kIntersect, True)
+        if animal:
+            muz = light_of(skin, .62) if kind != "bear" else light_of(skin, .45)
+            if kind in ("cat", "fox"):
+                c.drawPath(smooth([(-160, 40), (-60 + fx, 24), (fx, 64), (60 + fx, 24), (166, 40), (110, 170), (-110, 170)]), fill("#fff7ec" if kind == "fox" else muz))
+            else:
+                c.drawPath(oval(fx, 84 + fy, 84, 62), fill(muz))
+            if kind == "cat":
+                for i in (-1, 0, 1):
+                    c.drawLine(i * 26, -170, i * 20, -96 - abs(i) * 14 + 10, pen(shadow_of(skin, .4), 15))
+            if kind == "dog":
+                c.drawPath(oval(-78 + fx * .5, -30, 66, 82), fill(shadow_of(skin, .35)))
+        # румянец / мешки / веснушки
+        if kind != "robot" and S["shade"] not in ("hatch",):
+            ba = .75 if E.get("blush") else .30
+            for s in (-1, 1):
+                c.drawPath(oval(s * 98 + fx * .8, 64 + fy, 36, 22), fill("#ff6b6b", ba, 11 if S["shade"] != "none" else 0))
+        if "freckles" in accs:
+            for s in (-1, 1):
+                for dx, dy in ((0, 0), (20, 8), (-18, 10), (4, 20)):
+                    c.drawCircle(s * 84 + fx + dx, 52 + fy + dy, 5, fill(shadow_of(skin, .45), .8))
+        c.restore()
+        if kind == "dog":
+            for s in (-1, 1):
+                b.shape(smooth([(s * 96, -128), (s * 168, -96), (s * (196 + swing * .4), 40), (s * 150, 84), (s * 118, -10)]), shadow_of(skin, .38))
+        if "beard" in accs:
+            b.shape(smooth([(-146, 26), (-92, 52), (-40 + fx, 62), (fx, 56), (40 + fx, 62), (92, 52), (146, 26), (122, 142), (56, 206), (0, 220), (-56, 206), (-122, 142)]), hairc, off=(14, 12))
+
+    # ── глаза
+    ey, gap = -2 + fy, 66 if not stick else 40
+    kindeye = S["eye"] if not stick else "dot"
+    blink = st.get("blink", 0)
+    lid = max(e["lid"], blink)
+    big = 1.18 if spec.get("eyes") == "big" or anime else .84 if spec.get("eyes") == "small" else 1
+    ec = spec.get("eye_color", "#5a8f3c" if kind == "cat" else "#3b6fb5" if kind == "human" else "#4a2c1a")
+    for s in (-1, 1):
+        persp = 1 - .10 * (1 if (s > 0) else 0) * (1 if fx > 0 else 0)
+        x = s * gap + fx
+        if kind == "robot":
+            c.drawPath(rrect(x - 38, ey - 40, 76, 74, 20), fill("#1c2438")); g = "#6df0ff" if not E.get("red") else "#ff5d5d"
+            h2 = 48 * (1 - lid) + 6
+            c.drawPath(rrect(x - 22, ey - 3 - h2 / 2, 44, h2, 14), fill(g, .35, 12)); c.drawPath(rrect(x - 22, ey - 3 - h2 / 2, 44, h2, 14), fill(g))
+        elif E.get("cross"):
+            for q in (-1, 1):
+                c.drawLine(x - 24, ey - 24 * q, x + 24, ey + 24 * q, pen(lc, 13))
+        elif E.get("arc") or (lid > .8 and e["low"] > .15):
+            pth = skia.Path(); pth.moveTo(x - 38, ey + 12); pth.quadTo(x, ey - 42, x + 38, ey + 12)
+            c.drawPath(pth, pen(lc, 13))
+        elif kindeye == "dot":
+            if lid > .8:
+                c.drawLine(x - 20, ey, x + 20, ey, pen(lc, 10))
+            else:
+                c.drawPath(oval(x + look[0] * 5, ey, 15 * big * (.6 + .4 * e["pup"]), 21 * big * (1 - lid * .6) * (.6 + .4 * e["pup"])), fill(lc))
+                if S["shade"] != "hatch":
+                    c.drawCircle(x - 5 + look[0] * 5, ey - 8, 5.5, fill("#fff"))
+        else:
+            rx, ry = (45 * big * persp, 55 * big) if not anime else (43 * big * persp, 64 * big)
+            wp = oval(x, ey, rx, ry)
+            c.drawPath(wp, fill("#ffffff"))
+            c.save(); c.clipPath(wp, skia.ClipOp.kIntersect, True)
+            c.drawPath(oval(x, ey - ry * .92, rx * 1.3, ry * .62), fill("#8f86c8", .34))          # тень века на белке
+            ir = (27 if not anime else 35) * big * (.55 + .45 * e["pup"])
+            ix, iy = x + look[0] * 15 + 3, ey + look[1] * 15 + 4
+            iry = ir * (1.32 if anime else 1.08)
+            c.drawPath(oval(ix, iy, ir, iry), fill(shadow_of(ec, .45)))
+            c.drawPath(oval(ix, iy + iry * .26, ir * .84, iry * .70), fill(ec))
+            c.drawPath(oval(ix, iy + iry * .52, ir * .56, iry * .34), fill(light_of(ec, .5), .8))
+            c.drawPath(oval(ix, iy, ir * .5, iry * .54), fill("#160f1c"))
+            c.drawCircle(ix - ir * .36, iy - iry * .42, ir * .32, fill("#fff"))
+            c.drawCircle(ix + ir * .42, iy + iry * .36, ir * .15, fill("#fff", .9))
+            sk2 = shadow_of(skin, .13)
+            if lid > .01:
+                c.save(); c.translate(x, ey - ry + 2 * ry * lid)
+                sl = math.tan(math.radians(e["browA"] * .7)) * s * -1
+                q = skia.Path(); q.moveTo(-90, -200); q.lineTo(90, -200); q.lineTo(90, 90 * sl); q.quadTo(0, 14, -90, -90 * sl); q.close()
+                c.drawPath(q, fill(sk2)); c.drawPath(q, pen(lc, max(5, S["line"] * .8)))
+                c.restore()
+            if e["low"] > .01:
+                yy = ey + ry - 1.4 * ry * e["low"]
+                q = skia.Path(); q.moveTo(x - 90, ey + 200); q.lineTo(x - 90, yy + 12); q.quadTo(x, yy - 16, x + 90, yy + 12); q.lineTo(x + 90, ey + 200); q.close()
+                c.drawPath(q, fill(sk2)); c.drawPath(q, pen(lc, max(4, S["line"] * .6)))
+            c.restore()
+            if S["line"]:
+                c.drawPath(wp, pen(lc, S["line"] * .8))
+            up = skia.Path(); up.addArc(skia.Rect.MakeLTRB(x - rx, ey - ry, x + rx, ey + ry), 198, 144)      # верхняя ресничная линия толще
+            c.drawPath(up, pen(lc, (S["line"] or 7) * (1.9 if anime else 1.35)))
+            if spec.get("lashes"):
+                for a in (-62, -38, -14):
+                    q = math.radians(a) if s > 0 else math.radians(180 - a)
+                    c.drawLine(x + math.cos(q) * rx, ey + math.sin(q) * ry, x + math.cos(q) * (rx + 20), ey + math.sin(q) * (ry + 16), pen(lc, 8))
+            if E.get("bags"):
+                q = skia.Path(); q.moveTo(x - 32, ey + ry + 8); q.quadTo(x, ey + ry + 26, x + 32, ey + ry + 8)
+                c.drawPath(q, pen(shadow_of(skin, .4), 6, .8))
+    # слёзы и пот
+    if E.get("tears"):
+        for s in (-1, 1):
+            for i in range(3):
+                k = (t * 1.3 + i / 3 + (s > 0) * .17) % 1
+                x, y = s * (gap + 30) + fx + s * k * 26, ey + 44 + k * 130
+                tr = smooth([(x, y - 22), (x + 13, y + 6), (x, y + 18), (x - 13, y + 6)])
+                c.drawPath(tr, fill("#7fd0ff", 1 - k * .5)); c.drawPath(tr, pen("#3a8fd0", 4, 1 - k * .5))
+    if E.get("sweat"):
+        k = (t * .8) % 1
+        x, y = 150, -96 + k * 90
+        tr = smooth([(x, y - 30), (x + 17, y + 8), (x, y + 24), (x - 17, y + 8)])
+        c.drawPath(tr, fill("#9fe0ff", 1 - k * .6)); c.drawPath(tr, pen("#3a8fd0", 5, 1 - k * .6))
+
+    # ── нос
+    my = 86 + fy
+    if kind == "human" and not stick:
+        if anime:
+            c.drawLine(fx * 1.35 + 2, 42 + fy, fx * 1.35 + 9, 50 + fy, pen(shadow_of(skin, .5), 5))
+        elif S["eye"] == "dot":
+            c.drawPath(oval(fx * 1.4, 34 + fy, 13, 10), fill(shadow_of(skin, .28)))
+        else:
+            n = smooth([(fx * 1.35 - 15, 42 + fy), (fx * 1.35 + 2, 20 + fy), (fx * 1.35 + 21, 40 + fy), (fx * 1.35 + 2, 54 + fy)])
+            c.drawPath(n, fill(mix(skin, "#ff7a5c", .28)))
+            q = skia.Path(); q.moveTo(fx * 1.35 - 13, 48 + fy); q.quadTo(fx * 1.35 + 6, 63 + fy, fx * 1.35 + 22, 42 + fy)
+            c.drawPath(q, pen(shadow_of(skin, .55), 6))
+    elif animal:
+        n = smooth([(fx * 1.3 - 22, 38 + fy), (fx * 1.3, 32 + fy), (fx * 1.3 + 22, 38 + fy), (fx * 1.3, 58 + fy)])
+        c.drawPath(n, fill("#e8717f" if kind in ("cat", "bunny") else "#2b1a20"))
+        c.drawCircle(fx * 1.3 - 7, 40 + fy, 4, fill("#fff", .8))
+        my = 90 + fy
+        if kind in ("cat", "fox"):
+            for s in (-1, 1):
+                for i in (-1, 1):
+                    c.drawLine(fx + s * 66, 74 + fy + i * 8, fx + s * 146, 66 + fy + i * 20 + math.sin(t * 3) * 3, pen(lc, 4, .6))
+
+    # ── рот
+    op = max(talk, e["rest"] * (.72 if talk < .05 else 1) if e["rest"] > .05 and talk < .05 else 0)
+    if talk > .02:
+        op = max(talk, e["rest"] * .25)
+    wide = st.get("wide", .5)
+    mw = 56 * e["width"] * (.74 + .52 * wide if talk > .02 else 1)
+    cur = e["curve"] * 25
+    sk = e["skew"] * 13
+    mx = fx * 1.25
+    if stick:
+        mw *= .62; cur *= .6
+    if kind == "robot":
+        for i in range(-3, 4):
+            hh = 6 + op * 40 * (0.5 + .5 * abs(math.sin(i * 2.1 + t * 18)))
+            c.drawPath(rrect(mx + i * 19 - 6, my + 6 - hh / 2, 12, hh, 5), fill("#6df0ff"))
+    elif op < .06:
+        q = skia.Path(); q.moveTo(mx - mw, my - cur * .55 + sk); q.quadTo(mx, my + cur * 1.15, mx + mw, my - cur * .55 - sk)
+        c.drawPath(q, pen(lc, 9 if S["line"] else 8))
+    else:
+        o = op * 66 + 8
+        rnd = 1 - clamp(wide)
+        ty0, side_y = my - 10 - o * .22 + (cur * .35 if cur > 0 else cur * .5), my - cur * .5
+        q = skia.Path(); q.moveTo(mx - mw, side_y + sk)
+        q.cubicTo(mx - mw * .5, ty0 - rnd * o * .25, mx + mw * .5, ty0 - rnd * o * .25, mx + mw, side_y - sk)
+        bot = my + o + max(0, cur) * .35
+        q.cubicTo(mx + mw * (.86 + .2 * rnd), bot + 4, mx - mw * (.86 + .2 * rnd), bot + 4, mx - mw, side_y + sk); q.close()
+        c.drawPath(q, fill("#6b1426"))
+        c.save(); c.clipPath(q, skia.ClipOp.kIntersect, True)
+        c.drawPath(oval(mx + 4, my + o * 1.12, mw * .66, o * .55 + 8), fill("#f0616d"))
+        th = 15 + (9 if E.get("teeth") else 0)
+        c.drawPath(rrect(mx - mw * .86, ty0 - 16, mw * 1.72, 16 + th * clamp(op * 2.4, .5, 1), 9), fill("#fffdf7"))
+        if E.get("teeth"):
+            c.drawPath(rrect(mx - mw * .8, bot - 17, mw * 1.6, 40, 8), fill("#fffdf7"))
+            for i in range(-2, 3):
+                c.drawLine(mx + i * mw * .36, ty0 - 20, mx + i * mw * .36, ty0 + th, pen("#c9b9c4", 3, .8))
+        c.restore()
+        c.drawPath(q, pen(lc, 8 if S["line"] else 6))
+    if "mustache" in accs:
+        b.shape(smooth([(mx, 58 + fy), (mx + 40, 50 + fy), (mx + 86, 70 + fy), (mx + 44, 82 + fy), (mx, 72 + fy), (mx - 44, 82 + fy), (mx - 86, 70 + fy), (mx - 40, 50 + fy)]), hairc, line=.7, off=(4, 6))
+
+    # ── волосы спереди
+    if not stick and kind == "human":
+        hs = None
+        if hair in ("short", "long", "bob", "ponytail", "bun", "messy"):
+            j = {"messy": 1}.get(hair, 0)
+            hs = smooth([(-154, 4), (-160, -84), (-104, -170), (0, -196), (106, -172), (162, -84), (154, 0), (128, -44), (108, -84),
+                         (60, -62 - j * 16), (24, -96), (-26, -58 + j * 14), (-62, -98), (-112, -58), (-130, -30)], k=.8 - j * .3)
+        elif hair == "spiky":
+            hs = poly([(-152, -6), (-196, -70), (-150, -92), (-178, -170), (-104, -152), (-86, -232), (-30, -170), (22, -248), (56, -168), (126, -212),
+                       (124, -138), (190, -132), (154, -74), (172, -20), (140, -10), (118, -84), (76, -48), (40, -92), (0, -50), (-44, -94), (-80, -46), (-122, -82)])
+        elif hair == "curly":
+            hs = skia.Path()
+            for i in range(11):
+                a = math.radians(196 + i * 14.8)
+                hs = skia.Op(hs, oval(math.cos(a) * 138, -14 + math.sin(a) * 138, 46, 44), skia.PathOp.kUnion_PathOp)
+            r = hs
+            for x, y in ((-70, -96), (-22, -112), (30, -104), (78, -92), (-40, -140), (40, -142)):
+                r = skia.Op(r, oval(x, y, 44, 40), skia.PathOp.kUnion_PathOp)
+            hs = r
+        elif hair == "mohawk":
+            hs = smooth([(-52, -128), (-78, -236), (-20, -210), (6, -282), (40, -214), (92, -240), (60, -128), (0, -146)], k=.7)
+        elif hair == "slick":
+            hs = smooth([(-152, -6), (-160, -92), (-92, -178), (20, -190), (122, -166), (160, -84), (150, -14), (126, -76), (60, -118), (-40, -112), (-116, -72)])
+        elif hair == "afro":
+            hs = smooth([(-158, -10), (-168, -96), (-90, -170), (0, -184), (90, -170), (168, -96), (158, -10), (118, -82), (0, -106), (-118, -82)])
+        elif hair == "grandpa":
+            for s in (-1, 1):
+                b.shape(smooth([(s * 128, -74), (s * 182, -66), (s * 194, -4), (s * 176, 44), (s * 140, 34)]), hairc)
+        if hs is not None:
+            if hair != "mohawk":
+                hs = _shift(hs, 0, -14)
+            b.shape(hs, hairc, off=(16, 16))
+            if S["rim"] and S["shade"] != "none":
+                q = skia.Path(); q.moveTo(-104, -128); q.quadTo(-50, -172, 24, -170)
+                c.save(); c.clipPath(hs, skia.ClipOp.kIntersect, True); c.drawPath(q, pen(light_of(hairc, .55), 15, .6)); c.restore()
+
+    # брови — поверх чёлки, иначе эмоция не читается
+    for s in (-1, 1) if not E.get('nobrow') else ():
+        x = s * gap + fx
+        if kind != "robot":
+            by = ey - (78 if kindeye != "dot" else 56) * (1 if big < 1.1 else 1.08) - e["browY"] - (e["bskew"] if s > 0 else 0)
+            ang = e["browA"] * s
+            c.save(); c.translate(x, by); c.rotate(ang)
+            bc = shadow_of(hairc, .55) if kind == "human" else shadow_of(skin, .6)
+            q = smooth([(-38, 6 if s > 0 else 10), (-4, -11), (38, 10 if s > 0 else 6), (34, 17), (0, 6), (-34, 17)])
+            if stick:
+                c.drawLine(-22, 0, 22, 0, pen(lc, 10))
+            else:
+                c.drawPath(q, fill(bc)); c.drawPath(q, pen(bc, 5))
+            c.restore()
+
+    # ── аксессуары головы
+    if stick:
+        c.translate(0, 26); c.scale(.72, .72)
+    if "glasses" in accs or "sunglasses" in accs:
+        dark = "sunglasses" in accs
+        gc = spec.get("glasses", "#22202c")
+        for s in (-1, 1):
+            g = rrect(s * 66 + fx - 58, ey - 54, 116, 104, 38)
+            c.drawPath(g, fill("#14121c" if dark else "#dff2ff", .94 if dark else .22)); c.drawPath(g, pen(gc, 12))
+            c.drawLine(s * 66 + fx - 34, ey - 26, s * 66 + fx - 12, ey - 40, pen("#fff", 8, .7))
+            c.drawLine(s * 66 + fx + s * 58, ey - 8, s * 148, ey - 2, pen(gc, 11))
+        c.drawLine(fx - 9, ey - 6, fx + 9, ey - 6, pen(gc, 11))
+    if "headphones" in accs:
+        q = skia.Path(); q.addArc(skia.Rect.MakeLTRB(-168, -190, 168, 150), 180, 180); c.drawPath(q, pen(lc, 38)); c.drawPath(q, pen("#ff5c7a", 24))
+        for s in (-1, 1):
+            b.shape(rrect(s * 164 - 30, -20, 60, 100, 26), "#ff5c7a")
+    if "cap" in accs:
+        cc = spec.get("cap", "#e5383b")
+        b.shape(smooth([(-158, -66), (-138, -164), (0, -212), (138, -164), (158, -66), (0, -92)]), cc)
+        b.shape(smooth([(20, -92), (150, -82), (252, -52), (240, -34), (120, -44), (10, -62)]), shadow_of(cc, .14), off=(4, 9))
+    if "beanie" in accs:
+        cc = spec.get("beanie", "#2a9d8f")
+        b.shape(smooth([(-156, -60), (-132, -180), (0, -232), (132, -180), (156, -60)]), cc)
+        b.shape(rrect(-166, -96, 332, 56, 26), light_of(cc, .22), off=(6, 10)); b.shape(oval(0, -236, 34, 32), light_of(cc, .5))
+    if "crown" in accs:
+        b.shape(poly([(-110, -120), (-124, -232), (-60, -178), (0, -252), (60, -178), (124, -232), (110, -120)]), "#ffcf3f")
+        for x, q in ((-60, "#e5383b"), (0, "#3f7bff"), (60, "#e5383b")):
+            b.shape(oval(x, -146, 13, 13), q, line=.6, off=(3, 3))
+    if "helmet" in accs:
+        q = oval(0, -8, 208, 206); c.drawPath(q, fill("#bfe6ff", .20)); c.drawPath(q, pen("#e8f1fb", 18))
+        a = skia.Path(); a.addArc(skia.Rect.MakeLTRB(-168, -172, 168, 168), 195, 48); c.drawPath(a, pen("#fff", 18, .7))
+    if "bow" in accs:
+        cc = spec.get("bow", "#ff5c8a")
+        for s in (-1, 1):
+            b.shape(smooth([(70, -150), (70 + s * 66, -198), (70 + s * 74, -112)], k=.7), cc)
+        b.shape(oval(70, -152, 18, 20), cc)
+    for a in accs:
+        if "acc_" + a in EXT:
+            c.save(); EXT["acc_" + a](c, b, t); c.restore()
+
+
+# ─────────────────────────────────────────────────────────── предметы
+def draw_prop(b, name, t):
+    c = b.c
+    ext = EXT.get("prop_" + str(name))
+    if ext:
+        return ext(c, b, t)
+    f = _image(name)
+    if f is not None:
+        k = 260 / max(1, f.height())
+        c.drawImageRect(f, skia.Rect.MakeXYWH(-f.width() * k / 2, -260, f.width() * k, 260), skia.SamplingOptions(skia.CubicResampler.Mitchell()))
+        return
+    if name == "phone":
+        b.shape(rrect(-26, -66, 58, 106, 12), "#242033", off=(5, 5)); c.drawPath(rrect(-18, -56, 42, 84, 6), fill("#8fe3ff"))
+    elif name == "cup":
+        b.shape(rrect(-30, -60, 60, 72, 12), "#fff3e2", off=(8, 6)); b.outline(oval(40, -26, 16, 20), "#fff")
+        for i in range(2):
+            c.drawPath(smooth([(-12 + i * 24, -72), (-4 + i * 24, -96 + math.sin(t * 3 + i) * 6), (-14 + i * 24, -122)], False, 1), pen("#fff", 7, .5))
+    elif name == "money":
+        for i in range(3):
+            b.shape(rrect(-52 + i * 8, -46 - i * 12, 108, 54, 7), "#7bc67e", line=.7, off=(5, 5)); c.drawCircle(2 + i * 8, -19 - i * 12, 14, fill("#d8f3dc"))
+    elif name == "book":
+        b.shape(rrect(-46, -76, 92, 112, 8), "#c8553d"); c.drawPath(rrect(-30, -56, 60, 20, 4), fill("#ffe8c2"))
+    elif name == "box":
+        b.shape(rrect(-90, -130, 180, 140, 8), "#d9a066", off=(24, 8)); c.drawRect(skia.Rect.MakeXYWH(-16, -130, 32, 140), fill("#f2d8a7"))
+    elif name == "sword":
+        b.shape(poly([(-11, -16), (-13, -196), (0, -226), (13, -196), (11, -16)]), "#dfe9f5", off=(8, 0)); b.shape(rrect(-42, -20, 84, 18, 8), "#ffcf3f"); b.shape(rrect(-9, 0, 18, 48, 6), "#7a4a2b")
+    elif name == "flower":
+        c.drawLine(0, 20, 0, -80, pen("#3f9d57", 9))
+        for i in range(6):
+            a = i * math.pi / 3
+            b.shape(oval(math.cos(a) * 26, -92 + math.sin(a) * 26, 20, 20), "#ff6b9a", line=.6, off=(3, 3))
+        b.shape(oval(0, -92, 17, 17), "#ffd34d", line=.6, off=(3, 3))
+    elif name == "gift":
+        b.shape(rrect(-60, -96, 120, 106, 10), "#e5484d", off=(16, 8)); c.drawRect(skia.Rect.MakeXYWH(-12, -96, 24, 106), fill("#ffe08a")); b.shape(rrect(-70, -118, 140, 32, 8), "#f0666b")
+    elif name == "pizza":
+        b.shape(poly([(-52, -70), (52, -70), (0, 44)]), "#ffd166"); b.shape(rrect(-62, -92, 124, 32, 16), "#c9803f")
+        for x, y in ((-18, -40), (18, -46), (0, -10)):
+            c.drawCircle(x, y, 12, fill("#d64545"))
+    elif name == "ball":
+        b.shape(oval(0, -44, 50, 50), "#ff8a3d")
+    else:
+        b.shape(rrect(-44, -88, 88, 96, 14), "#8b7bff")
+
+
+EXT: dict = {}
+_IMG: dict = {}
+ROOT = Path(".")
+
+
+def _image(name):
+    if not isinstance(name, str) or "." not in name:
+        return None
+    if name not in _IMG:
+        f = Path(name) if Path(name).is_absolute() else ROOT / name
+        try:
+            _IMG[name] = skia.Image.open(str(f)) if f.exists() else None
+        except Exception:
+            _IMG[name] = None
+    return _IMG[name]
+
+
+# ─────────────────────────────────────────────────────────── фоны (слои с параллаксом)
+X0, X1, Y0, Y1 = -900, 1980, -500, 2400          # размер мира фона
+SKY = {"day": ("#4fb4f5", "#c9ecff"), "morning": ("#ffb27a", "#ffe9c4"), "evening": ("#5b3a8c", "#ff9a6b"), "night": ("#101a44", "#35428a")}
+
+
+def tree(b, x, y, k=1.0, color="#4caf5f", trunk="#7a4f35"):
+    c = b.c
+    c.save(); c.translate(x, y); c.scale(k, k)
+    b.shape(smooth([(-26, 0), (-18, -190), (18, -190), (30, 0)], k=.3), trunk)
+    r = oval(0, -330, 150, 130)
+    for dx, dy, q in ((-110, -250, 95), (110, -250, 100), (-60, -400, 90), (70, -410, 85)):
+        r = skia.Op(r, oval(dx, dy, q, q * .9), skia.PathOp.kUnion_PathOp)
+    b.shape(r, color, off=(40, 34))
+    c.restore()
+
+
+def pine(b, x, y, k=1.0, color="#2f7d5b", snow=False):
+    c = b.c
+    c.save(); c.translate(x, y); c.scale(k, k)
+    b.shape(rrect(-20, -90, 40, 96, 6), "#6d4630")
+    for i, (w, yy) in enumerate(((170, -70), (135, -210), (95, -340))):
+        b.shape(smooth([(-w, yy), (0, yy - 210), (w, yy), (w * .4, yy - 14), (0, yy + 12), (-w * .4, yy - 14)], k=.35), color, off=(34, 10))
+        if snow:
+            c.drawPath(smooth([(-w * .42, yy - 116), (0, yy - 206), (w * .42, yy - 116), (0, yy - 134)], k=.5), fill("#ffffff"))
+    c.restore()
+
+
+def cloud(c, x, y, k=1.0, color="#ffffff", a=.95):
+    p = oval(x, y, 120 * k, 46 * k)
+    for dx, dy, r in ((-70, -14, 52), (0, -44, 74), (72, -18, 56)):
+        p = skia.Op(p, oval(x + dx * k, y + dy * k, r * k, r * k * .9), skia.PathOp.kUnion_PathOp)
+    c.drawPath(p, fill(color, a))
+    c.save(); c.clipPath(p, skia.ClipOp.kIntersect, True)
+    c.drawPath(oval(x, y + 52 * k, 190 * k, 40 * k), fill("#8fb4e8", .35)); c.restore()
+
+
+def house(b, x, y, w, h, color, roof=None, lit=False, rnd=None, shop=False):
+    rnd = rnd or random.Random(int(x))
+    b.shape(rrect(x, y - h, w, h + 10, 6), color, off=(50, 0), line=.7)
+    if roof:
+        b.shape(poly([(x - 26, y - h + 6), (x + w * .5, y - h - w * .36), (x + w + 26, y - h + 6)]), roof, off=(40, 0), line=.7)
+    n = max(1, int(w // 120))
+    yy = y - h + 54
+    while yy < y - (250 if shop else 130):
+        for i in range(n):
+            xx = x + (i + .5) * w / n - 31
+            on = lit and rnd.random() < .6
+            b.shape(rrect(xx, yy, 62, 84, 6), "#ffd97a" if on else ("#2b3a68" if lit else "#bfe4ff"), line=.55, off=(8, 8))
+            b.c.drawRect(skia.Rect.MakeXYWH(xx + 28, yy, 6, 84), fill("#ffffff" if not lit else "#1a2347", .8))
+        yy += 150
+
+
+def sky(c, time, stars=True):
+    a, z = SKY.get(time, SKY["day"])
+    c.drawRect(skia.Rect.MakeLTRB(X0, Y0, X1, Y1), grad(0, Y0, 0, GROUND - 200, [a, z]))
+    if time == "night":
+        r = random.Random(4)
+        for _ in range(130):
+            c.drawCircle(r.uniform(X0, X1), r.uniform(Y0, 900), r.uniform(2, 5), fill("#fff", r.uniform(.4, 1)))
+        c.drawCircle(820, 330, 180, rgrad(820, 330, 300, ["#fff6d0", "#fff6d0"], [.35, 0])); c.drawCircle(820, 330, 96, fill("#fff3c4"))
+        c.drawCircle(790, 310, 18, fill("#e6d59c", .7)); c.drawCircle(850, 356, 26, fill("#e6d59c", .7))
+    else:
+        cc = "#fff7cf" if time == "day" else "#ffe0a0"
+        y = 330 if time == "day" else 820
+        c.drawCircle(820, y, 520, rgrad(820, y, 520, [cc, cc], [.7, 0])); c.drawCircle(820, y, 92, fill(cc))
+        for x, yy, k in ((60, 420, 1.3), (640, 620, 1), (1300, 300, 1.4), (-420, 250, 1.2)):
+            cloud(c, x, yy, k, "#ffffff" if time == "day" else "#ffd9c4", .9)
+
+
+def floor(c, y, colr, col2, planks=True):
+    c.drawRect(skia.Rect.MakeLTRB(X0, y, X1, Y1), grad(0, y, 0, y + 620, [colr, col2]))
+    if planks:
+        ln = shadow_of(colr, .35)
+        for i, yy in enumerate((0, 46, 112, 200, 316, 470, 660)):
+            c.drawLine(X0, y + yy, X1, y + yy, pen(ln, 4, .55))
+        for i in range(-13, 15):
+            c.drawLine(540 + i * 120, y, 540 + i * 330, y + 800, pen(ln, 4, .3))
+
+
+def wall(b, c1, c2, pat=None):
+    c = b.c
+    c.drawRect(skia.Rect.MakeLTRB(X0, Y0, X1, GROUND), grad(0, 0, 0, GROUND, [c1, c2]))
+    pc = light_of(c1, .35)
+    if pat == "stripes":
+        for i in range(-9, 20):
+            c.drawRect(skia.Rect.MakeXYWH(i * 150, Y0, 62, GROUND - Y0), fill(pc, .45))
+    elif pat == "dots":
+        for iy in range(-4, 16):
+            for ix in range(-8, 19):
+                c.drawPath(star(ix * 150 + (iy % 2) * 75, iy * 130, 13, 4, .42), fill(pc, .75))
+    elif pat == "tiles":
+        for iy in range(-4, 17):
+            c.drawLine(X0, iy * 100, X1, iy * 100, pen(pc, 5, .8))
+        for ix in range(-9, 20):
+            c.drawLine(ix * 100, Y0, ix * 100, GROUND, pen(pc, 5, .8))
+    b.shape(rrect(X0, GROUND - 40, X1 - X0, 44, 0), light_of(c2, .5), line=.6, off=(0, 8))
+
+
+def window(b, x, y, w, h, time):
+    c = b.c
+    b.shape(rrect(x - 22, y - 22, w + 44, h + 44, 14), "#fff7ea", off=(8, 10))
+    r = rrect(x, y, w, h, 6)
+    c.save(); c.clipPath(r, skia.ClipOp.kIntersect, True)
+    a, z = SKY.get(time, SKY["day"])
+    c.drawPath(r, grad(0, y, 0, y + h, [a, z]))
+    if time == "night":
+        c.drawCircle(x + w * .7, y + h * .28, 34, fill("#fff3c4"))
+        for i in range(12):
+            c.drawCircle(x + (i * 71) % w, y + (i * 47) % int(h * .7), 3.5, fill("#fff"))
+    else:
+        cloud(c, x + w * .35, y + h * .34, .7)
+    c.drawPath(oval(x + w * .3, y + h + 20, w * .6, 110), fill("#5cb06b" if time != "night" else "#234a4c"))
+    c.restore()
+    c.drawRect(skia.Rect.MakeXYWH(x + w / 2 - 8, y, 16, h), fill("#fff7ea")); c.drawRect(skia.Rect.MakeXYWH(x, y + h / 2 - 8, w, 16), fill("#fff7ea"))
+    b.outline(r, "#fff", .7)
+    if time != "night":
+        c.drawPath(poly([(x, y + h), (x + w, y + h), (x + w + 330, GROUND + 330), (x + 210, GROUND + 330)]), fill("#fff3c9", .13))
+
+
+def curtain(b, x, y, h, color, side):
+    q = skia.Path(); q.moveTo(x, y); q.lineTo(x + side * 150, y); q.quadTo(x + side * 128, y + h * .5, x + side * 70, y + h * .62)
+    q.quadTo(x + side * 104, y + h * .8, x + side * 112, y + h); q.quadTo(x + side * 56, y + h + 16, x, y + h); q.close()
+    b.shape(q, color, off=(20, 0))
+    b.shape(rrect(min(x, x + side * 82), y + h * .59, 82, 26, 12), "#ffd9a0", line=.6, off=(3, 4))
+    b.shape(rrect(min(x, x + side * 230) - 14, y - 22, 258, 18, 9), "#8a5a3c", line=.6, off=(0, 5))
+    for i in (1, 2):
+        b.c.drawLine(x + side * i * 36, y + 8, x + side * i * 30, y + h - 8, pen(shadow_of(color, .35), 6, .5))
+
+
+def sofa(b, x, y, color):
+    b.shape(rrect(x, y - 330, 640, 260, 60), color, off=(24, 20))
+    b.shape(rrect(x + 40, y - 180, 280, 120, 34), light_of(color, .16)); b.shape(rrect(x + 320, y - 180, 280, 120, 34), light_of(color, .16))
+    for dx in (-50, 590):
+        b.shape(rrect(x + dx, y - 230, 104, 200, 46), light_of(color, .08))
+    for dx in (20, 580):
+        b.shape(rrect(x + dx, y - 34, 40, 40, 6), "#7a4a2b", line=.6)
+
+
+def table(b, x, y, w, color="#b9764a", h=250):
+    for dx in (34, w - 74):
+        b.shape(rrect(x + dx, y - h + 20, 40, h - 20, 8), shadow_of(color, .2), line=.8)
+    b.shape(rrect(x, y - h - 10, w, 50, 16), color, off=(0, 14))
+
+
+def lamp(b, x, y):
+    c = b.c
+    c.drawCircle(x, y - 560, 360, rgrad(x, y - 560, 360, ["#ffe6a3", "#ffe6a3"], [.42, 0]))
+    b.shape(rrect(x - 8, y - 520, 16, 510, 4), "#4a3a44", line=.6); b.shape(oval(x, y - 8, 78, 20), "#4a3a44", line=.7)
+    b.shape(poly([(x - 62, y - 680), (x + 62, y - 680), (x + 112, y - 510), (x - 112, y - 510)]), "#ffcf70", off=(26, 0))
+
+
+def plant(b, x, y, k=1.0):
+    c = b.c
+    c.save(); c.translate(x, y); c.scale(k, k)
+    for a in (-62, -34, -8, 20, 48, 72):
+        q = math.radians(a - 90)
+        ex, ey = math.cos(q) * 250, math.sin(q) * 250 - 90
+        nx, ny = -math.sin(q) * 40, math.cos(q) * 40
+        b.shape(smooth([(0, -100), (ex * .5 + nx, ey * .55 + ny - 30), (ex, ey), (ex * .5 - nx, ey * .55 - ny - 30)], k=.8), "#3f9d57", line=.7, off=(8, 10))
+    b.shape(poly([(-76, -120), (76, -120), (54, 6), (-54, 6)]), "#e07a4a", off=(22, 0)); b.shape(rrect(-86, -146, 172, 40, 10), "#ee9062", off=(8, 10))
+    c.restore()
+
+
+def picture(b, x, y, w, h, colr):
+    b.shape(rrect(x, y, w, h, 8), "#8b5a3c", off=(8, 8)); r = rrect(x + 18, y + 18, w - 36, h - 36, 4)
+    c = b.c
+    c.save(); c.clipPath(r, skia.ClipOp.kIntersect, True); c.drawPath(r, fill(colr))
+    c.drawPath(poly([(x, y + h), (x + w * .4, y + h * .38), (x + w * .8, y + h)]), fill(shadow_of(colr, .4))); c.drawCircle(x + w * .72, y + h * .32, w * .1, fill("#fff3c4")); c.restore()
+
+
+def shelf(b, x, y, w, rows=3, seed=1, things=None):
+    r = random.Random(seed)
+    b.shape(rrect(x, y - rows * 190 - 30, w, rows * 190 + 30, 10), "#a86f48", off=(16, 10))
+    pal = things or ["#e5484d", "#3f7bff", "#ffcf3f", "#2a9d8f", "#8b5cf6", "#f3efe6", "#ff8a3d"]
+    for i in range(rows):
+        yy = y - i * 190 - 20
+        b.c.drawRect(skia.Rect.MakeXYWH(x + 18, yy - 160, w - 36, 160), fill("#6b4129"))
+        xx = x + 28
+        while xx < x + w - 62:
+            ww, hh = r.randint(24, 46), r.randint(88, 146)
+            if r.random() < .84:
+                b.shape(rrect(xx, yy - hh, ww, hh, 5), r.choice(pal), line=.5, off=(8, 0))
+            xx += ww + 5
+
+
+def bg_layers(name, style, time, seed=1):
+    """→ [(параллакс, функция рисования)]: 0 — далёкое небо, 1 — плоскость персонажей."""
+    r = random.Random(seed)
+    B = lambda f: (lambda c: f(Brush(c, style), c))
+    nt = time == "night"
+
+    def outdoor(ground, ground2):
+        def g(b, c):
+            c.drawRect(skia.Rect.MakeLTRB(X0, GROUND - 90, X1, Y1), grad(0, GROUND - 90, 0, GROUND + 500, [ground, ground2]))
+        return g
+
+    if name in ("room", "bedroom"):
+        def back_(b, c):
+            wall(b, *(("#7fb7c9", "#a9d3d8") if name == "room" else ("#9d8fd1", "#c7b8ea")), pat="stripes" if name == "room" else "dots")
+            window(b, 90, 470, 420, 480, time); curtain(b, 20, 420, 640, "#f0786a", 1); curtain(b, 590, 420, 640, "#f0786a", -1)
+            picture(b, 820, 520, 260, 220, "#ffb870"); picture(b, 1130, 620, 170, 220, "#8fd0c0"); picture(b, -420, 560, 300, 240, "#c9a2e8")
+            shelf(b, -800, GROUND, 330, 5, 3); shelf(b, 1500, GROUND, 380, 5, 9)
+            floor(c, GROUND, "#d9975f", "#a86238")
+        def mid(b, c):
+            if name == "room":
+                sofa(b, 200, GROUND + 50, "#e8894a"); lamp(b, 1050, GROUND + 40); plant(b, -40, GROUND + 60, 1.1)
+            else:
+                b.shape(rrect(420, GROUND - 420, 90, 440, 26), "#8a5a3c"); b.shape(rrect(470, GROUND - 210, 800, 190, 40), "#5f7fe0"); b.shape(rrect(500, GROUND - 270, 230, 110, 46), "#fff8ee")
+                lamp(b, 260, GROUND + 30)
+            c.drawPath(oval(560, GROUND + 190, 640, 90), fill("#c94f5c")); c.drawPath(oval(560, GROUND + 190, 560, 74), pen("#ffd9a8", 10))
+        return [(.72, B(back_)), (.9, B(mid))]
+    if name == "kitchen":
+        def k1(b, c):
+            wall(b, "#ffe3b0", "#ffd08a", "tiles"); window(b, 320, 480, 440, 400, time)
+            for x in (-520, -200, 860, 1180):
+                b.shape(rrect(x, 330, 300, 340, 14), "#e8604c", off=(18, 12)); b.shape(oval(x + 262, 620, 11, 11), "#ffe08a", line=.5)
+            floor(c, GROUND, "#f3e6d0", "#c9b394")
+        def k2(b, c):
+            b.shape(rrect(-760, GROUND - 430, 2560, 440, 10), "#e8604c", off=(0, 30))
+            for i in range(9):
+                b.outline(rrect(-740 + i * 280, GROUND - 350, 250, 330, 12), "#e8604c", .6); b.shape(rrect(-660 + i * 280, GROUND - 320, 90, 18, 9), "#ffe08a", line=.5)
+            b.shape(rrect(-780, GROUND - 480, 2600, 64, 10), "#fff4e2", off=(0, 14))
+            b.shape(rrect(1130, GROUND - 1010, 390, 1010, 34), "#d5e6ee", off=(34, 10)); c.drawLine(1130, GROUND - 620, 1520, GROUND - 620, pen("#7d95a5", 9)); b.shape(rrect(1164, GROUND - 800, 24, 130, 12), "#7d95a5", line=.5)
+            b.shape(rrect(40, GROUND - 640, 210, 160, 22), "#4a5168"); b.shape(rrect(24, GROUND - 660, 242, 34, 14), "#6b7390")
+            plant(b, 880, GROUND - 480, .55)
+        return [(.72, B(k1)), (.88, B(k2))]
+    if name in ("office", "school", "lab", "shop"):
+        def o1(b, c):
+            a = {"office": ("#8fa9c9", "#c3d4e6"), "school": ("#a8d5a2", "#d3ecc4"), "lab": ("#59708f", "#8fb0c6"), "shop": ("#ffd6a5", "#ffeac9")}[name]
+            wall(b, *a, pat="tiles" if name == "lab" else None)
+            if name == "school":
+                b.shape(rrect(90, 430, 900, 520, 16), "#8b5a3c"); b.shape(rrect(118, 458, 844, 464, 6), "#2f6b54", off=(10, 12))
+                for i, q in enumerate((520, 620, 500)):
+                    c.drawPath(smooth([(180, 540 + i * 110), (180 + q * .4, 528 + i * 110), (180 + q, 546 + i * 110)], False), pen("#eafff2", 9, .7))
+                c.drawPath(star(820, 800, 60), pen("#ffe08a", 9))
+            elif name == "shop":
+                for x in (-840, -330, 180, 690, 1200):
+                    shelf(b, x, GROUND - 30, 480, 5, int(x))
+            else:
+                for x in (-760, -220, 320, 860, 1400):
+                    window(b, x, 420, 400, 520, time)
+            floor(c, GROUND, "#b9c4d4" if name != "shop" else "#e9ddc9", "#7f8ca3" if name != "shop" else "#b8a583", True)
+        def o2(b, c):
+            if name == "office":
+                table(b, 640, GROUND + 60, 620, "#c98d5b", 300); b.shape(rrect(800, GROUND - 500, 300, 200, 16), "#2b2f40"); c.drawPath(rrect(818, GROUND - 484, 264, 160, 6), fill("#7fd8ff")); b.shape(rrect(925, GROUND - 300, 50, 54, 4), "#2b2f40", line=.6)
+                plant(b, -20, GROUND + 50, 1.25)
+            elif name == "school":
+                for x in (-420, 1000):
+                    table(b, x, GROUND + 40, 420, "#e0a868", 230)
+            elif name == "lab":
+                table(b, 560, GROUND + 50, 760, "#d6e2ee", 310)
+                for i, q in enumerate(("#7dff9a", "#ff7ad1", "#7fd8ff")):
+                    x = 660 + i * 190
+                    b.shape(smooth([(x - 18, GROUND - 450), (x + 18, GROUND - 450), (x + 22, GROUND - 370), (x + 66, GROUND - 268), (x - 66, GROUND - 268), (x - 22, GROUND - 370)], k=.4), q)
+                    c.drawCircle(x, GROUND - 320, 110, rgrad(x, GROUND - 320, 110, [q, q], [.5, 0]))
+            else:
+                table(b, 600, GROUND + 40, 760, "#e8604c", 330)
+        return [(.72, B(o1)), (.9, B(o2))]
+    if name in ("street", "night_city"):
+        if name == "night_city":
+            time, nt = "night", True
+        def s1(b, c):
+            sky(c, time)
+            for i in range(14):
+                h = r.randint(420, 1050)
+                c.drawRect(skia.Rect.MakeXYWH(X0 + i * 215, GROUND - h, 190, h), fill("#24336f" if nt else "#a9cdea"))
+        def s2(b, c):
+            pal = ["#4a4f8f", "#5b3f7f", "#3d5a8f", "#6b4a78"] if nt else ["#f4a259", "#e76f51", "#8ab6d6", "#f2cc8f", "#81b29a"]
+            for i in range(6):
+                house(b, X0 + 30 + i * 480, GROUND - 60, 420, r.randint(620, 980), pal[i % len(pal)], ["#8a3b3b", "#4b4e6d", None][i % 3], nt, random.Random(i), i % 2 == 0)
+                if i % 2 == 0:
+                    x = X0 + 50 + i * 480
+                    b.shape(rrect(x, GROUND - 270, 380, 200, 8), "#ffe9a8" if nt else "#d8f2ff", line=.7)
+                    for j in range(6):
+                        b.shape(rrect(x - 14 + j * 68, GROUND - 318, 70, 76, 16), "#e5484d" if j % 2 else "#fff7ea", line=.6, off=(0, 12))
+            c.drawRect(skia.Rect.MakeLTRB(X0, GROUND - 74, X1, GROUND + 190), fill("#8a8fae" if nt else "#d6d3d1")); c.drawRect(skia.Rect.MakeLTRB(X0, GROUND + 176, X1, GROUND + 206), fill("#6d7192" if nt else "#a8a4a1"))
+            c.drawRect(skia.Rect.MakeLTRB(X0, GROUND + 206, X1, Y1), fill("#33364f" if nt else "#5d6070"))
+            for i in range(-4, 9):
+                c.drawRect(skia.Rect.MakeXYWH(i * 330, GROUND + 380, 180, 26), fill("#f7f3e8", .8))
+        def s3(b, c):
+            for x in (-520, 1240):
+                b.shape(rrect(x, GROUND - 860, 26, 880, 8), "#3a3d55", line=.7); b.shape(rrect(x - 6, GROUND - 880, 200, 24, 10), "#3a3d55", line=.7); b.shape(oval(x + 176, GROUND - 846, 52, 26), "#ffe9a8")
+                if nt:
+                    c.drawPath(poly([(x + 130, GROUND - 840), (x + 222, GROUND - 840), (x + 440, GROUND + 30), (x - 90, GROUND + 30)]), fill("#ffe9a8", .13))
+            if not nt:
+                tree(b, -120, GROUND + 10, 1.25)
+        return [(.25, B(s1)), (.72, B(s2)), (.94, B(s3))]
+    if name in ("park", "forest", "winter", "beach"):
+        G = {"park": ("#7ccf6b", "#3f9d57"), "forest": ("#5a9e57", "#2d6b48"), "winter": ("#f2f8ff", "#b9d2ee"), "beach": ("#ffe0a3", "#e8b871")}[name]
+        if nt:
+            G = (mix(G[0], "#1c2a5e", .55), mix(G[1], "#131c44", .55))
+        def p1(b, c):
+            sky(c, time)
+            hc = {"park": "#8fd6a4", "forest": "#5fa88a", "winter": "#d5e6f7", "beach": "#4cc3d9"}[name]
+            hc = mix(hc, "#1c2a5e", .6) if nt else hc
+            if name == "beach":
+                c.drawRect(skia.Rect.MakeLTRB(X0, GROUND - 480, X1, GROUND), grad(0, GROUND - 480, 0, GROUND - 60, [shadow_of(hc, .35), hc]))
+                for i in range(16):
+                    y = GROUND - 440 + i * 24
+                    c.drawLine(X0 + (i * 311) % 2300, y, X0 + (i * 311) % 2300 + 210, y, pen("#fff", 6, .5))
+            else:
+                for i, (yy, k) in enumerate(((GROUND - 470, .2), (GROUND - 330, 0))):
+                    c.drawPath(smooth([(X0 - 200, Y1)] + [(X0 + j * 330, yy + (70 if (j + i) % 2 else -90)) for j in range(10)] + [(X1 + 200, Y1)], k=.9), fill(light_of(hc, k)))
+        def p2(b, c):
+            outdoor(*G)(b, c)
+            for i in range(8):
+                x, y, k = X0 + 100 + i * 370 + r.randint(-60, 60), GROUND - 60 + r.randint(-10, 20), r.uniform(1.0, 1.7)
+                if name == "forest" or name == "winter":
+                    pine(b, x, y, k * 1.25, mix("#2f7d5b", "#1c2a5e", .5) if nt else "#3a8a66", name == "winter")
+                elif name == "park" and i % 2 == 0:
+                    tree(b, x, y, k * 1.15, mix("#4caf5f", "#1c2a5e", .5) if nt else ["#4caf5f", "#6cbf4b", "#3f9d6a"][i % 3])
+            if name == "park":
+                c.drawPath(smooth([(300, GROUND - 90), (560, GROUND + 20), (180, GROUND + 260), (-200, Y1), (1500, Y1), (1000, GROUND + 220), (760, GROUND + 30), (420, GROUND - 90)], k=.8), fill("#f1d9a7" if not nt else "#59608f"))
+                b.shape(rrect(720, GROUND - 190, 460, 40, 10), "#b9764a"); b.shape(rrect(720, GROUND - 290, 460, 50, 10), "#c98a5a")
+                for x in (770, 1100):
+                    b.shape(rrect(x, GROUND - 290, 26, 310, 6), "#4a3a44", line=.7)
+            if name == "beach":
+                b.limb([(1020, GROUND + 20), (1060, GROUND - 330), (960, GROUND - 640)], 48, "#b98352")
+                for a in (-160, -120, -60, -20, 30, 200):
+                    q = math.radians(a)
+                    b.shape(smooth([(960, GROUND - 640), (960 + math.cos(q) * 170 - 20, GROUND - 720 + math.sin(q) * 90), (960 + math.cos(q) * 330, GROUND - 600 + math.sin(q) * 120), (960 + math.cos(q) * 170, GROUND - 640 + math.sin(q) * 90)]), "#43a860", line=.8)
+        def p3(b, c):
+            for i in range(26):
+                x, y = r.uniform(X0, X1), GROUND + r.uniform(60, 620)
+                if name in ("park", "forest"):
+                    for q in (-14, 0, 14):
+                        c.drawLine(x + q * .4, y, x + q, y - 40, pen(shadow_of(G[1], .2), 8))
+                    if i % 4 == 0:
+                        b.shape(oval(x + 50, y - 20, 14, 14), ["#ff7a9a", "#ffd34d", "#ffffff"][i % 3], line=.5)
+                elif name == "beach":
+                    c.drawPath(oval(x, y, 16, 8), fill("#d79f5c", .7))
+                else:
+                    c.drawPath(oval(x, y, 90, 20), fill("#ffffff", .5))
+        return [(.2, B(p1)), (.75, B(p2)), (1, B(p3))]
+    if name == "space":
+        def z1(b, c):
+            c.drawRect(skia.Rect.MakeLTRB(X0, Y0, X1, Y1), grad(0, Y0, 700, Y1, ["#120b38", "#3b1c6e", "#0d1238"]))
+            for _ in range(240):
+                c.drawCircle(r.uniform(X0, X1), r.uniform(Y0, Y1), r.uniform(1.5, 5), fill("#fff", r.uniform(.3, 1)))
+            for x, y, q, k in ((200, 500, 520, "#ff5fb0"), (1100, 900, 620, "#4a7dff")):
+                c.drawCircle(x, y, q, rgrad(x, y, q, [k, k], [.32, 0]))
+        def z2(b, c):
+            b.shape(oval(880, 420, 210, 210), "#ff9f5a", off=(60, 44))
+            ring = oval(880, 430, 350, 74); c.save(); c.rotate(-14, 880, 430); c.drawPath(ring, pen("#ffe1a8", 26, .9)); c.restore()
+            b.shape(oval(40, 760, 90, 90), "#6fd6c9", off=(26, 20))
+        def z3(b, c):
+            b.shape(smooth([(X0 - 200, Y1), (X0, GROUND - 40), (300, GROUND - 110), (900, GROUND - 50), (1500, GROUND - 120), (X1 + 200, GROUND), (X1 + 200, Y1)], k=.8), "#b9aecf", off=(0, 34))
+            for x, y, q in ((120, GROUND + 60, 110), (820, GROUND + 180, 160), (1250, GROUND + 40, 90), (-320, GROUND + 160, 140)):
+                c.drawPath(oval(x, y, q, q * .28), fill("#7f739c")); c.drawPath(oval(x, y + 9, q * .92, q * .22), fill("#9a8eb6"))
+        return [(.1, B(z1)), (.35, B(z2)), (1, B(z3))]
+    if name == "castle":
+        def c1(b, c):
+            wall(b, "#6b6a86", "#8c89a6")
+            for iy in range(-4, 16):
+                for ix in range(-7, 15):
+                    if r.random() < .5:
+                        b.outline(rrect(ix * 210 + (iy % 2) * 105, iy * 104, 200, 94, 12), "#6b6a86", .45)
+            for x in (-520, 420, 1360):
+                window(b, x, 430, 260, 540, time); b.shape(poly([(x - 320, 260), (x - 150, 260), (x - 150, 960), (x - 235, 890), (x - 320, 960)]), "#b3263a"); c.drawPath(star(x - 235, 520, 54), fill("#ffcf3f"))
+            floor(c, GROUND, "#77748f", "#4a4763")
+        def c2(b, c):
+            c.drawPath(poly([(330, GROUND), (750, GROUND), (1150, Y1), (-70, Y1)]), fill("#b3263a"))
+            for x in (-60, 1090):
+                k = GROUND - 420
+                b.shape(rrect(x - 12, k, 24, 430, 6), "#4a3a44"); c.drawCircle(x, k - 40, 230, rgrad(x, k - 40, 230, ["#ffb347", "#ffb347"], [.6, 0]))
+                b.shape(smooth([(x - 34, k), (x - 28, k - 60), (x, k - 130), (x + 28, k - 60), (x + 34, k)]), "#ff8a2b", line=.6); c.drawPath(smooth([(x - 16, k - 4), (x, k - 70), (x + 16, k - 4)]), fill("#ffe08a"))
+        return [(.72, B(c1)), (.95, B(c2))]
+    if name == "burst":
+        def q1(b, c):
+            a = SKY.get(time, SKY["day"])
+            c1, c2 = ("#ffd23f", "#ffb01f") if time == "day" else (a[0], a[1])
+            c.drawRect(skia.Rect.MakeLTRB(X0, Y0, X1, Y1), fill(c1))
+            for i in range(18):
+                q, w = math.radians(i * 20), math.radians(5)
+                c.drawPath(poly([(540, 900)] + [(540 + math.cos(q + s * w) * 2600, 900 + math.sin(q + s * w) * 2600) for s in (-1, 1)]), fill(c2))
+            c.drawCircle(540, 900, 900, rgrad(540, 900, 900, ["#fffbe0", "#fffbe0"], [.7, 0]))
+        return [(.4, B(q1))]
+    def g1(b, c):
+        a, z = SKY.get(time, SKY["day"])
+        c.drawRect(skia.Rect.MakeLTRB(X0, Y0, X1, Y1), grad(0, 0, 0, H, [mix(a, "#ffffff", .1), z]))
+        c.drawPath(oval(540, GROUND + 30, 900, 190), fill("#ffffff", .22))
+    return [(.4, B(g1))]
+
+
+# ─────────────────────────────────────────────────────────── эффекты
+def draw_fx(c, b, f, t, dur, ax=540, ay=700):
+    """t — секунд от начала эффекта; (ax, ay) — голова персонажа, к которому привязан эффект."""
+    n, k = f["type"], clamp(t / max(.01, dur))
+    r = random.Random(f.get("seed", 5))
+    fade = 1 - clamp((k - .75) * 4)
+    if n == "speedlines":
+        for i in range(46):
+            a = r.uniform(0, math.tau); q = 560 + r.uniform(0, 160) + 40 * math.sin(t * 40 + i)
+            w = r.uniform(.006, .02)
+            c.drawPath(poly([(540 + math.cos(a) * q, 860 + math.sin(a) * q * 1.35), (540 + math.cos(a - w) * 1700, 860 + math.sin(a - w) * 1700), (540 + math.cos(a + w) * 1700, 860 + math.sin(a + w) * 1700)]), fill("#fff", .75 * fade))
+    elif n in ("stars", "sparkles", "hearts", "notes", "money", "sparks"):
+        for i in range(12):
+            a, q = r.uniform(-math.pi, 0), r.uniform(150, 420) * ease(min(1, t * 1.6))
+            x, y = ax + math.cos(a) * q, ay + math.sin(a) * q * .9 - (t * 46 if n in ("hearts", "notes") else 0)
+            s = r.uniform(18, 40) * (1 + .25 * math.sin(t * 9 + i)) * fade
+            if s < 2:
+                continue
+            if n == "hearts":
+                b.shape(heart(x, y, s), "#ff4d6d", line=.6, off=(4, 4))
+            elif n == "stars":
+                b.shape(star(x, y, s, rot=-90 + t * 90), "#ffd23f", line=.6, off=(4, 4))
+            elif n == "sparkles":
+                c.drawPath(star(x, y, s, 4, .22), fill("#fffbe6"))
+            elif n == "sparks":
+                c.drawLine(x, y, x + math.cos(a) * 44, y + math.sin(a) * 44, pen("#ffc23f", 9, fade))
+            elif n == "money":
+                c.save(); c.translate(x, y + t * 260); c.rotate(t * 160 + i * 40); b.shape(rrect(-44, -22, 88, 44, 6), "#7bc67e", line=.5, off=(3, 3)); c.drawCircle(0, 0, 11, fill("#d8f3dc")); c.restore()
+            else:
+                b.shape(oval(x, y, s * .5, s * .4), "#2b2140", line=0); c.drawLine(x + s * .46, y, x + s * .46, y - s * 1.6, pen("#2b2140", 7)); c.drawLine(x + s * .46, y - s * 1.6, x + s, y - s * 1.2, pen("#2b2140", 9))
+    elif n == "confetti":
+        for i in range(90):
+            x = r.uniform(0, W) + math.sin(t * 3 + i) * 34; y = -120 + ((r.uniform(0, 1) + t * r.uniform(.28, .5)) % 1.2) * 2000
+            c.save(); c.translate(x, y); c.rotate(t * 260 + i * 33); c.scale(1, math.cos(t * 6 + i)); c.drawRect(skia.Rect.MakeXYWH(-13, -8, 26, 16), fill(["#ff5c7a", "#ffd23f", "#3fb6ff", "#6fd08c", "#b07bff"][i % 5], fade)); c.restore()
+    elif n == "rain":
+        for _ in range(110):
+            x, y = r.uniform(-100, W + 200), ((r.uniform(0, 1) + t * r.uniform(1.5, 2.1)) % 1.1) * 2100 - 100
+            c.drawLine(x, y, x - 14, y + 74, pen("#cfe8ff", 5, .55))
+    elif n == "snow":
+        for i in range(90):
+            x, y = r.uniform(0, W) + math.sin(t * 1.4 + i) * 40, ((r.uniform(0, 1) + t * r.uniform(.10, .2)) % 1.1) * 2100 - 80
+            c.drawCircle(x, y, r.uniform(5, 13), fill("#fff", .9))
+    elif n in ("dust", "smoke"):
+        for i in range(9):
+            q = r.uniform(.6, 1.4); x = ax + (i - 4) * 44 * (1 + k * 1.8); y = (GROUND if n == "dust" else ay) - k * 150 * q
+            c.drawCircle(x, y, (40 + 70 * k) * q, fill("#e9dcc8" if n == "dust" else "#8f8a9c", .6 * (1 - k)))
+    elif n == "flash":
+        c.drawRect(skia.Rect.MakeWH(W, H), fill("#fff", .9 * (1 - k)))
+    elif n in ("exclaim", "question"):
+        s = back(clamp(t * 5)) * fade
+        c.save(); c.translate(ax + 210, ay - 230); c.scale(s, s); c.rotate(10 + math.sin(t * 16) * 4)
+        text_out(c, "!" if n == "exclaim" else "?", 0, 80, 250, "#ff4040" if n == "exclaim" else "#ffd23f", 20); c.restore()
+    elif n == "anger":
+        s = (1 + .16 * math.sin(t * 18)) * back(clamp(t * 5)) * fade
+        c.save(); c.translate(ax + 150, ay - 190); c.scale(s, s)
+        for a in range(4):
+            c.save(); c.rotate(a * 90); q = skia.Path(); q.moveTo(12, -52); q.quadTo(12, -12, 52, -12); c.drawPath(q, pen("#e02424", 17)); c.restore()
+        c.restore()
+    elif n == "zzz":
+        for i in range(3):
+            q = (t * .5 + i / 3) % 1
+            c.save(); c.translate(ax + 150 + q * 130, ay - 130 - q * 260); c.scale(.5 + q, .5 + q); text_out(c, "Z", 0, 0, 100, "#e8f0ff", 12, 1 - q); c.restore()
+    elif n == "sweat":
+        for i in range(5):
+            a = math.radians(-150 + i * 30); q = 190 + 90 * ((t * 1.8) % 1)
+            x, y = ax + math.cos(a) * q, ay + math.sin(a) * q
+            c.drawPath(oval(x, y, 11, 18), fill("#9fe0ff", 1 - ((t * 1.8) % 1)))
+    elif n == "boom":
+        s = back(clamp(t * 6), 2.4) * (1 if fade > .5 else fade * 2)
+        c.save(); c.translate(f.get("x", 540), f.get("y", 420)); c.scale(s * .9, s * .9); c.rotate(-8 + math.sin(t * 30) * 2)
+        b.shape(star(0, 0, 330, 13, .68), "#ff3b30", line=1.4); c.drawPath(star(0, 0, 262, 13, .7), fill("#ffd23f"))
+        text_out(c, f.get("text", "БАМ!"), 0, 44, 150, "#ffffff", 22); c.restore()
+
+
+FONT: dict = {}
+
+
+def typeface():
+    if "f" not in FONT:
+        m = skia.FontMgr()
+        have = {m.getFamilyName(i) for i in range(m.countFamilies())}
+        for fam in ("Rubik Black", "Montserrat Black", "Arial Black", "Segoe UI Black", "Inter Display", "Inter", "Segoe UI", "Arial", "DejaVu Sans"):
+            if fam in have:
+                tf = m.matchFamilyStyle(fam, skia.FontStyle(900, 5, skia.FontStyle.kUpright_Slant))
+                if tf and tf.unicharToGlyph(ord("Ж")):
+                    FONT["f"] = tf
+                    break
+        FONT.setdefault("f", m.legacyMakeTypeface("", skia.FontStyle.Bold()))
+    return FONT["f"]
+
+
+def text_w(s, size):
+    return skia.Font(typeface(), size).measureText(s)
+
+
+def text_out(c, s, x, y, size, color="#fff", out=14, a=1.0, center=True, outc="#1a1022"):
+    f = skia.Font(typeface(), size)
+    f.setEdging(skia.Font.Edging.kAntiAlias)
+    bl = skia.TextBlob(s, f)
+    if center:
+        x -= f.measureText(s) / 2
+    if out:
+        c.drawTextBlob(bl, x, y + out * .35, pen(outc, out * 2, a))
+    c.drawTextBlob(bl, x, y, fill(color, a))
+
+
+# ─────────────────────────────────────────────────────────── монтажный план: реплики → время → планы камеры
+def ffmpeg():
+    return shutil.which("ffmpeg") or "ffmpeg"
+
+
+def load_audio(f, sr=24000):
+    r = subprocess.run([ffmpeg(), "-v", "error", "-i", str(f), "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"], capture_output=True, creationflags=NOWIN)
+    return np.frombuffer(r.stdout, np.float32).copy() if r.returncode == 0 else np.zeros(0, np.float32)
+
+
+def mouth_track(a, fps, sr=24000):
+    """Губы по звуку: громкость → раскрытие, «звонкость» → ширина (и/с — шире, о/у — уже)."""
+    n = int(len(a) / sr * fps) + 1
+    op, wd = np.zeros(n), np.full(n, .5)
+    if not len(a):
+        return op, wd
+    hop = sr / fps
+    for i in range(n):
+        s = a[int(i * hop):int(i * hop + hop * 1.4)]
+        if len(s) < 64:
+            continue
+        op[i] = math.sqrt(float(np.mean(s * s)))
+        sp = np.abs(np.fft.rfft(s * np.hanning(len(s)))); fr = np.fft.rfftfreq(len(s), 1 / sr)
+        m = (fr > 150) & (fr < 5000)
+        cen = float((sp[m] * fr[m]).sum() / (sp[m].sum() + 1e-9))
+        wd[i] = clamp((cen - 700) / 1500)
+    ref = np.percentile(op[op > 0], 92) if (op > 0).any() else 1
+    op = np.clip((op / (ref + 1e-9) - .08) * 1.05, 0, 1) ** .8
+    op = np.round(op * 5) / 5 * .55 + op * .45                   # немного «ступенек» — как у рисованной анимации
+    op = np.convolve(op, [.2, .6, .2], "same"); wd = np.convolve(wd, [.25, .5, .25], "same")
+    return op, wd
+
+
+def build(movie, root):
+    """Раскладывает фильм по времени: реплики, позы, планы камеры. Всё, чего нет в файле, режиссёр ставит сам."""
+    fps = int(movie.get("fps", 30))
+    chars = movie.get("chars") or {}
+    T, out, audio = 0.0, [], []
+    for si, sc in enumerate(movie.get("scenes") or []):
+        lines, t = [], float(sc.get("lead", .45 if si else .25))
+        for ln in sc.get("lines") or []:
+            f = root / ln["audio"] if ln.get("audio") else None
+            a = load_audio(f) if f and f.exists() else np.zeros(0, np.float32)
+            d = len(a) / 24000 if len(a) else float(ln.get("dur") or max(.9, len(ln.get("text", "")) / 14))
+            s = float(ln["start"]) if ln.get("start") is not None else t + float(ln.get("pause", 0))
+            if not len(a) and ln.get("text") and not ln.get("silent"):
+                k = np.arange(int(d * 24000)) / 24000
+                fake = np.abs(np.sin(k * 17)) * (.5 + .5 * np.sin(k * 5.1)) * .3      # озвучки ещё нет — рот двигается «понарошку»
+            else:
+                fake = a
+            op, wd = mouth_track(fake, fps)
+            lines.append(dict(ln, start=s, end=s + d, op=op, wd=wd))
+            if len(a):
+                audio.append((str(f), T + s, float(ln.get("volume", 1))))
+            t = max(t, s + d) + float(sc.get("gap", .16))
+        dur = float(sc.get("dur") or 0) or max(1.6, (max([l["end"] for l in lines]) if lines else 1.8) + float(sc.get("tail", .55)))
+        if lines and not sc.get("dur"):
+            dur = max(dur, max(l["end"] for l in lines) + .1)
+        acts = [dict(a) for a in (sc.get("actors") or [])]
+        n = len(acts)
+        for i, a in enumerate(acts):
+            a.setdefault("x", {1: [540], 2: [310, 770], 3: [220, 540, 860]}.get(n, [160 + 760 * j / max(1, n - 1) for j in range(n)])[i])
+            a.setdefault("face", 1 if a["x"] <= 540 or n == 1 else -1)
+            a.setdefault("keys", [])
+        shots = sc.get("shots") or auto_shots(sc, lines, acts, dur, si, chars)
+        for i, s in enumerate(shots):
+            s["end"] = shots[i + 1]["t"] if i + 1 < len(shots) else dur
+        out.append(dict(sc, i=si, t0=T, dur=dur, L=lines, A=acts, S=shots))
+        T += dur
+    return dict(fps=fps, scenes=out, total=T, audio=audio, chars=chars, style=movie.get("style", "classic"), subs=movie.get("subs", True), hook=movie.get("hook"))
+
+
+def auto_shots(sc, lines, acts, dur, si, chars):
+    """Режиссёр: общий план — показать место, дальше говорящий крупнее, на сильной эмоции — крупный план; без долгих статичных кадров."""
+    if not acts:
+        return [dict(t=0, shot="wide", push=.07)]
+    shots, last = [], -9
+    alone = len(acts) == 1
+    if not lines:
+        shots = [dict(t=0, shot="wide", push=.05)]
+        if dur > 2.6:
+            shots.append(dict(t=dur * .52, shot="medium", who=acts[-1]["who"], push=.06))
+        return shots
+    if lines[0]["start"] > .7 or (si == 0 and not alone) or si % 2 == 0 and not alone:
+        shots.append(dict(t=0, shot="wide", push=.05)); last = 0
+    for j, l in enumerate(lines):
+        strong = l.get("emotion") in ("furious", "cry", "scared", "surprised", "laugh", "love", "disgust")
+        kind = "close" if strong or j % 3 == 2 or j == len(lines) - 1 else "medium"
+        t = max(0, l["start"] - .10)
+        if not shots:
+            t = 0
+        if t - last < .9 and shots and not (strong and t - last > .55):
+            continue
+        shots.append(dict(t=t, shot=kind, who=l["who"], push=.07 if kind == "medium" else .10)); last = t
+        d = l["end"] - l["start"]
+        if d > 3.4:                                       # длинная реплика — перебивка на слушателя или смена крупности
+            other = [a["who"] for a in acts if a["who"] != l["who"]]
+            mid = l["start"] + d * .5
+            shots.append(dict(t=mid, shot="medium" if other and j % 2 else ("close" if kind == "medium" else "medium"), who=other[0] if other and j % 2 else l["who"], push=.08)); last = mid
+    return shots
+
+
+def key_at(keys, t, f, d):
+    v = d
+    for k in keys:
+        if float(k.get("t", 0)) <= t and f in k:
+            v = k[f]
+    return v
+
+
+def actor_state(sc, a, t, fps, seed):
+    """Плавная смесь поз/эмоций с перелётом, путь по сцене, губы, моргание, взгляд на говорящего."""
+    keys = sorted(a["keys"], key=lambda k: float(k.get("t", 0)))
+    line = next((l for l in sc["L"] if l["who"] == a["who"] and l["start"] - .06 <= t < l["end"] + .08), None)
+    after = [l for l in sc["L"] if l["who"] == a["who"] and l["end"] <= t]
+    before = next((l for l in sc["L"] if l["who"] == a["who"] and l["start"] > t), None)
+
+    def at(u):
+        ln = next((l for l in sc["L"] if l["who"] == a["who"] and l["start"] - .12 <= u < l["end"] + .1), None)
+        prev = [l for l in sc["L"] if l["who"] == a["who"] and l["start"] <= u]
+        em = key_at(keys, u, "emotion", None)
+        ks = [float(k.get("t", 0)) for k in keys if "emotion" in k and float(k.get("t", 0)) <= u]
+        le = (ln or (prev[-1] if prev else None))
+        if le and le.get("emotion") and (em is None or not ks or le["start"] - .12 >= ks[-1]):
+            em = le["emotion"]
+        em = em or a.get("emotion") or "neutral"
+        ps = key_at(keys, u, "pose", None)
+        kp = [float(k.get("t", 0)) for k in keys if "pose" in k and float(k.get("t", 0)) <= u]
+        if ln and ln.get("pose") and (not kp or ln["start"] - .12 >= kp[-1]):
+            ps = ln["pose"]
+        if ps is None or (ps == "idle" and ln):
+            au = {"angry": "point", "furious": "hands_up", "scared": "scared", "sad": "sad", "cry": "sad", "happy": "explain", "laugh": "hands_up", "surprised": "shrug", "think": "think", "smug": "hips", "love": "hold"}
+            if ln:
+                j = sc["L"].index(ln)
+                ps = au.get(em, "talk") if j % 2 == 0 or em in ("scared", "sad", "cry") else ["talk", "explain", "hips", "point"][(j + seed) % 4]
+            else:
+                ps = a.get("pose") or {"scared": "scared", "sad": "sad", "cry": "sad", "angry": "cross", "furious": "angry", "think": "think"}.get(em, "idle")
+        return em, ps
+
+    em, ps = at(t)
+    # момент последней смены — для перехода
+    ch, step = 9.0, 1 / 30
+    pe, pp = em, ps
+    for i in range(1, 10):
+        e2, p2 = at(max(0, t - i * step))
+        if (e2, p2) != (em, ps):
+            ch, pe, pp = i * step, e2, p2
+            break
+    ke, kp = ease(ch / .16), back(ch / .3, 1.9)
+    A, Z = anim_params(pe), anim_params(em)
+    emo = {k: lerp(A[k], Z[k], ke) for k in Z}
+    side = 1
+    PA, PZ = pose_params(pp, side), pose_params(ps, side)
+    pose = {k: lerp(PA[k], PZ[k], kp if k in ("rx", "ry", "lx_", "ly_", "lean", "tilt", "st") else ease(ch / .25)) for k in PZ}
+    antic = math.sin(clamp(ch / .3) * math.pi) * .045 if ch < .3 else 0         # отыгрыш: приседает-вытягивается при смене позы
+    # путь
+    pts = [(0.0, float(a["x"]))] + [(float(k["t"]), float(k["x"])) for k in keys if "x" in k]
+    y = float(key_at(keys, t, "y", a.get("y", 0)))
+    x, vx = pts[-1][1], 0.0
+    for (t0, x0), (t1, x1) in zip(pts, pts[1:], strict=False):
+        if t < t1:
+            x = lerp(x0, x1, ease((t - t0) / max(.01, t1 - t0))) if t >= t0 else x0
+            vx = (x1 - x0) / max(.01, t1 - t0)
+            break
+    face = key_at(keys, t, "face", a["face"])
+    if abs(vx) > 40:
+        face = 1 if vx > 0 else -1
+        q = "run" if abs(vx) > 420 else "walk"
+        if ps in ("idle", "talk"):
+            ps = q
+            pose = dict(pose, run=POSES[q]["run"], lean=POSES[q]["lean"])
+    op = wd = 0.0
+    if line:
+        i = int((t - line["start"]) * fps)
+        if 0 <= i < len(line["op"]):
+            op, wd = float(line["op"][i]), float(line["wd"][i])
+    # моргание: свой ритм у каждого
+    q = (t + seed * 1.37) % (2.7 + (seed % 3) * .55)
+    blink = max(0, 1 - abs(q - .09) / .09) if q < .18 else 0
+    # взгляд на говорящего
+    lx = ly = 0.0
+    sp = next((l for l in sc["L"] if l["start"] <= t < l["end"]), None)
+    if sp and sp["who"] != a["who"]:
+        o = next((z for z in sc["A"] if z["who"] == sp["who"]), None)
+        if o:
+            lx = .75 * (1 if o["x"] > x else -1) * face
+    return dict(emo=emo, pose=pose, emotion=em, posename=ps, open=op, wide=wd if line else .5, face=face, x=x, y=y, vx=clamp(vx / 600, -1, 1),
+                blink=blink, lookx=lx, looky=ly, squash=antic, hold=key_at(keys, t, "hold", a.get("hold")), scale=float(key_at(keys, t, "scale", a.get("scale", 1))),
+                hidden=bool(key_at(keys, t, "hidden", a.get("hidden", False))), before=before, after=after)
+
+
+def head_xy(spec, a):
+    bw, bh, hs = BUILD.get(spec.get("build", "adult"), BUILD["adult"])
+    k = a.get("scale", 1)
+    return a["x"], GROUND + a.get("y", 0) - (235 * bh + 300 * (.72 + .28 * bh) + 160) * k, k
+
+
+def camera(film, sc, t, st):
+    s = [q for q in sc["S"] if q["t"] <= t + 1e-6]
+    s = s[-1] if s else sc["S"][0]
+    k = clamp((t - s["t"]) / max(.3, s["end"] - s["t"]))
+    kind = s.get("shot", "wide")
+    who = s.get("who")
+    names = [a["who"] for a in sc["A"]]
+    if who in names:
+        hx, hy, sc_ = head_xy(film["chars"].get(who, {}), st[who])
+    else:
+        hs = [head_xy(film["chars"].get(n, {}), st[n]) for n in names if not st[n]["hidden"]] or [(540, 800, 1)]
+        hx, hy, sc_ = sum(h[0] for h in hs) / len(hs), min(h[1] for h in hs), 1
+    face = st[who]["face"] if who in st else 0
+    if kind == "close":
+        z, x, y = 1.92 / max(.8, sc_), hx + face * 26, hy + 70
+    elif kind == "medium":
+        z, x, y = 1.34 / max(.8, sc_), hx + face * 40, hy + 210
+    elif kind == "two":
+        z, x, y = 1.1, hx, hy + 330
+    else:
+        xs = [st[n]["x"] for n in names if not st[n]["hidden"] and -100 < st[n]["x"] < 1180] or [540]
+        z = clamp(920 / (max(xs) - min(xs) + 340), 1.0, 1.2)
+        x, y = 540 if z < 1.02 else lerp(540, (max(xs) + min(xs)) / 2, .8), lerp(960, 1040, (z - 1) / .2)
+    if kind in ("close", "medium") and who in names and len(names) > 1:      # не резать соседа краем кадра пополам
+        o = min((st[n]["x"] - hx for n in names if n != who and not st[n]["hidden"]), key=abs, default=None)
+        if o is not None:
+            gap = W / 2 / z - (abs(o) - 175)
+            if 0 < gap:
+                x = hx - math.copysign(min(gap, 170), o)
+    z = float(s.get("zoom", z)) * (1 + float(s.get("push", .05)) * ease(k) * (-1 if s.get("pull") else 1))
+    x += float(s.get("pan", 0)) * (ease(k) - .5) + s.get("dx", 0)
+    y += s.get("dy", 0)
+    hh = H / 2 / z
+    y = min(y, 2150 - hh)
+    dt = t - s["t"]
+    rot = float(s.get("tilt", 0))
+    if s.get("shake"):
+        x += math.sin(t * 71) * 13 * s["shake"]; y += math.cos(t * 83) * 13 * s["shake"]
+    for f in sc.get("fx") or []:
+        if f["type"] in ("shake", "boom") and f.get("t", 0) <= t < f.get("t", 0) + f.get("dur", .5):
+            q = (1 - (t - f.get("t", 0)) / f.get("dur", .5)) * 24
+            x += math.sin(t * 90) * q; y += math.cos(t * 77) * q
+    if kind in ("close", "medium") and dt < .13:             # лёгкий «наезд» на склейке — монтаж живее
+        z *= 1 + .045 * (1 - dt / .13)
+    return x, y, z, rot, kind
+
+
+# ─────────────────────────────────────────────────────────── кадр
+class Painter:
+    def __init__(self, film):
+        self.f, self.cache, self.blurred, self.surf = film, {}, {}, skia.Surface(W, H)
+        st = film["style"]
+        self.post = STYLES.get(st, STYLES["classic"])["post"]
+        self.grain = None
+
+    def layers(self, sc):
+        key = (str(sc.get("bg", "room")), sc.get("time", "day"))
+        if key not in self.cache:
+            if len(self.cache) > 2:
+                self.cache.pop(next(iter(self.cache)))
+            style = self.f["style"]
+            K = .75
+            img = _image(key[0])
+            res = []
+            if img is not None:
+                res.append((.8, img, "img"))
+            else:
+                ext = EXT.get("bg_" + key[0])
+                ls = ext(style, key[1]) if ext else bg_layers(key[0], "classic" if style in ("stickman",) else style, key[1], sc["i"] + 3)
+                for par, fn in ls:
+                    s = skia.Surface(int((X1 - X0) * K), int((Y1 - Y0) * K))
+                    c = s.getCanvas(); c.clear(skia.ColorTRANSPARENT); c.scale(K, K); c.translate(-X0, -Y0)
+                    fn(c)
+                    res.append((par, s.makeImageSnapshot(), "layer"))
+            self.cache[key] = res
+        return self.cache[key]
+
+    def soft(self, sc, i, img, b):
+        """Размытый фон считается один раз на слой: размывать каждый кадр в 8 раз медленнее."""
+        key = (str(sc.get("bg", "room")), sc.get("time", "day"), i, b)
+        if key not in self.blurred:
+            if len(self.blurred) > 8:
+                self.blurred.pop(next(iter(self.blurred)))
+            s = skia.Surface(img.width() // 2, img.height() // 2)
+            c = s.getCanvas(); c.clear(skia.ColorTRANSPARENT)
+            q = b * .75 * .5 * img.width() / (X1 - X0) / .75
+            c.drawImageRect(img, skia.Rect.MakeWH(s.width(), s.height()), skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kLinear),
+                            skia.Paint(ImageFilter=skia.ImageFilters.Blur(q, q, skia.TileMode.kClamp)))
+            self.blurred[key] = s.makeImageSnapshot()
+        return self.blurred[key]
+
+    def draw(self, T):
+        f = self.f
+        T = min(max(0, T), max(0, f["total"] - 1e-3))
+        sc = next((s for s in f["scenes"] if s["t0"] <= T < s["t0"] + s["dur"]), f["scenes"][-1])
+        t = T - sc["t0"]
+        c = self.surf.getCanvas()
+        c.save(); c.clear(skia.ColorWHITE)
+        st = {a["who"]: actor_state(sc, a, t, f["fps"], i + sc["i"]) for i, a in enumerate(sc["A"])}
+        x, y, z, rot, kind = camera(f, sc, t, st)
+        style = f["style"]
+        blur = {"close": 5, "medium": 3}.get(kind, 0) if style not in ("doodle", "flat", "comic", "pixel", "stickman", "cutout") else 0
+        smp = skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kNone)
+        for li, (par, img, how) in enumerate(self.layers(sc)):
+            zz = 1 + (z - 1) * (.55 + .45 * par)
+            c.save(); c.translate(W / 2, H / 2); c.rotate(rot); c.scale(zz, zz)
+            px, py = 540 + (x - 540) * par, 960 + (y - 960) * (.6 + .4 * par)
+            c.translate(-px, -py)
+            p = skia.Paint(AntiAlias=True)
+            if blur and par < .97:
+                img = self.soft(sc, li, img, blur)
+            r = skia.Rect.MakeLTRB(X0, Y0, X1, Y1)
+            if how == "img":
+                k = max(1500 / img.width(), 2500 / img.height())
+                r = skia.Rect.MakeXYWH(540 - img.width() * k / 2, 960 - img.height() * k / 2, img.width() * k, img.height() * k)
+            c.drawImageRect(img, r, smp, p)
+            c.restore()
+        c.save(); c.translate(W / 2, H / 2); c.rotate(rot); c.scale(z, z); c.translate(-x, -y)
+        b = Brush(c, style)
+        for p in sc.get("props") or []:
+            if p.get("t", 0) <= t < p.get("until", 1e9) and not p.get("front"):
+                c.save(); c.translate(p.get("x", 540), GROUND + p.get("y", 0)); c.scale(p.get("scale", 1.6), p.get("scale", 1.6)); c.rotate(p.get("rot", 0)); draw_prop(b, p["type"], T); c.restore()
+        for i, a in sorted(enumerate(sc["A"]), key=lambda q: st[q[1]["who"]]["y"]):
+            q = st[a["who"]]
+            if q["hidden"]:
+                continue
+            c.save(); c.translate(q["x"], GROUND + q["y"]); c.scale(q["scale"], q["scale"])
+            draw_char(c, f["chars"].get(a["who"], {}), q, style, T, i * 1.7 + sc["i"])
+            c.restore()
+        for p in sc.get("props") or []:
+            if p.get("t", 0) <= t < p.get("until", 1e9) and p.get("front"):
+                c.save(); c.translate(p.get("x", 540), GROUND + p.get("y", 0)); c.scale(p.get("scale", 1.6), p.get("scale", 1.6)); draw_prop(b, p["type"], T); c.restore()
+        world = [g for g in (sc.get("fx") or []) if g.get("who") in st or g["type"] == "dust"]
+        for g in world:
+            u = t - g.get("t", 0)
+            if 0 <= u < g.get("dur", 1.4):
+                w = g.get("who") if g.get("who") in st else None
+                hx, hy, _ = head_xy(f["chars"].get(w, {}), st[w]) if w else (540, 800, 1)
+                draw_fx(c, b, g, u, g.get("dur", 1.4), hx, hy)
+        c.restore()
+        # свет: тон времени суток, виньетка
+        tint = {"night": ("#2a3f9e", .20), "evening": ("#ff7a3c", .13), "morning": ("#ffc27a", .10)}.get(sc.get("time", "day"))
+        if tint:
+            c.drawRect(skia.Rect.MakeWH(W, H), skia.Paint(Color=C4(*tint), BlendMode=skia.BlendMode.kSrcOver))
+        for g in sc.get("fx") or []:
+            u = t - g.get("t", 0)
+            if g not in world and g["type"] != "shake" and 0 <= u < g.get("dur", 1.4):
+                draw_fx(c, b, g, u, g.get("dur", 1.4))
+        if style not in ("flat", "doodle", "cutout", "stickman"):
+            c.drawRect(skia.Rect.MakeWH(W, H), rgrad(W / 2, H * .46, H * .72, ["#140a28", "#140a28", "#140a28"], [0, 0, .42]))
+        # переход между сценами
+        tr = sc.get("transition", "cut" if sc["i"] % 3 else "wipe")
+        if sc["i"] > 0 and t < .22 and tr == "wipe":
+            k = ease(t / .22)
+            c.drawRect(skia.Rect.MakeXYWH(W * k * 1.15, 0, W * 1.2, H), fill("#ffd23f")); c.drawRect(skia.Rect.MakeXYWH(W * k * 1.15 + 90, 0, W * 1.2, H), fill("#1a1022"))
+        c.restore()
+        self.posts(c)
+        self.titles(c, sc, t, T)
+        return self.surf
+
+    def posts(self, c):
+        p = self.post
+        if not p:
+            return
+        full = skia.Rect.MakeWH(W, H)
+        if p in ("bloom", "neon"):
+            im = self.surf.makeImageSnapshot()
+            q = skia.Paint(Alphaf=.20 if p == "bloom" else .5, BlendMode=skia.BlendMode.kScreen, ImageFilter=skia.ImageFilters.Blur(22, 22, skia.TileMode.kClamp))
+            c.drawImageRect(im, full, skia.SamplingOptions(skia.FilterMode.kLinear), q)
+            if p == "neon":
+                c.drawRect(full, skia.Paint(Shader=skia.GradientShader.MakeLinear([skia.Point(0, 0), skia.Point(W, H)], [C4("#ff2bd6", .34), C4("#1a2bff", .30), C4("#00e5ff", .30)]), BlendMode=skia.BlendMode.kHardLight))
+        elif p == "noir":
+            m = [.36, .60, .12, 0, -.05] * 3 + [0, 0, 0, 1, 0]
+            m = [v * 1.18 if i % 5 < 3 and i < 15 else v for i, v in enumerate(m)]
+            im = self.surf.makeImageSnapshot()
+            c.drawImageRect(im, full, skia.SamplingOptions(), skia.Paint(ColorFilter=skia.ColorFilters.Matrix(m)))
+        elif p == "pixel":
+            im = self.surf.makeImageSnapshot()
+            s = skia.Surface(W // 9, H // 9)
+            s.getCanvas().drawImageRect(im, skia.Rect.MakeWH(W // 9, H // 9), skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kLinear))
+            a = s.makeImageSnapshot().toarray(colorType=skia.kRGBA_8888_ColorType)
+            a[..., :3] = np.clip((a[..., :3].astype(int) + 14) // 28 * 28, 0, 255)
+            c.drawImageRect(skia.Image.fromarray(a.copy(), colorType=skia.kRGBA_8888_ColorType), full, skia.SamplingOptions())
+        else:
+            if self.grain is None:
+                r = np.random.default_rng(3)
+                s = skia.Surface(W, H); g = s.getCanvas(); g.clear(skia.ColorTRANSPARENT)
+                if p == "halftone":
+                    for iy in range(H // 16 + 1):
+                        for ix in range(W // 16 + 1):
+                            k = clamp((iy * 16 / H - .28) * 1.1)
+                            if k > .05:
+                                g.drawCircle(ix * 16 + (iy % 2) * 8, iy * 16, 5.6 * k, fill("#1a1022", .20))
+                else:
+                    n = r.normal(0, 1, (H // 2, W // 2)); n = np.repeat(np.repeat(n, 2, 0), 2, 1)
+                    k = np.zeros((H, W, 4), np.uint8); k[..., 3] = np.clip(np.abs(n) * (15 if p == "paper" else 20), 0, 60)
+                    k[..., :3] = np.where(n[..., None] > 0, 255, 40) * (k[..., 3:4] / 255)
+                    g.drawImage(skia.Image.fromarray(k, colorType=skia.kRGBA_8888_ColorType), 0, 0)
+                    if p == "watercolor":
+                        for _ in range(26):
+                            x, y, q = r.uniform(0, W), r.uniform(0, H), r.uniform(160, 420)
+                            g.drawCircle(x, y, q, rgrad(x, y, q, ["#fffaf0", "#fffaf0", "#fffaf0"], [.02, .13, 0]))
+                self.grain = s.makeImageSnapshot()
+            c.drawImage(self.grain, 0, 0)
+
+    def titles(self, c, sc, t, T):
+        f = self.f
+        if f.get("hook") and T < 2.2:
+            k = back(clamp(T * 5)) * (1 - clamp((T - 1.95) * 5))
+            words, rows, cur = str(f["hook"]).upper().split(), [], ""
+            for w in words:
+                if cur and text_w(cur + " " + w, 92) > 900:
+                    rows.append(cur); cur = w
+                else:
+                    cur = (cur + " " + w).strip()
+            rows.append(cur)
+            c.save(); c.translate(W / 2, 300); c.scale(max(.01, k), max(.01, k)); c.rotate(-3)
+            for i, r in enumerate(rows[:3]):
+                w = text_w(r, 92) + 64
+                c.drawPath(rrect(-w / 2, i * 124 - 92, w, 122, 24), fill("#ffd23f")); text_out(c, r, 0, i * 124, 92, "#1a1022", 0)
+            c.restore()
+        if not f.get("subs", True):
+            return
+        l = next((q for q in sc["L"] if q["start"] <= t < q["end"] + .12 and q.get("text")), None)
+        if not l:
+            return
+        ws = l["text"].replace("\n", " ").split()
+        tot = sum(len(w) + 1.6 for w in ws)
+        chunks, cur = [], []
+        for w in ws:                                     # по 2–4 слова: коротко и крупно
+            if cur and (len(cur) >= 4 or sum(len(q) for q in cur) + len(w) > 17):
+                chunks.append(cur); cur = []
+            cur.append(w)
+            if w[-1] in ".!?…" and len(cur) > 1:
+                chunks.append(cur); cur = []
+        if cur:
+            chunks.append(cur)
+        u = (t - l["start"]) / max(.1, l["end"] - l["start"]) * tot
+        acc = 0.0
+        for ch in chunks:
+            n = sum(len(w) + 1.6 for w in ch)
+            if u < acc + n or ch is chunks[-1]:
+                size = 88
+                txt = " ".join(ch).upper()
+                while text_w(txt, size) > 960 and size > 50:
+                    size -= 4
+                k = lerp(.86, 1, back(clamp((u - acc) / max(1, tot) * (l["end"] - l["start"]) / .13)))
+                c.save(); c.translate(W / 2, 1500); c.scale(k, k)
+                x, a2 = -text_w(txt, size) / 2, acc
+                for w in ch:
+                    on = a2 <= u < a2 + len(w) + 1.6
+                    text_out(c, w.upper(), x, 0, size, "#ffe14d" if on else "#ffffff", 13, center=False)
+                    x += text_w(w.upper() + " ", size); a2 += len(w) + 1.6
+                c.restore()
+                break
+            acc += n
+
+
+# ─────────────────────────────────────────────────────────── звук: музыка и эффекты без авторских прав (синтез)
+SR = 44100
+
+
+def tone(f, d, a=.01, r=.2, kind="pluck"):
+    n = int(SR * d); t = np.arange(n) / SR
+    if kind == "pluck":
+        s = sum(np.sin(2 * np.pi * f * k * t) * np.exp(-t * (3.2 + 2.6 * k)) / k for k in (1, 2, 3, 4))
+    elif kind == "bass":
+        s = (np.sin(2 * np.pi * f * t) + .35 * np.sin(4 * np.pi * f * t)) * np.exp(-t * 3.4)
+    elif kind == "pad":
+        s = sum(np.sin(2 * np.pi * f * k * t) for k in (1, 1.004, .996, 2.001)) / 3.4
+        e = np.minimum(1, t / .35) * np.minimum(1, (d - t) / .5); s = s * np.clip(e, 0, 1)
+    else:
+        s = np.sin(2 * np.pi * f * t) * np.exp(-t * 6)
+    e = np.minimum(1, t / max(1e-3, a)) * np.minimum(1, (d - t) / max(1e-3, min(r, d / 2)))
+    return s * np.clip(e, 0, 1)
+
+
+def add(buf, s, t, g=1.0):
+    i = int(t * SR)
+    if 0 <= i < len(buf):
+        n = min(len(s), len(buf) - i)
+        buf[i:i + n] += s[:n] * g
+
+
+def make_music(mood, dur, seed=1):
+    r = np.random.default_rng(seed)
+    bpm = {"fun": 118, "chill": 84, "sad": 66, "tense": 96, "epic": 104, "sneaky": 92}.get(mood, 110)
+    prog = {"fun": [(0, 4, 7), (7, 11, 14), (9, 12, 16), (5, 9, 12)], "chill": [(0, 4, 11), (9, 12, 16), (5, 9, 16), (7, 11, 14)],
+            "sad": [(9, 12, 16), (5, 9, 12), (0, 4, 7), (7, 11, 14)], "tense": [(9, 12, 16), (9, 13, 15), (8, 11, 14), (9, 12, 15)],
+            "epic": [(9, 12, 16), (5, 9, 12), (0, 4, 7), (7, 11, 14)], "sneaky": [(9, 12, 16), (9, 12, 16), (2, 5, 9), (4, 8, 11)]}.get(mood, [(0, 4, 7), (5, 9, 12)])
+    beat, buf = 60 / bpm, np.zeros(int((dur + 2) * SR), np.float64)
+    hz = lambda n: 130.81 * 2 ** (n / 12)
+    noise = r.normal(0, 1, SR)
+    t, bar = 0.0, 0
+    while t < dur + 1:
+        ch = prog[bar % len(prog)]
+        if mood in ("chill", "sad", "epic", "tense"):
+            for n in ch:
+                add(buf, tone(hz(n), beat * 4.2, kind="pad"), t, .10)
+        for i in range(8):
+            u = t + i * beat / 2
+            if mood in ("fun", "sneaky"):
+                if i % 2 == 1:
+                    for n in ch:
+                        add(buf, tone(hz(n + 12), .22, kind="pluck"), u, .10)
+                if r.random() < .55:
+                    add(buf, tone(hz(int(r.choice(ch)) + 24), .4, kind="pluck"), u, .11)
+            elif mood in ("chill", "sad"):
+                add(buf, tone(hz(ch[[0, 1, 2, 1, 0, 2, 1, 2][i]] + 12), .9, kind="pluck"), u, .12)
+            elif i % 2 == 0 or mood == "epic":
+                add(buf, tone(hz(ch[0]), .25, kind="bass"), u, .20)
+            if i in (0, 4) or (mood == "fun" and i == 3):
+                add(buf, tone(hz(ch[0] - 12), .5, kind="bass"), u, .30)
+            if mood in ("fun", "epic", "sneaky"):
+                if i in (0, 4):
+                    k = np.arange(int(.16 * SR)) / SR; add(buf, np.sin(2 * np.pi * (48 * k + 9 * (1 - np.exp(-k * 32)))) * np.exp(-k * 19), u, .42)
+                if i in (2, 6):
+                    k = np.arange(int(.10 * SR)) / SR; add(buf, noise[:len(k)] * np.exp(-k * 42), u, .085)
+                k = np.arange(int(.03 * SR)) / SR; add(buf, np.diff(noise[:len(k) + 1]) * np.exp(-k * 160), u, .03)
+        t += beat * 4; bar += 1
+    buf = buf[:int(dur * SR)]
+    n = min(len(buf), int(1.2 * SR)); buf[-n:] *= np.linspace(1, 0, n)
+    return buf / (np.abs(buf).max() + 1e-9) * .8
+
+
+def make_sfx(name):
+    r = np.random.default_rng(7)
+    k = lambda d: np.arange(int(d * SR)) / SR
+    if name == "pop":
+        t = k(.12); return np.sin(2 * np.pi * (420 * t + 1900 * t * t)) * np.exp(-t * 32)
+    if name in ("whoosh", "slide"):
+        t = k(.42); n = r.normal(0, 1, len(t)); n = np.convolve(n, np.ones(24) / 24, "same"); e = np.sin(np.pi * t / t[-1]) ** 2
+        return n * e * 2.4 if name == "whoosh" else np.sin(2 * np.pi * (900 * t - 780 * t * t)) * e * .5
+    if name == "boing":
+        t = k(.6); return np.sin(2 * np.pi * (190 * t + 9 * np.sin(2 * np.pi * 9 * t))) * np.exp(-t * 5)
+    if name in ("ding", "tada", "magic", "sad"):
+        seq = {"ding": [(0, 1318)], "tada": [(0, 523), (.11, 659), (.22, 784), (.33, 1046)], "magic": [(i * .05, 900 * 1.122 ** i) for i in range(9)], "sad": [(0, 392), (.26, 370), (.52, 349), (.78, 311)]}[name]
+        out = np.zeros(int(1.7 * SR))
+        for u, f in seq:
+            add(out, tone(f, .8, kind="pluck"), u, .6)
+        return out
+    if name in ("thud", "hit"):
+        t = k(.3); s = np.sin(2 * np.pi * (46 * t + 10 * (1 - np.exp(-t * 28)))) * np.exp(-t * 13)
+        return s + (r.normal(0, 1, len(t)) * np.exp(-t * 55) * .6 if name == "hit" else 0)
+    if name == "scream":
+        t = k(.5); return np.sin(2 * np.pi * (700 * t + 340 * t * t + 5 * np.sin(2 * np.pi * 22 * t))) * np.sin(np.pi * t / t[-1]) * .5
+    t = k(.04); return r.normal(0, 1, len(t)) * np.exp(-t * 130)
+
+
+FX_SFX = {"boom": "hit", "exclaim": "pop", "question": "pop", "shake": "thud", "flash": "whoosh", "hearts": "magic", "sparkles": "magic", "confetti": "tada", "speedlines": "whoosh", "stars": "ding", "anger": "thud"}
+
+
+def mix_audio(film, movie, root, out):
+    n = int((film["total"] + .05) * SR)
+    voice, fxb = np.zeros(n), np.zeros(n)
+    for f, t, g in film["audio"]:
+        a = load_audio(f, SR).astype(np.float64)
+        m = np.sqrt(np.mean(a[np.abs(a) > .01] ** 2)) if (np.abs(a) > .01).any() else 1
+        add(voice, a * min(4, .16 / (m + 1e-9)), t, g)
+    for sc in film["scenes"]:
+        for s in sc.get("sfx") or []:
+            nm = s.get("name") or s.get("file") or "pop"
+            a = make_sfx(nm) if nm in SFX else load_audio(root / nm, SR).astype(np.float64)
+            add(fxb, a, sc["t0"] + float(s.get("t", 0)), .28 * float(s.get("volume", 1)))
+        for g in sc.get("fx") or []:
+            if g["type"] in FX_SFX and not g.get("mute"):
+                add(fxb, make_sfx(FX_SFX[g["type"]]), sc["t0"] + float(g.get("t", 0)), .22)
+        if sc["i"] and sc.get("transition", "cut" if sc["i"] % 3 else "wipe") == "wipe":
+            add(fxb, make_sfx("whoosh"), max(0, sc["t0"] - .08), .16)
+    mus = movie.get("music", "fun")
+    if mus and mus != "none":
+        a = make_music(mus, film["total"], len(film["scenes"])) if mus in MOODS else load_audio(root / mus, SR).astype(np.float64)
+        if len(a):
+            a = np.tile(a, n // len(a) + 1)[:n]
+            hop = 1024                                    # музыка сама приглушается под голосом
+            env = np.array([np.sqrt(np.mean(voice[i:i + hop] ** 2)) for i in range(0, n, hop)])
+            d = np.where(env > .012, .30, 1.0); q = np.ones(len(d)); v = 1.0
+            for i in range(len(d)):
+                v += (d[i] - v) * (.5 if d[i] < v else .07); q[i] = v
+            g = np.interp(np.arange(n), np.arange(len(q)) * hop, q)
+            m = np.sqrt(np.mean(a ** 2)) + 1e-9
+            voice = voice + a / m * .052 * g * float(movie.get("music_volume", 1))
+    s = np.tanh((voice + fxb) * 1.15)
+    raw = out.with_suffix(".f32")
+    s.astype(np.float32).tofile(raw)
+    r = subprocess.run([ffmpeg(), "-y", "-v", "error", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", str(raw), "-af", "loudnorm=I=-14:TP=-1.2:LRA=9,aresample=48000", "-ac", "2", str(out)], capture_output=True, text=True, creationflags=NOWIN)
+    raw.unlink(missing_ok=True)
+    if r.returncode:
+        raise SystemExit("звук: " + r.stderr[-400:])
+
+
+# ─────────────────────────────────────────────────────────── рендер
+def load(path):
+    global ROOT
+    p = Path(path).resolve()
+    ROOT = p.parent
+    movie = json.loads(p.read_text(encoding="utf-8-sig"))
+    e = ROOT / "ext.py"
+    if e.exists():
+        sp = importlib.util.spec_from_file_location("movie_ext", e)
+        m = importlib.util.module_from_spec(sp)
+        for k, v in globals().items():                    # в ext.py доступны все кисти движка без импорта
+            if not k.startswith("__"):
+                setattr(m, k, v)
+        sp.loader.exec_module(m)
+        EXT.update({k: getattr(m, k) for k in dir(m) if k.startswith(("prop_", "bg_", "acc_"))})
+    return movie, ROOT
+
+
+def encoder():
+    for v in (["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "19", "-b:v", "0"],):
+        r = subprocess.run([ffmpeg(), "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=320x640:d=0.2", *v, "-f", "null", "-"], capture_output=True, creationflags=NOWIN)
+        if r.returncode == 0:
+            return v
+    return ["-c:v", "libx264", "-preset", "medium", "-crf", "17"]
+
+
+def chunk(path, a, b, out, enc):
+    movie, root = load(path)
+    film = build(movie, root)
+    pt = Painter(film)
+    p = subprocess.Popen([ffmpeg(), "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{W}x{H}", "-r", str(film["fps"]), "-i", "-",
+                          *enc, "-pix_fmt", "yuv420p", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-vf", "scale=out_color_matrix=bt709", str(out)], stdin=subprocess.PIPE, creationflags=NOWIN)
+    for i in range(a, b):
+        p.stdin.write(frame_bytes(pt.draw(i / film["fps"])))
+    p.stdin.close()
+    if p.wait():
+        raise SystemExit("кодирование не удалось")
+
+
+def frame_bytes(surf):
+    return surf.makeImageSnapshot().toarray(colorType=skia.kRGBA_8888_ColorType).tobytes()
+
+
+def render(path, out, workers=0):
+    movie, root = load(path)
+    film = build(movie, root)
+    n = max(1, int(film["total"] * film["fps"]))
+    tmp = Path(tempfile.mkdtemp(prefix="toon_", dir=str(Path(out).resolve().parent)))
+    try:
+        enc = encoder()
+        w = workers or max(1, min(6, (os.cpu_count() or 2) - 1))
+        if "h264_nvenc" in enc:
+            w = min(w, 3)                                 # у домашних видеокарт ограничено число одновременных кодирований
+        w = min(w, max(1, n // 45))
+        cut = [n * i // w for i in range(w + 1)]
+        ps = [subprocess.Popen([sys.executable, __file__, "_chunk", str(path), "--a", str(cut[i]), "--b", str(cut[i + 1]), "--out", str(tmp / f"p{i}.mp4"), "--enc", json.dumps(enc)], creationflags=NOWIN) for i in range(w)]
+        bad = [p.wait() for p in ps]
+        if any(bad):
+            raise SystemExit("рендер не удался — смотри ошибку выше")
+        mix_audio(film, movie, root, tmp / "a.wav")
+        (tmp / "l.txt").write_text("".join(f"file '{(tmp / f'p{i}.mp4').as_posix()}'\n" for i in range(w)), encoding="utf-8")
+        r = subprocess.run([ffmpeg(), "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(tmp / "l.txt"), "-i", str(tmp / "a.wav"), "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", str(out)], capture_output=True, text=True, creationflags=NOWIN)
+        if r.returncode:
+            raise SystemExit("сборка: " + r.stderr[-400:])
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print(f"готово: {out} · {film['total']:.1f} с · {len(film['scenes'])} сцен · {sum(len(s['S']) for s in film['scenes'])} планов")
+
+
+def save_png(surf, out, scale=1.0):
+    im = surf.makeImageSnapshot()
+    if scale != 1:
+        s = skia.Surface(int(im.width() * scale), int(im.height() * scale))
+        s.getCanvas().drawImageRect(im, skia.Rect.MakeWH(s.width(), s.height()), skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kLinear)); im = s.makeImageSnapshot()
+    im.save(str(out), skia.kJPEG if str(out).lower().endswith((".jpg", ".jpeg")) else skia.kPNG)
+
+
+def sheet(film, out):
+    ts = [sc["t0"] + min(s["end"] - .05, s["t"] + min(.75, (s["end"] - s["t"]) * .55)) for sc in film["scenes"] for s in sc["S"]][:40]
+    cols = min(6, max(3, math.ceil(math.sqrt(len(ts) * 1.8)))); rows = math.ceil(len(ts) / cols)
+    w, h = 300, 533
+    s = skia.Surface(cols * (w + 8), rows * (h + 34)); c = s.getCanvas(); c.clear(C4("#17131f"))
+    pt = Painter(film)
+    for i, t in enumerate(ts):
+        x, y = i % cols * (w + 8), i // cols * (h + 34)
+        c.drawImageRect(pt.draw(t).makeImageSnapshot(), skia.Rect.MakeXYWH(x, y, w, h), skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kLinear))
+        text_out(c, f"{t:.1f} c", x + 40, y + h + 26, 22, "#fff", 0)
+    s.makeImageSnapshot().save(str(out), skia.kPNG)
+    print(f"раскадровка: {out} · планов {len(ts)}")
+
+
+def cover(film, t, text, out):
+    """Обложка: самый яркий кадр без субтитров + крупный крючок в 1–3 строки."""
+    f = dict(film, subs=False, hook=None, scenes=[dict(s, fx=[x for x in s.get("fx") or [] if x["type"] not in ("boom", "flash")]) for s in film["scenes"]])
+    s = Painter(f).draw(t)
+    c = s.getCanvas()
+    rows, cur, size = [], "", 190
+    words = (text or "").upper().split()
+    while words and size > 90 and max(text_w(w, size) for w in words) > 960:
+        size -= 6
+    for w in words:
+        if cur and text_w(cur + " " + w, size) > 960:
+            rows.append(cur); cur = w
+        else:
+            cur = (cur + " " + w).strip()
+    rows = (rows + [cur])[:3] if words else []
+    if rows:
+        top = 1920 - 330 - size * 1.02 * (len(rows) - 1)
+        c.drawRect(skia.Rect.MakeLTRB(0, top - size * 1.6, W, H), skia.Paint(Shader=skia.GradientShader.MakeLinear(
+            [skia.Point(0, top - size * 1.6), skia.Point(0, top + size)], [C4("#0c0618", 0), C4("#0c0618", .62)])))
+        for i, q in enumerate(rows):
+            text_out(c, q, W / 2, top + i * size * 1.02, size, "#ffe14d" if i == len(rows) - 1 else "#ffffff", 20)
+    save_png(s, out)
+    print(f"обложка: {out}")
+
+
+def chars_sheet(film, out):
+    em = ["neutral", "happy", "angry", "scared", "sad", "smug"]
+    ps = ["idle", "explain", "point", "scared", "sad", "hips"]
+    names = list(film["chars"]) or ["герой"]
+    w, h = 330, 560
+    s = skia.Surface(w * len(em), h * len(names)); c = s.getCanvas(); c.clear(C4("#efe9dd"))
+    for j, n in enumerate(names):
+        for i, e in enumerate(em):
+            c.save(); c.translate(i * w + w / 2, (j + 1) * h - 36); c.scale(.56, .56)
+            draw_char(c, film["chars"].get(n, {}), dict(emo=anim_params(e), pose=pose_params(ps[i], 1), emotion=e, posename=ps[i], open=.5 if e == "angry" else 0, wide=.6), film["style"], .4, j); c.restore()
+        text_out(c, str(n), 90, j * h + 40, 30, "#2b2140", 0)
+    s.makeImageSnapshot().save(str(out), skia.kPNG)
+    print(f"персонажи: {out}")
+
+
+def check(movie, root):
+    er, tip = [], []
+    ch = movie.get("chars") or {}
+    if movie.get("style", "classic") not in STYLES:
+        er.append(f"style: нет «{movie.get('style')}», есть: {', '.join(STYLES)}")
+    if movie.get("music", "fun") not in MOODS + ("none", None) and not (root / str(movie.get("music"))).exists():
+        er.append(f"music: файла нет; встроенная: {', '.join(MOODS)}")
+    for n, s in ch.items():
+        for k, ok in (("kind", KINDS), ("hair", HAIR), ("build", tuple(BUILD))):
+            if s.get(k) and s[k] not in ok:
+                er.append(f"персонаж «{n}»: {k}=«{s[k]}» нет, есть: {', '.join(ok)}")
+        for a in s.get("acc", []):
+            if a not in ACCS and "acc_" + a not in EXT:
+                er.append(f"персонаж «{n}»: аксессуара «{a}» нет, есть: {', '.join(ACCS)}")
+    sc = movie.get("scenes") or []
+    if not sc:
+        er.append("scenes: пусто")
+    bgs = set()
+    for i, s in enumerate(sc, 1):
+        bg = str(s.get("bg", "room")); bgs.add(bg)
+        if bg not in BGS and "bg_" + bg not in EXT and not (root / bg).exists():
+            er.append(f"сцена {i}: фона «{bg}» нет, есть: {', '.join(BGS)} (или картинка, или bg_{bg} в ext.py)")
+        who = {a.get("who") for a in s.get("actors") or []}
+        for w in who:
+            if w not in ch:
+                er.append(f"сцена {i}: персонаж «{w}» не описан в chars")
+        for l in s.get("lines") or []:
+            if l.get("who") not in who and not l.get("offscreen"):
+                er.append(f"сцена {i}: говорит «{l.get('who')}», но его нет в actors (голос за кадром — offscreen: true)")
+            if l.get("audio") and not (root / l["audio"]).exists():
+                er.append(f"сцена {i}: нет звука {l['audio']}")
+            if l.get("emotion") and l["emotion"] not in EMO:
+                er.append(f"сцена {i}: эмоции «{l['emotion']}» нет, есть: {', '.join(EMO)}")
+            if l.get("pose") and l["pose"] not in POSES:
+                er.append(f"сцена {i}: позы «{l['pose']}» нет, есть: {', '.join(POSES)}")
+            if len(l.get("text", "").split()) > 16:
+                tip.append(f"сцена {i}: реплика длиннее 16 слов — разбей или сократи")
+        for a in s.get("actors") or []:
+            for k in a.get("keys", []):
+                if k.get("pose") and k["pose"] not in POSES:
+                    er.append(f"сцена {i}: позы «{k['pose']}» нет, есть: {', '.join(POSES)}")
+                if k.get("emotion") and k["emotion"] not in EMO:
+                    er.append(f"сцена {i}: эмоции «{k['emotion']}» нет, есть: {', '.join(EMO)}")
+        for f in s.get("fx") or []:
+            if f.get("type") not in FX:
+                er.append(f"сцена {i}: эффекта «{f.get('type')}» нет, есть: {', '.join(FX)}")
+        for f in s.get("sfx") or []:
+            nm = str(f.get("name") or f.get("file") or "")
+            if nm not in SFX and not (root / nm).is_file():
+                er.append(f"сцена {i}: звука «{nm}» нет, есть: {', '.join(SFX)} (или файл)")
+    if er:
+        return er, tip
+    film = build(movie, root)
+    ems = {l.get("emotion") for s in film["scenes"] for l in s["L"]} - {None, "neutral"}
+    if len(ems) < 3:
+        tip.append("мало разных эмоций в репликах — персонажи будут «деревянными»; поставь каждой реплике свою emotion")
+    if len(bgs) == 1 and film["total"] > 25:
+        tip.append("весь ролик в одном месте — добавь хотя бы одну смену фона или времени суток")
+    if not any(s.get("fx") for s in sc):
+        tip.append("нет ни одного эффекта — подчеркни удары, испуг и шутки (fx: shake, exclaim, boom, speedlines…)")
+    if not any(k.get("x") is not None for s in sc for a in s.get("actors") or [] for k in a.get("keys", [])):
+        tip.append("никто не ходит — добавь хотя бы один вход/уход/пробежку (keys с x)")
+    first = film["scenes"][0]
+    if first["L"] and first["L"][0]["start"] > 1.2:
+        tip.append("первая реплика позже 1,2 с — зритель уйдёт; начни раньше")
+    for s in film["scenes"]:
+        if s["dur"] > 11 and len(s["S"]) < 3:
+            tip.append(f"сцена {s['i'] + 1}: {s['dur']:.0f} с почти без смены планов — раздели или добавь shots")
+    print(f"длительность {film['total']:.1f} с · сцен {len(film['scenes'])} · планов {sum(len(s['S']) for s in film['scenes'])} · реплик {sum(len(s['L']) for s in film['scenes'])}")
+    return er, tip
+
+
+DOCS = f"""# movie.json — весь мультик в одном файле (время — секунды от начала СЦЕНЫ; экран 1080×1920)
+{{
+ "style": "{' | '.join(STYLES)}",
+ "hook": "короткая фраза-крючок на экране в первые 2 секунды (по желанию)",
+ "music": "{' | '.join(MOODS)} | none | файл.mp3",   "music_volume": 1, "subs": true,
+ "chars": {{ "Имя": {{
+     "kind": "{' | '.join(KINDS)}",
+     "build": "{' | '.join(BUILD)}",
+     "skin": "#hex", "hair": "{' | '.join(HAIR)}", "hair_color": "#hex", "eye_color": "#hex", "eyes": "big|small", "lashes": true,
+     "top": "#hex", "bottom": "#hex", "shoes": "#hex", "sleeves": "long|short", "pattern": "stripes|dots|hoodie|suit|heart|star", "pattern_color": "#hex",
+     "acc": [{', '.join(ACCS)}],  "cap|scarf|cape|bow|tie|glasses|beanie": "#hex — цвет вещи" }} }},
+ "scenes": [ {{
+     "bg": "{' | '.join(BGS)} | картинка.png",  "time": "day | morning | evening | night",
+     "actors": [ {{ "who": "Имя", "x": 310, "face": 1, "scale": 1, "emotion": "neutral", "pose": "idle", "hold": "phone|cup|money|book|box|sword|flower|gift|pizza|ball|картинка.png",
+                   "keys": [ {{"t": 0, "x": -250}}, {{"t": 0.9, "x": 310, "pose": "hips", "emotion": "smug"}} ] }} ],
+     "lines": [ {{ "who": "Имя", "text": "Реплика", "audio": "voice/01.mp3", "emotion": "angry", "pose": "point", "pause": 0.3 }} ],
+     "shots": [ {{ "t": 0, "shot": "wide|two|medium|close", "who": "Имя", "push": 0.08, "tilt": 0, "shake": 0 }} ],
+     "props": [ {{ "type": "box", "x": 800, "y": 40, "scale": 1.6 }} ],
+     "fx": [ {{ "type": "exclaim", "t": 1.2, "dur": 1, "who": "Имя" }}, {{ "type": "boom", "t": 3, "text": "БАБАХ!" }} ],
+     "sfx": [ {{ "name": "boing", "t": 1.2 }} ],
+     "dur": 0, "tail": 0.55, "transition": "cut | wipe" }} ]
+}}
+эмоции: {', '.join(EMO)}
+позы: {', '.join(POSES)}
+эффекты fx: {', '.join(FX)} (с who — у головы персонажа, без who — на весь экран; звук к ним ставится сам)
+звуки sfx: {', '.join(SFX)} или файл
+
+Что движок делает САМ (не описывай это): губы по звуку реплики, моргание, дыхание, жесты под эмоцию, взгляд на говорящего, походку (если у keys меняется x:
+быстро — бег), смену планов и наезды камеры (если нет shots), размытие фона, субтитры по словам, музыку с приглушением под голос, громкость.
+Длина сцены = длина реплик + хвост; "dur" нужен только сцене без реплик. Вход/уход: x от -250 до 1330 за краем кадра.
+
+ext.py рядом с movie.json — свои предметы и фоны, доступны все функции движка:
+  def prop_kettle(c, b, t):            # начало координат — низ предмета, вверх — минус Y, размер ~150–250
+      b.shape(rrect(-70, -120, 140, 120, 40), "#e5484d")
+      b.limb([(70, -80), (120, -110), (130, -150)], 22, "#e5484d")
+  def bg_rooftop(style, time):         # слои [(параллакс 0..1, рисовалка(холст))], пол на y={GROUND}, x от {X0} до {X1}
+      return [(.3, lambda c: sky(c, time)), (1, lambda c: floor(c, {GROUND}, "#8a8fae", "#555a78"))]
+  def acc_monocle(c, b, t):            # аксессуар (в acc: ["monocle"]): координаты головы, центр (0,0), радиус ≈150, глаза на y≈0, x≈±66
+      b.outline(oval(80, 0, 62, 62), "#c9a227")
+Помощники: shape(контур, цвет), limb(точки, толщина, цвет), smooth/poly/oval/rrect/star/heart, fill/pen/grad/rgrad, tree/pine/house/sofa/table/lamp/plant/shelf/window/wall/floor/sky.
+"""
+
+
+def main():
+    try:
+        sys.stdout.reconfigure(encoding="utf-8"); sys.stderr.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("cmd", choices=["docs", "check", "chars", "sheet", "still", "cover", "render", "_chunk"])
+    p.add_argument("movie", nargs="?", default="movie.json")
+    p.add_argument("--out"); p.add_argument("--text", default=""); p.add_argument("--t", type=float, default=1); p.add_argument("--workers", type=int, default=0)
+    p.add_argument("--a", type=int, default=0); p.add_argument("--b", type=int, default=0); p.add_argument("--enc", default="[]")
+    a = p.parse_args()
+    if a.cmd == "docs":
+        print(DOCS)
+        return
+    if a.cmd == "_chunk":
+        return chunk(a.movie, a.a, a.b, a.out, json.loads(a.enc))
+    try:
+        movie, root = load(a.movie)
+    except (OSError, ValueError) as e:
+        sys.exit(f"не читается {a.movie}: {e}")
+    er, tip = check(movie, root)
+    for x in er:
+        print("ОШИБКА:", x)
+    for x in tip:
+        print("СОВЕТ:", x)
+    if er:
+        sys.exit(1)
+    if a.cmd == "check":
+        return print("ошибок нет")
+    film = build(movie, root)
+    if a.cmd == "chars":
+        chars_sheet(film, a.out or "chars.png")
+    elif a.cmd == "sheet":
+        sheet(film, a.out or "sheet.png")
+    elif a.cmd == "still":
+        save_png(Painter(film).draw(a.t), a.out or "frame.png"); print("кадр:", a.out or "frame.png")
+    elif a.cmd == "cover":
+        cover(film, a.t, a.text, a.out or "cover.jpg")
+    else:
+        render(a.movie, a.out or "final.mp4", a.workers)
+
+
+if __name__ == "__main__":
+    main()

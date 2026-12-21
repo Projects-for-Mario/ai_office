@@ -242,7 +242,7 @@ def work(path, out, budget, quality):
         if not cfg:
             w, h, sm = 1080, 1920, 64; tst = d / "test"; shutil.rmtree(tst, ignore_errors=True)
             log = run(plan(film, root, [(i, film["total"] * (i + .5) / 3) for i in range(3)], d, 540, 960, samples=32, engine="film"), d, tst)
-            gp = "GPU: None" not in log; tt = sorted(float(x.split()[2]) for x in log.splitlines() if x.startswith("FRAME"))[0]
+            gp = "GPU: None" not in log; tt = min(float(x.split()[2]) for x in log.splitlines() if x.startswith("FRAME "))
             cand = [("film", 1080, 1920, 64, 1), ("film", 810, 1440, 56, 1), ("film", 720, 1280, 40, 1), ("film", 720, 1280, 32, 2), ("film", 540, 960, 28, 2)]
             if quality == "fast" and gp:
                 cand = [("fast", 1080, 1920, 48, 1)]
@@ -281,7 +281,7 @@ def say(d, out):
     if not alive(s.get("pid")):
         print("рендер не запущен или прерван — выполни render ещё раз: готовые кадры сохранены"); return 2
     el = time.time() - s.get("started", time.time()); left = el / done * (tot - done) / 60 if done > 5 else s.get("est", 0) / 60
-    print(f"идёт: {s.get('state')} · кадров {done} из {tot} · осталось примерно {left:.0f} мин · " + (f"{c.get('w')}×{c.get('h')}, {'видеокарта' if s.get('gpu') else 'процессор (медленно)'}" if c else "измеряю скорость")); return 3
+    print(f"идёт: {s.get('state')} · кадров {done} из {tot} · " + (f"осталось примерно {max(1, left):.0f} мин · " if c else "") + (f"{c.get('w')}×{c.get('h')}, {'видеокарта' if s.get('gpu') else 'процессор (медленно)'}" if c else "измеряю скорость")); return 3
 
 
 DOCS = """# 3D-мультик: тот же movie.json, что у toon.py (поля, позы, эмоции, fx, sfx — см. toon.py docs), но картинку снимает Blender.

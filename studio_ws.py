@@ -185,8 +185,8 @@ def blender_exe() -> Path | None:
     d = BASE / "tools" / "blender"
     if not d.exists():
         return None
-    exe = "blender.exe" if os.name == "nt" else "blender"
-    return next((p for p in sorted(d.glob(f"*/{exe}"), reverse=True)), None) or (d / exe if (d / exe).exists() else None)
+    exe, own = ("blender.exe", "blender.cmd") if os.name == "nt" else ("blender", "blender.sh")
+    return next((p for p in sorted(d.glob(f"*/{exe}"), reverse=True)), None) or next((d / x for x in (exe, own) if (d / x).is_file()), None)
 
 
 BLENDER_GPU_PY = r'''"""Подключить видеокарту в Blender. В начале своего скрипта сцены:
@@ -307,6 +307,10 @@ _GPU_RENDER_DIRECTIVE = (
 
 
 STYLE_PRESETS = [
+    {"id": "real", "emoji": "🎥", "name": "Реалистичный 3D", "engine": "real",
+     "desc": "Кино-картинка: мех и волосы прядями, настоящая кожа, ткань и дерево, мягкий свет, глубина резкости, губы по голосу. Нужен Blender; с видеокартой ролик считается 30–90 минут, без неё — за ночь.",
+     "prompt": "Реалистичный 3D-мультфильм уровня кинотеатра: природные цвета, утренний или вечерний свет, крупные планы с живыми глазами, неторопливая камера, "
+               "юмор через игру и паузы. Мало героев (2–3), мало мест (1–3), зато каждый план красив."},
     {"id": "cartoon", "emoji": "🧊", "name": "Объёмный 3D", "engine": "blender",
      "desc": "Мягкий 3D-мультяшный стиль на видеокарте: большая голова, крупные глаза, toon-свет, тёплые цвета — как в анимационных студиях.",
      "prompt": "Объёмный мультяшный стиль (3D toon): мягкие округлые формы, большая голова, большие выразительные глаза, toon-материал с 2–3 ступенями тени, тёплый мягкий свет, 3–4 насыщенных цвета, лёгкий контур."},
@@ -375,7 +379,9 @@ def default_style(w: dict) -> str:
     """Стиль, когда владелец его не выбирал: рисованный мультик; 3D — только если этапы цеха сами написаны под Blender."""
     if not _blender_stages(w):
         return "classic"
-    return "studio2d" if any("2.5d" in (x.get("do") or "").lower() for x in w.get("stages", [])) else "cartoon"
+    if any("2.5d" in (x.get("do") or "").lower() for x in w.get("stages", [])):
+        return "studio2d"
+    return "cartoon" if w.get("id") and (hero_dir(w["id"]) / "hero.blend").exists() else "real"      # своя модель героя уже есть — не бросаем её
 
 
 def is_toon(w: dict) -> bool:
@@ -383,6 +389,17 @@ def is_toon(w: dict) -> bool:
     if not w.get("style_preset") and not _cartoon_strict(w):
         return False
     return _is_cartoon(w) and style_preset_of(w).get("engine") == "toon"
+
+
+def is_real(w: dict) -> bool:
+    """Цех снимает реалистичные 3D-мультики движком film3d.py (Blender)."""
+    if not w.get("style_preset") and not _cartoon_strict(w):
+        return False
+    return _is_cartoon(w) and style_preset_of(w).get("engine") == "real"
+
+
+def stage_timeout(w: dict) -> int:
+    return 5 * 3600 if is_real(w) else STAGE_TIMEOUT
 
 
 def _cartoon_strict(w: dict) -> bool:
@@ -405,7 +422,7 @@ def migrate_styles():
 
 
 def style_engine(w: dict) -> str:
-    """Движок выбранного стиля: 'blender' (видеокарта) или '2d' (процессор)."""
+    """Движок выбранного стиля: 'toon' (рисованный), 'real' (реалистичный 3D), 'blender' (сцены пишет сам ИИ) или '2d'."""
     if not w.get("style_preset") and not _cartoon_strict(w):
         return "2d"
     return style_preset_of(w).get("engine") or "2d"
@@ -446,11 +463,6 @@ def free_mem_mb() -> int:
 
 def builtin_tools() -> list[dict]:
     sp, tp, rd = studio_py(), tts_py(), remotion_dir()
-    ytpy = ""
-    try:
-        ytpy = str(O["_ytdlp_py"]())
-    except Exception:
-        pass
     return [
         {"id": "ffmpeg", "emoji": "🎞", "name": "Монтаж ffmpeg", "ok": bool(shutil.which("ffmpeg")),
          "what": "резка, склейка, масштаб 9:16, наложение звука/музыки/субтитров/картинок, ускорение, кадры",
@@ -459,15 +471,23 @@ def builtin_tools() -> list[dict]:
          "what": "рисование кадров (Pillow), анимация кадр за кадром, numpy, moviepy, requests",
          "how": f'"{sp}" — Python 3.11 студии с pillow, numpy, moviepy, requests, edge-tts, faster-whisper. '
                 f"Свои пакеты ставь только туда: \"{sp}\" -m pip install <пакет>."},
-        {"id": "toon", "emoji": "🎨", "name": "Мультяшный движок toon.py", "ok": sp.exists() and toon_ready(),
+        {"id": "toon", "emoji": "🎨", "name": "Рисованные мультики", "ok": sp.exists() and toon_ready() and bool(shutil.which("ffmpeg")),
          "what": "рисованные 2D-мультики целиком: персонажи (люди, звери, роботы) с мимикой, позами и губами по голосу, 17 фонов, "
                  "12 стилей, камера и смена планов, эффекты, субтитры по словам, музыка и звуки. Описываешь ролик в movie.json — движок рисует",
          "how": f'"{sp}" "{TOOLS / "toon.py"}" docs — полная инструкция; check | chars | sheet | render movie.json --out final.mp4'},
-        {"id": "voice", "emoji": "🎙", "name": "Озвучка edge-tts", "ok": sp.exists(),
-         "what": "живые голоса Microsoft (нужен интернет): ru-RU-DmitryNeural, ru-RU-SvetlanaNeural, ru-RU-DariyaNeural, "
-                 "uk-UA-OstapNeural, en-US-GuyNeural и др.; скорость и тон настраиваются",
-         "how": f'"{sp}" "{TOOLS / "tts.py"}" --text-file реплика.txt --voice ru-RU-DmitryNeural --rate +5% '
-                f"--pitch +0Hz --out реплика.mp3   (разные голоса = разные персонажи)"},
+        {"id": "real3d", "emoji": "🎥", "name": "Реалистичные 3D-мультики", "ok": bool(blender_exe()) and sp.exists() and toon_ready(),
+         "what": "тот же movie.json, что у toon.py, но картинку снимает Blender: герои с мехом, волосами и кожей, комнаты и улицы с настоящим светом, "
+                 "глубина резкости, губы по голосу. Режиссура, звук и субтитры — автоматически",
+         "how": f'"{sp}" "{TOOLS / "film3d.py"}" docs — инструкция; check | chars | sheet | render (в фоне) | wait movie.json --out final.mp4'},
+        {"id": "voice", "emoji": "🎙", "name": "Озвучка (живые голоса)", "ok": sp.exists() and (TOOLS / "voices" / "supertonic3" / "voice.bin").exists(),
+         "what": "10 студийных голосов без интернета (st_0…st_9) с эмоциями, голоса Microsoft (ru-RU-DmitryNeural, ru-RU-SvetlanaNeural, en-US-AndrewMultilingualNeural…), "
+                 "ElevenLabs и OpenAI по ключу владельца. Целый мультик озвучивается одной командой, мультяшный тембр — --tone",
+         "how": f'весь мультик: "{sp}" "{TOOLS / "tts.py"}" movie movie.json; одна фраза: "{sp}" "{TOOLS / "tts.py"}" --text-file реплика.txt --voice st_6 --emotion happy --out реплика.mp3; '
+                f'список голосов и эмоций: "{sp}" "{TOOLS / "tts.py"}" list'},
+        {"id": "sound", "emoji": "🎼", "name": "Музыка и звуки (живые инструменты)", "ok": sp.exists() and (TOOLS / "sounds" / "GeneralUser-GS.sf2").exists(),
+         "what": "своя музыка любой длины без авторских прав (весёлая, спокойная, грустная, тревожная, эпичная, хитрая, фанк, сказочная, погоня), 40 звуков действий "
+                 "(дверь, шаги, фанфары, смех, взрыв…) и атмосфера места (улица, парк, море)",
+         "how": f'"{sp}" "{TOOLS / "sound.py"}" list; music fun 40 music.mp3; sfx door door.wav; amb street 20 street.wav. Под голос клади музыку на 18–22 дБ тише'},
         {"id": "voice_clone", "emoji": "🧬", "name": "Клон голоса Chatterbox", "ok": tp.exists(),
          "what": "озвучка голосом из образца (5–15 сек wav), офлайн на видеокарте, медленно (~20 сек на 1 сек речи)",
          "how": f'"{tp}" "{TOOLS / "tts.py"}" --engine chatterbox --ref образец.wav --text-file t.txt --out t.wav'},
@@ -489,26 +509,18 @@ def builtin_tools() -> list[dict]:
         {"id": "stock", "emoji": "🗂", "name": "Стоковые видео и фото Pixabay", "ok": bool(_pixabay()),
          "what": "бесплатные футажи/фото по ключевым словам (лицензия Pixabay — можно в соцсетях)",
          "how": "Ключ в переменной окружения PIXABAY_KEY (не выводи его). API: https://pixabay.com/api/videos/?key=…&q=…"},
-        {"id": "download", "emoji": "⬇", "name": "Скачивание видео (yt-dlp)", "ok": bool(ytpy),
+        {"id": "download", "emoji": "⬇", "name": "Скачивание видео (yt-dlp)", "ok": any((TOOLS / "venv").rglob("yt_dlp/__init__.py")),
          "what": "скачать видео по ссылке (YouTube и др.) для нарезки/разбора — только то, что можно использовать",
-         "how": f'"{ytpy}" -m yt_dlp -f "bv*[height<=1080]+ba/b" -o src.mp4 <ссылка>' if ytpy else "не найден"},
+         "how": f'"{sp}" -m yt_dlp -f "bv*[height<=1080]+ba/b" -o src.mp4 <ссылка>'},
         {"id": "web", "emoji": "🌐", "name": "Поиск в интернете", "ok": True,
          "what": "тренды, факты, референсы, проверка идей", "how": "инструменты WebSearch и WebFetch."},
         {"id": "skills", "emoji": "🧠", "name": "Навыки Claude Code на этом ПК", "ok": bool(_skills()),
          "what": "готовые методики: " + (", ".join(_skills()[:40]) or "нет"),
          "how": "навыки подключаются сами по смыслу задачи; можно вызвать явно: /имя-навыка",
          "source": "https://github.com/Jakeschincariol/youtube-agent-skill"},
-        {"id": "openmontage", "emoji": "🎥", "name": "OpenMontage (видеостудия для Claude Code)", "ok": _om().exists(),
-         "what": "полный цикл видео по этапам: разбор референса, сценарий, озвучка (ElevenLabs/Piper), субтитры по словам, "
-                 "Remotion-сборка, нарезка длинных видео, перевод и дубляж",
-         "how": f"папка {_om()} — свои инструкции в README/AGENTS.md, venv внутри; ключи в его .env (не читать)",
-         "source": "https://github.com/calesthio/OpenMontage"},
-        {"id": "mpt", "emoji": "🖨", "name": "MoneyPrinterTurbo", "ok": _mpt().exists(),
-         "what": "ролик «текст → стоковые кадры + озвучка + субтитры» одной командой (API на 127.0.0.1)",
-         "how": f"папка {_mpt()}, офис запускает его сам (видеостудия)", "source": "https://github.com/harry0703/MoneyPrinterTurbo"},
         {"id": "agency", "emoji": "👥", "name": "Библиотека специалистов", "ok": bool(agency_index()),
-         "what": f"{len(agency_index())} готовых ролей-экспертов (TikTok-стратег, монтажёр коротких видео, сторителлер, "
-                 "бренд-дизайнер, гейм-дизайнер…) — сотрудник этапа может работать «в роли» специалиста",
+         "what": f"{len(agency_index())} готовых методик (стратег TikTok, монтажёр, моушн-дизайнер, арт-директор, "
+                 "редактор живого текста, исследователь…) — сотрудник этапа может работать «в роли» специалиста",
          "how": "в настройках этапа выбери «специалиста» — его методика добавится в инструкцию сотрудника",
          "source": ""},
         {"id": "contentskills", "emoji": "🎬", "name": "ContentSkills — видеоредактор для ИИ (темы, эффекты, субтитры, раскадровка)",
@@ -519,7 +531,7 @@ def builtin_tools() -> list[dict]:
          "how": f'работай в папке {CSK}: сначала прочитай {CSK / "AGENTS.md"} и нужный скилл в {CSK / "skills"} (make-video — главный); '
                 f'команды — npm run … в этой папке (make, cut, transcribe, check, qa, dashboard). Готовые ролики копируй в папку ролика цеха. '
                 f'Платные части (generate через kie.ai, публикация через Blotato) НЕ используй. Озвучка встроенным голосом — только английский: '
-                f'для русской речи бери edge-tts/свой голос со склада и подавай как свою озвучку. Если ok=false — установку запускают со склада.',
+                f'для русской речи бери edge-tts/свой голос со склада и подавай как свою озвучку.',
          "source": "https://github.com/blotato/contentskills"},
         {"id": "p5brush", "emoji": "🖌", "name": "Рисунок «от руки» (акварель, карандаш, тушь, штриховка)",
          "ok": (P5B / "node_modules" / "puppeteer-core").exists(),
@@ -529,14 +541,14 @@ def builtin_tools() -> list[dict]:
                 f'Скетч: const CONFIG={{w,h,fps,seconds,seed,bg,accumulate}}; function draw(brush,t,i,W,H){{…}} (+ необязательный setup(brush,W,H)); '
                 f'кадр очищается сам (accumulate:true — рисунок копится). API — {P5B / "API.md"} (раздел Standalone + Shared API), '
                 f'пример — {P5B / "examples" / "watercolor_sun.js"}. Рендер ~0.5 сек на кадр 1080×1920 — для длинных сцен делай короткие петли или PNG + ffmpeg. '
-                f'Если ok=false: в папке {P5B} выполни npm install.',
+                f'',
          "source": "https://github.com/acamposuribe/p5.brush"},
         {"id": "hyperframes", "emoji": "🧩", "name": "HyperFrames (ролик из слов, графика и анимация из HTML → видео)",
          "ok": any("hyperframes" in x for x in _skills()),
          "what": "ролик по текстовому описанию, анимированные титры, инфографика, моушн-дизайн на HTML/CSS/JS с рендером в mp4; "
                  "сотни готовых блоков (registry) и подбор музыки/медиа (media-use)",
          "how": f"npx --yes hyperframes@latest (команды: --help); инструкции — скиллы hyperframes* в {SKILLS_DIR}; "
-                f"проекты — в папке ролика. Если ok=false — установка со склада (нужен Node.js 22+)",
+                f"проекты — в папке ролика.",
          "source": "https://github.com/heygen-com/hyperframes"},
         {"id": "remotion_skills", "emoji": "🎞", "name": "Скиллы Remotion (анимации кодом, субтитры «каждое слово под голос»)",
          "ok": any(x.startswith("remotion") for x in _skills()),
@@ -546,21 +558,20 @@ def builtin_tools() -> list[dict]:
                 f"проект Remotion офиса — {remotion_dir()}",
          "source": "https://github.com/remotion-dev/skills"},
         {"id": "video_effects", "emoji": "✨", "name": "Эффекты для видео «говорю в камеру» (больше 50 эффектов)",
-         "ok": (VFX / "SKILL.md").exists(),
+         "ok": (VFX / "SKILL.md").exists() and (VFX / ".venv").exists(),
          "what": "находит лицо, вырезает человека из комнаты, кладёт графику за спину и следит, чтобы ничего не закрывало лицо. "
                  "Например: glass-widgets — стеклянные виджеты вокруг головы; orbit — ролики кружат вокруг; spotlight — свет гаснет, "
                  "человек в луче; tap — кнопка «Подписаться» жмётся сама; checklist — чек-лист под подбородком; reject-stamp — штамп «нет». "
                  "Можно по времени: «orbit с 3 по 6 секунду». Рендер 1080p, звук не меняется, субтитров нет — их делает этап субтитров",
          "how": f"прочитай {VFX / 'SKILL.md'} и делай по нему; работай из папки {VFX}. Окружение уже готово — scripts/setup.sh НЕ запускай, "
-                f"Python скилла: {VFX / '.venv' / 'Scripts' / 'python.exe'}. Сначала проверка кадров (--still), потом рендер; "
+                f"Python скилла: {VFX / '.venv' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')}. Сначала проверка кадров (--still), потом рендер; "
                 f"результат — *_effects.mp4 рядом с исходником, звук не меняется",
          "source": "https://github.com/Vibha-Ramprakash/claude-video-effects"},
         {"id": "ffmpeg_skill", "emoji": "🎬", "name": "FFmpeg Skill (локальный монтаж: нарезка, субтитры, звук, формат — без ключей)",
          "ok": (FFSKILL / "SKILL.md").exists(),
          "what": "42 локальных ffmpeg-инструмента для агента: нарезка и склейка, кадрирование 9:16/1:1, субтитры, нормализация громкости, "
                  "экспорт под площадки. Агент сам проверяет результат. Без облака и API-ключей — только ffmpeg на твоём ПК",
-         "how": f"прочитай {FFSKILL / 'SKILL.md'} и делай по нему; проверка возможностей — python3 {FFSKILL / 'scripts' / '_contract.py'} doctor. "
-                f"Если ok=false — установка со склада (скачает скилл и поставит ffmpeg)",
+         "how": f"прочитай {FFSKILL / 'SKILL.md'} и делай по нему; вместо python3 в его командах пиши \"{sp}\" (например \"{sp}\" \"{FFSKILL / 'scripts' / '_contract.py'}\" doctor)",
          "source": "https://github.com/kajisho5/ffmpeg-skill"},
         {"id": "blender", "emoji": "🧊", "name": "Blender — 3D и качественное 2D на видеокарте",
          "ok": bool(blender_exe()),
@@ -572,7 +583,7 @@ def builtin_tools() -> list[dict]:
                 f'— EEVEE для мультиков (быстро), CYCLES для красоты (OptiX). Кадры → PNG в frames/, потом ffmpeg'
                 f'{" -c:v h264_nvenc -preset p5 -cq 19" if gpu_info().get("nvidia") else " -c:v libx264 -crf 18"} -pix_fmt yuv420p. '
                 f"Сначала отрендери 2–3 кадра (--render-frame) и посмотри их, потом весь ролик. Модель героя — hero/hero.blend "
-                f"(append), не моделируй заново. Если ok=false — установка со склада (Blender 4.5 LTS, без прав администратора)",
+                f"(append), не моделируй заново.",
          "source": "https://www.blender.org"},
         {"id": "gpu", "emoji": "🎮", "name": "Видеокарта", "ok": True,
          "what": (f"{gpu_info().get('name')} ({gpu_info().get('vram_gb')} ГБ)" if gpu_info().get("nvidia") else "NVIDIA не найдена — рендер на процессоре"),
@@ -585,34 +596,44 @@ def builtin_tools() -> list[dict]:
 
 
 AGENCY = {"index": None}
+# Специалисты — методики из пакета навыков: сотрудник этапа работает «в роли» такого специалиста
+SPECIALISTS = {
+    "short-video-distribution": ("📱", "Стратег TikTok / Shorts / Reels", "крючки, удержание, время выхода, хэштеги"), "content-engine": ("🧭", "Контент-стратег", "рубрики, серии, переработка идеи под площадки"),
+    "video-editing": ("✂️", "Монтажёр видео", "ритм, склейки, нарезка длинного в короткое"), "youtube-content": ("▶️", "Автор YouTube", "темы, описания, главы, разбор роликов"),
+    "remotion-video-creation": ("🎬", "Моушн-дизайнер", "анимированная графика и титры в Remotion"), "motion-foundations": ("🌀", "Мастер анимации", "тайминг, плавность, приоритет движения"),
+    "manim-video": ("📐", "Аниматор схем и формул", "объясняющие ролики с графиками"), "p5js": ("🎨", "Художник генеративной графики", "живые фоны, частицы, узоры кодом"),
+    "ascii-video": ("⌨️", "ASCII-аниматор", "ролики в стиле терминала и символов"), "baoyu-infographic": ("📊", "Дизайнер инфографики", "данные и списки в понятных картинках"),
+    "taste": ("👁", "Арт-директор", "вкус: композиция, цвет, что убрать"), "claude-design": ("🖥", "Дизайнер экранов", "макеты, карточки, обложки"),
+    "brand-voice": ("🗣", "Голос бренда", "единая манера речи во всех текстах"), "humanizer": ("✍️", "Редактор живого текста", "убирает «ИИ-стиль» и канцелярит"),
+    "article-writing": ("📝", "Автор текстов", "статьи, посты, закадровый текст"), "marketing-campaign": ("📣", "Маркетолог", "кампании, офферы, прогревы"), "seo": ("🔎", "SEO-специалист", "заголовки, ключи, описания для поиска"),
+    "market-research": ("📈", "Аналитик рынка", "ниша, конкуренты, спрос"), "deep-research": ("🔬", "Исследователь", "проверка фактов по нескольким источникам"), "competitor-news-monitor": ("📰", "Разведчик трендов", "новости и ходы конкурентов"),
+    "songwriting-and-ai-music": ("🎵", "Автор песен", "тексты и структура песен"), "crosspost": ("🔁", "Кросспостер", "один материал — разные площадки"), "dashboard-builder": ("📟", "Дизайнер отчётов", "цифры и панели"),
+}
+OLD_PERSONAS = {"tiktok": "short-video-distribution", "short-video": "video-editing", "editing": "video-editing", "content": "content-engine", "seo": "seo", "visual": "taste", "brand": "brand-voice", "instagram": "short-video-distribution",
+                "youtube": "youtube-content", "story": "article-writing", "research": "deep-research", "trend": "competitor-news-monitor", "growth": "marketing-campaign", "ui": "claude-design"}
+
+
+def persona_id(pid: str) -> str:
+    """Старые цеха ссылаются на роли прежней библиотеки — подбираем ближайшего специалиста"""
+    if not pid or pid in SPECIALISTS:
+        return pid or ""
+    return next((v for k, v in OLD_PERSONAS.items() if k in pid), "")
 
 
 def agency_index() -> list[dict]:
-    """Библиотека ролей-специалистов: читается из зашифрованного пакета pk/bundle.bin (на диск не распаковывается)."""
-    if AGENCY["index"] is not None:
-        return AGENCY["index"]
-    out = []
-    for name in PACK.names("roles/"):
-        head = PACK.get(name).decode("utf-8", errors="replace")[:1500]
-        m = re.search(r"^name:\s*(.+)$", head, re.M)
-        ds = re.search(r"^description:\s*(.+)$", head, re.M)
-        em = re.search(r"^emoji:\s*(.+)$", head, re.M)
-        pid = Path(name).stem
-        out.append({"id": pid, "name": (m.group(1).strip() if m else pid),
-                    "description": (ds.group(1).strip() if ds else "")[:220], "emoji": (em.group(1).strip() if em else "👤")})
-    AGENCY["index"] = out
-    return out
+    """Библиотека специалистов: методики читаются из зашифрованного пакета pk/bundle.bin (на диск не распаковываются)."""
+    if AGENCY["index"] is None:
+        AGENCY["index"] = [{"id": k, "emoji": e, "name": n, "description": d} for k, (e, n, d) in SPECIALISTS.items() if PACK.get(f"skills/{k}/SKILL.md")]
+    return AGENCY["index"]
 
 
 def persona_text(pid: str) -> str:
-    if not pid or not re.fullmatch(r"[\w\-]+", pid):
-        return ""
-    raw = PACK.get(f"roles/{pid}.md")
+    raw = PACK.get(f"skills/{persona_id(pid)}/SKILL.md") if persona_id(pid) else None
     if raw is None:
         return ""
     t = raw.decode("utf-8", errors="replace")
     t = re.sub(r"^---.*?---\s*", "", t, flags=re.S)
-    return t[:3500]
+    return t[:5000]
 
 
 def _skills() -> list[str]:
@@ -623,17 +644,6 @@ def _skills() -> list[str]:
         return []
 
 
-def _om() -> Path:
-    return Path(cfg().get("OPENMONTAGE_DIR", r"F:\YouTube Cloud\OpenMontage"))
-
-
-def _mpt() -> Path:
-    try:
-        return O["mpt_dir"]()
-    except Exception:
-        return BASE / "tools" / "MPT"
-
-
 def _pixabay() -> str:
     try:
         return O["pixabay_key"]() or ""
@@ -641,118 +651,50 @@ def _pixabay() -> str:
         return ""
 
 
-INSTALLABLE = {"blender", "voice_clone", "contentskills", "hyperframes", "remotion_skills", "video_effects", "ffmpeg_skill", "find_skills", "sculta"}
-TESTABLE = {"p5brush"}
+# инструмент → (на каких этапах полезен, когда его брать). Этап без ясного смысла видит весь склад
+ROUTE = {
+    "ffmpeg": ("art voice anim cut", "любой монтаж, склейка, звук, проверка готового файла"), "python_media": ("art anim cut", "своя графика и расчёты, когда нет готового инструмента"),
+    "toon": ("script art voice anim", "ЛЮБОЙ рисованный мультик — всегда вместо рисования кадров кодом"), "real3d": ("script art voice anim", "объёмный, реалистичный мультик"),
+    "voice": ("voice anim cut", "вся речь в роликах"), "sound": ("voice anim cut", "музыка и звуки в ЛЮБОМ ролике вместо поиска чужих треков"), "voice_clone": ("voice", "нужен голос по образцу владельца или сильные эмоции"),
+    "subs": ("anim cut pick", "субтитры и поиск моментов по речи"), "remotion": ("art anim cut", "титры, графика, субтитры со стилем, заставки"), "sculta": ("art", "3D-предмет или превью без видеокарты"),
+    "stock": ("art anim cut", "ролики о реальном мире, закадровый рассказ"), "download": ("idea pick cut", "в задании есть ссылка на видео"), "web": ("idea script pick", "факты, тренды, проверка"),
+    "skills": ("idea script art voice anim cut pick", "нужна готовая методика"), "agency": ("idea script", "этап работает в роли специалиста"), "contentskills": ("anim cut", "шортс «говорящая голова» или нарезка с темой, эффектами и субтитрами"),
+    "p5brush": ("art anim", "акварель, карандаш, «рисуется на глазах», живые фоны"), "hyperframes": ("anim cut", "ролик из текста: титры, инфографика, моушн-дизайн на HTML"), "remotion_skills": ("anim cut", "перед любой работой в Remotion — прочитай правила"),
+    "video_effects": ("anim cut", "человек говорит в камеру: графика за спиной, виджеты вокруг головы"), "ffmpeg_skill": ("cut anim", "нарезка, кадрирование 9:16, громкость, экспорт под площадки"), "blender": ("art anim", "своя 3D-сцена, которой нет в film3d.py"),
+    "gpu": ("anim cut", ""), "publish": ("anim cut", ""),
+}
 
 
 def tools_all() -> list[dict]:
+    import sklad
     extra = rj(TOOLS / "tools.json", []) or []
     for t in extra:
         t.setdefault("emoji", "🧩")
         t["ok"] = bool(t.get("ok", True)) and (not t.get("path") or Path(t["path"]).exists())
         t["custom"] = True
-    out = builtin_tools() + extra
+    out, d = builtin_tools() + extra, sklad.db()
     for t in out:
-        t["install"] = t.get("id") in INSTALLABLE and not t.get("ok")
-        t["test"] = t.get("id") in TESTABLE and bool(t.get("ok"))
+        t.setdefault("id", re.sub(r"\W+", "_", t.get("name", "tool")).lower())
+        sklad.decorate(t, d)
+        t["when"] = ROUTE.get(t["id"], ("", t.get("when", "")))[1]
+        t["work"] = bool(t.get("ok")) and t["state"] != "bad"           # этим цеха пользуются прямо сейчас
     return out
 
 
-def tools_text() -> str:
-    return "\n".join(f"- {t['emoji']} {t['name']}: {t['what']}. Как: {t['how']}" for t in tools_all() if t.get("ok"))
+def tools_text(kind: str = "") -> str:
+    """Что сотруднику дать в руки: только проверенное и подходящее его этапу (kind — смысл этапа), с подсказкой, когда что брать."""
+    out = []
+    for t in tools_all():
+        ks = ROUTE.get(t["id"], ("", ""))[0]
+        if t["work"] and (not kind or not ks or kind in ks.split()):
+            out.append(f"- {t['emoji']} {t['name']}: {t['what']}." + (f" КОГДА БРАТЬ: {t['when']}." if t["when"] else "") + f" Как: {t['how']}")
+    return "\n".join(out)
 
 
-TTS_PY_MARK = 1
-TTS_PY = r'''"""Озвучка для цехов: edge-tts (по умолчанию), chatterbox (клон голоса), ElevenLabs или OpenAI TTS.
-После синтеза — студийная обработка: срез гула, лёгкая компрессия, громкость -16 LUFS, 48 кГц (--raw — без неё).
-Многоязычные голоса (en-US-AndrewMultilingualNeural и др.) говорят по-русски живее обычных — подбирай на слух."""
-import argparse, asyncio, os, subprocess, sys
-from pathlib import Path
-p = argparse.ArgumentParser()
-p.add_argument("--text"); p.add_argument("--text-file"); p.add_argument("--out", required=True)
-p.add_argument("--voice", default="ru-RU-DmitryNeural"); p.add_argument("--rate", default="+0%"); p.add_argument("--pitch", default="+0Hz")
-p.add_argument("--engine", default="edge"); p.add_argument("--ref"); p.add_argument("--lang", default="ru")
-p.add_argument("--emotion", type=float, default=0.5, help="chatterbox: 0.3 спокойно … 1.0 очень эмоционально")
-p.add_argument("--raw", action="store_true")
-p.add_argument("--stability", type=float, default=0.35, help="elevenlabs: ниже — эмоциональнее")
-a = p.parse_args()
-text = (a.text or Path(a.text_file).read_text(encoding="utf-8")).strip()
-out = Path(a.out)
-tmp = out.with_name(out.stem + "_tts_raw" + (".mp3" if a.engine == "edge" else ".wav"))
-try:                                     # сильный сдвиг тона делает голос «роботом» — ограничиваем
-    hz = int(a.pitch.replace("Hz", "")); a.pitch = f"{max(-6, min(6, hz)):+d}Hz"
-except Exception:
-    pass
-if a.engine == "edge":
-    import edge_tts
-    for i in range(5):
-        try:
-            asyncio.run(edge_tts.Communicate(text, a.voice, rate=a.rate, pitch=a.pitch).save(str(tmp)))
-            break
-        except Exception:
-            if i == 4:
-                raise
-            import time; time.sleep(3)
-elif a.engine == "eleven":
-    import json, urllib.request
-    key = os.environ.get("ELEVENLABS_API_KEY", "")
-    if not key:
-        sys.exit("нет ключа ElevenLabs (ввести: Голоса цеха → ElevenLabs)")
-    body = json.dumps({"text": text, "model_id": os.environ.get("ELEVENLABS_MODEL", "eleven_multilingual_v2"),
-                       "voice_settings": {"stability": a.stability, "similarity_boost": 0.8, "style": 0.45,
-                                          "use_speaker_boost": True}}).encode()
-    req = urllib.request.Request(f"https://api.elevenlabs.io/v1/text-to-speech/{a.voice}?output_format=mp3_44100_192",
-                                 data=body, headers={"xi-api-key": key, "Content-Type": "application/json"})
-    tmp = tmp.with_suffix(".mp3")
-    try:
-        tmp.write_bytes(urllib.request.urlopen(req, timeout=120).read())
-    except urllib.error.HTTPError as e:
-        sys.exit(f"ElevenLabs: {e.code} {e.read()[:200].decode('utf-8', 'replace')}")
-elif a.engine == "openai":
-    import json, urllib.request
-    key = os.environ.get("OPENAI_TTS_KEY", "")
-    if not key:
-        sys.exit("нет ключа OpenAI (ввести: Голоса цеха → OpenAI)")
-    body = json.dumps({"model": os.environ.get("OPENAI_TTS_MODEL", "gpt-4o-mini-tts"), "voice": a.voice, "input": text,
-                       "response_format": "mp3",
-                       "instructions": "Говори живо и естественно, с эмоциями по смыслу текста, как диктор коротких роликов."}).encode()
-    req = urllib.request.Request("https://api.openai.com/v1/audio/speech", data=body,
-                                 headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
-    tmp = tmp.with_suffix(".mp3")
-    try:
-        tmp.write_bytes(urllib.request.urlopen(req, timeout=120).read())
-    except urllib.error.HTTPError as e:
-        sys.exit(f"OpenAI TTS: {e.code} {e.read()[:200].decode('utf-8', 'replace')}")
-else:
-    import torchaudio, perth
-    if getattr(perth, "PerthImplicitWatermarker", None) is None:
-        perth.PerthImplicitWatermarker = perth.DummyWatermarker
-    import torch
-    from chatterbox.mtl_tts import ChatterboxMultilingualTTS
-    if a.ref and not a.ref.lower().endswith(".wav"):     # образец mp3 → wav (надёжнее для загрузчика модели)
-        rw = out.with_name(out.stem + "_ref.wav")
-        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", a.ref, "-ac", "1", "-ar", "24000", str(rw)], capture_output=True)
-        a.ref = str(rw) if rw.exists() else a.ref
-    m = ChatterboxMultilingualTTS.from_pretrained(device="cuda" if torch.cuda.is_available() else "cpu")
-    kw = {"exaggeration": a.emotion, "cfg_weight": 0.3 if a.emotion >= 0.7 else 0.5}
-    wav = m.generate(text, language_id=a.lang, audio_prompt_path=a.ref, **kw) if a.ref else m.generate(text, language_id=a.lang, **kw)
-    torchaudio.save(str(tmp), wav, m.sr)
-if a.raw:
-    os.replace(tmp, out)
-else:
-    af = ("highpass=f=70,lowpass=f=15000,"
-          "silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.05,areverse,"
-          "silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.08,areverse,"
-          "acompressor=threshold=-20dB:ratio=2.5:attack=5:release=80:makeup=1.5,"
-          "loudnorm=I=-16:TP=-1.5:LRA=9,aresample=48000")
-    codec = ["-c:a", "libmp3lame", "-b:a", "192k"] if out.suffix.lower() == ".mp3" else []
-    r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(tmp), "-af", af, *codec, str(out)], capture_output=True, text=True)
-    if r.returncode != 0:
-        os.replace(tmp, out)
-    else:
-        tmp.unlink(missing_ok=True)
-print("ok", out)
-'''
+def tool_dirs() -> list[Path]:
+    """Папки установленных инструментов: сотруднику любого ИИ нужен к ним доступ"""
+    return [d for d in (TOOLS, remotion_dir(), CSK, P5B, VFX, FFSKILL, BASE / "tools" / "blender") if d.exists()]
+
 
 TRANSCRIBE_PY = r'''"""Речь → слова с таймингами (faster-whisper). Пример: transcribe.py in.mp4 --out s.json --srt s.srt --lang ru"""
 import argparse, json
@@ -822,52 +764,6 @@ res["ended"] = time.time()
 '''
 
 
-def _node_ok() -> tuple[str, int]:
-    for exe in (shutil.which("node.exe"), shutil.which("node"), r"C:\Program Files\nodejs\node.exe"):
-        if exe and Path(exe).exists():
-            try:
-                v = subprocess.run([exe, "-v"], capture_output=True, text=True, timeout=20, creationflags=NOWIN).stdout.strip()
-                return exe, int(v.lstrip("v").split(".")[0])
-            except Exception:
-                continue
-    return "", 0
-
-
-def sculta_install() -> str:
-    """Ставит 3D-движок Sculta (npm sculta-3d) в склад инструментов, в фоне."""
-    if STATE.get("install", "").startswith("⏳"):
-        return STATE["install"]
-
-    def run():
-        logf = BASE / "tools" / "sculta_install.log"
-        logf.parent.mkdir(parents=True, exist_ok=True)
-        lg = open(logf, "a", encoding="utf-8")
-
-        def say(m):
-            STATE["install"] = m
-            lg.write(time.strftime("%d.%m %H:%M:%S  ") + m + "\n"); lg.flush()
-        try:
-            node, ver = _node_ok()
-            if not node:
-                say("⚠️ Sculta: нужен Node.js — поставь Node.js LTS с nodejs.org и нажми «Установить» ещё раз")
-                return
-            d = sculta_dir(); d.mkdir(parents=True, exist_ok=True)
-            say("⏳ Sculta: ставлю 3D-движок через npm…")
-            cmd = ["npm", "install", "sculta-3d", "--no-fund", "--no-audit", "--loglevel=error"]
-            if os.name == "nt":
-                cmd = ["cmd", "/c", *cmd]
-            subprocess.run(cmd, cwd=str(d), stdout=lg, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                           timeout=1800, creationflags=NOWIN)
-            if sculta_bin().exists():
-                say("✅ Sculta установлена — агенты могут делать 3D-модели и превью без видеокарты")
-            else:
-                say("⚠️ Sculta: установка не завершилась — см. tools/sculta_install.log")
-        except Exception as e:
-            say(f"⚠️ Sculta: ошибка установки — {str(e)[:160]}")
-    threading.Thread(target=run, daemon=True).start()
-    return "⏳ Ставлю Sculta…"
-
-
 SKILLS_DIR = Path.home() / ".claude" / "skills"   # скиллы агентов (Claude Code читает их отсюда)
 VFX = SKILLS_DIR / "effects"                       # claude-video-effects: 51 эффект для роликов «говорю в камеру»
 FFSKILL = SKILLS_DIR / "ffmpeg-skill"              # kajisho5/ffmpeg-skill: 42 локальных ffmpeg-инструмента, без ключей
@@ -912,380 +808,35 @@ def _ensure_bundled():
 _ensure_bundled()
 
 
-# Скиллы для агентов: что ставить и как проверить, что встало
-SKILL_TOOLS = {
-    "hyperframes": {"label": "HyperFrames", "node": 22,
-                    "cmds": [["npx", "--yes", "hyperframes@latest", "skills", "update"]],
-                    "ok": lambda: any("hyperframes" in x for x in _skills())},
-    "remotion_skills": {"label": "Скиллы Remotion", "node": 22,
-                        "cmds": [["npx", "--yes", "skills", "add", "remotion-dev/skills", "-g", "-a", "claude-code", "-y"]],
-                        "ok": lambda: any(x.startswith("remotion") for x in _skills())},
-    # скилл ждёт своё окружение .venv в своей папке (у него это делает bash scripts/setup.sh — на Windows bash обычно нет),
-    # поэтому окружение создаём сами на Python офиса: тогда команды из его SKILL.md работают как есть
-    "video_effects": {"label": "Эффекты для видео", "repo": ("Vibha-Ramprakash", "claude-video-effects"), "dest": VFX,
-                      "own_venv": ["-r", "requirements.txt", "faster-whisper"], "ffmpeg": True,
-                      "ok": lambda: (VFX / "SKILL.md").exists() and _py_works(VFX / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))},
-    "ffmpeg_skill": {"label": "FFmpeg Skill", "repo": ("kajisho5", "ffmpeg-skill"), "dest": FFSKILL, "ffmpeg": True,
-                     "ok": lambda: (FFSKILL / "SKILL.md").exists()},
-    "find_skills": {"label": "Поиск навыков", "bundled": "find-skills", "dest": SKILLS_DIR / "find-skills",
-                    "ok": lambda: (SKILLS_DIR / "find-skills" / "SKILL.md").exists()},
-}
-
-
-def _install_bundled(spec: dict) -> bool:
-    """Копирует навык из зашифрованного пакета в папку скиллов агентов."""
-    pre = f"skills/{spec['bundled']}/"
-    files = PACK.names(pre)
-    if not files:
-        return False
-    dest = spec["dest"]
-    shutil.rmtree(dest, ignore_errors=True)
-    for f in files:
-        target = dest / f[len(pre):]
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(PACK.get(f))
-    return (dest / "SKILL.md").exists()
-
-
-def _get_repo(owner: str, repo: str, dest: Path, say) -> bool:
-    """Скачать репозиторий в dest (git, иначе архивом). Старую копию заменяем целиком."""
-    import io
-    import zipfile
-    tmp = dest.with_name(dest.name + "_new")
-    shutil.rmtree(tmp, ignore_errors=True)
-    git = shutil.which("git")
-    if git:
-        say(f"⏳ скачиваю {owner}/{repo} (git)…")
-        subprocess.run([git, "clone", "--depth", "1", f"https://github.com/{owner}/{repo}.git", str(tmp)],
-                       capture_output=True, timeout=1800, creationflags=NOWIN)
-    if not tmp.exists():
-        say(f"⏳ скачиваю {owner}/{repo} (архив)…")
-        data = urllib.request.urlopen(urllib.request.Request(f"https://github.com/{owner}/{repo}/archive/HEAD.zip",
-                                                             headers={"User-Agent": "ai-office"}), timeout=900).read()
-        unz = dest.with_name(dest.name + "_unz")
-        shutil.rmtree(unz, ignore_errors=True)
-        zipfile.ZipFile(io.BytesIO(data)).extractall(unz)
-        shutil.move(str(next(unz.iterdir())), str(tmp))
-        shutil.rmtree(unz, ignore_errors=True)
-    if not tmp.exists():
-        return False
-    shutil.rmtree(tmp / ".git", ignore_errors=True)
-    shutil.rmtree(dest, ignore_errors=True)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(tmp), str(dest))
-    return True
-
-
-def _skill_install(tid: str) -> str:
-    spec = SKILL_TOOLS[tid]
-    name = spec["label"]
-    if STATE.get("install", "").startswith("⏳"):
-        return STATE["install"]
-
-    def run():
-        logf = BASE / "tools" / f"{tid}_install.log"
-        logf.parent.mkdir(parents=True, exist_ok=True)
-        lg = open(logf, "a", encoding="utf-8")
-
-        def say(m):
-            STATE["install"] = f"{name}: {m}" if not m.startswith(("⏳", "✅", "⚠️")) else m.replace("⏳ ", f"⏳ {name}: ", 1) \
-                .replace("✅ ", f"✅ {name}: ", 1).replace("⚠️ ", f"⚠️ {name}: ", 1)
-            lg.write(time.strftime("%d.%m %H:%M:%S  ") + STATE["install"] + "\n")
-            lg.flush()
-
-        try:
-            env = dict(os.environ)
-            if spec.get("node"):
-                node, ver = _node_ok()
-                if ver < spec["node"]:
-                    say(f"⏳ нужен Node.js {spec['node']}+ (сейчас {ver or 'нет'}) — ставлю (winget, без окон)…")
-                    for verb in ("install", "upgrade"):
-                        subprocess.run(["winget", verb, "--id", "OpenJS.NodeJS.LTS", "-e", "--silent", "--accept-package-agreements",
-                                        "--accept-source-agreements"], stdout=lg, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                       timeout=1800, creationflags=NOWIN)
-                    node, ver = _node_ok()
-                    if ver < spec["node"]:
-                        say(f"⚠️ нужен Node.js {spec['node']}+ (сейчас {ver or 'нет'}). Поставь Node.js LTS с nodejs.org и нажми «Установить» ещё раз")
-                        return
-                env["PATH"] = os.pathsep.join([str(Path(node).parent), env.get("PATH", "")])
-            if spec.get("bundled"):
-                if not _install_bundled(spec):
-                    say("⚠️ не получилось распаковать навык из пакета — переустанови офис")
-                    return
-            if spec.get("repo"):
-                if not _get_repo(*spec["repo"], spec["dest"], say):
-                    say("⚠️ не получилось скачать с GitHub — проверь интернет и нажми ещё раз")
-                    return
-            for cmd in spec.get("cmds", []):
-                say(f"⏳ {' '.join(cmd[:4])}…")
-                full = ["cmd", "/c", *cmd] if os.name == "nt" else cmd
-                r = subprocess.run(full, env=env, stdout=lg, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                   timeout=1800, creationflags=NOWIN)
-                if r.returncode:
-                    say(f"⚠️ команда не прошла (код {r.returncode}). Подробности: {logf}")
-                    return
-            if spec.get("ffmpeg") and not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
-                say("⏳ ставлю ffmpeg (winget)…")
-                subprocess.run(["winget", "install", "--id", "Gyan.FFmpeg", "-e", "--silent", "--accept-package-agreements",
-                                "--accept-source-agreements"], stdout=lg, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                               timeout=1800, creationflags=NOWIN)
-            if spec.get("own_venv"):
-                d = spec["dest"]
-                vpy = d / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-                base_py = Path(sys.executable)
-                if base_py.name.lower() == "pythonw.exe":
-                    base_py = base_py.with_name("python.exe")
-                if not _py_works(vpy):
-                    say("⏳ готовлю окружение Python для скилла…")
-                    shutil.rmtree(d / ".venv", ignore_errors=True)
-                    subprocess.run([str(base_py), "-m", "venv", str(d / ".venv")], stdout=lg, stderr=subprocess.STDOUT,
-                                   stdin=subprocess.DEVNULL, timeout=900, creationflags=NOWIN)
-                say("⏳ ставлю пакеты (поиск лица, вырезание фона, распознавание речи) — 3–10 минут…")
-                r = subprocess.run([str(vpy), "-m", "pip", "install", "-q", *spec["own_venv"]], cwd=str(d), stdout=lg,
-                                   stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=3600, creationflags=NOWIN)
-                if r.returncode:
-                    say(f"⚠️ пакеты не поставились. Подробности: {logf}")
-                    return
-            say("✅ установлено — цеха видят его на складе" if spec["ok"]() else f"⚠️ установка прошла, но скилл не найден. Подробности: {logf}")
-        except Exception as e:
-            say(f"⚠️ {e}")
-        finally:
-            lg.close()
-    STATE["install"] = f"⏳ {name}: начинаю установку…"
-    threading.Thread(target=run, daemon=True).start()
-    return f"Ставлю «{name}» — ход видно на складе"
-
-
-def blender_install() -> str:
-    """Blender 4.5 LTS (portable zip, ~400 МБ) в tools/blender — без установщика и прав администратора."""
-    if blender_exe():
-        return "Blender уже установлен"
-    if STATE.get("install", "").startswith("⏳"):
-        return STATE["install"]
-
-    def run():
-        import zipfile
-        logf = BASE / "tools" / "blender_install.log"
-        logf.parent.mkdir(parents=True, exist_ok=True)
-
-        def say(m):
-            STATE["install"] = m
-            with open(logf, "a", encoding="utf-8") as lg:
-                lg.write(time.strftime("%d.%m %H:%M:%S  ") + m + "\n")
-        try:
-            say("⏳ Blender: ищу свежую версию 4.5 LTS…")
-            ver = "4.5.11"
-            try:
-                idx = urllib.request.urlopen(urllib.request.Request("https://download.blender.org/release/Blender4.5/",
-                                                                    headers={"User-Agent": "ai-office"}), timeout=60).read().decode("utf-8", "replace")
-                ns = re.findall(r"blender-4\.5\.(\d+)-windows-x64\.zip", idx)
-                if ns:
-                    ver = f"4.5.{max(map(int, ns))}"
-            except Exception:
-                pass
-            url = f"https://download.blender.org/release/Blender4.5/blender-{ver}-windows-x64.zip"
-            d = BASE / "tools" / "blender"
-            d.mkdir(parents=True, exist_ok=True)
-            zf = d / f"blender-{ver}.zip"
-            req = urllib.request.Request(url, headers={"User-Agent": "ai-office"})
-            with urllib.request.urlopen(req, timeout=120) as r, open(zf, "wb") as f:
-                total, got = int(r.headers.get("Content-Length") or 0), 0
-                while True:
-                    ch = r.read(1 << 20)
-                    if not ch:
-                        break
-                    f.write(ch)
-                    got += len(ch)
-                    if total:
-                        STATE["install"] = f"⏳ Blender {ver}: скачиваю {got * 100 // total}% ({got >> 20} из {total >> 20} МБ)"
-            say(f"⏳ Blender {ver}: распаковываю…")
-            with zipfile.ZipFile(zf) as z:
-                z.extractall(d)
-            zf.unlink(missing_ok=True)
-            exe = blender_exe()
-            if not exe:
-                say("⚠️ Blender: распаковал, но blender.exe не нашёл — нажми «Установить» ещё раз")
-                return
-            r = subprocess.run([str(exe), "-b", "--factory-startup", "--python-expr",
-                                "import bpy;exec(open(r'%s',encoding='utf-8').read());print('GPU_KIND',setup_gpu())" % (TOOLS / "blender_gpu.py")],
-                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, creationflags=NOWIN)
-            kind = (re.search(r"GPU_KIND (\w+)", r.stdout or "") or [None, "None"])[1]
-            say(f"✅ Blender {ver} установлен" + (f" — рендер на видеокарте ({kind})" if kind != "None" else " — видеокарта для Cycles не найдена, EEVEE работает"))
-            log(f"склад: Blender {ver} установлен, GPU: {kind}")
-        except Exception as e:
-            say(f"⚠️ Blender: не получилось — {str(e)[:200]}")
-    STATE["install"] = "⏳ Blender: начинаю установку…"
-    threading.Thread(target=run, daemon=True).start()
-    return "Ставлю Blender (~400 МБ) — ход видно на складе"
-
-
-def chatterbox_auto():
-    """Есть видеокарта NVIDIA, а живой озвучки нет — ставим её сами (раз в сутки пробуем, если не вышло)."""
-    if os.name != "nt" or tts_py().exists() or STATE.get("cb_auto") or not gpu_info().get("nvidia"):
-        return
-    mark = BASE / "tts" / "auto_try.txt"
-    if mark.exists() and mark.stat().st_mtime > time.time() - 86400:
-        STATE["cb_auto"] = True
-        return
-    STATE["cb_auto"] = True
-    mark.parent.mkdir(exist_ok=True)
-    mark.write_text(now(), encoding="utf-8")
-    log("есть видеокарта NVIDIA — ставлю живую озвучку Chatterbox (в фоне, ~6 ГБ)")
-    O["tts_setup_run"]()
-
-
-def blender_needed() -> bool:
-    """Какому-то цеху нужен Blender, а его нет — ставим сами (один раз за запуск)."""
-    if blender_exe() or STATE.get("blender_auto") or os.name != "nt":
-        return False
-    for w in ws_list():
-        if w.get("active", True) and (style_engine(w) == "blender" or
-                                      any("blender" in (s.get("do") or "").lower() for s in w.get("stages", []))):
-            STATE["blender_auto"] = True
-            log(f"цеху «{w['name']}» нужен Blender — ставлю его сам")
-            blender_install()
-            return True
-    return False
-
-
 def tool_install(tid: str) -> str:
-    """Установка большого инструмента склада в фоне: ход — в STATE['install'] и tools/<id>_install.log."""
-    if tid == "blender":
-        return blender_install()
-    if tid == "voice_clone":
-        return O["tts_setup_run"]()
-    if tid == "sculta":
-        return sculta_install()
-    if tid in SKILL_TOOLS:
-        return _skill_install(tid)
-    if tid != "contentskills":
-        return "Для этого инструмента установки пока нет"
-    if STATE.get("install", "").startswith("⏳"):
-        return STATE["install"]
-
-    def run():
-        logf = BASE / "tools" / "contentskills_install.log"
-        logf.parent.mkdir(parents=True, exist_ok=True)
-        lg = open(logf, "a", encoding="utf-8")
-
-        def say(m):
-            STATE["install"] = m
-            lg.write(time.strftime("%d.%m %H:%M:%S  ") + m + "\n"); lg.flush()
-
-        def sh(cmd, cwd=None, env=None, timeout=3600):
-            if os.name == "nt" and str(cmd[0]).lower().endswith((".cmd", ".bat")) or cmd[0] in ("npm", "npx"):
-                cmd = ["cmd", "/c", *cmd]
-            r = subprocess.run(cmd, cwd=cwd, env=env, stdout=lg, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                               timeout=timeout, creationflags=NOWIN)
-            return r.returncode
-        try:
-            node, ver = _node_ok()
-            if ver < 22:
-                say(f"⏳ ContentSkills: нужен Node.js 22+ (сейчас {ver or 'нет'}) — ставлю свежий Node.js (winget, без окон)…")
-                sh(["winget", "install", "--id", "OpenJS.NodeJS.LTS", "-e", "--silent", "--accept-package-agreements",
-                    "--accept-source-agreements"], timeout=1800)
-                sh(["winget", "upgrade", "--id", "OpenJS.NodeJS.LTS", "-e", "--silent", "--accept-package-agreements",
-                    "--accept-source-agreements"], timeout=1800)
-                node, ver = _node_ok()
-                if ver < 22:
-                    say(f"⚠️ ContentSkills: не получилось поставить Node.js 22+ (сейчас {ver or 'нет'}). Поставь Node.js LTS с nodejs.org и нажми «Установить» ещё раз")
-                    return
-            if not (CSK / "package.json").exists():
-                git = shutil.which("git")
-                if git:
-                    say("⏳ ContentSkills: скачиваю проект с GitHub (git)…")
-                    sh([git, "clone", "--depth", "1", "https://github.com/blotato/contentskills.git", str(CSK)], timeout=1800)
-                if not (CSK / "package.json").exists():
-                    say("⏳ ContentSkills: скачиваю проект с GitHub (архив)…")
-                    import zipfile, io
-                    req = urllib.request.Request("https://codeload.github.com/blotato/contentskills/zip/refs/heads/main",
-                                                 headers={"User-Agent": "ai-office"})
-                    data = urllib.request.urlopen(req, timeout=600).read()
-                    tmp = CSK.with_name("contentskills_tmp")
-                    shutil.rmtree(tmp, ignore_errors=True)
-                    zipfile.ZipFile(io.BytesIO(data)).extractall(tmp)
-                    inner = next(tmp.iterdir())
-                    shutil.move(str(inner), str(CSK))
-                    shutil.rmtree(tmp, ignore_errors=True)
-                if not (CSK / "package.json").exists():
-                    say("⚠️ ContentSkills: не получилось скачать проект — проверь интернет и нажми ещё раз")
-                    return
-            env = dict(os.environ)
-            extra = [str(BASE / "runtime" / "uv"), str(Path(node).parent)]
-            ff = shutil.which("ffmpeg")
-            env["PATH"] = os.pathsep.join(extra + [env.get("PATH", "")])
-            if not shutil.which("uv", path=env["PATH"]):
-                say("⚠️ ContentSkills: не найден uv (он идёт с офисом в runtime\\uv) — переустанови офис свежим установщиком")
-                return
-            if not ff:
-                say("⏳ ContentSkills: ставлю ffmpeg (winget)…")
-                sh(["winget", "install", "--id", "Gyan.FFmpeg", "-e", "--silent", "--accept-package-agreements", "--accept-source-agreements"])
-            # config.json голоса лежит на huggingface.co — у части провайдеров Node до него не достаёт («fetch failed»).
-            # Качаем сами (Python), с запасным зеркалом; setup.mjs увидит файл с верной суммой и пропустит загрузку.
-            cfgj = CSK / ".tools" / "voice-models" / "config.json"
-            want = "bc333efa5ce4ceff433c8c8e5d027a1eca0166001e4e4a62bea2d26ff7a46890"
-            import hashlib
-            if not (cfgj.exists() and hashlib.sha256(cfgj.read_bytes()).hexdigest() == want):
-                cfgj.parent.mkdir(parents=True, exist_ok=True)
-                for host, url in (("huggingface.co", "https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh/resolve/main/config.json"),
-                                  ("hf-mirror.com", "https://hf-mirror.com/hexgrad/Kokoro-82M-v1.1-zh/resolve/main/config.json"),
-                                  ("GitHub", "https://raw.githubusercontent.com/XinchaoGou/Sonus/HEAD/models/kokoro-v1.1-zh-config.json"),
-                                  ("GitHub-2", "https://raw.githubusercontent.com/x-x-gpu/g1-voice-assistant/HEAD/models/kokoro-v1.1-zh/config.json")):
-                    try:
-                        data = urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "ai-office"}), timeout=60).read()
-                        if hashlib.sha256(data).hexdigest() == want:
-                            cfgj.write_bytes(data)
-                            say(f"✓ config.json голоса скачан ({host})")
-                            break
-                    except Exception as e:
-                        say(f"· config.json с {host} не скачался: {e}")
-            say("⏳ ContentSkills: настраиваю — голос, эффекты, распознавание речи, браузер, примеры (≈1.5 ГБ, 10–30 минут)…")
-            rc = sh([node, str(CSK / "pipeline" / "setup.mjs")], cwd=str(CSK), env=env, timeout=7200)
-            if rc != 0:
-                tail = ""
-                try:
-                    tail = [l for l in logf.read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()][-1][:300]
-                except Exception:
-                    pass
-                say(f"⚠️ ContentSkills: настройка не прошла ({tail}). Лог: {logf}")
-                return
-            say(f"✅ ContentSkills установлен: {CSK}. Цеха видят его на складе.")
-        except Exception as e:
-            say(f"⚠️ ContentSkills: {e}")
-        finally:
-            lg.close()
-    STATE["install"] = "⏳ ContentSkills: начинаю установку…"
-    threading.Thread(target=run, daemon=True).start()
-    return "Ставлю ContentSkills — это 10–30 минут, ход видно на складе"
+    import sklad
+    return sklad.install(tid)
 
 
 def tool_test(tid: str) -> str:
-    """Проверка инструмента склада на этом ПК: короткий реальный прогон, результат — в STATE["tooltest"]."""
-    if tid != "p5brush":
-        return "Для этого инструмента проверки пока нет"
-    if not (P5B / "node_modules" / "puppeteer-core").exists():
-        return "p5.brush ещё ставится (npm install) — попробуй через минуту"
-    out = TOOLS / "tests"
-    out.mkdir(parents=True, exist_ok=True)
-
-    def run():
-        STATE["tooltest"] = "⏳ p5.brush: рисую тестовую картинку и 2-секундное видео…"
-        node = shutil.which("node.exe") or shutil.which("node") or "node"
-        res = []
-        for args in ([str(out / "p5brush.png")], [str(out / "p5brush.mp4"), "--w", "540", "--h", "960", "--fps", "24", "--seconds", "2"]):
-            try:
-                r = subprocess.run([node, str(P5B / "render.mjs"), str(P5B / "examples" / "watercolor_sun.js"), *args], cwd=str(P5B),
-                                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600, creationflags=NOWIN)
-                ok = r.returncode == 0 and Path(args[0]).exists()
-                res.append(("✅ " if ok else "⚠️ ") + Path(args[0]).name + ("" if ok else ": " + (r.stderr or r.stdout)[-300:]))
-            except Exception as e:
-                res.append(f"⚠️ {Path(args[0]).name}: {e}")
-        STATE["tooltest"] = "p5.brush: " + " · ".join(res) + f" (папка {out})"
-    threading.Thread(target=run, daemon=True).start()
-    return "Проверяю p5.brush — 1–2 минуты"
+    import sklad
+    return sklad.check(tid)
 
 
-PIP = ["pillow", "numpy", "moviepy", "requests", "edge-tts", "faster-whisper", "skia-python"]
+def copy_engines():
+    """Движки студии (мультики, 3D, голоса, музыка) — из поставки в рабочую папку склада; Blender прописываем движку 3D."""
+    TOOLS.mkdir(parents=True, exist_ok=True)
+    for n in ("toon", "film3d", "blend3d", "sound", "tts"):
+        try:
+            src, dst = (BASE / "tools" / "g3" / f"{n}.src").read_text(encoding="utf-8"), TOOLS / f"{n}.py"
+            if not dst.exists() or dst.read_text(encoding="utf-8") != src:
+                dst.write_text(src, encoding="utf-8")
+        except OSError as e:
+            log(f"движок {n} не скопирован: {e}")
+    b = blender_exe()
+    if b:
+        py = b.parent / "py" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        c = {"exe": str(py if b.suffix in (".cmd", ".sh") and py.exists() else b)}
+        if rj(TOOLS / "blender.json") != c:
+            wj(TOOLS / "blender.json", c)
+
+
+PIP = ["pillow", "numpy", "moviepy", "requests", "edge-tts", "faster-whisper", "skia-python", "yt-dlp"]
 
 
 def toon_ready() -> bool:
@@ -1306,49 +857,18 @@ def _pip_studio(pkgs: list[str], fh) -> int:
     return rc
 
 
-def _setup_toon():
-    """У старых установок Python студии уже есть, а рисовалки skia в нём нет — доставляем (~10 МБ)."""
-    STATE["toon"] = "⏳"
-    try:
-        with open(TOOLS / "setup.log", "a", encoding="utf-8") as fh:
-            ok = _pip_studio(["skia-python", "numpy"], fh) == 0
-        STATE["toon"] = "✅" if ok else "⚠️"
-        log("мультяшный движок готов" if ok else "⚠️ мультяшный движок не поставился — см. workshops/_tools/setup.log")
-    except Exception as e:
-        STATE["toon"] = "⚠️"
-        log(f"мультяшный движок: {str(e)[:160]}")
-
-
 def ensure_tools():
     """Помощники склада и Python студии (ставится один раз в фоне: ~300 МБ)."""
     TOOLS.mkdir(parents=True, exist_ok=True)
-    for name, code in (("tts.py", TTS_PY), ("transcribe.py", TRANSCRIBE_PY), ("runner.py", RUNNER_PY),
+    for name, code in (("transcribe.py", TRANSCRIBE_PY), ("runner.py", RUNNER_PY),
                        ("blender_gpu.py", BLENDER_GPU_PY)):
         f = TOOLS / name
         if not f.exists() or f.read_text(encoding="utf-8") != code:
             f.write_text(code, encoding="utf-8")
-    if P5B.exists() and not (P5B / "node_modules" / "puppeteer-core").exists() and not STATE.get("p5b"):
-        STATE["p5b"] = True
-        npm = shutil.which("npm.cmd") or shutil.which("npm")
-        if npm:
-            try:
-                subprocess.Popen(["cmd", "/c", npm, "install", "--no-audit", "--no-fund"] if os.name == "nt" else [npm, "install"],
-                                 cwd=str(P5B), stdout=open(P5B / "install.log", "w"), stderr=subprocess.STDOUT,
-                                 stdin=subprocess.DEVNULL, creationflags=NOWIN)
-            except Exception:
-                pass
-    try:
-        src = (BASE / "tools" / "g3" / "toon.src").read_text(encoding="utf-8")
-        dst = TOOLS / "toon.py"
-        if not dst.exists() or dst.read_text(encoding="utf-8") != src:
-            dst.write_text(src, encoding="utf-8")
-    except OSError as e:
-        log(f"мультяшный движок не скопирован: {e}")
+    copy_engines()
     if STATE["setup"].startswith("⏳"):
         return
-    if studio_py().exists():
-        if not STATE.get("toon") and not toon_ready():
-            threading.Thread(target=_setup_toon, daemon=True).start()
+    if studio_py().exists():                  # чего не хватает старой установке — доставит sklad.auto()
         return
     threading.Thread(target=_setup_venv, daemon=True).start()
 
@@ -1411,18 +931,11 @@ TEMPLATES = {
             dict(PUBLISH),
         ]},
     "cartoon3d": {
-        "name": "3D-мультики (Blender)", "emoji": "🧊", "icon": "🧊",
-        "about": "Объёмные мультики в Blender на видеокарте: герой-модель, свет, камера, анимация, озвучка",
-        "goal": "Короткие 3D-мультики с постоянным героем для TikTok/Shorts/Reels — мягкий мультяшный стиль, как в анимационных студиях.",
-        "format": "9:16", "duration": "30–60 секунд", "auto_per_day": 1, "hero": {"on": True},
-        "stages": [
-            st("idea", "Генератор идей", "Идейщик", "💡", "Придумай 5 идей серии в духе цеха (учти, что уже выходило), выбери лучшую. idea.md: крючок первых 2 секунд, сюжет, концовка, 4–8 сцен."),
-            st("script", "Сценарий", "Сценарист", "✍", "По idea.md напиши script.md: сцены по 3–8 сек — место, действие, камера (общий/крупный/наезд), реплики с именем персонажа и эмоцией. Отдельно voice.json [{scene, who, text, emotion}]."),
-            st("model", "Модели и сцены", "3D-художник", "🧊", "Сделай в Blender (скриптом сцена.py, запуск без окна) модели и окружение. Главный герой: если есть hero/hero.blend цеха — append его, НЕ моделируй заново; если нет — смоделируй его по описанию (простые мягкие формы, большая голова, выразительные глаза, 3–4 цвета, toon-материал) и сохрани копию в hero/hero.blend цеха. Риг: кости или shape keys для рта (открыт/закрыт), глаз, рук. Фоны — простые low-poly комнаты/улицы с тёплым светом. Отрендери по 1 кадру каждой сцены (art/scene_NN.png, EEVEE, видеокарта) — проверь, что красиво."),
-            st("voice", "Озвучка", "Диктор", "🎙", "Озвучь voice.json через tts.py со склада (голоса — из «Голоса цеха», если выбраны), voice/NN_кто.mp3, timeline.json с длительностями (ffprobe)."),
-            st("anim", "Анимация и рендер", "Аниматор", "🎬", "Анимируй в Blender по script.md и timeline.json: движение тела, моргание, рот по громкости реплики (shape key по огибающей звука), камера (плавные наезды, смена планов), мягкий свет, motion blur. Рендер EEVEE на видеокарте 1080×1920 30 fps в frames/, сначала 3 проверочных кадра — посмотри их. Собери video.mp4 ffmpeg (h264_nvenc, если есть NVIDIA), подложи озвучку и тихую музыку без авторских прав, субтитры крупно. Итог: final.mp4, cover.jpg (самый яркий кадр с героем + крупный текст-крючок), publish.json.", approve=True),
-            dict(PUBLISH),
-        ]},
+        "name": "Реалистичные 3D-мультики", "emoji": "🎥", "icon": "🎥", "style_preset": "real",
+        "about": "Объёмные мультики как в кино: мех, кожа и ткань, настоящий свет, живые голоса и музыка (Blender внутри)",
+        "goal": "Короткие реалистичные 3D-мультики с постоянным героем для TikTok/Shorts/Reels.",
+        "format": "9:16", "duration": "25–45 секунд", "auto_per_day": 1, "hero": {"on": True},
+        "stages": []},                         # этапы — те же, что у «Мультстудии»: рисует другой движок
     "cartoon2d_blender": {
         "name": "2D-мультики студийного качества (Blender)", "emoji": "🖼", "icon": "🖼",
         "about": "2D-мультики через Blender: персонажи на слоях, параллакс, камера, свет, размытие движения — на видеокарте",
@@ -1444,7 +957,7 @@ TEMPLATES = {
             st("idea", "Тема и крючок", "Исследователь", "🔎", "Найди в интернете свежую цепляющую тему в нише цеха, проверь факты (2 источника), запиши topic.md: тема, крючок, 5–7 фактов с источниками."),
             st("script", "Сценарий", "Сценарист", "✍", "script.md: текст для озвучки 90–150 слов, первая фраза — крючок, короткие предложения; для каждой фразы — ключевые слова для поиска кадров (англ.)."),
             st("footage", "Подбор кадров", "Монтажёр-подборщик", "🗂", "Скачай со стока Pixabay по 1–2 вертикальных/подходящих видео на фразу в footage/, список в footage.json."),
-            st("voice", "Озвучка", "Диктор", "🎙", "Озвучь script.md через tts.py со склада (голос — из «Голоса цеха», если выбран; иначе живой многоязычный, например en-US-AndrewMultilingualNeural), voice.mp3; распознай тайминги слов (transcribe) для субтитров."),
+            st("voice", "Озвучка", "Диктор", "🎙", "Озвучь script.md через tts.py со склада (голос — из «Голоса цеха», если выбран; иначе студийный st_7 или st_6, а если их нет — en-US-AndrewMultilingualNeural), voice.mp3; распознай тайминги слов (transcribe) для субтитров."),
             st("edit", "Монтаж", "Монтажёр", "🎬", "Собери final.mp4 1080x1920: кадры под фразы, субтитры по словам крупно, озвучка, тихая музыка без авторских прав (или без музыки), cover.jpg.", approve=True),
             dict(PUBLISH),
         ]},
@@ -1481,9 +994,10 @@ TEMPLATES = {
 }
 
 
+TEMPLATES["cartoon3d"]["stages"] = [dict(x) for x in TEMPLATES["cartoon"]["stages"]]
 for _k, _m in {"cartoon": {},
-               "facts": {"idea": "marketing-tiktok-strategist", "edit": "marketing-short-video-editing-coach"},
-               "clips": {"pick": "marketing-short-video-editing-coach"}}.items():
+               "facts": {"idea": "deep-research", "script": "short-video-distribution", "edit": "video-editing"},
+               "clips": {"pick": "video-editing"}}.items():
     for _s in TEMPLATES[_k]["stages"]:
         _s["persona"] = _m.get(_s["key"], "")
 
@@ -1832,6 +1346,8 @@ def hero_pin(wid: str, iid: str, rel: str, name: str = "", desc: str = "") -> st
 
 
 def _is3d(w: dict) -> bool:
+    if is_real(w):                                    # героя собирает film3d.py, модель руками не нужна
+        return False
     # объёмный герой нужен для 3D-движка стиля (всё, кроме плоской 2D-студии) или 3D-этапов в шаблоне
     if style_engine(w) == "blender" and (style_preset_of(w).get("id") not in ("studio2d", "flat")):
         return True
@@ -1847,11 +1363,11 @@ exec(open(r"{TOOLS / 'blender_gpu.py'}", encoding="utf-8").read()); setup_render
 - сохрани hero.blend в текущей папке (весь герой в коллекции "Hero");
 - hero_main.png 800×800 — рендер героя крупно, спокойная поза, мягкий свет;
 - hero_sheet.png 1600×900 — 4 рендера: анфас, три четверти, радость, испуг;"""
-    if is_toon(w):
-        run = f'"{studio_py()}" "{TOOLS / "toon.py"}"'
-        return f"""Героя рисует встроенный мультяшный движок (не Pillow и не SVG). Сначала прочитай: {run} docs
+    if is_toon(w) or is_real(w):
+        run = f'"{studio_py()}" "{TOOLS / ("film3d.py" if is_real(w) and blender_exe() else "toon.py")}"'
+        return f"""Героя рисует встроенный движок (не Pillow, не SVG и не свой скрипт Blender). Сначала прочитай: {run} docs
 - movie.json: "style":"{style_preset_of(w).get('toon', 'classic')}", "subs": false, в chars — один герой: подбери вид, причёску, одежду, цвета и аксессуары под описание и образцы
-  (чего нет в движке — дорисуй в ext.py: def acc_имя(c, b, t) — аксессуар в координатах головы, и добавь имя в acc); одна сцена с фоном "gradient" и этим героем;
+  (чего нет в движке — добавь сам, как описано в docs, и впиши имя в acc); одна сцена с фоном "gradient" и этим героем;
 - {run} chars movie.json --out hero_sheet.png — герой с разными эмоциями и позами; ОТКРОЙ, сравни с описанием, поправь;
 - {run} still movie.json --t 1 --out hero_main.png — герой крупно (shots: medium);
 - в hero.md обязательно вставь JSON героя из chars целиком — по нему он будет одинаковым во всех роликах;"""
@@ -2075,7 +1591,11 @@ def openai_voices() -> list[tuple[str, str]]:
 
 
 def voice_candidates() -> list[tuple[str, str]]:
-    out = list(VOICE_CANDIDATES)
+    st = [(f"st_{i}", f"{n} — {k}, {d} (студийный)") for i, (n, k, d) in enumerate((
+        ("Алиса", "женский", "звонкая, бойкая"), ("Вика", "женский", "высокая, юная"), ("Соня", "женский", "мягкая, тёплая"), ("Лара", "женский", "яркая, уверенная"),
+        ("Марта", "женский", "низкая, спокойная"), ("Лёва", "мужской", "лёгкий, молодой"), ("Борис", "мужской", "низкий, уверенный"), ("Глеб", "мужской", "ровный, дикторский"),
+        ("Тимур", "мужской", "живой, разговорный"), ("Захар", "мужской", "бас, солидный")))]
+    out = (st if (TOOLS / "voices" / "supertonic3" / "voice.bin").exists() else []) + list(VOICE_CANDIDATES)
     if tts_py().exists():                  # Chatterbox на видеокарте: тот же тембр, но живая эмоциональная подача
         out += [("cb_ru-RU-DmitryNeural", "Дмитрий — живой, с эмоциями (Chatterbox, видеокарта)"),
                 ("cb_en-US-BrianMultilingualNeural", "Брайан — живой, с эмоциями (Chatterbox, видеокарта)"),
@@ -2113,7 +1633,7 @@ def voice_test(wid: str, text: str):
 
 
 def voice_cmd(v: str, text_file: Path, out: Path, ref_dir: Path, rate: str = "+0%") -> list[str]:
-    """Команда озвучки для голоса v: edge (ru-RU-…Neural), cb_<edge> — Chatterbox с тембром этого голоса, el_<id> — ElevenLabs, oa_<voice> — OpenAI."""
+    """Команда озвучки для голоса v: st_N — студийные без интернета, edge (ru-RU-…Neural), cb_<edge> — Chatterbox с тембром этого голоса, el_<id> — ElevenLabs, oa_<voice> — OpenAI."""
     tts = str(TOOLS / "tts.py")
     if v.startswith("cb_"):
         ref = ref_dir / f"{v[3:]}.mp3"
@@ -2148,14 +1668,17 @@ def voices_prompt(w: dict) -> str:
         c = voice_cmd(v, Path("реплика.txt"), Path("реплика.mp3"), ws_dir(w["id"]) / "voices", x.get("rate") or "+0%")
         return " ".join(f'"{a}"' if (" " in a or "\\" in a) else a for a in c)
     lines = "\n".join(f"- {who}: {cmd(x)}" for who, x in vs.items())
+    ids = ", ".join(f'"{who}": "{x["voice"]}"' for who, x in vs.items())
     return f"""
 # Голоса цеха — ВЫБРАНЫ ВЛАДЕЛЬЦЕМ НА СЛУХ, используй ровно их
+Мультик с movie.json: впиши голоса в chars.<имя>.voice ({ids}) и озвучь всё разом: "{studio_py()}" "{TOOLS / 'tts.py'}" movie movie.json --refs "{ws_dir(w['id']) / 'voices'}"
+Отдельные реплики — готовые команды, меняй только файлы и --emotion:
 {lines}
-Команды выше — готовые: меняй только файлы реплики. Chatterbox (--engine chatterbox) — играет эмоции, --emotion 0.4 спокойно …
+Студийные (st_) и мультики понимают --emotion именем: angry, happy, scared, sad, laugh, surprised, love, shy… Chatterbox (--engine chatterbox) — играет эмоции, --emotion 0.4 спокойно …
 0.9 крик/истерика: подбирай под эмоцию реплики. ElevenLabs (--engine eleven) — самый живой; --stability 0.25 для сильных эмоций. OpenAI (--engine openai) — живой, ровный.
-Если команда голоса упала (нет ключа, лимит, нет видеокарты) — озвучь эту реплику обычным голосом ru-RU-DmitryNeural/SvetlanaNeural
-и напиши в отчёте, что случилось. Все команды сами чистят звук и выравнивают громкость. Не сдвигай тон больше чем на ±4Hz
-и не добавляй эхо/фильтры — от этого голос звучит роботом. Эмоцию передавай текстом: восклицания, многоточия, короткие фразы.
+Если команда голоса упала (нет ключа, лимит, нет видеокарты) — озвучь эту реплику голосом st_6/st_1 или ru-RU-DmitryNeural/SvetlanaNeural
+и напиши в отчёте, что случилось. Все команды сами чистят звук и выравнивают громкость. Мультяшный тембр — только --tone −4…+4 (или chars.<имя>.tone);
+эхо и свои фильтры не добавляй — от этого голос звучит роботом. Эмоцию передавай текстом: восклицания, многоточия, короткие фразы.
 """
 
 
@@ -2341,7 +1864,7 @@ _SCRIPT_CRAFT = """
 def persona_block(w: dict, si: int) -> str:
     s = w["stages"][si]
     # методики маркетологов делали из мультиков рекламные посты: в мультцехе идею и сценарий ведёт блок «Как сделать хорошо»
-    if s.get("persona", "").startswith(("marketing-", "design-visual")) and craft(w, si):
+    if s.get("persona", "") and craft(w, si):
         return ""
     t = persona_text(s.get("persona", ""))
     return f"# Твоя экспертиза (методика специалиста — применяй её к задаче этапа)\n{t}\n" if t else ""
@@ -2352,7 +1875,8 @@ def craft(w: dict, si: int) -> str:
     kind = stage_kind(w["stages"][si])
     if not kind or not (_cartoon_strict(w) and _is_cartoon(w)):
         return ""
-    toon, sp, tp = is_toon(w), studio_py(), TOOLS / "toon.py"
+    real = is_real(w) and bool(blender_exe())
+    toon, sp, tp = is_toon(w) or is_real(w), studio_py(), TOOLS / ("film3d.py" if real else "toon.py")      # Blender ещё не встал — тот же фильм рисуем в 2D
     run = f'"{sp}" "{tp}"'
     style = style_preset_of(w).get("toon", "classic")
     t = ""
@@ -2371,6 +1895,19 @@ voice.json — [{"n":1,"scene":1,"who":"Имя","text":"…","emotion":"…"}]. 
 think love tired disgust shy dead — у соседних реплик одного героя по возможности разные. Всего 9–18 реплик, 2–3 героя, 3–6 сцен, 25–60 секунд."""
         if toon:
             t += f"\nСцены пиши под возможности движка (фоны, позы, эффекты): {run} docs"
+        if real:
+            t += """
+Картинку снимает Blender (реалистичный 3D), рендер дорогой: 2–3 героя, 1–3 места действия, 20–40 секунд. Смешное строй на мимике, паузах и предметах, а не на толпе и погонях.
+Любимые планы: глаза крупно, медленный наезд, утренний или вечерний свет, герой, который замер и понял."""
+    elif kind == "voice" and toon and (TOOLS / "voices" / "supertonic3" / "voice.bin").exists():
+        t = f"""
+Весь мультик озвучивает ОДНА команда: "{sp}" "{TOOLS / 'tts.py'}" movie movie.json{f' --refs "{ws_dir(w["id"]) / "voices"}"' if w.get("voices") else ''}
+Она сама подберёт каждому герою свой голос, сыграет эмоцию из поля emotion, выровняет громкость и запишет voice/NN_кто.mp3 и поле audio в movie.json.
+1) Проверь movie.json прошлого этапа (нет — собери: chars и lines из voice.json, поля who, text, emotion). Голос героя — chars.<имя>.voice, пол — "sex": "ж"|"м",
+мультяшный тембр — "tone": от −4 (великан) до +4 (малыш). Голоса и эмоции: "{sp}" "{TOOLS / 'tts.py'}" list. Голоса владельца, если выбраны, обязательны.
+2) Перечитай реплики как актёр: у каждой своя эмоция, знаки «?!», «…» расставлены по игре, буква ё везде, аббревиатуры и английские слова записаны русскими буквами так, как звучат.
+3) Озвучь, проверь ffprobe: пустых и длиннее 6 секунд быть не должно (длинную реплику раздели на две). Не понравилась одна — поправь текст/эмоцию, удали её mp3 и запусти команду снова.
+4) timeline.json и сведение с музыкой не нужны: паузы, музыку, шаги, звуки и атмосферу места движок сводит сам."""
     elif kind == "voice":
         t = """
 - Каждому герою — свой голос, заметно отличающийся (мужской/женский, темп). Один и тот же голос во всём ролике — брак.
@@ -2379,24 +1916,27 @@ think love tired disgust shy dead — у соседних реплик одно�
 - Проверь каждый файл ffprobe: пустых и длиннее 6 секунд быть не должно (длинную реплику раздели на две)."""
     elif kind == "art" and toon:
         t = f"""
-Мультик рисует встроенный движок — НЕ рисуй персонажей и фоны через Pillow, SVG, cairo или Remotion (так получаются «каляки»).
+Мультик {'снимает встроенный 3D-движок (Blender внутри)' if real else 'рисует встроенный движок'} — НЕ рисуй персонажей и фоны через Pillow, SVG, cairo или Remotion (так получаются «каляки»).
 1) {run} docs — прочитай инструкцию целиком. 2) Собери movie.json ("style":"{style}"): chars — все герои, scenes — по script.md (фон, время суток,
 кто где стоит, эмоции, props, fx), lines с text/who/emotion и audio «voice/01_имя.mp3» (озвучка появится на следующем этапе — пока поле audio не пиши).
 3) Героев делай непохожими СИЛУЭТОМ и цветом: разные build, причёска, одежда, аксессуар; одежда контрастна фону. Постоянных героев бери из библии один в один.
-4) Важный предмет истории, которого в движке нет, нарисуй в ext.py (prop_…, bg_…) аккуратно: 3–6 форм, те же кисти b.shape/b.limb.
+4) Важный предмет истории, которого в движке нет, {'собери в ext3d.py (prop_…, bg_…) — примеры и кубики в docs' if real else 'нарисуй в ext.py (prop_…, bg_…) аккуратно: 3–6 форм, те же кисти b.shape/b.limb'}.
 5) {run} chars movie.json --out chars.png и {run} sheet movie.json --out storyboard.png — ОТКРОЙ обе картинки и посмотри: герои различимы, эмоция читается,
 ничего не перекрыто и не обрезано, фон в тему. Исправь и посмотри ещё раз. JSON персонажей сохрани в bible_update.md, если они новые."""
     elif kind == "anim" and toon:
+        render = (f"""{run} render movie.json --out final.mp4 — рендер уходит В ФОН и идёт долго (с видеокартой 30–90 минут, без неё до нескольких часов: движок сам подберёт качество под --budget минут, по умолчанию 90).
+Потом повторяй {run} wait movie.json --out final.mp4 (одна команда ждёт до 9 минут — ставь ей таймаут 600000 мс), пока не напишет «готово». Не заканчивай этап раньше и не запускай второй рендер.
+«рендер прерван» — запусти render снова, готовые кадры сохранены. «ОШИБКА» — исправь причину (чаще всего ext3d.py) и повтори.""" if real else f"{run} render movie.json --out final.mp4.")
         t = f"""
-Мультик рисует встроенный движок — НЕ рисуй кадры через Pillow, SVG, cairo, Remotion или Blender, даже если так написано в задаче этапа.
+Мультик {'снимает встроенный 3D-движок (Blender внутри)' if real else 'рисует встроенный движок'} — НЕ рисуй кадры через Pillow, SVG, cairo, Remotion или свой скрипт Blender, даже если так написано в задаче этапа.
 1) {run} docs — прочитай инструкцию целиком. 2) Возьми movie.json прошлого этапа (нет — собери по script.md, "style":"{style}"), каждой реплике впиши audio —
-файл из voice/. Длительности, губы, моргание, жесты, смену планов и субтитры движок делает сам.
+файл из voice/ (если голос прошлого этапа записан командой tts.py movie — поле уже заполнено). Длительности, губы, моргание, жесты, смену планов и субтитры движок делает сам.
 3) Режиссура — то, что делаешь ты: "hook" (3–5 слов на первые секунды); вход/уход/пробежки героев (keys с x); реакция молчащего героя (keys с emotion в момент
 чужой реплики); пауза 0.3–0.6 с перед панчлайном (pause); fx и sfx на каждом ударе, испуге и шутке (но не чаще раза в 2 секунды); shots с close на главной реплике;
 смена фона или времени суток между сценами; музыка под настроение (music).
 4) {run} check movie.json — исправь ВСЕ «ОШИБКА» и «СОВЕТ». 5) {run} sheet movie.json --out sheet.png — ОТКРОЙ и посмотри каждый план придирчиво:
 понятно ли без звука, что происходит? читается ли эмоция? нет ли пустых, одинаковых подряд, обрезанных планов? Запиши минимум 3 слабых места, исправь, посмотри снова.
-6) {run} render movie.json --out final.mp4. 7) {run} cover movie.json --t СЕКУНДА --text "ДВА-ТРИ СЛОВА" --out cover.jpg — самый эмоциональный кадр; открой и проверь.
+6) {render} 7) {run} cover movie.json --t СЕКУНДА --text "ДВА-ТРИ СЛОВА" --out cover.jpg — самый эмоциональный кадр; открой и проверь.
 8) publish.json. Если skia не найдена: "{sp}" -m pip install skia-python numpy (или uv pip)."""
     elif kind in ("anim", "art"):
         t = """
@@ -2415,7 +1955,7 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
     except OSError:
         n_in = 0
     many = (f"""
-- У владельца МНОГО входных файлов ({n_in} в input/). Не открывай их по одному — не успеешь (на этап {STAGE_TIMEOUT // 60} мин).
+- У владельца МНОГО входных файлов ({n_in} в input/). Не открывай их по одному — не успеешь (на этап {stage_timeout(w) // 60} мин).
   Сначала одним Python-скриптом сделай каталог media_index.json (имя, тип, длительность, размер кадра, вертикальное ли,
   дата съёмки — ffprobe), затем листы просмотра в contact/: по видео — полоска из 4–6 кадров (ffmpeg, scale+tile),
   фото — сетки по 20–30 миниатюр с подписями имён (HEIC читай через ffmpeg или pillow-heif). Смотри листы, а не файлы.
@@ -2456,14 +1996,14 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 {s['do'] or s['name']}
 Следующий этап: «{nxt}» — оставь ему всё нужное в файлах.
 
-# Склад инструментов на этом ПК (Windows)
-{tools_text()}
+# Склад инструментов на этом ПК (Windows) — подобрано под твой этап, всё проверено и работает. Бери готовое, а не пиши своё с нуля
+{tools_text(stage_kind(s) or ('cut' if stage_needs_video(w, si) else ''))}
 
 # Правила
 - Работай ТОЛЬКО в папке ролика: {d} (входные файлы владельца — input/). Чужие папки, офис и агентов не трогай.{many}
 - Ключи, пароли, токены, .env, settings.txt — не читай и не выводи.
-- Озвучка — только через {TOOLS / 'tts.py'} (он сам чистит звук и выравнивает громкость). Тон голоса не сдвигай больше ±4Hz,
-  эхо и фильтры на голос не накладывай — от этого голос звучит роботом. Голоса из блока «Голоса цеха» (если есть) — обязательны.
+- Озвучка — только через {TOOLS / 'tts.py'} (он сам чистит звук и выравнивает громкость); эхо и фильтры на голос не накладывай.
+  Музыку и звуки делай через {TOOLS / 'sound.py'} (если есть на складе): это живые инструменты, авторских прав ни у кого нет. Голоса из блока «Голоса цеха» (если есть) — обязательны.
 - Используй только материалы, которые можно публиковать (свои, сток с лицензией, файлы владельца).
 - Итоговое видео — final.mp4 (несколько — final_2.mp4 …), обложка cover.jpg, текст публикации publish.json
   {{"title": "…", "description": "…", "hashtags": "#… #…"}} — если это твой этап.
@@ -2485,11 +2025,9 @@ def start_stage(w: dict, it: dict):
     job.mkdir(parents=True, exist_ok=True)
     (job / "prompt.txt").write_text(build_prompt(w, it, si), encoding="utf-8")
     tools = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite"]
-    adds = [TOOLS]
-    if remotion_dir().exists():
-        adds.append(remotion_dir())
+    adds = tool_dirs()
     cmd_, parse_, envx_ = stage_cmd(tools, adds, d, job / "last_message.txt", w, it, stage_kind(w["stages"][si]))
-    wj(job / "job.json", {"cmd": cmd_, "parse": parse_, "cwd": str(d), "timeout": STAGE_TIMEOUT})
+    wj(job / "job.json", {"cmd": cmd_, "parse": parse_, "cwd": str(d), "timeout": stage_timeout(w)})
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PIXABAY_KEY=_pixabay(), HF_HOME=str(BASE / "tts" / "hf"), **envx_)
     p = subprocess.Popen([sys.executable, str(TOOLS / "runner.py"), str(job)], cwd=str(d), env=env,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -3080,7 +2618,7 @@ def tick():
                         finish_stage(w, it, {"ok": False, "text": "процесс этапа пропал (перезагрузка ПК?) — повторю"})
                     else:
                         working += 1
-                elif time.time() - it.get("started", 0) > STAGE_TIMEOUT + 600:
+                elif time.time() - it.get("started", 0) > stage_timeout(w) + 600:
                     kill_tree(it.get("pid", 0))
                     finish_stage(w, it, {"ok": False, "text": "этап завис — остановил"})
                 else:
@@ -3147,8 +2685,10 @@ def tick():
         STATE["lowmem_note"] = False
     for _, _, w, it in queue[:slots]:
         s = w["stages"][it["stage"]]
-        heavy = style_engine(w) == "blender" and bool(
+        heavy = style_engine(w) in ("blender", "real") and bool(
             re.search(r"анимац|монтаж|сцен|рисуй|render|blender|рендер", (s.get("name", "") + " " + s.get("do", "")).lower()))
+        if is_real(w) and stage_kind(s) in ("art", "anim") and not blender_exe() and wait_blender(w):
+            continue
         if heavy and free and free < 1200:          # объёмный 3D-рендер требует памяти — иначе процесс убьёт нехватка ОЗУ
             it["mem_waits"] = it.get("mem_waits", 0) + 1
             if it["mem_waits"] == 25 and not it.get("mem_noted"):
@@ -3168,6 +2708,19 @@ def tick():
             it["status"], it["error"] = "failed", f"не запустился: {e}"[:400]
             item_save(w["id"], it)
             log(f"{w['name']}: этап не запустился — {e}")
+
+
+def wait_blender(w: dict) -> bool:
+    """Реалистичному мультику нужен Blender: ставим и ждём. Не встал — не держим цех, ролик выйдет в рисованном виде."""
+    import sklad
+    if not sklad.JOBS.get("blender"):
+        log(f"{w['name']}: для реалистичного 3D ставлю Blender — этап начнётся сразу после установки")
+        sklad.install("blender")
+    ok = sklad.JOBS.get("blender", {}).get("state") in ("queue", "work")
+    if not ok and STATE.get("blender_note") != w["id"]:
+        STATE["blender_note"] = w["id"]
+        _notify(f"🏭 {w['name']}: Blender не поставился, поэтому ролик выйдет рисованным. Склад → Blender → «Починить».")
+    return ok
 
 
 def ws_watch_add(wid: str, url: str) -> str:
@@ -3262,8 +2815,8 @@ def loop():
         except Exception as e:
             log(f"отслеживание каналов: {str(e)[:150]}")
         try:
-            blender_needed()
-            chatterbox_auto()
+            import sklad
+            sklad.auto()
         except Exception:
             pass
         time.sleep(15)
@@ -3508,11 +3061,11 @@ cover.jpg и publish.json). Этапы выполняет ИИ (Claude Code) н�
 {tools_text()}
 
 Нельзя: платные сервисы, которых нет на складе; чужой контент без прав; нейросетевое видео (нет такой видеокарты) —
-мультики рисует движок toon.py со склада, графику и титры — Remotion. Если владельцу явно нужен инструмент, которого нет, — укажи его
+мультики делают движки со склада (toon.py — рисованные, film3d.py — реалистичные 3D), графику и титры — Remotion. Если владельцу явно нужен инструмент, которого нет, — укажи его
 в "missing" (название и зачем), но цех спроектируй из того, что есть.
 Где нужен вкус владельца — ставь "approve": true (обычно на этапе перед публикацией и, при желании, на идее/сценарии).
 Каждому ИИ-этапу можно дать "persona" — id специалиста из библиотеки (его методика добавится к инструкции):
-{', '.join(a['id'] for a in agency_index() if a['id'].split('-')[0] in ('marketing', 'design', 'game', 'specialized', 'product', 'paid', 'testing', 'support', 'academic'))[:6000]}
+{'; '.join(a['id'] + ' — ' + a['name'] for a in agency_index())}
 Последний этап — публикация: {{"key":"publish","name":"Публикация","who":"Публикатор","emoji":"📤","type":"publish"}}.
 "auto_per_day" — сколько роликов в день цех начинает сам (0 — только по заданиям владельца/загрузкам).
 "inputs" — какие поля нужны владельцу в форме «Новый ролик»: {{"links": bool, "watch": bool}}. links — поле для ссылок
@@ -3521,13 +3074,14 @@ cover.jpg и publish.json). Этапы выполняет ИИ (Claude Code) н�
 придумывает ролики сам — оба false. Файлы владелец может загрузить всегда.
 "style" — постоянные правила стиля, "bible" — стартовая библия (персонажи, мир, тон), если уместно.
 "style_preset" — стиль мультиков (только если цех делает мультики). Рисованные, быстрый движок со склада (toon.py): {', '.join(x['id'] + '=' + x['name'].lower() for x in STYLE_PRESETS if x['engine'] == 'toon')}.
-3D в Blender (медленно, нужна видеокарта; только если владелец прямо просит 3D или пластилин): {', '.join(x['id'] + '=' + x['name'].lower() for x in STYLE_PRESETS if x['engine'] == 'blender')}. По умолчанию classic.
-Для рисованных мультиков этапы: идея, сценарий, персонажи и сцены, озвучка, анимация и монтаж (рисует toon.py, а не Pillow/SVG).
+Объёмный мультик, «как в кино», «реалистичный», «3D», «Pixar» — "real" (движок film3d.py: Blender внутри, те же этапы, что у рисованных; рендер долгий, лучше с видеокартой).
+Прочие 3D-стили (сцены Blender пишет сам ИИ; только если владелец прямо просит такой вид): {', '.join(x['id'] + '=' + x['name'].lower() for x in STYLE_PRESETS if x['engine'] == 'blender')}. По умолчанию classic.
+Для мультиков (рисованных и real) этапы: идея, сценарий, персонажи и сцены, озвучка, анимация и монтаж (рисует toon.py или film3d.py, а не Pillow/SVG и не свои сцены Blender).
 "ideas_mode" — откуда берутся идеи роликов: "auto" (цех придумывает и делает сам), "approve" (агенты предлагают названия
 с пересказом, владелец одобряет — если владелец хочет контролировать темы), "mine" (только идеи владельца).
 "hero" — постоянный главный персонаж: {{"on": true, "name": "…", "desc": "внешность, одежда, характер"}}, если владелец
 говорит о постоянном герое/персонаже/маскоте или это мультики с одним героем; иначе {{"on": false}}.
-Озвучку этапы делают только через tts.py со склада (голоса владелец выберет на слух в «Голосах цеха»: Microsoft, Chatterbox,
+Озвучку этапы делают только через tts.py со склада (голоса владелец выберет на слух в «Голосах цеха»: студийные без интернета, Microsoft, Chatterbox,
 ElevenLabs, OpenAI — выбранные голоса подставятся в этап сами). Если в роликах звучит речь (диктор, закадровый голос,
 персонажи говорят) — ОБЯЗАТЕЛЬНО отдельный этап озвучки: "name":"Озвучка", "who":"Актёр озвучки", "emoji":"🎙",
 в "do" — озвучить реплики через tts.py голосами цеха (каждому персонажу свой голос) и сложить файлы для монтажа.

@@ -184,6 +184,19 @@ _CB = None
 
 def say_cb(text, ref, e, tmp, lang="ru"):
     global _CB
+    try:
+        import chatterbox                                              # noqa: F401
+    except ImportError:                                                # мы в Python студии, а модель живёт в своём — зовём его
+        py = HERE.parents[1] / "tts" / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python"); f = tmp.with_suffix(".wav"); q = tmp.with_name(tmp.stem + "_t.txt")
+        if not py.exists():
+            raise RuntimeError("Chatterbox не установлен (Склад → Клон голоса)") from None
+        q.write_text(text, encoding="utf-8")
+        c = subprocess.run([str(py), str(Path(__file__).resolve()), "--engine", "chatterbox", "--raw", "--emotion", str(e[0]), "--lang", lang, "--text-file", str(q), "--out", str(f), *(["--ref", str(ref)] if ref else [])],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900, creationflags=NOWIN)
+        q.unlink(missing_ok=True)
+        if c.returncode or not f.exists():
+            raise RuntimeError(((c.stderr or c.stdout or "").strip().splitlines() or ["Chatterbox не ответил"])[-1][:200]) from None
+        return f
     import perth
     import torchaudio
     if getattr(perth, "PerthImplicitWatermarker", None) is None:

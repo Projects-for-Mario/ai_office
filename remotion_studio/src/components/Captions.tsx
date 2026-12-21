@@ -68,7 +68,7 @@ const Page: React.FC<{ page: TikTokPage; accent: string; style: CaptionStyle; y:
         position: "absolute", left: 70, right: 70, top: y, translate: "0 -50%", scale: enter,
         display: "flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center",
         fontFamily: FONT, fontWeight: 900, fontSize: size, lineHeight: 1.12, textAlign: "center",
-        textTransform: "uppercase", letterSpacing: -1, columnGap: Math.round(size * 0.26),
+        textTransform: "uppercase", letterSpacing: -1, columnGap: Math.round(size * 0.42),
       }}
     >
       {page.tokens.map((tk, k) => {

@@ -1,13 +1,16 @@
 import { loadFont } from "@remotion/fonts";
 import { staticFile } from "remotion";
 import { z } from "zod";
+import black from "./fonts/Inter-Black.woff2";
+import bold from "./fonts/Inter-Bold.woff2";
+import semiBold from "./fonts/Inter-SemiBold.woff2";
 
-// Шрифт с кириллицей: Inter (OFL). Лежит в public/fonts, интернет при рендере не нужен.
+// Шрифт с кириллицей: Inter (OFL). Лежит в src/fonts, интернет при рендере не нужен.
 export const FONT = "InterStudio";
 export const fontsReady = Promise.all([
-  loadFont({ family: FONT, url: staticFile("fonts/Inter-SemiBold.otf"), weight: "600" }),
-  loadFont({ family: FONT, url: staticFile("fonts/Inter-Bold.otf"), weight: "700" }),
-  loadFont({ family: FONT, url: staticFile("fonts/Inter-Black.otf"), weight: "900" }),
+  loadFont({ family: FONT, url: semiBold, format: "woff2", weight: "600" }),
+  loadFont({ family: FONT, url: bold, format: "woff2", weight: "700" }),
+  loadFont({ family: FONT, url: black, format: "woff2", weight: "900" }),
 ]);
 
 export const INK = "#191923";
@@ -18,7 +21,7 @@ export const brandSchema = z.object({
   color: z.string(), // основной цвет канала
   color2: z.string(), // второй цвет (градиент)
   accent: z.string(), // цвет активного слова и плашек
-  avatar: z.string(), // путь в public/ или https://
+  avatar: z.string(), // путь в public/ или https://; "letter" — кружок с первой буквой названия; пусто — без знака
   tagline: z.string(), // строка под «Подпишись»
 });
 export type Brand = z.infer<typeof brandSchema>;

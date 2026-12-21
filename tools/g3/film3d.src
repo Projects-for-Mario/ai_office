@@ -1,0 +1,376 @@
+"""Реалистичный 3D-мультик из того же movie.json: режиссура, губы, звук и субтитры — от toon.py, картинка — Blender (blend3d.py).
+
+  film3d.py docs                                 — чем 3D отличается от рисованного: свет, планы, свои предметы ext3d.py
+  film3d.py check movie.json
+  film3d.py chars movie.json --out chars.png     — герои крупно и в рост (1–3 минуты)
+  film3d.py sheet movie.json --out sheet.png     — раскадровка: по кадру на каждый план (быстрое качество)
+  film3d.py still movie.json --t 3.2 --out f.png — один кадр в чистовом качестве
+  film3d.py cover movie.json --t 3.2 --text "ТЕКСТ" --out cover.jpg
+  film3d.py render movie.json --out final.mp4    — запускает рендер В ФОНЕ и сразу возвращается; кадры копятся, обрыв не страшен
+  film3d.py wait movie.json --out final.mp4      — ждёт до 9 минут и пишет, сколько осталось; повторяй, пока не напишет «готово»
+"""
+import argparse
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import skia
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import toon  # noqa: E402
+
+W, H = toon.W, toon.H
+NOWIN = 0x08000000 if os.name == "nt" else 0
+HOLD = ("phone", "cup", "money", "book", "box", "sword", "flower", "gift", "pizza", "ball")
+PROPS = (*HOLD, "table", "chair", "plant", "lamp", "tree")
+
+
+def blender():
+    """Команда запуска Blender: программа или Python с модулем bpy"""
+    c = {}
+    try:
+        c = json.loads((HERE / "blender.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    exe = os.environ.get("BLENDER_BIN") or c.get("exe")
+    if exe and Path(exe).exists():
+        return [exe, "-b", "--factory-startup", "-P", str(HERE / "blend3d.py"), "--"] if "python" not in Path(exe).name.lower() else [exe, str(HERE / "blend3d.py")]
+    exe = shutil.which("blender")
+    if exe:
+        return [exe, "-b", "--factory-startup", "-P", str(HERE / "blend3d.py"), "--"]
+    sys.exit("ОШИБКА: Blender не установлен. Владельцу: Склад → Blender → «Установить»")
+
+
+def card(film, name, root, tmp):
+    """Предмет нарисован для 2D (ext.py)? Берём его картинкой — встанет в сцену, как картонный"""
+    fn = toon.EXT.get("prop_" + name)
+    img = None if fn else toon._image(name)
+    if not fn and img is None:
+        return None
+    s = skia.Surface(900, 900); c = s.getCanvas(); c.clear(skia.ColorTRANSPARENT); c.translate(450, 700)
+    if fn:
+        c.scale(1.6, 1.6); toon.draw_prop(toon.Brush(c, "soft"), name, 0.0)
+    else:
+        k = 420 / max(img.width(), img.height()); c.drawImageRect(img, skia.Rect.MakeXYWH(-img.width() * k / 2, -img.height() * k, img.width() * k, img.height() * k))
+    f = tmp / f"card_{abs(hash(name)) % 10 ** 8}.png"; s.makeImageSnapshot().save(str(f), skia.kPNG)
+    return dict(type="card:" + str(f), cw=3.0, ch=3.0, cz=.833)
+
+
+def ext3d(root):
+    try:
+        t = (root / "ext3d.py").read_text(encoding="utf-8")
+        import re
+        return set(re.findall(r"^def ((?:prop|bg|acc)_\w+)", t, re.M))
+    except OSError:
+        return set()
+
+
+def plan(film, root, times, tmp, w, h, **kw):
+    """Готовый план кадров для Blender. times — [(номер, время)]; поворот тела сглаживается по всему фильму, поэтому считается подряд."""
+    ex = ext3d(root)
+    chars = {n: dict(spec=s, dims=toon.BUILD.get(s.get("build", "adult"), toon.BUILD["adult"]), seed=i + 1) for i, (n, s) in enumerate(film["chars"].items())}
+    scenes, cards = [], {}
+
+    def prop(n):
+        if n in PROPS or "prop_" + n in ex:
+            return dict(type=n)
+        if n not in cards:
+            cards[n] = card(film, n, root, tmp) or dict(type="box")
+        return cards[n]
+    for s in film["scenes"]:
+        scenes.append(dict(bg=str(s.get("bg", "room")), time=s.get("time", "day"), props=[{**p, **prop(str(p["type"]))} for p in s.get("props") or []]))
+    fps, frames = film["fps"], []
+    want = sorted(times, key=lambda q: q[1])
+    for n, T in want:
+        T = min(max(0, T), film["total"] - 1e-3)
+        si = next((i for i, s in enumerate(film["scenes"]) if s["t0"] <= T < s["t0"] + s["dur"]), len(film["scenes"]) - 1)
+        sc = film["scenes"][si]; t = T - sc["t0"]; st, acts = {}, []
+        for i, a in enumerate(sc["A"]):
+            q = toon.actor_state(sc, a, t, fps, i + sc["i"]); st[a["who"]] = q
+            # поворот корпуса: к собеседнику, при ходьбе — по ходу; сглаживаем по последним 0.3 с
+            ys = []
+            for k in range(7):
+                u = max(0, t - k * .05); z = toon.actor_state(sc, a, u, fps, i + sc["i"]) if k else q
+                ys.append(z["face"] * (72 if abs(z["vx"]) > .06 else (24 if len(sc["A"]) > 1 else 14)))
+            q["yaw"] = sum(ys) / len(ys)
+        x, y, z, rot, kind = toon.camera(film, sc, t, st)
+        sh = [s for s in sc["S"] if s["t"] <= t + 1e-6]; sh = sh[-1] if sh else sc["S"][0]; who = sh.get("who")
+        sp = next((l for l in sc["L"] if l["start"] <= t < l["end"]), None)
+        for i, a in enumerate(sc["A"]):
+            q = st[a["who"]]
+            if q["hidden"]:
+                continue
+            E = toon.EMO.get(q["emotion"], toon.EMO["neutral"])
+            hold = q["hold"] or toon.POSES.get(q["posename"], {}).get("prop")
+            hs = prop(str(hold)) if hold else None
+            sac = math.sin(T * .7 + i * 2.1); g = (.16 if sac > .55 else -.14 if sac < -.6 else 0)     # взгляд живёт: мелкие переводы глаз
+            if len(sc["A"]) == 1 or kind == "close":
+                g += -q["face"] * .10                                            # немного в сторону зрителя
+            acts.append(dict(who=a["who"], x=q["x"], y=min(0, q["y"]), depth=toon.key_at(a["keys"], t, "depth", a.get("depth", max(0, q["y"]) / 110)) + (.18 if sp and sp["who"] == a["who"] else 0) * 0,
+                             face=q["face"], yaw=round(q["yaw"], 2), scale=q["scale"], emotion=q["emotion"], posename=q["posename"], emo=q["emo"], pose=q["pose"], open=round(q["open"], 3), wide=q["wide"],
+                             blink=q["blink"], lookx=q["lookx"], looky=q["looky"], gx=g, gy=.0, squash=q["squash"], seed=i * 1.7 + sc["i"], tears=bool(E.get("tears")), dance=bool(toon.POSES.get(q["posename"], {}).get("dance")),
+                             hold=hs and hs["type"], holdspec=hs))
+        orb = sh.get("orbit")
+        if orb is None:
+            orb = {"close": 13, "medium": 9}.get(kind, 0) * (st[who]["face"] if who in st else (1 if sc["i"] % 2 else -1) * .5)
+            orb += (toon.ease(toon.clamp((t - sh["t"]) / max(.3, sh["end"] - sh["t"]))) - .5) * 5 * (1 if sc["i"] % 2 else -1)     # камера плавно «дышит»
+        frames.append(dict(n=n, T=T, s=si, t=t, actors=acts, cam=dict(x=x, y=y, z=z, rot=rot, kind=kind, who=who, orbit=orb, high=sh.get("high", .35 if kind == "wide" else .22))))
+    font = next((str(p) for p in (Path(r"C:\Windows\Fonts\ariblk.ttf"), Path(r"C:\Windows\Fonts\arialbd.ttf"), Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")) if p.exists()), "")
+    return dict(w=w, h=h, fps=fps, root=str(root), chars=chars, scenes=scenes, frames=frames, font=font, **kw)
+
+
+def run(pl, tmp, out, quiet=False):
+    pl["out"] = str(out); f = tmp / "plan.json"; f.write_text(json.dumps(pl, ensure_ascii=False), encoding="utf-8")
+    lg = tmp / "blender.log"
+    with open(lg, "w", encoding="utf-8", errors="replace") as fh:
+        subprocess.run([*blender(), str(f)], stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=NOWIN)
+    t = lg.read_text(encoding="utf-8", errors="replace")
+    if "DONE" not in t:
+        i = t.find("Traceback"); sys.exit("ОШИБКА Blender:\n" + (t[i:] if i >= 0 else t)[-1800:])
+    return t
+
+
+class Post(toon.Painter):
+    """Готовый кадр Blender + эффекты, титры, субтитры и лёгкая кинообработка"""
+    def __init__(self, film, frames):
+        super().__init__(dict(film, style="soft")); self.dir = frames
+
+    def frame(self, n, T, titles=True):
+        c = self.surf.getCanvas(); f = self.f
+        img = skia.Image.open(str(self.dir / f"{n:05d}.png")); full = skia.Rect.MakeWH(W, H)
+        c.drawImageRect(img, full, skia.SamplingOptions(skia.CubicResampler.Mitchell()))
+        im = self.surf.makeImageSnapshot()
+        c.drawImageRect(im, full, skia.SamplingOptions(skia.FilterMode.kLinear), skia.Paint(Alphaf=.08, BlendMode=skia.BlendMode.kScreen, ImageFilter=skia.ImageFilters.Blur(26, 26, skia.TileMode.kClamp)))
+        sc = next((s for s in f["scenes"] if s["t0"] <= T < s["t0"] + s["dur"]), f["scenes"][-1]); t = T - sc["t0"]
+        try:
+            heads = json.loads((self.dir / f"{n:05d}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            heads = {}
+        st = {a["who"]: toon.actor_state(sc, a, t, f["fps"], i + sc["i"]) for i, a in enumerate(sc["A"])}
+        z = toon.camera(f, sc, t, st)[2]; b = toon.Brush(c, "soft")
+        for g in sc.get("fx") or []:
+            u = t - g.get("t", 0); d = g.get("dur", 1.4)
+            if g["type"] == "shake" or not 0 <= u < d:
+                continue
+            if g.get("who") in heads:
+                hx, hy = heads[g["who"]]; k = z * st[g["who"]]["scale"]
+                c.save(); c.translate(hx, hy); c.scale(k, k); toon.draw_fx(c, b, g, u, d, 0, 0); c.restore()
+            elif g.get("who") not in st:
+                toon.draw_fx(c, b, g, u, d)
+        c.drawRect(full, toon.rgrad(W / 2, H * .46, H * .74, ["#0a0614"] * 3, [0, 0, .36]))
+        tr = sc.get("transition", "cut")
+        if sc["i"] > 0 and t < .22 and tr == "wipe":
+            c.drawRect(full, toon.fill("#000000", 1 - toon.ease(t / .22)))
+        if titles:
+            self.titles(c, sc, t, T)
+        return self.surf
+
+
+def key(movie, root):
+    import hashlib
+    e = "".join((root / n).read_text(encoding="utf-8", errors="replace") for n in ("ext.py", "ext3d.py") if (root / n).exists())
+    m = {k: v for k, v in movie.items() if k not in ("music", "music_volume", "subs", "hook")}
+    return hashlib.sha1((json.dumps(m, sort_keys=True, ensure_ascii=False) + e + (HERE / "blend3d.py").read_text(encoding="utf-8")).encode()).hexdigest()[:10]
+
+
+def grid(film, root, ts, out, cols, labels, cell=(360, 640), samples=24, size=(360, 640)):
+    tmp = Path(tempfile.mkdtemp(prefix="f3d_"))
+    try:
+        run(plan(film, root, list(enumerate(ts)), tmp, *size, samples=samples, engine="film", fur=.5), tmp, tmp / "fr")
+        w, h = cell; rows = math.ceil(len(ts) / cols); s = skia.Surface(cols * (w + 8), rows * (h + 34)); c = s.getCanvas(); c.clear(toon.C4("#17131f")); po = Post(film, tmp / "fr")
+        for i, t in enumerate(ts):
+            x, y = i % cols * (w + 8), i // cols * (h + 34)
+            c.drawImageRect(po.frame(i, t).makeImageSnapshot(), skia.Rect.MakeXYWH(x, y, w, h), skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kLinear)); toon.text_out(c, labels[i], x + w / 2, y + h + 26, 20, "#fff", 0)
+        s.makeImageSnapshot().save(str(out), skia.kPNG)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def chars_film(film):
+    """Пробы: каждый герой в рост и крупно с разными эмоциями"""
+    sc, T = [], 0.0
+    for n in film["chars"]:
+        for em, ps, sh in (("neutral", "idle", "wide"), ("happy", "explain", "close"), ("angry", "point", "medium"), ("scared", "scared", "close")):
+            a = dict(who=n, x=540, face=1, keys=[], emotion=em, pose=ps)
+            sc.append(dict(i=len(sc), t0=T, dur=1.0, bg="gradient", time="day", L=[], A=[a], S=[dict(t=0, end=1.0, shot=sh, who=n, push=0, zoom=1.55 if sh == "wide" else None)], fx=[], props=[])); T += 1
+            if sc[-1]["S"][0]["zoom"] is None:
+                sc[-1]["S"][0].pop("zoom")
+            else:
+                sc[-1]["S"][0]["dy"] = 60
+    return dict(film, scenes=sc, total=T, subs=False, hook=None)
+
+
+def folder(movie, root, out):
+    return Path(out).resolve().parent / (".3d_" + key(movie, root))
+
+
+def status(d):
+    try:
+        return json.loads((d / "status.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def stage(d, **kw):
+    s = {**status(d), **kw, "at": time.time()}; t = d / "status.tmp"; t.write_text(json.dumps(s, ensure_ascii=False), encoding="utf-8"); t.replace(d / "status.json")
+
+
+def alive(pid):
+    if not pid:
+        return False
+    if os.name == "nt":
+        r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True, creationflags=NOWIN); return str(pid) in (r.stdout or "")
+    try:
+        os.kill(pid, 0); return True
+    except OSError:
+        return False
+
+
+def work(path, out, budget, quality):
+    """Рендер в фоне: проба скорости → подбор качества под бюджет времени → кадры → монтаж"""
+    movie, root = toon.load(path); movie = dict(movie, fps=int(movie.get("fps3d", 24))); film = toon.build(movie, root); d = folder(json.loads(Path(path).read_text(encoding="utf-8-sig")), root, out); d.mkdir(exist_ok=True); fr = d / "frames"
+    try:
+        n = max(1, int(film["total"] * film["fps"])); stage(d, pid=os.getpid(), state="работаю", total=n, started=time.time(), error="", out=str(out))
+        cfg = status(d).get("cfg")
+        if not cfg:
+            w, h, sm = 1080, 1920, 64; tst = d / "test"; shutil.rmtree(tst, ignore_errors=True)
+            log = run(plan(film, root, [(i, film["total"] * (i + .5) / 3) for i in range(3)], d, 540, 960, samples=32, engine="film"), d, tst)
+            gp = "GPU: None" not in log; tt = min(float(x.split()[2]) for x in log.splitlines() if x.startswith("FRAME "))
+            cand = [("film", 1080, 1920, 64, 1), ("film", 810, 1440, 56, 1), ("film", 720, 1280, 40, 1), ("film", 720, 1280, 32, 2), ("film", 540, 960, 28, 2)]
+            if quality == "fast" and gp:
+                cand = [("fast", 1080, 1920, 48, 1)]
+            est = 0
+            for eng, w, h, sm, st in cand:
+                est = (.35 * tt + .65 * tt * (w * h * sm) / (540 * 960 * 32)) * n / st
+                if eng == "fast" or est < budget * 60 or quality == "max":
+                    break
+            cfg = dict(engine=eng, w=w, h=h, samples=sm, step=st); stage(d, cfg=cfg, est=est, gpu=gp)
+        st = cfg["step"]
+        for a in range(0, n, 240):                                    # порциями: память освобождается, обрыв стоит недорого
+            ts = [(i, i / film["fps"]) for i in range(a, min(n, a + 240)) if i % st == 0 and not (fr / f"{i:05d}.png").exists()]
+            if ts:
+                run(plan(film, root, ts, d, cfg["w"], cfg["h"], samples=cfg["samples"], engine=cfg["engine"]), d, fr)
+        stage(d, state="монтаж"); toon.mix_audio(film, movie, root, d / "a.wav"); po = Post(film, fr); tmp = d / "video.mp4"
+        p = subprocess.Popen([toon.ffmpeg(), "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{W}x{H}", "-r", str(film["fps"]), "-i", "-", "-i", str(d / "a.wav"), *toon.encoder(), "-pix_fmt", "yuv420p",
+                              "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-vf", "scale=out_color_matrix=bt709", "-r", "30" if film["fps"] == 30 else str(film["fps"]), "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", str(tmp)], stdin=subprocess.PIPE, creationflags=NOWIN)
+        for i in range(n):
+            p.stdin.write(toon.frame_bytes(po.frame(i - i % st, i / film["fps"])))
+        p.stdin.close()
+        if p.wait():
+            raise RuntimeError("кодирование не удалось")
+        shutil.copy2(tmp, out); stage(d, state="готово", pid=0)
+    except BaseException as e:                                        # noqa: BLE001 — причина нужна владельцу
+        stage(d, state="ошибка", error=str(e)[-1500:], pid=0)
+        raise
+
+
+def say(d, out):
+    s = status(d); done = len(list((d / "frames").glob("[0-9]*[0-9].png"))) if (d / "frames").exists() else 0
+    c = s.get("cfg") or {}; tot = max(1, -(-s.get("total", 1) // c.get("step", 1)))
+    if s.get("state") == "готово" and Path(out).exists():
+        print(f"готово: {out}"); return 0
+    if s.get("state") == "ошибка":
+        print("ОШИБКА рендера:", s.get("error")); return 1
+    if not alive(s.get("pid")):
+        print("рендер не запущен или прерван — выполни render ещё раз: готовые кадры сохранены"); return 2
+    el = time.time() - s.get("started", time.time()); left = el / done * (tot - done) / 60 if done > 5 else s.get("est", 0) / 60
+    print(f"идёт: {s.get('state')} · кадров {done} из {tot} · " + (f"осталось примерно {max(1, left):.0f} мин · " if c else "") + (f"{c.get('w')}×{c.get('h')}, {'видеокарта' if s.get('gpu') else 'процессор (медленно)'}" if c else "измеряю скорость")); return 3
+
+
+DOCS = """# 3D-мультик: тот же movie.json, что у toon.py (поля, позы, эмоции, fx, sfx — см. toon.py docs), но картинку снимает Blender.
+Отличия и что важно для реалистичной картинки:
+- "style" не важен. Герои — объёмные, с мехом (cat dog bear bunny fox), кожей и причёсками из прядей (human), металлом и экраном-лицом (robot), желе (blob).
+  Цвета бери ПРИРОДНЫЕ, приглушённые (рыжий #c9772e, а не #ff8000; кожа #e8b08a): кислотные цвета выдают дешёвую графику.
+  Зверь одет, только если top/bottom заметно отличаются от skin. Дополнительно: "belly": "#hex" (живот и морда), "patch" (пятно и уши собаки), "nose", "lips", "brow_color", "fur": 0.6–1.5 (длина меха).
+- Фоны bg — настоящие комнаты и улицы со светом: room kitchen bedroom office school shop street night_city park forest beach winter space castle lab; gradient и burst — студия.
+  time меняет свет: morning и evening — самые красивые (низкое тёплое солнце), night — луна и лампы.
+- actors: можно "depth" (−1 дальше … 1 ближе к камере) — расставляй героев на разной глубине; "y": −330 — стоит на высоте 330 (на столе).
+- shots: дополнительно "orbit" (−40…40 — обойти героя сбоку), "high" (−0.5 снизу вверх … 1.5 сверху вниз). Реалистичный стиль любит крупные планы с глазами и медленный push 0.04–0.08.
+- props и hold: phone cup money book box sword flower gift pizza ball, props ещё table chair plant lamp tree; "turn" — повернуть. Чего нет — опиши в ext3d.py:
+    def prop_kettle(K):                       # низ предмета в начале координат, рост взрослого ≈ 2.9, зритель со стороны −Y
+        m = K.mat("#2f7f8a", rough=.2, coat=.8)     # rough 0 зеркало … 1 матовый; metal=1 металл; emit=3 светится; trans=.9 стекло; kind="wood|stone|cloth|tile|brick|noise"
+        K.lathe((0, 0, 0), [(0, 0), (.22, 0), (.24, .3), (.1, .42), (0, .44)], m)      # тело вращения: (радиус, высота)
+        K.tube([(.2, 0, .15), (.38, 0, .3), (.42, 0, .42)], .03, m)                    # труба по точкам
+    def bg_garage(K, time): room(K, "#9aa3a8", "#6a6d70", "stone", time); K.box((2, 1.8, .5), (1.6, .8, 1), K.mat("#b5453c"), .05)   # стена на y=2.6, свет ставит room; на улице — outdoor(K, time); ground(K, "#4c8a3a")
+    def acc_monocle(K, ch): …                 # на голове, центр головы (0,0,0), радиус ≈ .5, лицо в сторону −Y
+  Кубики: K.box(центр, размеры, материал, скругление) K.ball K.cyl K.lathe K.tube K.quad K.blob K.text K.light; готовое: table shelf plant lamp tree books window building.
+- Рендер долгий (на видеокарте 30–100 минут на ролик), поэтому сначала chars и sheet, правки — до чистового рендера. render работает в фоне, потом повторяй wait.
+"""
+
+
+def main():
+    try:
+        sys.stdout.reconfigure(encoding="utf-8"); sys.stderr.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("cmd", choices=["docs", "check", "chars", "sheet", "still", "cover", "render", "wait", "_work"]); p.add_argument("movie", nargs="?", default="movie.json")
+    p.add_argument("--out"); p.add_argument("--text", default=""); p.add_argument("--t", type=float, default=1); p.add_argument("--max", type=float, default=530)
+    p.add_argument("--budget", type=float, default=90, help="сколько минут можно рендерить"); p.add_argument("--quality", default="auto", choices=["auto", "max", "fast"])
+    a = p.parse_args()
+    if a.cmd == "docs":
+        return print(DOCS)
+    if a.cmd == "_work":
+        return work(a.movie, Path(a.out), a.budget, a.quality)
+    try:
+        movie, root = toon.load(a.movie)
+    except (OSError, ValueError) as e:
+        sys.exit(f"не читается {a.movie}: {e}")
+    raw = json.loads(Path(a.movie).read_text(encoding="utf-8-sig")); ex = ext3d(root)
+    for n in ex:                                                       # проверка toon не должна ругаться на 3D-предметы
+        toon.EXT.setdefault(n, None)
+    out = Path(a.out or {"chars": "chars.png", "sheet": "sheet.png", "still": "frame.png", "cover": "cover.jpg"}.get(a.cmd, "final.mp4")).resolve()
+    if a.cmd == "wait":
+        t0 = time.time(); d = folder(raw, root, out)
+        while status(d).get("state") not in ("готово", "ошибка") and alive(status(d).get("pid")) and time.time() - t0 < a.max:
+            time.sleep(3)
+        sys.exit({0: 0, 1: 1, 2: 1, 3: 0}[say(d, out)])
+    er, tip = toon.check(movie, root)
+    for x in er:
+        print("ОШИБКА:", x)
+    for x in tip:
+        print("СОВЕТ:", x)
+    if er:
+        sys.exit(1)
+    if a.cmd == "check":
+        return print("ошибок нет")
+    for n in [k for k, v in toon.EXT.items() if v is None]:
+        del toon.EXT[n]
+    film = toon.build(movie, root)
+    if a.cmd == "chars":
+        f = chars_film(film); grid(f, root, [s["t0"] + .6 for s in f["scenes"]], out, 4, [f"{s['A'][0]['who']} · {s['A'][0]['emotion']}" for s in f["scenes"]]); print("персонажи:", out)
+    elif a.cmd == "sheet":
+        ts = [sc["t0"] + min(s["end"] - .05, s["t"] + min(.75, (s["end"] - s["t"]) * .55)) for sc in film["scenes"] for s in sc["S"]][:24]
+        grid(film, root, ts, out, min(6, max(3, math.ceil(math.sqrt(len(ts) * 1.8)))), [f"{t:.1f} c" for t in ts]); print("раскадровка:", out, "· планов", len(ts))
+    elif a.cmd in ("still", "cover"):
+        tmp = Path(tempfile.mkdtemp(prefix="f3d_"))
+        try:
+            run(plan(film, root, [(0, a.t)], tmp, W, H, samples=96, engine="film"), tmp, tmp / "fr"); po = Post(film, tmp / "fr"); s = po.frame(0, a.t, a.cmd == "still")
+            if a.cmd == "cover":
+                toon.cover_text(s.getCanvas(), a.text)
+            toon.save_png(s, out)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        print("кадр:", out)
+    else:
+        blender(); d = folder(raw, root, out); s = status(d)
+        if s.get("state") == "готово" and out.exists():
+            return print("готово:", out)
+        if alive(s.get("pid")):
+            return say(d, out)
+        d.mkdir(exist_ok=True); stage(d, state="запускаю", error="", pid=0)
+        lg = open(d / "work.log", "a", encoding="utf-8")               # noqa: SIM115 — файл нужен фоновому процессу
+        q = subprocess.Popen([sys.executable, __file__, "_work", str(Path(a.movie).resolve()), "--out", str(out), "--budget", str(a.budget), "--quality", a.quality], stdout=lg, stderr=lg, stdin=subprocess.DEVNULL,
+                             creationflags=(0x08000000 | 0x00000200 | 0x01000000) if os.name == "nt" else 0, start_new_session=os.name != "nt")
+        stage(d, pid=q.pid); print("рендер запущен в фоне. Дальше: film3d.py wait", a.movie, "--out", out.name)
+
+
+if __name__ == "__main__":
+    main()

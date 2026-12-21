@@ -28,12 +28,12 @@ STATE = {"busy": False, "msg": "", "update": None, "checked": 0}
 NOWIN = 0x08000000 if os.name == "nt" else 0
 
 # код офиса (только эти файлы приходят обновлением)
-CODE = ["office.py", "studio_ws.py", "office_dist.py", "home.html", "office3d.html", "studio.html", "index.html", "tiktok_worker.py",
+CODE = ["office.py", "studio_ws.py", "sklad.py", "office_dist.py", "home.html", "office3d.html", "studio.html", "index.html", "tiktok_worker.py",
         "youtube_worker.py", "longvid.py", "tts_setup.py", "ig_login.py", "ig_probe.py", "ig_fetch.py", "ig_publish.py", "banner_dl.py",
         "bleep.py", "budget_check.py", "ext_prep.py", "start_office.bat", "stop_office_force.bat", "office_license.py",
         "activate.html", "license_public.txt", "contacts.json", "revoked.json", "migrate_helper.py", "launcher.pyw",
-        "office.ico", "office_icon.png", "setup.ico", "wizard_small.bmp", "wizard_big.bmp", "changelog.json", "ai_engines.py", "secure.py", "license_server.txt", "pack_loader.py", "pack_key.py", "fix_pin.ps1"]
-CODE_DIRS = ["design/setup_ui", "pk", "tools/g1", "tools/g2"]
+        "office.ico", "office_icon.png", "setup.ico", "wizard_small.bmp", "wizard_big.bmp", "changelog.json", "ai_engines.py", "secure.py", "license_server.txt", "pack_loader.py", "pack_key.py", "fix_pin.ps1", "jarvis.py", "jarvis.js"]
+CODE_DIRS = ["design/setup_ui", "pk", "tools/g1", "tools/g3"]
 # шаблоны агентов-нарезчиков: только код и нужные картинки, без settings/.env/data/venv
 AGENT_TEMPLATE_EXT = (".py", ".onnx", ".txt", ".bat", ".jpg", ".png", ".md")
 AGENT_SKIP = re.compile(r"^(settings\.txt|\.env.*|avatar_.*|.*session.*|.*\.db)$", re.I)

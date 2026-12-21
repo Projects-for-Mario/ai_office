@@ -2026,6 +2026,7 @@ def _ytdlp_py() -> Path:
         _a = agent_by_id(_id)
         if _a:
             cands.append(_agent_py(_a))
+    cands += [p for p in (studio_ws.studio_py(),) if p.exists()]
     cands.append(Path(sys.executable))
     for py in cands:
         try:
@@ -5787,6 +5788,15 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if u.path == "/jarvis.js":
+            body = (BASE / "jarvis.js").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/javascript; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if u.path in ("/classic", "/index.html"):           # старые панели — только внутри 3D-офиса (?embed=1)
             body = (BASE / "index.html").read_bytes()
             self.send_response(200)
@@ -5828,6 +5838,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"new": [e for e in cl if e.get("id", "") > seen], "all": cl[::-1][:30], "contacts": ct or {},
                         "first_run": ometa("help_seen") != "1",
                         "version": office_dist.version().get("display")})
+        elif u.path == "/api/jarvis/state":
+            self._json(jarvis.state())
         elif u.path == "/api/jarvis/report":
             self._json(jarvis_report(int((q.get("days") or ["7"])[0] or 7), (q.get("agent") or [""])[0]))
         elif u.path == "/api/ws":
@@ -5984,9 +5996,8 @@ class Handler(BaseHTTPRequestHandler):
             hits = pixabay_search(q.get("q", ["funny cat"])[0])
             self._json({"hits": len(hits), "error": PIXABAY["last_error"], "key": bool(pixabay_key())})
         elif u.path == "/api/studio":
-            self._json({"running": mpt_running(), "dir": str(mpt_dir()), "jobs": STUDIO, "remotion": remotion_info(),
-                        "voice": {"ready": offline_tts_ready(), "installing": TTS_STATE["installing"], "msg": TTS_STATE["msg"],
-                                  "name": offline_voice_name(), "mode": read_settings(SETTINGS).get("MPT_TTS", "auto")},
+            self._json({"jobs": STUDIO, "remotion": remotion_info(),
+                        "voice": studio_voice_info(), "pixabay": bool(pixabay_key()),
                         "channels": [{"id": a["id"], "name": a["name"]} for a in load_agents() if a.get("type") == "comedy"]})
         elif u.path == "/api/roles":
             rid = q.get("id", [""])[0]
@@ -6060,6 +6071,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(r_ if r_ is not None else {"msg": "?"})
         if not license_ok():
             return self._json({"locked": True, "msg": "офис не активирован"}, 403)
+        if u.path == "/api/jarvis/listen":      # фраза с микрофона (WAV) → текст
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 8_000_000:
+                self.close_connection = True
+                return self._json({"ok": False, "msg": "Слишком длинная запись"}, 400)
+            return self._json(jarvis.listen(self.rfile.read(n)))
         if u.path == "/api/ws/style_upload":    # эталон качества цеха (видео или картинка) — потоком
             q = urllib.parse.parse_qs(u.query)
             n = int(self.headers.get("Content-Length") or 0)
@@ -6364,21 +6381,10 @@ class Handler(BaseHTTPRequestHandler):
             bg(marketing_run, b.get("id", ""), BOT.get("bot"))
             return self._json({"msg": "Планёрка началась — результат появится в окне сотрудника и на доске задач"})
         if u.path == "/api/remotion/install":
-            if not node_found():
-                return self._json({"msg": "Не нашёл Node.js — поставь его с nodejs.org (версия LTS) и перезапусти офис"})
             if not remotion():
                 return self._json({"msg": f"Нет студии Remotion в {remotion_dir()}"})
-            bg(remotion_install)
-            return self._json({"msg": "Ставлю Remotion — 3–10 минут, прогресс в окне студии"})
+            return self._json({"msg": studio_ws.tool_install("remotion")})
         if u.path == "/api/remotion/set":
-            if "engine" in b:
-                p = SETTINGS
-                raw = p.read_text(encoding="utf-8-sig") if p.exists() else ""
-                val = "remotion" if b["engine"] == "remotion" else "mpt"
-                raw = re.sub(r"(?m)^STUDIO_ENGINE=.*$", f"STUDIO_ENGINE={val}", raw) if re.search(r"(?m)^STUDIO_ENGINE=", raw) \
-                    else raw.rstrip("\n") + f"\n# движок видеостудии: mpt = MoneyPrinterTurbo, remotion = свой монтаж\nSTUDIO_ENGINE={val}\n"
-                p.write_text(raw, encoding="utf-8")
-                return self._json({"msg": "Видеостудия: " + ("свой монтаж в Remotion" if val == "remotion" else "MoneyPrinterTurbo")})
             a2 = agent_by_id(b.get("agent", ""))
             if not a2:
                 return self._json({"msg": "нет такого агента"})
@@ -6390,10 +6396,7 @@ class Handler(BaseHTTPRequestHandler):
                 restart_agent(a2)
             return self._json({"msg": f"{a2['name']}: сохранено, агент перезапущен"})
         if u.path == "/api/studio/voice":
-            bg(offline_tts_install)
-            return self._json({"msg": "Ставлю офлайн-голос — 2–5 минут, прогресс в окне студии"})
-        if u.path == "/api/studio/start":
-            return self._json({"msg": "MoneyPrinterTurbo: " + mpt_start()})
+            return self._json({"msg": studio_ws.tool_install("voice")})
         if u.path == "/api/roles/hire":
             if not ai_ok():
                 return self._json({"msg": "ИИ не подключён — нажми 🧠 в офисе и выбери ИИ"})
@@ -6507,6 +6510,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"msg": "Модель: только латиница, цифры и . _ : / -"})
                 settings_set_office(f"AI_MODEL_{eid_}", m_)
                 return self._json({"msg": f"Модель: {m_ or 'по умолчанию'}"})
+            if op_ == "effort":
+                e_ = str(b.get("effort", ""))
+                if e_ not in AI.EFFORTS:
+                    return self._json({"msg": "Не знаю такой уровень"})
+                settings_set_office("AI_EFFORT", e_)
+                return self._json({"msg": f"Качество работы ИИ: {AI.EFFORTS[e_].lower()}"})
             if op_ == "text":
                 settings_set_office("AI_TEXT", "api" if b.get("mode") == "api" else "agent")
                 return self._json({"msg": "Сохранено"})
@@ -6550,19 +6559,24 @@ class Handler(BaseHTTPRequestHandler):
                 webbrowser.open(url_)
                 return self._json({"ok": True})
             return self._json({"ok": False, "msg": "Эту ссылку не открываю"})
-        if u.path == "/api/jarvis/start":
-            return self._json({"msg": jarvis_start()})
-        if u.path == "/api/jarvis/new_video":
-            w_ = studio_ws.ws_get(b.get("ws", "")) if hasattr(studio_ws, "ws_get") else None
-            if not w_:
-                ids_ = {w["id"]: w for w in studio_ws.ws_list()}
-                key_ = (b.get("ws") or "").lower()
-                w_ = ids_.get(b.get("ws", "")) or next((w for w in ids_.values() if key_ and key_ in w["name"].lower()), None)
-            if not w_:
-                return self._json({"msg": "Нет такого цеха", "workshops": [w["name"] for w in studio_ws.ws_list()]})
-            it_ = studio_ws.item_new(w_["id"], b.get("text", ""), "jarvis")
-            log(f"🎙 Джарвис: новый ролик в «{w_['name']}» — {it_['title'] or 'без темы'}")
-            return self._json({"msg": f"Новый ролик поставлен в очередь цеха «{w_['name']}»", "id": it_["id"]})
+        if u.path == "/api/jarvis/ask":
+            return self._json(jarvis.ask(b.get("text", ""), b.get("history"), b.get("page", "")))
+        if u.path == "/api/jarvis/voice":
+            v_ = str(b.get("voice", ""))
+            if v_ not in [x[0] for x in jarvis.VOICES]:
+                return self._json({"ok": False})
+            settings_set_office("JARVIS_VOICE", v_)
+            return self._json({"ok": True})
+        if u.path == "/api/jarvis/say":
+            mp3 = jarvis.speak(b.get("text", ""))
+            if not mp3:                        # нет интернета или голоса — страница прочитает голосом Windows
+                return self._json({"ok": False})
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.send_header("Content-Length", str(len(mp3)))
+            self.end_headers()
+            self.wfile.write(mp3)
+            return
         if u.path == "/api/shutdown":
             log("выключаю офис по кнопке — останавливаю агентов, загрузки, цеха и их браузеры")
             threading.Thread(target=office_shutdown, daemon=True).start()
@@ -6836,48 +6850,6 @@ def jarvis_report(days: int = 7, agent: str = "") -> dict:
         out["tasks_open"] = []
     out["internet"] = "нет — агенты на паузе" if NET["off"] else "есть"
     return out
-
-
-JARVIS = {"proc": None}
-JARVIS_DIR = BASE / "tools" / "jarvis"
-
-
-def jarvis_start() -> str:
-    """Кнопка 🎙: поднимает Джарвиса (мозг + лицо: npm start в tools/jarvis) и открывает его в окне Chrome/Edge (нужен микрофон)."""
-    if not (JARVIS_DIR / "node_modules").exists():
-        return "Джарвис ещё не установлен — Студия → Склад → «Установить» у Джарвиса"
-    def up(port):
-        for host in ("127.0.0.1", "[::1]", "localhost"):     # vite слушает «localhost» — на Windows это часто только ::1
-            try:
-                urllib.request.urlopen(f"http://{host}:{port}/", timeout=2)
-                return True
-            except urllib.error.HTTPError:
-                return True
-            except Exception:
-                continue
-        return False
-    if not up(5173):
-        npm = shutil.which("npm.cmd") or shutil.which("npm") or r"C:\Program Files\nodejs\npm.cmd"
-        env = dict(os.environ, JARVIS_OFFICE_URL=f"http://127.0.0.1:{PORT}", BROWSER="none",
-                   JARVIS_EFFORT=read_settings(SETTINGS).get("JARVIS_EFFORT", "low"))   # голосу важна скорость ответа
-        logf = open(JARVIS_DIR / "jarvis.log", "a", encoding="utf-8")
-        JARVIS["proc"] = subprocess.Popen(["cmd", "/c", npm, "start"] if IS_WIN else [npm, "start"], cwd=str(JARVIS_DIR), env=env,
-                                          stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                          creationflags=0x08000000 if IS_WIN else 0)
-        for _ in range(60):
-            time.sleep(1)
-            if up(5173):
-                break
-    prof = BASE / "data" / "jarvis_window"
-    prof.mkdir(parents=True, exist_ok=True)
-    for c in (Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / r"Google\Chrome\Application\chrome.exe",
-              Path(os.environ.get("LOCALAPPDATA", "")) / r"Google\Chrome\Application\chrome.exe",
-              Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / r"Microsoft\Edge\Application\msedge.exe"):
-        if c.exists():
-            subprocess.Popen([str(c), "--app=http://localhost:5173", f"--user-data-dir={prof}", "--window-size=1400,900",
-                              "--no-first-run", "--no-default-browser-check", "--disable-sync"])
-            return "🎙 Джарвис открыт. Нажми INITIALISE, разреши микрофон и скажи «Джарвис…»"
-    return "Джарвис запущен: открой http://localhost:5173 в Chrome"
 
 
 def guard_check(bot=None):
@@ -7615,7 +7587,7 @@ def _claude(prompt: str, tools: list[str], cwd: Path, timeout: int = 1200, light
             return AI.api_chat(prompt, timeout)
         raise RuntimeError("ИИ-агент не подключён — нажми 🧠 в офисе")
     with _brain_lock:
-        out = AI.run_agent(prompt, tools, cwd, timeout, edit=edit, model=brain_model(light))
+        out = AI.run_agent(prompt, tools, cwd, timeout, edit=edit, model=brain_model(light), effort="" if light else AI.effort_default())
     # основной ИИ упёрся в лимит, а задача лёгкая (идея, описание, стиль — без правок файлов):
     # добираем запасным провайдером на ключе владельца, чтобы студия не вставала
     if not edit and not tools and AI._LIMIT_RX.search(out or "") and AI.api_ready():
@@ -7763,103 +7735,12 @@ def restore_backup(a: dict, bk: Path):
         shutil.copy2(f, Path(a["folder"]) / f.name)
 
 
-# ---------------------------------------------------------------- Видеостудия: MoneyPrinterTurbo
-# Сценарист (Claude Code) пишет сценарий и английские ключевые слова → MoneyPrinterTurbo собирает ролик
-# (стоковые кадры Pixabay + бесплатная озвучка) → ролик падает в «мои_ролики» юмор-агента, тот добавляет
-# фирменные субтитры и «подпишись» и выкладывает вне очереди.
+# ---------------------------------------------------------------- Видеостудия каналов
+# Сценарист (ИИ) пишет сценарий и английские ключевые слова → диктор со склада озвучивает → кадры со стока Pixabay →
+# Remotion монтирует ролик с субтитрами → ролик падает в «мои_ролики» канала, и тот выкладывает его вне очереди.
 
 STUDIO: list[dict] = []
-STUDIO_LOCK = threading.Lock()   # ролики собираются по одному — иначе MoneyPrinterTurbo и озвучка не справляются
-
-
-def mpt_dir() -> Path:
-    return Path(read_settings(SETTINGS).get("MPT_DIR") or (BASE / "tools" / "MPT"))
-
-
-def mpt_api(path: str, payload: dict | None = None, timeout: int = 30) -> dict:
-    url = f"http://127.0.0.1:{read_settings(SETTINGS).get('MPT_PORT', '8080')}/api/v1/{path}"
-    data = json.dumps(payload).encode() if payload is not None else None
-    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"} if data else {})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read().decode())
-
-
-def mpt_running() -> bool:
-    try:
-        mpt_api("tasks?page=1&page_size=1", timeout=5)
-        return True
-    except Exception:
-        return False
-
-
-def mpt_start() -> str:
-    if mpt_running():
-        return "уже работает"
-    d = mpt_dir()
-    py = d / ".venv" / "Scripts" / "python.exe"
-    if not py.exists():
-        py = d / ".venv" / "bin" / "python"
-    if not (d / "main.py").exists() or not py.exists():
-        return f"MoneyPrinterTurbo не найден в {d} (нужны main.py и .venv)"
-    err = open(d / "storage" / "office_mpt.log", "ab") if (d / "storage").exists() else subprocess.DEVNULL
-    subprocess.Popen([str(py), "main.py"], cwd=str(d), stdin=subprocess.DEVNULL, stdout=err, stderr=err,
-                     env=dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1"),
-                     creationflags=0x08000000 if IS_WIN else 0)
-    for _ in range(60):
-        time.sleep(2)
-        if mpt_running():
-            log("MoneyPrinterTurbo запущен")
-            return "запущен"
-    return "не отвечает — посмотри F:\\MPT\\storage\\office_mpt.log"
-
-
-class AudioFail(RuntimeError):
-    pass
-
-
-def _mpt_api_video(data: dict, job: dict, cfg: dict, tries: int = 3) -> Path:
-    """Сборка через API MoneyPrinterTurbo с его озвучкой (голос Microsoft, нужен интернет)."""
-    params = {"video_subject": data.get("title", "ролик"), "video_script": data["script"],
-              "video_terms": data.get("terms") or [], "video_aspect": "9:16", "video_count": 1,
-              "video_source": cfg.get("MPT_SOURCE", "pixabay"),
-              "voice_name": cfg.get("MPT_VOICE", "ru-RU-DmitryNeural-Male"),
-              "voice_rate": float(cfg.get("MPT_VOICE_RATE", "1.1")),
-              "subtitle_enabled": False,           # фирменные субтитры добавит наш агент
-              "bgm_type": cfg.get("MPT_BGM", ""),   # без фоновой музыки — чтобы не было вопросов с правами
-              "video_clip_duration": 3}
-    err = ""
-    for attempt in range(1, tries + 1):
-        r = mpt_api("videos", params, timeout=60)
-        tid = (r.get("data") or {}).get("task_id")
-        if not tid:
-            raise RuntimeError(f"MoneyPrinterTurbo не принял задачу: {str(r)[:200]}")
-        t0 = time.time()
-        while time.time() - t0 < 1800:
-            time.sleep(8)
-            t = (mpt_api(f"tasks/{tid}") or {}).get("data") or {}
-            job["progress"] = int(t.get("progress") or job["progress"])
-            st = t.get("state")
-            if st == -1:
-                err = str(t.get("error") or t.get("message") or "")
-                if not re.search(r"audio|tts|synthes|connect|timed? ?out|network", err, re.I):
-                    raise RuntimeError("MoneyPrinterTurbo: ошибка сборки — " + err[:200])
-                if attempt < tries:
-                    wait = 60 * attempt
-                    job.update(status=f"🔁 сбой связи с озвучкой, попытка {attempt + 1} из {tries} через {wait} сек…", progress=5)
-                    time.sleep(wait)
-                break
-            if st == 1 and t.get("videos"):
-                v = str(t["videos"][0])
-                return Path(v) if Path(v).exists() else \
-                    mpt_dir() / "storage" / "tasks" / Path(urllib.parse.unquote(v.split("/tasks/", 1)[-1]))
-        else:
-            raise RuntimeError("слишком долго (30 минут) — сборка не закончилась")
-    raise AudioFail("голос Microsoft не ответил" + (f" ({tries} попытки)" if tries > 1 else ""))
-
-
-# ---- офлайн-голос: Piper (бесплатно, работает на ПК без интернета, русские голоса)
-VOICES = BASE / "voices"
-TTS_STATE = {"installing": False, "msg": ""}
+STUDIO_LOCK = threading.Lock()   # ролики собираются по одному — иначе озвучка и монтаж не справляются
 
 
 def office_python() -> Path:
@@ -7868,111 +7749,26 @@ def office_python() -> Path:
     return c if c.exists() else p
 
 
-def offline_voice_name() -> str:
-    return read_settings(SETTINGS).get("MPT_OFFLINE_VOICE", "ru_RU-dmitri-medium")
+def studio_voice_info() -> dict:
+    t = next((x for x in studio_ws.tools_all() if x["id"] == "voice"), {})
+    return {"ready": bool(t.get("work")), "installing": t.get("state") in ("queue", "work"), "msg": t.get("msg", "")}
 
 
-def offline_tts_ready() -> bool:
-    m = VOICES / f"{offline_voice_name()}.onnx"
-    if not m.exists() or not (VOICES / f"{offline_voice_name()}.onnx.json").exists():
-        return False
-    if TTS_STATE.get("ok") is None:
-        r = subprocess.run([str(office_python()), "-c", "import piper"], capture_output=True,
-                           creationflags=0x08000000 if IS_WIN else 0)
-        TTS_STATE["ok"] = r.returncode == 0
-    return bool(TTS_STATE["ok"])
-
-
-def offline_tts_install():
-    """Ставит Piper в Python офиса и скачивает русский голос (~65 МБ)."""
-    if TTS_STATE["installing"]:
-        return
-    TTS_STATE.update(installing=True, msg="ставлю программу озвучки (piper-tts)…", ok=None)
-    VOICES.mkdir(exist_ok=True)
-    try:
-        with open(VOICES / "install.log", "w", encoding="utf-8") as lf:
-            r = subprocess.run([str(office_python()), "-m", "pip", "install", "--upgrade", "piper-tts"], stdout=lf, stderr=lf,
-                               stdin=subprocess.DEVNULL, timeout=1200, creationflags=0x08000000 if IS_WIN else 0)
-        if r.returncode != 0:
-            raise RuntimeError(f"pip не смог поставить piper-tts — смотри {BASE / 'voices' / 'install.log'}")
-        name = offline_voice_name()                 # ru_RU-dmitri-medium
-        lang, spk, q = name.split("-", 2)
-        base = f"https://huggingface.co/rhasspy/piper-voices/resolve/main/{lang.split('_')[0]}/{lang}/{spk}/{q}/{name}"
-        for ext in (".onnx.json", ".onnx"):
-            TTS_STATE["msg"] = f"скачиваю голос {name}{ext}…"
-            tmp = VOICES / f"{name}{ext}.part"
-            with urllib.request.urlopen(base + ext + "?download=true", timeout=120) as resp, open(tmp, "wb") as fh:
-                while chunk := resp.read(1 << 20):
-                    fh.write(chunk)
-            tmp.replace(VOICES / f"{name}{ext}")
-        TTS_STATE["ok"] = None
-        test = VOICES / "test.wav"
-        offline_tts("Проверка голоса. Видеостудия готова к работе.", test)
-        TTS_STATE["msg"] = "✅ офлайн-голос установлен и проверен"
-        log("видеостудия: офлайн-голос Piper установлен")
-    except Exception as e:
-        TTS_STATE["msg"] = f"⚠️ не получилось: {str(e)[:200]}"
-        log(f"офлайн-голос: {e}")
-    finally:
-        TTS_STATE["installing"] = False
-
-
-def offline_tts(text: str, out: Path, rate: float = 1.0):
-    model = VOICES / f"{offline_voice_name()}.onnx"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    r = subprocess.run([str(office_python()), "-m", "piper", "-m", str(model), "-f", str(out),
-                        "--length-scale", f"{1 / max(.5, rate):.2f}", "--sentence-silence", "0.25"],
-                       input=" ".join(text.split()).encode("utf-8"), capture_output=True, timeout=600,
-                       env=dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1"),
-                       creationflags=0x08000000 if IS_WIN else 0)
-    if r.returncode != 0 or not out.exists() or out.stat().st_size < 1000:
-        raise RuntimeError("офлайн-голос не сработал: " + r.stderr.decode("utf-8", "replace")[-300:])
-
-
-def _mpt_cli_video(data: dict, job: dict, cfg: dict) -> Path:
-    """Озвучка офлайн-голосом на ПК → MoneyPrinterTurbo собирает видео через свою командную строку."""
-    import uuid
-    tid = str(uuid.uuid4())
-    wav = BASE / "studio_tmp" / f"{tid}.wav"
-    job.update(status="🎙 диктор озвучивает текст (офлайн-голос)…", progress=10)
-    offline_tts(data["script"], wav, float(cfg.get("MPT_VOICE_RATE", "1.1")))
-    d = mpt_dir()
-    py = d / ".venv" / "Scripts" / "python.exe"
-    if not py.exists():
-        py = d / ".venv" / "bin" / "python"
-    job.update(status="🎬 MoneyPrinterTurbo подбирает кадры и монтирует…", progress=20)
-    bgm = cfg.get("MPT_BGM", "") or "none"
-    cmd = [str(py), "cli.py", "--video-subject", data.get("title", "ролик"), "--video-script", data["script"],
-           "--video-terms", ",".join(data.get("terms") or []), "--video-aspect", "9:16",
-           "--video-source", cfg.get("MPT_SOURCE", "pixabay"), "--custom-audio-file", str(wav),
-           "--no-subtitle-enabled", "--bgm-type", bgm, "--video-clip-duration", "3", "--video-count", "1",
-           "--task-id", tid]
-    logf = d / "storage" / "office_cli.log"
-    with open(logf, "ab") as lf:
-        p = subprocess.Popen(cmd, cwd=str(d), stdout=subprocess.PIPE, stderr=lf, stdin=subprocess.DEVNULL,
-                             env=dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1"),
-                             creationflags=0x08000000 if IS_WIN else 0)
-        t0 = time.time()
-        while p.poll() is None:
-            time.sleep(5)
-            job["progress"] = min(95, 20 + int((time.time() - t0) / 6))
-            if time.time() - t0 > 1800:
-                p.kill()
-                raise RuntimeError("слишком долго (30 минут) — сборка не закончилась")
-        out = p.stdout.read().decode("utf-8", "replace")
-    wav.unlink(missing_ok=True)
-    vids = sorted((d / "storage" / "tasks" / tid).glob("final-*.mp4"))
-    if p.returncode != 0 or not vids:
-        raise RuntimeError("MoneyPrinterTurbo не собрал ролик — смотри F:\\MPT\\storage\\office_cli.log " + out[-150:])
-    return vids[0]
+def studio_say(text: str, out: Path):
+    """Закадровый голос ролика — озвучкой со склада (сама перейдёт на запасной голос, если выбранный не ответил)."""
+    out.parent.mkdir(parents=True, exist_ok=True); f = out.with_suffix(".txt"); f.write_text(" ".join(text.split()), encoding="utf-8")
+    r = subprocess.run([str(studio_ws.studio_py()), str(studio_ws.TOOLS / "tts.py"), "--text-file", str(f), "--voice", read_settings(SETTINGS).get("STUDIO_VOICE", "") or "st_7", "--out", str(out)],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900, creationflags=0x08000000 if IS_WIN else 0)
+    if r.returncode or not out.exists():
+        raise RuntimeError("озвучка не сработала: " + ((r.stderr or r.stdout or "").strip().splitlines() or ["нет ответа"])[-1][:200])
 
 
 # ---- Remotion: свой монтаж (студия F:\remotion_studio) — субтитры, заставки, концовки, ролики с нуля
-RMT = {"mod": None, "installing": False, "msg": ""}
+RMT = {"mod": None, "msg": ""}
 
 
 def remotion_dir() -> Path:
-    return Path(read_settings(SETTINGS).get("REMOTION_DIR", r"F:\ai_office\remotion_studio"))
+    return Path(read_settings(SETTINGS).get("REMOTION_DIR") or BASE / "remotion_studio")
 
 
 def remotion():
@@ -7991,46 +7787,34 @@ def remotion():
     return RMT["mod"]
 
 
-def node_found() -> bool:
-    import shutil
-    return bool(shutil.which("npm") or shutil.which("npm.cmd") or Path(r"C:\Program Files\nodejs\npm.cmd").exists())
-
-
-def remotion_install():
-    rs = remotion()
-    if not rs or RMT["installing"]:
-        return
-    RMT.update(installing=True, msg="ставлю Remotion (npm install, 3–10 минут)…")
-    if Path(r"C:\Program Files\nodejs").exists() and r"C:\Program Files\nodejs" not in os.environ.get("PATH", ""):
-        os.environ["PATH"] = r"C:\Program Files\nodejs;" + os.environ.get("PATH", "")
-    try:
-        rs.install(log=lambda m: RMT.update(msg=m))
-        RMT["msg"] = "✅ Remotion установлен"
-        log("Remotion установлен")
-    except Exception as e:
-        RMT["msg"] = f"⚠️ {str(e)[:200]}"
-        log(f"Remotion: {e}")
-    finally:
-        RMT["installing"] = False
-
-
 def remotion_info() -> dict:
     rs = remotion()
+    t = next((x for x in studio_ws.tools_all() if x["id"] == "remotion"), {})
     chans = []
     for a in load_agents():
         if a.get("type") in READY_TABLE:
             st = read_settings(apath(a, "settings.txt"))
             chans.append({"id": a["id"], "name": a["name"], "on": st.get("RENDERER", "ffmpeg") == "remotion",
                           "style": st.get("CAPTION_STYLE", "pop")})
-    return {"found": bool(rs), "dir": str(remotion_dir()), "ready": bool(rs and rs.ready()), "node": node_found(),
-            "installing": RMT["installing"], "msg": RMT["msg"], "channels": chans,
-            "engine": read_settings(SETTINGS).get("STUDIO_ENGINE", "mpt")}
+    return {"found": bool(rs), "dir": str(remotion_dir()), "ready": bool(rs and rs.ready()), "node": True,
+            "installing": t.get("state") in ("queue", "work"), "msg": RMT["msg"] or t.get("msg", ""), "channels": chans}
 
 
 def pixabay_key() -> str:
-    m = re.search(r'pixabay_api_keys\s*=\s*\[\s*"([^"]+)"', (mpt_dir() / "config.toml").read_text(encoding="utf-8")) \
-        if (mpt_dir() / "config.toml").exists() else None
-    return m.group(1) if m else read_settings(SETTINGS).get("PIXABAY_KEY", "")
+    cfg = read_settings(SETTINGS)
+    try:
+        k = secure.dec(cfg.get("PIXABAY_KEY", ""))
+    except Exception:
+        k = ""
+    if k:
+        return k
+    try:                                     # раньше ключ лежал в чужой программе — забираем его в офис
+        m = re.search(r'pixabay_api_keys\s*=\s*\[\s*"([^"]+)"', (Path(cfg.get("MPT_DIR") or BASE / "tools" / "MPT") / "config.toml").read_text(encoding="utf-8"))
+    except OSError:
+        return ""
+    if m:
+        settings_set_office("PIXABAY_KEY", m.group(1))
+    return m.group(1) if m else ""
 
 
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -8042,7 +7826,7 @@ def pixabay_search(term: str) -> list[dict]:
     """Поиск видео на Pixabay. Обычный браузерный заголовок: без него защита Pixabay отвечает 403."""
     key = pixabay_key()
     if not key:
-        PIXABAY["last_error"] = "нет ключа Pixabay (pixabay_api_keys в F:\\MPT\\config.toml)"
+        PIXABAY["last_error"] = "нет ключа Pixabay — впиши его на карточке «Сток» в Складе"
         return []
     url = "https://pixabay.com/api/videos/?" + urllib.parse.urlencode(
         {"key": key, "q": term[:90], "per_page": 20, "safesearch": "true", "video_type": "all"})
@@ -8094,8 +7878,11 @@ def pixabay_video(term: str, dst: Path) -> Path | None:
 def transcribe_words(audio: Path) -> list[dict]:
     """Время каждого слова в озвучке — faster-whisper в отдельном процессе (модель берём у юмор-агента)."""
     sub_dir = next((Path(a["folder"]) for a in load_agents() if (Path(a["folder"]) / "subtitles.py").exists()), None)
-    if not sub_dir:
-        return []
+    if not sub_dir:                          # своего распознавания у каналов нет — берём со склада
+        o = audio.with_suffix(".subs.json")
+        subprocess.run([str(studio_ws.studio_py()), str(studio_ws.TOOLS / "transcribe.py"), str(audio), "--out", str(o), "--lang", "ru"], capture_output=True, timeout=1200,
+                       env=dict(os.environ, HF_HOME=str(BASE / "tts" / "hf"), PYTHONIOENCODING="utf-8"), creationflags=0x08000000 if IS_WIN else 0)
+        return [{"word": w["w"], "start": w["s"], "end": w["e"]} for g in (json.loads(o.read_text(encoding="utf-8"))["segments"] if o.exists() else []) for w in g["words"]]
     code = ("import sys,json; sys.path.insert(0, sys.argv[1]); import subtitles as st; from pathlib import Path; "
             "print('@@'+json.dumps(st.transcribe(Path(sys.argv[2]), 'small'), ensure_ascii=False))")
     r = subprocess.run([str(office_python()), "-c", code, str(sub_dir), str(audio)], capture_output=True, text=True,
@@ -8105,18 +7892,16 @@ def transcribe_words(audio: Path) -> list[dict]:
 
 
 def _studio_remotion(a: dict, data: dict, job: dict, bot=None):
-    """Ролик с нуля в Remotion: озвучка (офлайн-голос) → время слов → сток Pixabay по сценам → Story."""
+    """Ролик с нуля в Remotion: озвучка → время слов → сток Pixabay по сценам → Story."""
     import shutil
     rs = remotion()
     work = BASE / "studio_tmp" / f"r{job['id']}"
     work.mkdir(parents=True, exist_ok=True)
     try:
         cfg = read_settings(SETTINGS)
-        if not offline_tts_ready():
-            raise RuntimeError("для роликов в Remotion нужен офлайн-голос — нажми «Установить офлайн-голос»")
         job.update(status="🎙 диктор озвучивает текст…", progress=10)
         wav = work / "voice.wav"
-        offline_tts(data["script"], wav, float(cfg.get("MPT_VOICE_RATE", "1.1")))
+        studio_say(data["script"], wav)
         dur_ms = int(float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of",
                                            "csv=p=0", str(wav)], capture_output=True, text=True,
                                           creationflags=0x08000000 if IS_WIN else 0).stdout.strip() or 0) * 1000)
@@ -8142,7 +7927,7 @@ def _studio_remotion(a: dict, data: dict, job: dict, bot=None):
                   for i in range(n)]
         brand_key = "rehab" if a.get("type") == "rehab" else "comedy"
         props = {"title": data.get("title", "")[:60], "voice": "@voice", "voiceMs": dur_ms, "words": words,
-                 "scenes": scenes, "music": "", "musicVolume": 0.1, "brand": rs.brand(brand_key, name=a["name"]),
+                 "scenes": scenes, "music": "", "musicVolume": 0.1, "brand": rs.brand(brand_key, name=a["name"], handle=f"@{a['instagram']}" if a.get("instagram") else "", tagline="подпишись"),
                  "captions": cfg.get("STUDIO_CAPTIONS", "pop"), "outroText": ""}
         job.update(status="🎬 Remotion монтирует ролик (несколько минут)…", progress=65)
         own = Path(a["folder"]) / "мои_ролики"
@@ -8189,7 +7974,7 @@ def studio_job(agent_id: str, topic: str = "", script: str = "", bot=None, ready
 {{"title":"короткое название (до 50 символов)","script":"текст для озвучки","terms":["6–10 английских ключевых слов для поиска стоковых видео, по порядку сцен"],"caption":"первая строка подписи под постом"}}"""
         data = ready or _json_from(brain_ask(prompt, timeout=300))
         job["data"] = data
-        job.update(topic=data.get("title", job["topic"]), status="🎬 MoneyPrinterTurbo собирает ролик…", progress=5)
+        job.update(topic=data.get("title", job["topic"]), status="🎬 собираю ролик…", progress=5)
         staff_set("studio", job["status"], 900)
         if not STUDIO_LOCK.acquire(blocking=False):
             job.update(status="⏳ в очереди — студия доделывает предыдущий ролик", progress=1)
@@ -8203,48 +7988,12 @@ def studio_job(agent_id: str, topic: str = "", script: str = "", bot=None, ready
         staff_set("studio", "ошибка сборки", 30)
 
 
-def _wait_voice_install(job: dict) -> bool:
-    if TTS_STATE["installing"]:
-        job.update(status="⏳ жду, пока установится офлайн-голос…")
-        t0 = time.time()
-        while TTS_STATE["installing"] and time.time() - t0 < 1500:
-            time.sleep(5)
-    return offline_tts_ready()
-
-
 def _studio_build(a: dict, data: dict, job: dict, bot=None):
-    if read_settings(SETTINGS).get("STUDIO_ENGINE", "mpt") == "remotion" and remotion() and remotion().ready():
-        return _studio_remotion(a, data, job, bot)
-    job.update(status="🎬 MoneyPrinterTurbo собирает ролик…", progress=5)
-    if True:
-        if mpt_start() not in ("уже работает", "запущен"):
-            raise RuntimeError("MoneyPrinterTurbo не запустился")
-        cfg = read_settings(SETTINGS)
-        engine = cfg.get("MPT_TTS", "auto").lower()     # auto | edge | offline
-        src = None
-        if engine != "offline" and not (engine == "auto" and TTS_STATE["installing"] and _wait_voice_install(job)):
-            try:
-                src = _mpt_api_video(data, job, cfg, tries=1 if engine == "auto" and offline_tts_ready() else 3)
-            except AudioFail as e:
-                if engine == "edge" or not _wait_voice_install(job):
-                    raise RuntimeError(f"{e}. Поставь офлайн-голос: Видеостудия → «Установить офлайн-голос»")
-                job.update(status="🎙 голос Microsoft не отвечает — озвучиваю офлайн-голосом на ПК…", progress=8)
-        if src is None:
-            src = _mpt_cli_video(data, job, cfg)
-        own = Path(a["folder"]) / "мои_ролики"
-        own.mkdir(exist_ok=True)
-        name = re.sub(r"[^\w\-]+", "_", data.get("title", "rolik"))[:40] + f"_{job['id']}"
-        import shutil
-        (own / f"{name}.txt").write_text(data.get("caption") or data.get("title", ""), encoding="utf-8")
-        tmp = own / f"{name}.part"           # агент не схватит недокопированный файл
-        shutil.copy2(src, tmp)
-        tmp.replace(own / f"{name}.mp4")
-        job.update(status=f"✅ собран и передан в {a['name']} (папка мои_ролики) — агент добавит субтитры и «Подпишись», "
-                           f"через 2–5 минут ролик появится в «🎞 Готовые» и выйдет первым", progress=100, file=str(own / f"{name}.mp4"))
-        staff_set("studio", f"ролик «{data.get('title', '')[:40]}» готов", 60)
-        log(f"видеостудия: ролик «{data.get('title')}» → {a['name']}")
-        if bot:
-            bot.send(f"🎬 Видеостудия: ролик «{data.get('title')}» готов и передан в {a['name']} — выйдет следующим.")
+    if not studio_ws.studio_py().exists():
+        raise RuntimeError("ещё ставится Python студии — ход виден в Складе, повтори через несколько минут")
+    if not (remotion() and remotion().ready()):
+        raise RuntimeError("не установлен Remotion — нажми «Установить» на его карточке в Складе и повтори")
+    _studio_remotion(a, data, job, bot)
 
 
 # ---------------------------------------------------------------- Маркетинг: сотрудники сами ведут каналы
@@ -8628,6 +8377,7 @@ AI.CFG["read"] = lambda: read_settings(SETTINGS)
 AI.CFG["write"] = settings_set_office
 import office_dist  # noqa: E402
 import office_license  # noqa: E402
+import jarvis  # noqa: E402
 
 LICENSE = {"ok": None}
 
@@ -8989,7 +8739,7 @@ def ws_post(path: str, b: dict) -> dict:
             return {"msg": "Озвучиваю фразу всеми голосами — примерно минута"}
         if path == "style_presets":
             return {"presets": studio_ws.STYLE_PRESETS,
-                    "current": (W.ws_get(b.get("ws", "")) or {}).get("style_preset") or "cartoon"}
+                    "current": studio_ws.style_preset_of(W.ws_get(b.get("ws", "")) or {})["id"]}
         if path == "style_state":
             return W.style_state(b.get("ws", ""))
         if path == "style_del":
@@ -9002,6 +8752,15 @@ def ws_post(path: str, b: dict) -> dict:
             eleven_env()
             studio_ws.ELEVEN["at"] = 0
             return {"msg": "Ключ ElevenLabs сохранён — голоса ElevenLabs появятся в подборе" if k else "Ключ ElevenLabs удалён"}
+        if path == "pixabay_key":       # бесплатный ключ стока; храним зашифрованным, сразу проверяем живым поиском
+            k = re.sub(r"\s", "", str(b.get("key") or ""))
+            if k and not re.fullmatch(r"\d{4,12}-[A-Za-z0-9]{15,60}", k):
+                return {"msg": "Это не похоже на ключ Pixabay (он вида 12345678-abc…)"}
+            settings_set_office("PIXABAY_KEY", k)
+            if not k:
+                return {"msg": "Ключ Pixabay удалён"}
+            studio_ws.tool_test("stock")
+            return {"msg": "Ключ Pixabay сохранён — проверяю его"}
         if path == "openai_tts_key":    # ключ OpenAI для озвучки; храним зашифрованным, назад не показываем
             k = re.sub(r"\s", "", str(b.get("key") or ""))
             if k and not re.fullmatch(r"sk-[A-Za-z0-9_\-]{20,200}", k):
@@ -9149,7 +8908,7 @@ def ws_post(path: str, b: dict) -> dict:
 
 
 # ---------------------------------------------------------------- переезд: всё офисное — в одну папку F:\ai_office
-# агенты → agents\<id>, MoneyPrinterTurbo → tools\MPT, старая ai_office_patch → _old. Пути в базах, json и настройках
+# агенты → agents\<id>, старая ai_office_patch → _old. Пути в базах, json и настройках
 # переписываются; агенты на минуту останавливаются и сами запускаются снова. Неудачный перенос папки — она остаётся где была.
 MIGRATE = {"on": False, "log": []}
 
@@ -9186,9 +8945,6 @@ def _layout_migrate():
             moves.append([str(src), str(dst)])
         elif dst.exists():
             extra.append([str(src), str(dst)])        # уже перенесена, а пути ещё старые
-    mp = mpt_dir()
-    if mp.exists() and BASE.resolve() not in mp.resolve().parents:
-        moves.append([str(mp), str(BASE / "tools" / mp.name)])
     old_dirs = [[str(BASE.parent / "ai_office_patch"), str(BASE / "_old" / "ai_office_patch")]] \
         if (BASE.parent / "ai_office_patch").exists() else []
     if not moves and not extra and not old_dirs:
@@ -9206,8 +8962,6 @@ def _layout_migrate():
         _mig("TikTok/YouTube заняты — попробую позже")
         threading.Timer(1800, layout_migrate).start()
         return
-    if any(Path(m[0]) == mp for m in moves):
-        settings_set_office("MPT_DIR", str(BASE / "tools" / mp.name))
     for a in agents:
         if agent_pids(a):
             stop_agent(a, keep_want=True)
@@ -9428,6 +9182,8 @@ def main():
     load_runtime()
     locked = not license_ok()
     studio_ws.setup(globals())
+    jarvis.O = globals()
+    threading.Thread(target=jarvis.cleanup_old, args=(BASE,), daemon=True).start()
     if not locked:
         studio_ws.start()
     office_dist.setup(globals())

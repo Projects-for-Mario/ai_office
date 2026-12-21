@@ -1,0 +1,2198 @@
+"""Оператор 3D-мультика: работает внутри Blender. Получает от film3d.py готовый план кадров (кто где стоит, поза, губы, камера),
+сам лепит героев (кожа, мех, волосы, глаза, одежда), строит декорации, ставит свет и рендерит кадры в PNG.
+Запуск: blender -b -P blend3d.py -- план.json        (или Python с модулем bpy: blend3d.py план.json)"""
+import importlib.util
+import json
+import math
+import random
+import sys
+import time
+from pathlib import Path
+
+import bpy
+import numpy as np
+from mathutils import Matrix, Quaternion, Vector
+
+S = 1 / 300                          # 300 точек экрана мультдвижка = 1 единица сцены
+PI = math.pi
+
+
+def clamp(x, a=0.0, b=1.0):
+    return max(a, min(b, x))
+
+
+def lerp(a, b, k):
+    return a + (b - a) * k
+
+
+def sstep(a, b, x):
+    k = np.clip((x - a) / (b - a), 0, 1)
+    return k * k * (3 - 2 * k)
+
+
+def rgb(c):
+    """#hex → линейный цвет"""
+    if isinstance(c, (tuple, list)):
+        return tuple(c[:3])
+    c = str(c or "#888888").lstrip("#")
+    if len(c) == 3:
+        c = "".join(x * 2 for x in c)
+    try:
+        v = [int(c[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    except ValueError:
+        v = [.5, .5, .5]
+    return tuple(x / 12.92 if x <= .04045 else ((x + .055) / 1.055) ** 2.4 for x in v)
+
+
+def mixc(a, b, k):
+    a, b = rgb(a), rgb(b)
+    return tuple(lerp(x, y, k) for x, y in zip(a, b, strict=False))
+
+
+def dark(c, k=.35):
+    return mixc(c, (0.02, 0.012, 0.02), k)
+
+
+def light(c, k=.35):
+    return mixc(c, (1, .97, .92), k)
+
+
+def far(a, b):
+    return sum(abs(x ** .45 - y ** .45) for x, y in zip(rgb(a), rgb(b), strict=False))
+
+
+# ════════════════════════════════════════════════════════════ материалы
+MATS = {}
+
+
+def _set(bsdf, **kw):
+    for k, v in kw.items():
+        if k in bsdf.inputs:
+            bsdf.inputs[k].default_value = v
+
+
+def mat(color="#888", rough=.5, metal=0.0, kind="", c2=None, scale=1.0, bump=.0, emit=0.0, sss=0.0, coat=0.0, sheen=0.0, alpha=1.0, trans=0.0):
+    """kind: '' | wood | tile | plaster | cloth | fur | skin | grass | stone | brick | noise | vcol"""
+    key = (rgb(color), rough, metal, kind, rgb(c2) if c2 else None, scale, bump, emit, sss, coat, sheen, alpha, trans)
+    if key in MATS:
+        return MATS[key]
+    m = bpy.data.materials.new("m")
+    m.use_nodes = True
+    nt = m.node_tree
+    N, L = nt.nodes, nt.links
+    b = N["Principled BSDF"]
+    col = (*rgb(color), 1)
+    _set(b, **{"Base Color": col, "Roughness": rough, "Metallic": metal, "Coat Weight": coat, "Coat Roughness": .06, "Sheen Weight": sheen,
+               "Subsurface Weight": sss, "Subsurface Scale": .06, "Alpha": alpha, "Transmission Weight": trans})
+    if sss:
+        b.inputs["Subsurface Radius"].default_value = (1.0, .38, .24)
+    if emit:
+        _set(b, **{"Emission Color": col, "Emission Strength": emit})
+    h = None
+
+    def node(t, **kw):
+        n = N.new(t)
+        for k, v in kw.items():
+            if k in n.inputs:
+                n.inputs[k].default_value = v
+            else:
+                setattr(n, k, v)
+        return n
+    tc = node("ShaderNodeTexCoord")
+    mp = node("ShaderNodeMapping")
+    mp.inputs["Scale"].default_value = (scale, scale, scale)
+    L.new(tc.outputs["Object"], mp.inputs[0])
+
+    def ramp(src, a, z, p0=.3, p1=.7):
+        r = node("ShaderNodeValToRGB")
+        r.color_ramp.elements[0].color, r.color_ramp.elements[1].color = (*rgb(a), 1), (*rgb(z), 1)
+        r.color_ramp.elements[0].position, r.color_ramp.elements[1].position = p0, p1
+        L.new(src, r.inputs[0])
+        L.new(r.outputs[0], b.inputs["Base Color"])
+        return r
+    if kind == "wood":
+        mp.inputs["Scale"].default_value = (1.2 * scale, 14 * scale, 14 * scale)
+        n = node("ShaderNodeTexNoise", Scale=2.2, Detail=8.0, Distortion=1.2)
+        L.new(mp.outputs[0], n.inputs["Vector"])
+        ramp(n.outputs[0], c2 or dark(color, .45), color, .32, .66)
+        h = n.outputs[0]; bump = bump or .12
+    elif kind == "tile":
+        n = node("ShaderNodeTexBrick", Scale=1.0, **{"Mortar Size": .012, "Mortar Smooth": .4, "Brick Width": .5, "Row Height": .5})
+        n.offset = 0
+        n.inputs["Color1"].default_value, n.inputs["Color2"].default_value = col, (*(rgb(c2) if c2 else mixc(color, "#ffffff", .08)), 1)
+        n.inputs["Mortar"].default_value = (*dark(color, .4), 1)
+        L.new(mp.outputs[0], n.inputs["Vector"]); L.new(n.outputs["Color"], b.inputs["Base Color"])
+        inv = node("ShaderNodeMath", operation="SUBTRACT"); inv.inputs[0].default_value = 1
+        L.new(n.outputs["Fac"], inv.inputs[1]); h = inv.outputs[0]; bump = bump or .35
+    elif kind == "brick":
+        n = node("ShaderNodeTexBrick", Scale=1.0, **{"Mortar Size": .02, "Brick Width": .6, "Row Height": .24})
+        n.inputs["Color1"].default_value, n.inputs["Color2"].default_value = col, (*(rgb(c2) if c2 else dark(color, .3)), 1)
+        n.inputs["Mortar"].default_value = (*light(color, .45), 1)
+        L.new(mp.outputs[0], n.inputs["Vector"]); L.new(n.outputs["Color"], b.inputs["Base Color"])
+        inv = node("ShaderNodeMath", operation="SUBTRACT"); inv.inputs[0].default_value = 1
+        L.new(n.outputs["Fac"], inv.inputs[1]); h = inv.outputs[0]; bump = bump or .5
+    elif kind in ("plaster", "noise", "stone", "grass"):
+        n = node("ShaderNodeTexNoise", Scale={"plaster": 9.0, "stone": 3.0, "grass": 2.0}.get(kind, 5.0), Detail=9.0)
+        L.new(mp.outputs[0], n.inputs["Vector"])
+        k = {"plaster": .1, "stone": .45, "grass": .4}.get(kind, .25)
+        ramp(n.outputs[0], c2 or dark(color, k), color)
+        h = n.outputs[0]; bump = bump or {"plaster": .05, "stone": .5, "grass": .4}.get(kind, .15)
+    elif kind == "cloth":
+        n = node("ShaderNodeTexNoise", Scale=5.0, Detail=3.0)
+        w = node("ShaderNodeTexVoronoi", Scale=75.0)
+        L.new(mp.outputs[0], n.inputs["Vector"]); L.new(mp.outputs[0], w.inputs["Vector"])
+        ramp(n.outputs[0], dark(color, .16), color)
+        h = w.outputs[0]; bump = bump or .1
+    if kind in ("vcol", "fur"):
+        a = node("ShaderNodeAttribute", attribute_name="Col")
+        L.new(a.outputs["Color"], b.inputs["Base Color"])
+        if kind == "vcol" and sss:
+            n = node("ShaderNodeTexNoise", Scale=120.0, Detail=4.0)
+            L.new(tc.outputs["Object"], n.inputs["Vector"]); h = n.outputs[0]; bump = .035
+        if kind == "vcol" and sheen > .25:           # ткань: мелкая вязка и мягкие складки
+            n = node("ShaderNodeTexNoise", Scale=4.5, Detail=3.0); w = node("ShaderNodeTexVoronoi", Scale=70.0); a2 = node("ShaderNodeMath", operation="MULTIPLY_ADD")
+            L.new(tc.outputs["Generated"], n.inputs["Vector"]); L.new(tc.outputs["Object"], w.inputs["Vector"]); a2.inputs[1].default_value = .10
+            L.new(w.outputs[0], a2.inputs[0]); L.new(n.outputs[0], a2.inputs[2]); h = a2.outputs[0]; bump = .55
+        if kind == "fur":                         # прядь светлеет к кончику, у корня темнее — объём меха
+            hi = node("ShaderNodeHairInfo")
+            r = node("ShaderNodeMapRange"); r.inputs["To Min"].default_value, r.inputs["To Max"].default_value = .62, 1.12
+            L.new(hi.outputs["Intercept"], r.inputs[0])
+            mr = node("ShaderNodeMapRange"); mr.inputs["To Min"].default_value, mr.inputs["To Max"].default_value = .82, 1.12
+            L.new(hi.outputs["Random"], mr.inputs[0])
+            mu = node("ShaderNodeMath", operation="MULTIPLY"); L.new(r.outputs[0], mu.inputs[0]); L.new(mr.outputs[0], mu.inputs[1])
+            hs = node("ShaderNodeHueSaturation"); L.new(mu.outputs[0], hs.inputs["Value"]); L.new(a.outputs["Color"], hs.inputs["Color"])
+            L.new(hs.outputs[0], b.inputs["Base Color"])
+    if h is not None and bump:
+        bn = node("ShaderNodeBump", Strength=bump, Distance=.03)
+        L.new(h, bn.inputs["Height"]); L.new(bn.outputs[0], b.inputs["Normal"])
+    if alpha < 1:
+        m.blend_method = "BLEND"
+    MATS[key] = m
+    return m
+
+
+# ════════════════════════════════════════════════════════════ сетки
+def link(o, coll=None):
+    (coll or bpy.context.scene.collection).objects.link(o)
+    return o
+
+
+def mesh_obj(name, v, f, m=None, smooth=True, coll=None, col=None):
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([tuple(map(float, p)) for p in v], [], [tuple(map(int, q)) for q in f])
+    me.validate()
+    if smooth:
+        me.polygons.foreach_set("use_smooth", [True] * len(me.polygons))
+    if m:
+        me.materials.append(m)
+    if col is not None:
+        paint(me, col)
+    me.update()
+    return link(bpy.data.objects.new(name, me), coll)
+
+
+def paint(me, col):
+    """Цвет вершин → атрибут Col (его видят и кожа, и мех)"""
+    a = me.color_attributes.get("Col") or me.color_attributes.new("Col", "BYTE_COLOR", "CORNER")
+    li = np.empty(len(me.loops), np.int32); me.loops.foreach_get("vertex_index", li)
+    c = np.ones((len(li), 4), np.float32); c[:, :3] = np.asarray(col, np.float32)[li]
+    a.data.foreach_set("color", c.ravel())
+    try:
+        me.color_attributes.active_color = a
+        me.color_attributes.render_color_index = 0
+    except Exception:
+        pass
+
+
+def surface_nets(fn, lo, hi, step):
+    """Гладкая сетка по полю расстояний (склейка форм без швов)."""
+    ax = [np.arange(l, h + step, step, dtype=np.float32) for l, h in zip(lo, hi, strict=True)]
+    X, Y, Z = np.meshgrid(*ax, indexing="ij")
+    P = np.stack([X.ravel(), Y.ravel(), Z.ravel()], 1)
+    F = np.concatenate([fn(P[i:i + 200000]) for i in range(0, len(P), 200000)]).reshape(X.shape)
+    n = np.array(F.shape)
+    s = F < 0
+    acc = np.zeros((*(n - 1), 3), np.float32); cnt = np.zeros(tuple(n - 1), np.float32)
+    for a in range(3):
+        b, c = [q for q in range(3) if q != a]
+        A = np.take(F, range(n[a] - 1), a); B = np.take(F, range(1, n[a]), a)
+        cr = (A < 0) != (B < 0)
+        k = np.where(cr, A / np.where(cr, A - B, 1), 0)
+        for db in (0, 1):
+            for dc in (0, 1):
+                sl = [slice(None)] * 3
+                sl[b], sl[c] = slice(db, n[b] - 1 + db), slice(dc, n[c] - 1 + dc)
+                m, kk = cr[tuple(sl)], k[tuple(sl)]
+                acc[..., a] += m * kk; acc[..., b] += m * db; acc[..., c] += m * dc; cnt += m
+    on = cnt > 0
+    idx = -np.ones(cnt.shape, np.int64); idx[on] = np.arange(on.sum())
+    base = np.stack(np.nonzero(on), 1)
+    V = (base + acc[on] / cnt[on][:, None]) * step + np.array(lo, np.float32)
+    Q = []
+    for a in range(3):
+        b, c = (a + 1) % 3, (a + 2) % 3
+        A = np.take(s, range(n[a] - 1), a); B = np.take(s, range(1, n[a]), a)
+        e = np.stack(np.nonzero(A != B), 1)
+        e = e[(e[:, b] > 0) & (e[:, c] > 0) & (e[:, b] < n[b] - 1) & (e[:, c] < n[c] - 1)]
+        fl = A[tuple(e.T)]
+        q = []
+        for db, dc in ((1, 1), (0, 1), (0, 0), (1, 0)):
+            g = e.copy(); g[:, b] -= db; g[:, c] -= dc
+            q.append(idx[tuple(g.T)])
+        q = np.stack(q, 1); q[~fl] = q[~fl][:, ::-1]
+        Q.append(q)
+    return V, np.concatenate(Q)
+
+
+def d_cap(P, a, b, r0, r1):
+    a, b = np.asarray(a, np.float32), np.asarray(b, np.float32)
+    ab = b - a; k = np.clip(((P - a) @ ab) / max(1e-9, float(ab @ ab)), 0, 1)
+    return np.linalg.norm(P - a - k[:, None] * ab, axis=1) - (r0 + (r1 - r0) * k)
+
+
+def d_ell(P, c, r):
+    r = np.asarray(r, np.float32); q = (P - np.asarray(c, np.float32)) / r
+    n = np.linalg.norm(q, axis=1)
+    return (n - 1) * float(r.min()) * (.55 + .45 * np.minimum(n, 2) / 1) if False else (n - 1) * float(np.mean(r))
+
+
+def smin(ds, h):
+    ds = np.stack(ds)
+    m = ds.min(0)
+    return m - h * np.log(np.exp(-(ds - m) / h).sum(0))
+
+
+def tube(pts, rad, sides=8, caps=True):
+    """Трубка по точкам; rad — число или радиусы по точкам."""
+    P = np.asarray(pts, float); n = len(P)
+    R = np.full(n, rad, float) if np.isscalar(rad) else np.asarray(rad, float)
+    T = np.gradient(P, axis=0); T /= np.linalg.norm(T, axis=1)[:, None] + 1e-9
+    u = np.cross(T[0], [0, 0, 1]); u = u if np.linalg.norm(u) > .05 else np.cross(T[0], [0, 1, 0])
+    V, F = [], []
+    for i in range(n):
+        u = u - T[i] * (u @ T[i]); u /= np.linalg.norm(u) + 1e-9
+        w = np.cross(T[i], u)
+        for j in range(sides):
+            a = 2 * PI * j / sides
+            V.append(P[i] + R[i] * (math.cos(a) * u + math.sin(a) * w))
+    for i in range(n - 1):
+        for j in range(sides):
+            F.append((i * sides + j, i * sides + (j + 1) % sides, (i + 1) * sides + (j + 1) % sides, (i + 1) * sides + j))
+    if caps:
+        F += [tuple(range(sides))[::-1], tuple((n - 1) * sides + j for j in range(sides))]
+    return V, F
+
+
+def locks(paths, r0, col, sides=3):
+    """Много тонких прядей одной сеткой: paths — (число, точек, 3). Волосы, брови, борода, усы."""
+    P = np.asarray(paths, np.float32); n, k, _ = P.shape
+    T = np.gradient(P, axis=1); T /= np.linalg.norm(T, axis=2, keepdims=True) + 1e-9
+    ref = np.zeros_like(T); ref[..., 2] = 1; ref[np.abs(T[..., 2]) > .9] = (0, 1, 0)
+    U = np.cross(T, ref); U /= np.linalg.norm(U, axis=2, keepdims=True) + 1e-9
+    W = np.cross(T, U)
+    s = np.linspace(0, 1, k)
+    R = (r0 * (1 - s ** 2.2 * .92))[None, :, None]
+    V = np.stack([P + R * (math.cos(2 * PI * j / sides) * U + math.sin(2 * PI * j / sides) * W) for j in range(sides)], 2).reshape(-1, 3)
+    b = (np.arange(n)[:, None] * k + np.arange(k - 1)[None]).reshape(-1) * sides
+    F = np.concatenate([np.stack([b + j, b + (j + 1) % sides, b + sides + (j + 1) % sides, b + sides + j], 1) for j in range(sides)])
+    rnd = np.random.default_rng(5).uniform(.72, 1.22, n)
+    C = np.asarray(rgb(col))[None, None] * rnd[:, None, None] * (.55 + .6 * s)[None, :, None]
+    return V, F, np.clip(np.repeat(C.reshape(-1, 3), sides, 0), 0, 1)
+
+
+class Kit:
+    """Строительные кубики для декораций и своих предметов (ext3d.py). Размеры: рост взрослого ≈ 2.9, пол z=0, зритель со стороны −Y."""
+    def __init__(self, coll, parent=None):
+        self.coll, self.parent = coll, parent
+    mat = staticmethod(mat)
+
+    def _m(self, m, **kw):
+        return m if isinstance(m, bpy.types.Material) else mat(m, **kw)
+
+    def put(self, o, loc=(0, 0, 0), rot=(0, 0, 0)):
+        o.location = loc; o.rotation_euler = [math.radians(a) for a in rot]
+        if self.parent:
+            o.parent = self.parent
+        return o
+
+    def box(self, loc, size, m="#999", bevel=.03, rot=(0, 0, 0)):
+        x, y, z = (q / 2 for q in size)
+        v = [(a * x, b * y, c * z) for a in (-1, 1) for b in (-1, 1) for c in (-1, 1)]
+        f = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+        o = mesh_obj("box", v, f, self._m(m), bool(bevel), self.coll)
+        if bevel:
+            b = o.modifiers.new("b", "BEVEL"); b.width = min(bevel, min(size) * .45); b.segments = 3; b.harden_normals = True
+        return self.put(o, loc, rot)
+
+    def ball(self, loc, r, m="#999", rot=(0, 0, 0)):
+        r = (r, r, r) if np.isscalar(r) else r
+        n, k = 32, 20
+        v = [(r[0] * math.sin(PI * i / k) * math.cos(2 * PI * j / n), r[1] * math.sin(PI * i / k) * math.sin(2 * PI * j / n), r[2] * math.cos(PI * i / k)) for i in range(k + 1) for j in range(n)]
+        f = [(i * n + j, (i + 1) * n + j, (i + 1) * n + (j + 1) % n, i * n + (j + 1) % n) for i in range(k) for j in range(n)]
+        return self.put(mesh_obj("ball", v, f, self._m(m), True, self.coll), loc, rot)
+
+    def lathe(self, loc, prof, m="#999", rot=(0, 0, 0), n=40):
+        """Тело вращения: prof — [(радиус, высота), …] снизу вверх (ваза, чашка, лампа, бутылка)"""
+        v = [(max(r, 1e-4) * math.cos(2 * PI * j / n), max(r, 1e-4) * math.sin(2 * PI * j / n), z) for r, z in prof for j in range(n)]
+        f = [(i * n + j, i * n + (j + 1) % n, (i + 1) * n + (j + 1) % n, (i + 1) * n + j) for i in range(len(prof) - 1) for j in range(n)]
+        o = mesh_obj("lathe", v, f, self._m(m), True, self.coll)
+        e = o.modifiers.new("e", "EDGE_SPLIT"); e.split_angle = .7
+        return self.put(o, loc, rot)
+
+    def cyl(self, loc, r, h, m="#999", rot=(0, 0, 0), r2=None):
+        r2 = r if r2 is None else r2; b = min(.02, r * .3, h * .3)
+        return self.lathe(loc, [(0, 0), (r - b, 0), (r, b), (r2, h - b), (r2 - b if r2 > b else r2, h), (0, h)], m, rot)
+
+    def tube(self, pts, r, m="#999", sides=10):
+        v, f = tube(pts, r, sides)
+        return self.put(mesh_obj("tube", v, f, self._m(m), True, self.coll))
+
+    def quad(self, loc, w, h, m="#999", rot=(90, 0, 0)):
+        o = mesh_obj("quad", [(-w / 2, -h / 2, 0), (w / 2, -h / 2, 0), (w / 2, h / 2, 0), (-w / 2, h / 2, 0)], [(0, 1, 2, 3)], self._m(m), False, self.coll)
+        return self.put(o, loc, rot)
+
+    def blob(self, loc, r, m="#4a9a4a", seed=1, rough=.25, n=3):
+        """Неровный шар: крона дерева, куст, камень, облако"""
+        rng = random.Random(seed)
+        ph = [(rng.uniform(1.5, 4), rng.uniform(0, 6), [rng.gauss(0, 1) for _ in range(3)]) for _ in range(8)]
+        o = self.ball(loc, r, m)
+        c = np.empty(len(o.data.vertices) * 3, np.float32); o.data.vertices.foreach_get("co", c); c = c.reshape(-1, 3)
+        d = c / (np.linalg.norm(c, axis=1)[:, None] + 1e-9)
+        k = 1 + sum(np.sin(f * (d @ np.array(q)) + p) for f, p, q in ph) * rough / 5
+        o.data.vertices.foreach_set("co", (c * k[:, None]).ravel()); o.data.update()
+        return o
+
+    def light(self, loc, power, size=1.0, color="#ffffff", target=None, kind="AREA", glossy=True):
+        l = bpy.data.lights.new("l", kind); l.energy = power; l.color = rgb(color)
+        if kind == "AREA":
+            l.shape = "DISK"; l.size = size
+        elif kind == "SUN":
+            l.angle = size
+        else:
+            l.shadow_soft_size = size
+        o = link(bpy.data.objects.new("l", l), self.coll); o.location = loc; o.visible_glossy = glossy
+        if target is not None:
+            o.rotation_euler = (Vector(target) - Vector(loc)).to_track_quat("-Z", "Y").to_euler()
+        return o
+
+
+# ════════════════════════════════════════════════════════════ герой
+KIND = {
+    # head: полуоси головы; muz: (высота морды, ширина, наклон вниз); fur: длина меха
+    "human": dict(head=(.445, .45, .52), muz=(0, .3, .2), fur=0, skin="#f2b48c"),
+    "cat": dict(head=(.53, .46, .47), muz=(.075, .34, .30), fur=.040, skin="#f0a04b"),
+    "dog": dict(head=(.47, .47, .47), muz=(.24, .40, .24), fur=.036, skin="#c98a55"),
+    "bear": dict(head=(.54, .48, .49), muz=(.17, .36, .26), fur=.055, skin="#8a5a3c"),
+    "bunny": dict(head=(.47, .45, .48), muz=(.07, .34, .32), fur=.042, skin="#e9e3ee"),
+    "fox": dict(head=(.52, .45, .43), muz=(.27, .30, .24), fur=.046, skin="#ef7d3a"),
+    "blob": dict(head=(.50, .47, .47), muz=(0, .3, .2), fur=0, skin="#6fd08c"),
+    "robot": dict(head=(.46, .42, .42), muz=(0, .3, .2), fur=0, skin="#b8c6d8"),
+}
+
+
+def unit(v):
+    v = np.asarray(v, float)
+    return v / (np.linalg.norm(v, axis=-1, keepdims=True) + 1e-12)
+
+
+class Head:
+    """Голова с настоящим ртом: сетка — кольца вокруг губ, поэтому рот открывается и улыбается без разрывов."""
+    def __init__(self, ch):
+        sp, K = ch.spec, KIND[ch.kind]
+        self.ch, self.K = ch, K
+        self.r = np.array(K["head"]) * ch.hs
+        h, w, a = K["muz"]
+        self.muz = (h * ch.hs, w, unit([0, -math.cos(a), -math.sin(a)]))
+        ma = a + (.18 if h else .36)
+        self.md = np.array([0, -math.cos(ma), -math.sin(ma)])         # направление на рот
+        self.mu, self.mv = np.array([1.0, 0, 0]), np.array([0, -math.sin(ma), math.cos(ma)])
+        self.furry = K["fur"] > 0
+        big = sp.get("eyes", "big") != "small"
+        self.re = (.142 if big else .108) * ch.hs * (1 if ch.kind != "human" else 1.0 if ch.bh < .75 else .90)
+        self.ed = [unit([sd * (.42 if ch.kind != "fox" else .46), -.86, .20 if self.furry else .10]) for sd in (-1, 1)]
+
+    def surf(self, d):
+        d = np.atleast_2d(d)
+        r = 1 / np.sqrt(((d / self.r) ** 2).sum(1))
+        x, z = d[:, 0], d[:, 2]
+
+        def bump(c, w, h):
+            a = np.arccos(np.clip(d @ unit(c), -1, 1))
+            return h * np.exp(-(a / w) ** 2)
+        k = self.ch.hs
+        if self.muz[0]:
+            r = r + bump(self.muz[2], self.muz[1], self.muz[0])
+        if self.ch.kind in ("human", "blob"):
+            r = r * (1 - .13 * sstep(.15, .95, -z) * np.abs(x) ** .5)                  # к подбородку уже
+            r = r + bump([0, -.72, -.70], .22, .035 * k) + bump([.62, -.66, -.28], .30, .028 * k) + bump([-.62, -.66, -.28], .30, .028 * k)   # подбородок, щёки
+            r = r - bump([.40, -.88, .13], .20, .030 * k) - bump([-.40, -.88, .13], .20, .030 * k)                       # глазницы
+            if self.ch.kind == "human":
+                r = r + bump([0, -.985, -.10], .095, .085 * k) + bump([0, -.99, .06], .07, .030 * k) \
+                    + bump([.085, -.985, -.135], .055, .032 * k) + bump([-.085, -.985, -.135], .055, .032 * k)            # нос и крылья
+        else:
+            r = r + bump([.72, -.55, -.36], .34, .045 * k) + bump([-.72, -.55, -.36], .34, .045 * k)                      # пушистые щёки
+            r = r - bump([.42, -.86, .20], .20, .028 * k) - bump([-.42, -.86, .20], .20, .028 * k)
+        return d * r[:, None]
+
+    def dirs(self, u, v):
+        """точка на коже: u — вправо, v — вверх от рта (углы)"""
+        q = np.hypot(u, v); s = np.where(q > 1e-9, np.sin(np.minimum(q, PI)) / np.maximum(q, 1e-9), 1)
+        return np.cos(np.minimum(q, PI))[:, None] * self.md + (u * s)[:, None] * self.mu + (v * s)[:, None] * self.mv
+
+    def grid(self, op=0.0, wide=0.0, curve=0.0, puff=0.0):
+        """Кольца от губ к затылку; op — открыт 0..1, wide −1..1, curve −1..1 (улыбка)"""
+        T, ph = self.T, self.ph
+        w = self.w
+        A, B = w + (PI - w) * (T / PI), T
+        u, v = A * np.cos(ph), B * np.sin(ph)
+        f = np.exp(-(T / .30) ** 2); g = np.exp(-(T / .5) ** 2)
+        lo = np.maximum(0, -np.sin(ph)); up = np.maximum(0, np.sin(ph)); cs = np.cos(ph)
+        round_ = np.sqrt(np.maximum(0, 1 - cs ** 2 * .9))
+        v = v - op * (.34 * lo ** .7 * f + .10 * lo ** .5 * g) + op * .085 * up ** .7 * f          # нижняя губа и челюсть вниз
+        u = u * (1 + wide * .34 * f) - 0
+        v = v + curve * (.150 * np.abs(cs) ** 2.2 - .045 * round_) * f
+        u = u + curve * .05 * cs * f
+        P = self.surf(self.dirs(u, v))
+        n = unit(P)
+        lip = np.exp(-((T - .045) / .035) ** 2) * (.018 if not self.furry else .008) * self.ch.hs
+        cheek = np.exp(-(((u - .52 * np.sign(cs)) / .22) ** 2 + ((v - .22) / .2) ** 2))
+        P = P + n * (lip + cheek * (.045 * max(0, curve) + .06 * puff) * self.ch.hs)[:, None]
+        # внутрь рта: кольца уходят вглубь
+        dep = self.dep[:, None]
+        c = P[self.ringidx[self.inner]] if False else None
+        if dep.any():
+            mid = self.surf(self.md)[0]
+            base = P.copy()
+            P = np.where(dep > 0, (base - mid) * (1 - dep * .10 + .25 * np.minimum(dep, .8)) + mid - self.md * dep * .30 * self.ch.hs + np.array([0, 0, -.02]) * op * dep, P)
+        return P
+
+    def build(self):
+        ch = self.ch; sp = ch.spec
+        seg = 72
+        ts = np.concatenate([[0.004], np.linspace(.018, .10, 5), np.linspace(.13, .75, 18), np.linspace(.80, 2.6, 26), np.linspace(2.68, PI - .02, 5)])
+        dps = [1.0, .8, .55, .3, .12]
+        self.w = {"human": .30, "blob": .36}.get(ch.kind, .33 if ch.kind != "fox" else .24)
+        ph = np.linspace(0, 2 * PI, seg, endpoint=False)
+        rows = [(0.004, q) for q in dps] + [(t, 0) for t in ts]
+        self.T = np.repeat([r[0] for r in rows], seg); self.dep = np.repeat([r[1] for r in rows], seg).astype(float); self.ph = np.tile(ph, len(rows))
+        self.ringidx, self.inner = None, None
+        n = len(rows)
+        F = [(i * seg + j, i * seg + (j + 1) % seg, (i + 1) * seg + (j + 1) % seg, (i + 1) * seg + j) for i in range(n - 1) for j in range(seg)]
+        F.append(tuple((n - 1) * seg + j for j in range(seg)))
+        F.append(tuple(range(seg))[::-1])
+        F = [q[::-1] for q in F]
+        P0 = self.grid()
+        skin = ch.skin
+        C = np.tile(np.asarray(rgb(skin)), (len(P0), 1))
+        d = unit(P0)
+
+        def spot(c, w, colr, k=1.0, soft=.35):
+            nonlocal C
+            a = np.arccos(np.clip(d @ unit(c), -1, 1)); q = (1 - sstep(w * (1 - soft), w * (1 + soft), a))[:, None] * k
+            C = C * (1 - q) + np.asarray(rgb(colr)) * q
+        rnd = np.random.default_rng(ch.seed)
+        if ch.kind == "human":
+            blush = mixc(skin, "#d8402e", .34)
+            for s_ in (-1, 1):
+                spot([s_ * .60, -.72, -.26], .27, blush, .55, .9)
+                spot([s_ * .95, .05, -.02], .2, blush, .5, .8)
+            spot([0, -.985, -.12], .12, blush, .5, .9)
+            lipc = sp.get("lips") or mixc(skin, "#a8323a", .42)
+            q = np.exp(-(np.maximum(0, self.T - .055) / .028) ** 2)[:, None] * .9
+            C = C * (1 - q) + np.asarray(rgb(lipc)) * q
+            if "freckles" in ch.acc:
+                for _ in range(26):
+                    s_ = rnd.choice((-1, 1)); spot([s_ * rnd.uniform(.18, .62), -.85, rnd.uniform(-.28, -.02)], .018, dark(skin, .42), .8, .3)
+        elif ch.kind != "blob":
+            lt = sp.get("belly") or light(skin, .72 if ch.kind in ("fox", "cat", "dog") else .38)
+            h, w, _ = self.muz
+            spot(self.md + np.array([0, 0, -.12]), {"fox": .62, "cat": .42, "dog": .50, "bear": .44, "bunny": .36}[ch.kind], lt, .92, .28)
+            if ch.kind == "fox":
+                for s_ in (-1, 1):
+                    spot([s_ * .72, -.55, -.42], .36, lt, .95, .3)
+            if ch.kind == "cat":                              # полоски
+                dk = dark(skin, .5)
+                for x in (-.17, 0, .17):
+                    q = (np.exp(-((d[:, 0] - x * (1 + .3 * d[:, 2])) / .035) ** 2) * sstep(.42, .55, d[:, 2]) * (d[:, 1] < .35))[:, None] * .8
+                    C = C * (1 - q) + np.asarray(dk) * q
+                for z in (-.02, -.20):
+                    q = (np.exp(-((d[:, 2] - z - .15 * np.abs(d[:, 0])) / .03) ** 2) * sstep(.74, .86, np.abs(d[:, 0])))[:, None] * .75
+                    C = C * (1 - q) + np.asarray(dk) * q
+            if ch.kind == "dog":
+                spot([.42, -.86, .22], .30, sp.get("patch") or dark(skin, .45), .85, .25)
+        q = sstep(.02, .2, self.dep)[:, None]                 # полость рта
+        C = C * (1 - q) + np.asarray(rgb("#5a1218")) * q
+        q = (self.dep > .5)[:, None]
+        C = np.where(q, np.asarray(rgb("#22050a")), C)
+        # волосистая часть — темнее, чтобы между прядями не светилась лысина
+        self.scalp = None
+        if ch.kind == "human" and sp.get("hair", "short") not in ("bald",):
+            q = self.hairline(d)[:, None] * .92
+            C = C * (1 - q) + np.asarray(dark(ch.hairc, .35)) * q
+        m = mat(skin, .46 if ch.kind == "human" else .8, kind="vcol", sss=.16 if ch.kind == "human" else (.5 if ch.kind == "blob" else .05), coat=.5 if ch.kind == "blob" else 0)
+        if ch.kind == "blob":
+            m = mat(skin, .18, kind="vcol", sss=.6, coat=.7)
+        o = mesh_obj(ch.name + "_head", P0, F, m, True, ch.coll, C)
+        o.shape_key_add(name="Basis", from_mix=False)
+        self.keys = {}
+        for nm, kw in (("open", dict(op=1)), ("wide", dict(wide=1)), ("narrow", dict(wide=-1)), ("smile", dict(curve=1)), ("frown", dict(curve=-1)),
+                       ("opensmile", None), ("puff", dict(puff=1))):
+            k = o.shape_key_add(name=nm, from_mix=False)
+            if kw is None:
+                P = P0 + self.grid(op=1, curve=1) - self.grid(op=1) - self.grid(curve=1) + P0      # поправка: открытый рот с улыбкой
+            else:
+                P = self.grid(**kw)
+            k.data.foreach_set("co", P.astype(np.float32).ravel()); k.slider_min = -1
+            self.keys[nm] = k
+        self.o = o
+        o.parent = ch.head
+        if not self.furry:                                    # у пушистых сглаживание ломает рассадку меха, да и не видно его
+            sub = o.modifiers.new("s", "SUBSURF"); sub.levels = 0; sub.render_levels = 1
+        if self.furry:
+            fz = np.exp(-(self.T / .22) ** 2)
+            dens = 1 - np.clip(sstep(.0, 1, fz) * 1.6, 0, 1)
+            for e in self.ed:
+                a = np.arccos(np.clip(d @ e, -1, 1)); dens *= sstep(.20, .30, a)
+            dens[self.dep > 0] = 0
+            ln = .35 + .65 * sstep(.2, .9, np.arccos(np.clip(d @ self.md, -1, 1)))
+            cheek = np.exp(-((np.abs(d[:, 0]) - .80) / .2) ** 2) * (d[:, 2] < .1) * (d[:, 1] < .3)
+            ln = np.clip(ln * (1 + .5 * cheek), 0, 1.5) / 1.5
+            ch.fur(o, dens, ln, 3600, K_=1.5)
+        self.eyes(); self.teeth(); self.nose(); self.ears()
+        return o
+
+    def hairline(self, d):
+        """1 — там, где растут волосы"""
+        az = np.arctan2(np.abs(d[:, 0]), -d[:, 1])            # 0 — лицо, π — затылок
+        lim = np.interp(az, [0, .55, .95, 1.25, 1.7, 2.3, PI], [.62, .56, .30, .02, -.20, -.48, -.52])
+        return sstep(-.03, .05, d[:, 2] - lim)
+
+    def eyes(self):
+        ch = self.ch; sp = ch.spec
+        self.eye = []
+        ic = sp.get("eye_color") or ("#5b3a22" if ch.kind in ("dog", "bear") else "#4d8a3f" if ch.kind in ("cat", "fox") else "#3d6fa8")
+        lidc = mixc(ch.skin, "#7a2a20", .12) if ch.kind == "human" else dark(ch.skin, .18)
+        for i, e in enumerate(self.ed):
+            sd = (-1, 1)[i]
+            p = self.surf(e)[0]
+            re = self.re
+            pv = bpy.data.objects.new("eyepivot", None); link(pv, ch.coll); pv.parent = ch.head
+            pv.location = p - e * re * (.62 if ch.kind == "human" else .52)
+            pv.rotation_euler = (0, 0, sd * .10)
+            ball = Kit(ch.coll, pv).ball((0, 0, 0), re, self.eyemat(ic, i))
+            ball.data.materials.clear(); ball.data.materials.append(self.emats[i][0])
+            lids = []
+            n, k = 40, 14
+            for up in (1, -1):
+                R = re * (1.075 if up > 0 else 1.06)
+                v = [(R * math.sin(PI / 2 * a / k) * math.cos(2 * PI * j / n), R * math.sin(PI / 2 * a / k) * math.sin(2 * PI * j / n), up * R * math.cos(PI / 2 * a / k)) for a in range(k + 1) for j in range(n)]
+                f = [(a * n + j, (a + 1) * n + j, (a + 1) * n + (j + 1) % n, a * n + (j + 1) % n) for a in range(k) for j in range(n)]
+                l = mesh_obj("lid", v, f, mat(lidc, .5, sss=.1), True, ch.coll)
+                so = l.modifiers.new("t", "SOLIDIFY"); so.thickness = re * .10; so.offset = 0
+                be = l.modifiers.new("b", "SUBSURF"); be.render_levels = 1; be.levels = 0
+                l.parent = pv; l.rotation_mode = "QUATERNION"
+                if up > 0 and ch.kind != "blob":            # ресницы / подводка по краю века
+                    long_ = sp.get("lashes")
+                    a = np.linspace(PI + .25, 2 * PI - .25, 26)
+                    root = np.stack([R * 1.03 * np.cos(a), R * 1.03 * np.sin(a), np.zeros(26)], 1)
+                    out = unit(root)
+                    L_ = re * (.42 if long_ else .16) * (.6 + .4 * np.abs(np.cos(a)) if long_ else 1)
+                    s_ = np.linspace(0, 1, 6)
+                    paths = root[:, None] + out[:, None] * (np.asarray(L_).reshape(-1, 1, 1) * s_[None, :, None]) + np.array([0, 0, 1]) * (np.asarray(L_).reshape(-1, 1, 1) * (s_ ** 2)[None, :, None] * .8)
+                    v, f, c = locks(paths, re * (.05 if long_ else .035), "#1a1012")
+                    q = mesh_obj("lash", v, f, mat("#140c0e", .5), True, ch.coll); q.parent = l
+                lids.append(l)
+            self.eye.append((pv, ball, lids))
+        # брови
+        self.brow = []
+        bc = sp.get("brow_color") or (dark(ch.hairc, .25) if ch.kind == "human" else dark(ch.skin, .55))
+        rng = np.random.default_rng(ch.seed + 3)
+        for i, e in enumerate(self.ed):
+            sd = (-1, 1)[i]; n = 260
+            x = rng.uniform(-1, 1, n); w = self.re * 1.15
+            y0 = np.stack([x * w * sd, np.zeros(n), (.11 * (1 - x ** 2) - .03) * self.re * 2 + rng.normal(0, .028, n) * self.re * 2 * (1.1 - .6 * np.maximum(0, x))], 1)
+            s_ = np.linspace(0, 1, 5)
+            di = np.stack([np.full(n, sd * .8), np.full(n, -.25), np.where(x < 0, .55, .05) + rng.normal(0, .15, n)], 1)
+            paths = y0[:, None] + di[:, None] * (s_[None, :, None] * self.re * .42)
+            v, f, c = locks(paths, .0065 * ch.hs, bc)
+            o = mesh_obj("brow", v, f, mat(bc, .6, kind="vcol"), True, ch.coll, c); o.parent = ch.head; o.rotation_mode = "QUATERNION"
+            self.brow.append(o)
+        self.tear = []
+        for i in range(2):
+            t = Kit(ch.coll, ch.head).ball((0, 0, 0), (.022, .022, .032), mat("#cfeaff", .05, coat=1, emit=.35)); t.hide_render = True
+            self.tear.append(t)
+
+    emats = None
+
+    def eyemat(self, ic, i):
+        """Живой глаз: радужка с лучиками, тёмный ободок, зрачок, влажный блик"""
+        self.emats = self.emats or {}
+        m = bpy.data.materials.new("eye"); m.use_nodes = True
+        N, L = m.node_tree.nodes, m.node_tree.links
+        b = N["Principled BSDF"]
+        _set(b, **{"Roughness": .12, "Coat Weight": 1.0, "Coat Roughness": .01, "Subsurface Weight": .06, "Subsurface Scale": .02})
+        tc = N.new("ShaderNodeTexCoord"); nm = N.new("ShaderNodeVectorMath"); nm.operation = "NORMALIZE"
+        L.new(tc.outputs["Object"], nm.inputs[0])
+        dt = N.new("ShaderNodeVectorMath"); dt.operation = "DOT_PRODUCT"; dt.inputs[1].default_value = (0, -1, 0); L.new(nm.outputs[0], dt.inputs[0])
+        ac = N.new("ShaderNodeMath"); ac.operation = "ARCCOSINE"; L.new(dt.outputs["Value"], ac.inputs[0])
+        pup = N.new("ShaderNodeValue"); pup.outputs[0].default_value = 1
+        no = N.new("ShaderNodeTexNoise"); no.inputs["Scale"].default_value = 14; no.inputs["Detail"].default_value = 3
+        # лучики: шум по углу вокруг оси взгляда
+        sep = N.new("ShaderNodeSeparateXYZ"); L.new(nm.outputs[0], sep.inputs[0])
+        at = N.new("ShaderNodeMath"); at.operation = "ARCTAN2"; L.new(sep.outputs[0], at.inputs[0]); L.new(sep.outputs[2], at.inputs[1])
+        cb = N.new("ShaderNodeCombineXYZ"); L.new(at.outputs[0], cb.inputs[0]); L.new(cb.outputs[0], no.inputs["Vector"])
+        IR = .62 if self.ch.kind != "human" else .54
+        dv = N.new("ShaderNodeMath"); dv.operation = "DIVIDE"; dv.inputs[1].default_value = IR; L.new(ac.outputs[0], dv.inputs[0])
+        r = N.new("ShaderNodeValToRGB"); L.new(dv.outputs[0], r.inputs[0])
+        cr = r.color_ramp; c = rgb(ic)
+        cr.elements[0].position, cr.elements[0].color = 0, (*light(ic, .42), 1)
+        cr.elements[1].position, cr.elements[1].color = 1.0, (.80, .77, .74, 1)
+        for p, q in ((.55, light(ic, .22)), (.80, c), (.93, dark(ic, .80)), (.965, dark(ic, .72))):
+            e = cr.elements.new(p); e.color = (*q, 1)
+        mx = N.new("ShaderNodeMix"); mx.data_type = "RGBA"; mx.blend_type = "MULTIPLY"
+        mk = N.new("ShaderNodeMath"); mk.operation = "LESS_THAN"; mk.inputs[1].default_value = .93; L.new(dv.outputs[0], mk.inputs[0])
+        mm = N.new("ShaderNodeMath"); mm.operation = "MULTIPLY"; mm.inputs[1].default_value = .75; L.new(mk.outputs[0], mm.inputs[0]); L.new(mm.outputs[0], mx.inputs[0])
+        rr = N.new("ShaderNodeValToRGB"); rr.color_ramp.elements[0].position, rr.color_ramp.elements[1].position = .30, .66
+        rr.color_ramp.elements[0].color = (.32, .30, .30, 1); L.new(no.outputs[0], rr.inputs[0])
+        L.new(r.outputs[0], mx.inputs[6]); L.new(rr.outputs[0], mx.inputs[7])
+        ps = N.new("ShaderNodeMath"); ps.operation = "MULTIPLY"; ps.inputs[1].default_value = .47; L.new(pup.outputs[0], ps.inputs[0])
+        pm = N.new("ShaderNodeMapRange"); pm.interpolation_type = "SMOOTHSTEP"; L.new(dv.outputs[0], pm.inputs[0])
+        ad = N.new("ShaderNodeMath"); ad.operation = "ADD"; ad.inputs[1].default_value = .06; L.new(ps.outputs[0], ad.inputs[0])
+        L.new(ps.outputs[0], pm.inputs[1]); L.new(ad.outputs[0], pm.inputs[2])
+        fx = N.new("ShaderNodeMix"); fx.data_type = "RGBA"; fx.inputs[6].default_value = (.004, .003, .004, 1); L.new(pm.outputs[0], fx.inputs[0]); L.new(mx.outputs[2], fx.inputs[7])
+        L.new(fx.outputs[2], b.inputs["Base Color"])
+        self.emats[i] = (m, pup)
+        return m
+
+    def teeth(self):
+        ch = self.ch; k = ch.hs
+        self.jaw = []
+        mid = self.surf(self.md)[0]
+        a = np.linspace(-1, 1, 15)
+        wd = self.w * .92 * np.linalg.norm(mid)
+        V, F = [], []
+        for x in a:                                            # верхние зубы — дуга
+            y = .10 * x * x * k
+            for dy, dz in ((0, .0), (0, -.052), (.035, -.052), (.035, .0)):
+                V.append((x * wd, y + dy * k, dz * k * (1 - .25 * x * x)))
+        for i in range(len(a) - 1):
+            for j in range(4):
+                F.append((i * 4 + j, (i + 1) * 4 + j, (i + 1) * 4 + (j + 1) % 4, i * 4 + (j + 1) % 4))
+        for up in (1, -1):
+            o = mesh_obj("teeth", V, F, mat("#f7f2e8", .16, coat=.6, sss=.1), True, ch.coll)
+            o.modifiers.new("b", "BEVEL").width = .008
+            o.parent = ch.head
+            o.location = mid - self.md * .07 * k + self.mv * .035 * k * up
+            if up < 0:
+                o.scale = (.9, 1, -.8)
+            self.jaw.append((o, o.location.copy(), up))
+        t = Kit(ch.coll, ch.head).ball((0, 0, 0), (wd * .62, .15 * k, .042 * k), mat("#c9545c", .3, sss=.3, coat=.4))
+        t.location = mid - self.md * .16 * k - self.mv * .05 * k
+        self.jaw.append((t, t.location.copy(), 0))
+
+    def nose(self):
+        ch = self.ch; k = ch.hs
+        if not self.furry:
+            return
+        a = {"cat": .30, "bunny": .32, "dog": .44, "bear": .40, "fox": .40}[ch.kind]
+        d = unit(self.md + np.array([0, 0, a]))
+        p = self.surf(d)[0]
+        r = {"cat": (.052, .034, .036), "bunny": (.046, .03, .032), "dog": (.088, .06, .062), "bear": (.088, .055, .058), "fox": (.062, .05, .048)}[ch.kind]
+        c = ch.spec.get("nose") or ("#e58a94" if ch.kind in ("cat", "bunny") else "#17100f")
+        o = Kit(ch.coll, ch.head).ball(p + d * .006, tuple(q * k for q in r), mat(c, .22, coat=.8, sss=.1))
+        co = np.empty(len(o.data.vertices) * 3, np.float32); o.data.vertices.foreach_get("co", co); co = co.reshape(-1, 3)
+        co[:, 0] *= 1 + .35 * np.clip(co[:, 2] / (r[2] * k), -1, 1)                         # сверху шире — «сердечко»
+        o.data.vertices.foreach_set("co", co.ravel())
+        if ch.kind in ("cat", "bunny", "fox"):                # усы
+            rng = np.random.default_rng(4); P = []
+            for sd in (-1, 1):
+                for i in range(5):
+                    q = self.surf(unit(self.md + np.array([sd * (.30 + .03 * i), 0, .10 - .055 * i])))[0]
+                    s_ = np.linspace(0, 1, 10)[:, None]; L_ = k * rng.uniform(.42, .58)
+                    P.append(q + s_ * L_ * np.array([sd * .93, -.28, .14 - .1 * i]) + s_ ** 2 * L_ * np.array([0, .16, -.20]))
+            v, f, _c = locks(P, .0042, "#ffffff", 4)
+            mesh_obj("whisk", v, f, mat("#f4efe8", .35), True, ch.coll).parent = ch.head
+
+    def ears(self):
+        ch = self.ch; k = ch.hs; kd = ch.kind
+        self.ear = []
+        if kd == "blob":
+            return
+        n, m = 22, 14
+        for sd in (-1, 1):
+            if kd == "human":
+                p = self.surf(unit([sd * .985, .10, -.02]))[0]
+                V, F = [], []
+                for i in range(m + 1):                         # раковина: блюдце с завитком
+                    q = i / m
+                    for j in range(n):
+                        a = 2 * PI * j / n
+                        w = (.075 + .018 * math.sin(a)) * k * q; h = .115 * k * q
+                        V.append((sd * (.055 * q ** 3 + .018 * math.cos(q * 7) * (q < .9)) * k, w * math.cos(a), h * math.sin(a)))
+                for i in range(m):
+                    for j in range(n):
+                        F.append((i * n + j, i * n + (j + 1) % n, (i + 1) * n + (j + 1) % n, (i + 1) * n + j))
+                o = mesh_obj("ear", V, F, mat(mixc(ch.skin, "#d8402e", .14), .5, sss=.25), True, ch.coll)
+                so = o.modifiers.new("t", "SOLIDIFY"); so.thickness = .022 * k
+                o.modifiers.new("s", "SUBSURF").render_levels = 1
+                o.parent = ch.head; o.location = p + np.array([sd * .012 * k, 0, 0]); o.rotation_euler = (0, sd * .12, sd * -.45)
+                self.ear.append((o, Vector(o.rotation_euler), sd))
+                continue
+            H, W_, pos, tilt = {"cat": (.36, .20, [sd * .60, .02, .80], .30), "fox": (.44, .20, [sd * .58, .04, .82], .24), "bear": (.20, .17, [sd * .72, .05, .70], .55),
+                                "bunny": (.86, .13, [sd * .30, .10, .95], .16), "dog": (.52, .19, [sd * .80, .02, .60], 2.35)}[kd]
+            V, C = [], []
+            lt = mixc(light(ch.skin, .55), "#e08a8a", .35)
+            for face in (0, 1):                                # 0 — внутренняя сторона, 1 — наружная
+                for i in range(m + 1):
+                    q = i / m
+                    w = W_ * {"cat": (1 - q) ** .72, "fox": (1 - q) ** .66 * (1 + .35 * q), "bear": math.sqrt(max(0, 1 - q * q)), "bunny": math.sin(PI * min(1, q * .86 + .14)) ** .6,
+                              "dog": (.62 + .7 * q) * math.sqrt(max(0, 1 - q ** 5))}[kd] + .004
+                    for j in range(n):
+                        x = -1 + 2 * j / (n - 1)
+                        cup = -.55 * W_ * (1 - x * x) if kd != "dog" else .12 * W_ * (1 - x * x)
+                        y = -cup * (1 - .4 * q) + (.028 if face else 0) * k + (-.12 * q * q if kd == "bunny" else 0)
+                        V.append((x * w * k, y * 1.0, q * H * k)); C.append(lt if not face and abs(x) < .72 and .02 < q < .9 and kd != "dog" else rgb(ch.skin if kd != "dog" else ch.spec.get("patch") or dark(ch.skin, .3)))
+            F = []
+            for face in (0, 1):
+                o0 = face * (m + 1) * n
+                for i in range(m):
+                    for j in range(n - 1):
+                        q = (o0 + i * n + j, o0 + i * n + j + 1, o0 + (i + 1) * n + j + 1, o0 + (i + 1) * n + j)
+                        F.append(q if not face else q[::-1])
+            o1 = (m + 1) * n
+            for i in range(m):
+                for j in (0, n - 1):
+                    q = (i * n + j, (i + 1) * n + j, o1 + (i + 1) * n + j, o1 + i * n + j)
+                    F.append(q if j else q[::-1])
+            for j in range(n - 1):
+                F.append((m * n + j, m * n + j + 1, o1 + m * n + j + 1, o1 + m * n + j))
+            o = mesh_obj("ear", V, F, mat(ch.skin, .8, kind="vcol", sss=.1), True, ch.coll, C)
+            d = unit(pos); p = self.surf(d)[0]
+            o.parent = ch.head; o.location = p - d * .06 * k
+            o.rotation_mode = "XYZ"; o.rotation_euler = (.06, sd * tilt, sd * -.22 if kd != "dog" else sd * .1)
+            C = np.asarray(C); inner = np.array([0 if tuple(c) == tuple(lt) else 1 for c in C], float)
+            ch.fur(o, .25 + .75 * inner, np.full(len(V), .75), 620, K_=.9)
+            self.ear.append((o, Vector(o.rotation_euler), sd))
+
+    def pose(self, st, t):
+        ch = self.ch; e = st["emo"]
+        op = clamp(max(st["open"] * 1.02, e["rest"] * (.9 if st["open"] < .05 else .75)))
+        cv = clamp(e["curve"], -1, 1) * (.95 if ch.kind != "human" else .85)
+        wd = clamp((e["width"] - 1) * 1.6 + (st["wide"] - .5) * .9 * min(1, st["open"] * 2), -1, 1)
+        kv = {"open": op, "wide": max(0, wd), "narrow": max(0, -wd), "smile": max(0, cv), "frown": max(0, -cv), "opensmile": op * max(0, cv), "puff": .5 if st.get("puff") else 0}
+        for n, k in self.keys.items():
+            k.value = kv[n]
+        k_ = ch.hs
+        for o, p, up in self.jaw:
+            o.location = p + Vector(self.mv) * (up * .012 * op * k_ if up > 0 else -op * (.205 if up < 0 else .13) * k_)
+            o.hide_render = op < .07 or (up < 0 and op < .3)
+        gx = clamp(e["lx"] * .8 + st["lookx"] * .55 + st["gx"], -1, 1); gy = clamp(e["ly"] * .8 + st["looky"] * .6 + st["gy"], -1, 1)
+        lid = clamp(max(e["lid"], st["blink"]))
+        for i, (_pv, ball, (lu, ld)) in enumerate(self.eye):
+            sd = (-1, 1)[i]
+            ball.rotation_euler = (gy * -.42 * -1 if False else gy * .42, 0, gx * .55)
+            self.emats[i][1].outputs[0].default_value = clamp(e["pup"], .25, 1.35) * (.92 if ch.kind == "human" else 1.15)
+            roll = math.radians(e["browA"]) * -.55 * sd
+            up = lerp(.95 if e["pup"] < .75 else .66, -.10, lid) - gy * .12
+            dn = lerp(-.72, -.06, max(e["low"], st["blink"] * .35))
+            lu.rotation_quaternion = Quaternion((0, 1, 0), roll) @ Quaternion((1, 0, 0), -up)
+            ld.rotation_quaternion = Quaternion((0, 1, 0), roll * .3) @ Quaternion((1, 0, 0), -dn)
+        for i, b in enumerate(self.brow):
+            sd = (-1, 1)[i]; ed = self.ed[i]
+            hgt = self.re * (1.42 if ch.kind == "human" else 1.5) / float(np.linalg.norm(self.surf(ed)[0])) + (e["browY"] + (e["bskew"] if sd > 0 else 0) * .8) * .0042
+            d = unit(ed + np.array([0, .0, hgt]))
+            p = self.surf(d)[0]
+            b.location = p + d * (.022 if not self.furry else .035 + ch.furlen * 1.15) * k_
+            q = Vector(d).to_track_quat("-Y", "Z") if False else Vector((d[0], d[1], 0)).to_track_quat("-Y", "Z")
+            b.rotation_quaternion = Quaternion((0, 1, 0), math.radians(e["browA"]) * sd * -.9) @ Quaternion((0, 0, 1), sd * .42) if q else q
+        for i, tr in enumerate(self.tear):
+            tr.hide_render = not st.get("tears")
+            if st.get("tears"):
+                u = (t * .9 + i * .47) % 1
+                d = unit(self.ed[i] + np.array([0, 0, -.26 - .55 * u]))
+                tr.location = self.surf(d)[0] + d * (.012 + (ch.furlen * .7)); tr.scale = [.6 + .7 * min(1, u * 3)] * 3
+        for o, r0, sd in self.ear:
+            dr = -.35 if e["browA"] < -12 or st["emotion"] in ("sad", "tired", "cry") else (.22 if st["emotion"] in ("angry", "furious", "scared") else 0)
+            w = math.sin(t * 2.1 + sd) * .03 + st["open"] * .05 * math.sin(t * 13)
+            if ch.kind != "human":
+                o.rotation_euler = (r0[0] + w, r0[1] - sd * dr * (.9 if ch.kind != "dog" else -.4) + w * .6 * sd, r0[2])
+
+
+class RobotHead:
+    """Робот: корпус из металла, экран-лицо со светящимися глазами и ртом."""
+    def __init__(self, ch):
+        self.ch = ch; self.r = np.array(KIND["robot"]["head"]) * ch.hs; self.furry = False
+        self.ed = [unit([s * .40, -.9, .08]) for s in (-1, 1)]; self.re = .12 * ch.hs
+
+    def surf(self, d):
+        d = np.atleast_2d(d); q = np.abs(d) / self.r
+        return d * ((q ** 4).sum(1) ** -.25)[:, None]
+
+    def build(self):
+        ch = self.ch; K = Kit(ch.coll, ch.head); k = ch.hs; a, b, c = self.r
+        shell = mat(ch.skin, .28, metal=.35, coat=.7); dk = mat("#2b313c", .4, metal=.7)
+        K.box((0, 0, 0), (a * 2, b * 2, c * 1.9), shell, bevel=.17 * k)
+        K.box((0, -b * .985, -.01 * k), (a * 1.62, .06 * k, c * 1.38), mat("#0a0d14", .08, coat=1), bevel=.10 * k)
+        glow = ch.spec.get("eye_color") or "#35d6ff"
+        self.gm = mat(light(glow, .15), .4, emit=5.0)
+        self.eye = [K.box((s * .165 * k, -b * 1.075, .06 * k), (.13 * k, .02, .18 * k), self.gm, bevel=.06 * k) for s in (-1, 1)]
+        self.brow = [K.box((s * .165 * k, -b * 1.075, .20 * k), (.16 * k, .015, .022 * k), self.gm, bevel=.01 * k) for s in (-1, 1)]
+        self.bars = [K.box((x * .042 * k, -b * 1.075, -.16 * k), (.028 * k, .02, .10 * k), self.gm, bevel=.012 * k) for x in range(-4, 5)]
+        for s in (-1, 1):
+            K.cyl((s * a * .98, 0, 0), .10 * k, .07 * k, dk, rot=(0, s * 90, 0))
+        K.tube([(0, 0, c * .9), (0, 0, c * 1.22)], .012 * k, dk)
+        self.lamp = K.ball((0, 0, c * 1.28), .045 * k, mat(ch.spec.get("top") or "#ff5a4d", .3, emit=2.5))
+
+    def pose(self, st, t):
+        k = self.ch.hs; e = st["emo"]
+        gx = clamp(e["lx"] * .8 + st["lookx"] * .6 + st["gx"], -1, 1); gy = clamp(e["ly"] + st["looky"], -1, 1)
+        lid = clamp(max(e["lid"] * .9, st["blink"]))
+        for i, o in enumerate(self.eye):
+            s = (-1, 1)[i]
+            o.location.x = (s * .165 + gx * .045) * k; o.location.z = (.06 + gy * .04) * k
+            o.scale = (1.0 + .15 * (1 - e["pup"]), 1, max(.07, (1 - lid) * (1 - .4 * e["low"]) * lerp(1.35, 1, clamp(e["pup"]))))
+            b = self.brow[i]
+            b.location.x = o.location.x; b.location.z = (.205 + e["browY"] * .0022) * k; b.rotation_euler = (0, math.radians(e["browA"]) * -s, 0)
+        op = max(st["open"], e["rest"] * .8)
+        for j, o in enumerate(self.bars):
+            x = (j - 4) / 4
+            o.location.z = (-.17 + .075 * e["curve"] * (x * x - .4)) * k
+            o.scale = (1, 1, .18 + 1.5 * op * (.45 + .55 * abs(math.sin(t * 23 + j * 1.9))) * (1 - .45 * x * x))
+
+
+POSE_FRONT = {"facepalm": 1, "scared": .8, "cross": .9, "think": .9, "phone": .8, "hold": .85, "shy": .8}
+
+
+class Char:
+    def __init__(self, name, spec, dims, seed, coll):
+        self.name, self.spec, self.coll, self.seed = name, spec, coll, seed
+        self.kind = spec.get("kind", "human") if spec.get("kind") in KIND else "human"
+        self.K = KIND[self.kind]
+        self.bw, self.bh, self.hs = dims
+        self.hs *= 1.06
+        self.skin = spec.get("skin") or self.K["skin"]
+        self.hairc = spec.get("hair_color") or "#5a3420"
+        self.acc = [str(a) for a in spec.get("acc") or []]
+        self.furlen = self.K["fur"] * (1.0 if spec.get("fur") is None else float(spec["fur"]))
+        self.leg = 235 * self.bh * S; self.torso = 300 * (.72 + .28 * self.bh) * S
+        self.shz = self.leg + self.torso - .13; self.shx = 104 * self.bw * S * .93; self.hipx = 44 * self.bw * S
+        self.AL = 262 * (.7 + .3 * self.bh) * S
+        self.root = link(bpy.data.objects.new(name, None), coll)
+        self.head = link(bpy.data.objects.new(name + "_h", None), coll); self.head.rotation_mode = "QUATERNION"
+        self.head.parent = self.root
+        self.parts, self.ext = [], []
+        self.skelet(); self.body()
+        self.H = RobotHead(self) if self.kind == "robot" else Head(self)
+        self.H.build()
+        if self.kind == "human":
+            self.hair()
+        self.wear()
+
+    # ── скелет: независимые кости, каждая ставится матрицей
+    def skelet(self):
+        L, sx, sz = self.leg, self.shx, self.shz
+        A2 = self.AL / 2; a = .62                              # поза лепки: руки в стороны вниз
+        J = {"pelvis": ((0, 0, L - .06), (0, 0, L + .22)), "chest": ((0, 0, L + .22), (0, 0, sz + .1))}
+        for s, n in ((-1, "L"), (1, "R")):
+            p0 = Vector((s * sx, 0, sz)); d = Vector((s * math.sin(a), 0, -math.cos(a)))
+            p1, p2 = p0 + d * A2, p0 + d * A2 * 2
+            J["ua" + n], J["fa" + n], J["ha" + n] = (p0, p1), (p1, p2), (p2, p2 + d * .16)
+            h = Vector((s * self.hipx * 1.05, 0, L)); k = Vector((s * self.hipx * 1.08, -.01, L * .52)); f = Vector((s * self.hipx * 1.1, 0, .09))
+            J["th" + n], J["sh" + n], J["ft" + n] = (h, k), (k, f), (f, f + Vector((0, -.2, -.03)))
+        self.J = {k: (Vector(a_), Vector(b_)) for k, (a_, b_) in J.items()}
+        if self.kind in ("cat", "fox", "dog", "bear", "bunny"):
+            n = {"cat": 6, "fox": 6, "dog": 4}.get(self.kind, 1)
+            p = Vector((0, .24 * self.bw, L + .02)); d = Vector((0, .13, .07)) if n > 1 else Vector((0, .08, .02))
+            for i in range(n):
+                self.J[f"t{i}"] = (p.copy(), p + d); p = p + d
+            self.tail = n
+        else:
+            self.tail = 0
+        arm = bpy.data.armatures.new(self.name)
+        self.arm = link(bpy.data.objects.new(self.name + "_a", arm), self.coll); self.arm.parent = self.root
+        bpy.context.view_layer.objects.active = self.arm
+        bpy.ops.object.mode_set(mode="EDIT")
+        for k, (a_, b_) in self.J.items():
+            b = arm.edit_bones.new(k); b.head, b.tail = a_, b_
+        bpy.ops.object.mode_set(mode="OBJECT")
+        self.arm.hide_render = True
+
+    def prims(self, grow=0.0, only=None):
+        """Формы тела: (кость, поле расстояний)"""
+        J, bw = self.J, self.bw
+        out = []
+
+        def cap(b, a_, c_, r0, r1):
+            if only is None or b in only:
+                out.append((b, lambda P, a_=tuple(a_), c_=tuple(c_), r0=r0 + grow, r1=r1 + grow: d_cap(P, a_, c_, r0, r1)))
+
+        def ell(b, c_, r):
+            if only is None or b in only:
+                out.append((b, lambda P, c_=tuple(c_), r=tuple(q + grow for q in r): d_ell(P, c_, r)))
+        L, sz = self.leg, self.shz
+        rd = 1.18 if self.spec.get("build") == "round" else 1.0
+        an = self.furlen > 0
+        ell("pelvis", (0, .0, L + .10), (.285 * bw * rd, .225 * bw * rd, .24))
+        ell("pelvis", (0, -.02 * bw * rd, L + self.torso * .36), (.30 * bw * rd, .245 * bw * rd ** 1.6, self.torso * .34))
+        ell("chest", (0, .0, lerp(L, sz, .70)), (.300 * bw, .215 * bw, self.torso * .34))
+        cap("chest", (-self.shx * .72, 0, sz - .04), (self.shx * .72, 0, sz - .04), .115, .115)
+        cap("chest", (0, 0, sz), (0, .02, sz + .17), .125 * self.hs, .115 * self.hs)
+        m = 1.12 if an else 1.0
+        st = 1.22 if self.spec.get("build") == "strong" else 1.0
+        for n in "LR":
+            u, f, h = J["ua" + n], J["fa" + n], J["ha" + n]
+            cap("ua" + n, *u, .098 * m * st, .080 * m * st); cap("fa" + n, *f, .080 * m * st, .062 * m)
+            d = (h[1] - h[0]).normalized(); side = Vector((0, -1, 0)); up = d.cross(side)
+            if an:
+                ell("ha" + n, h[0] + d * .06, (.092, .088, .092))
+                for q in (-.045, 0, .045):
+                    cap("ha" + n, h[0] + d * .09 + side * q, h[0] + d * .135 + side * q * 1.15, .040, .036)
+            else:
+                if only is None:
+                    cap("ha" + n, h[0] - d * .02, h[0] + d * .03, .055, .055)
+                elif "hand" in only:
+                    q0 = h[0] + d * .015
+                    out.append(("ha" + n, lambda P, a_=tuple(h[0] - d * .10), c_=tuple(q0): d_cap(P, a_, c_, .060, .050)))
+                    out.append(("ha" + n, lambda P, a_=tuple(q0 + d * .05 + side * .022), c_=tuple(q0 + d * .05 - side * .022): d_cap(P, a_, c_, .058, .058)))
+                    for q, ln in ((-.060, .095), (-.004, .115), (.052, .105)):          # три пальца и большой — мультяшная кисть
+                        a_ = q0 + d * .085 + side * q; b_ = a_ + d * ln * .5 + side * q * .18; c_ = b_ + d * ln * .45 - up * .028
+                        out.append(("ha" + n, lambda P, a_=tuple(a_), b_=tuple(b_): d_cap(P, a_, b_, .030, .028)))
+                        out.append(("ha" + n, lambda P, a_=tuple(b_), b_=tuple(c_): d_cap(P, a_, b_, .028, .024)))
+                    a_ = q0 + d * .02 + side * .055; b_ = a_ + d * .045 + side * .050
+                    out.append(("ha" + n, lambda P, a_=tuple(a_), b_=tuple(b_): d_cap(P, a_, b_, .034, .029)))
+                    out.append(("ha" + n, lambda P, a_=tuple(b_), b_=tuple(b_ + d * .05 + side * .008): d_cap(P, a_, b_, .029, .025)))
+            t, s_, ft = J["th" + n], J["sh" + n], J["ft" + n]
+            cap("th" + n, *t, .135 * m * min(1.2, bw), .098 * m); cap("sh" + n, *s_, .098 * m, .070 * m)
+            if an:
+                ell("ft" + n, ft[0] + Vector((0, -.075, -.01)), (.105, .165, .082))
+                for q in (-.05, 0, .05):
+                    ell("ft" + n, ft[0] + Vector((q, -.205, -.03)), (.036, .045, .040))
+            else:
+                ell("ft" + n, ft[0] + Vector((0, -.05, -.02)), (.07, .13, .06))
+        return out
+
+    def skin_mesh(self, name, prims, h, step, m, cut=None, colr=None, box=None):
+        pts = np.array([list(p) for k_, a_ in self.J.items() for p in a_ if box is None or k_ == box])
+        g = .42 * max(1, self.bw) if box is None else .22
+        lo, hi = pts.min(0) - g, pts.max(0) + g
+        lo[2] = max(lo[2], -.06)
+
+        def fn(P):
+            d = smin([f(P) for _, f in prims], h)
+            return np.maximum(d, cut(P)) if cut else d
+        V, F = surface_nets(fn, lo, hi, step)
+        C = colr(V) if colr else None
+        o = mesh_obj(self.name + name, V, F, m, True, self.coll, C)
+        bones = sorted({b for b, _ in prims})
+        W = {b: np.zeros(len(V)) for b in bones}
+        for b, f in prims:
+            W[b] = np.maximum(W[b], np.exp(-np.clip(f(V.astype(np.float32)), -.2, 2) / .045))
+        tot = sum(W.values()) + 1e-12
+        for b in bones:
+            w = W[b] / tot; g_ = o.vertex_groups.new(name=b)
+            q = np.round(w * 40).astype(int)
+            for lv in range(1, 41):
+                ix = np.nonzero(q == lv)[0]
+                if len(ix):
+                    g_.add(ix.tolist(), lv / 40, "REPLACE")
+        sm = o.modifiers.new("cs", "CORRECTIVE_SMOOTH") if False else None
+        a_ = o.modifiers.new("a", "ARMATURE"); a_.object = self.arm; a_.use_deform_preserve_volume = True
+        o.parent = self.root
+        del sm
+        return o, V
+
+    def body(self):
+        sp = self.spec; L, sz = self.leg, self.shz
+        an = self.furlen > 0
+        top, bot = sp.get("top"), sp.get("bottom")
+        if an or self.kind == "blob":                          # зверь одет, только если цвет вещи не совпадает с мехом
+            top = top if top and far(top, self.skin) > .22 else None
+            bot = bot if bot and far(bot, self.skin) > .22 else None
+        elif self.kind == "human":
+            top, bot = top or "#3f7bff", bot or "#39405e"
+        if self.kind == "robot":
+            return self.robot_body()
+        self.top, self.bot = top, bot
+        shoes = sp.get("shoes") if (not an or (sp.get("shoes") and far(sp["shoes"], self.skin) > .9 and bot)) else None
+        if self.kind == "human":
+            shoes = shoes or "#f4f1ea"
+        self.shoes = shoes
+        long_ = sp.get("sleeves", "long") != "short"
+        hem = L + .02 if bot else L - .02
+        lt = sp.get("belly") or light(self.skin, .62)
+        sockc = sp.get("shoes") if an and sp.get("shoes") and not shoes else None
+
+        def colr(V):
+            C = np.tile(np.asarray(rgb(self.skin)), (len(V), 1))
+            if an:
+                q = (np.exp(-((V[:, 0] / (.19 * self.bw)) ** 2 + ((V[:, 2] - lerp(L, sz, .45)) / (self.torso * .42)) ** 2)) * (V[:, 1] < -.05))[:, None]
+                q = sstep(.25, .55, q); C = C * (1 - q) + np.asarray(rgb(lt)) * q
+                if self.kind == "cat":
+                    r = np.abs(np.mod(V[:, 2] * 5.2 + .10 * np.sin(V[:, 0] * 14), 1) - .5)
+                    k = (sstep(.40, .47, r) * sstep(.02, .10, np.abs(V[:, 0]) + V[:, 1] * 1.6))[:, None] * .7 * (1 - q)
+                    C = C * (1 - k) + np.asarray(dark(self.skin, .5)) * k
+                if self.kind == "fox" or sockc:                # «носочки»
+                    k = (sstep(.40, .30, V[:, 2] / max(L, .3) * .75 + 0) if False else 1 - sstep(.18, .26, V[:, 2]))[:, None]
+                    k = np.maximum(k, sstep(self.shx + self.AL * .40, self.shx + self.AL * .47, np.abs(V[:, 0]))[:, None])
+                    C = C * (1 - k) + np.asarray(rgb(sockc) if sockc else dark(self.skin, .8)) * k
+            return C
+        hm = {"human": mat(self.skin, .48, kind="vcol", sss=.14), "blob": mat(self.skin, .18, kind="vcol", sss=.6, coat=.7)}.get(self.kind, mat(self.skin, .85, kind="vcol"))
+        o, V = self.skin_mesh("_body", self.prims(), .028, .021 if an else .017, hm, colr=colr)
+        if not an:
+            hp = self.prims(0, {"hand"})
+            for n in "LR":
+                self.skin_mesh("_hand" + n, [q for q in hp if q[0] == "ha" + n], .010, .0095, hm, colr=lambda V: np.tile(np.asarray(rgb(self.skin)), (len(V), 1)), box="ha" + n)
+        if an:
+            r = np.ones(len(V))
+            ax = np.abs(V[:, 0])
+            if top:
+                r[(V[:, 2] > hem) & (ax < self.shx + self.AL * (.40 if long_ else .20))] = 0
+            if bot:
+                r[(V[:, 2] < L + .1) & (V[:, 2] > .20) & (ax < self.shx * 1.2)] = 0
+            r[(V[:, 2] > sz + .16)] = 0
+            ln = np.ones(len(V)) * .8
+            ln[ax > self.shx + self.AL * .45] = .45; ln[V[:, 2] < .16] = .4
+            self.fur(o, r, ln, int(5200 * self.bw), K_=1.0)
+            self.tail_mesh()
+        pat, pc = sp.get("pattern"), sp.get("pattern_color") or "#ffffff"
+        if top:
+            only = {"pelvis", "chest", "uaL", "uaR"} | ({"faL", "faR"} if long_ else set())
+            cz = sz + .115
+            a0, ad = np.array(self.J["uaR"][0]), np.array((self.J["uaR"][1] - self.J["uaR"][0]).normalized()); al = self.AL * (.97 if long_ else .46)
+            tcol = np.asarray(rgb(top)); pcol = np.asarray(rgb(pc))
+
+            def tc(V):
+                C = np.tile(tcol, (len(V), 1))
+                if pat == "stripes":
+                    k = sstep(.42, .5, np.abs(np.mod(V[:, 2] * 4.2, 1) - .5) * 2)[:, None]; C = C * (1 - k) + pcol * k
+                elif pat == "dots":
+                    g = np.stack([np.mod(V[:, 0] * 6, 1) - .5, np.mod(V[:, 2] * 6, 1) - .5], 1); k = (np.hypot(*g.T) < .24)[:, None]; C = np.where(k, pcol, C)
+                elif pat in ("heart", "star"):
+                    x, z = V[:, 0] / .13, (V[:, 2] - lerp(L, sz, .68)) / .13
+                    k = ((x * x + (z - np.sqrt(np.abs(x)) * .8) ** 2) < .8) if pat == "heart" else (np.hypot(x, z) < .62 + .34 * np.cos(5 * np.arctan2(x, z)))
+                    C = np.where((k & (V[:, 1] < 0))[:, None], pcol, C)
+                elif pat == "suit":
+                    w_ = (V[:, 2] - lerp(L, sz, .38)) * .34 - np.abs(V[:, 0]); k = (sstep(-.012, .012, w_) * (V[:, 1] < 0))[:, None]; lp = (sstep(-.075, -.06, w_) * (V[:, 1] < 0) * (V[:, 2] > lerp(L, sz, .42)))[:, None]
+                    C = C * (1 - .28 * lp); C = C * (1 - k) + np.asarray(rgb(pc)) * k
+                rib = (V[:, 2] < hem + .045)[:, None] * .22; C = C * (1 - rib)
+                return C
+            self.skin_mesh("_top", self.prims(.030, only), .045, .019, mat(top, .82, kind="vcol", sheen=.35), colr=tc,
+                           cut=lambda P: np.maximum(np.maximum(hem - P[:, 2], P[:, 2] - cz), (np.abs(P[:, 0]) - a0[0]) * ad[0] + (P[:, 2] - a0[2]) * ad[2] - al))
+            Kit(self.coll)
+            v, f = tube([(math.cos(a) * .150 * self.hs, math.sin(a) * .150 * self.hs + .01, cz - .005) for a in np.linspace(0, 2 * PI, 33)], .024, 10)
+            self.bind(mesh_obj("collar", v, f, mat(dark(top, .12) if pat != "hoodie" else top, .85, sheen=.3), True, self.coll), "chest")
+        if bot:
+            only = {"pelvis", "thL", "thR", "shL", "shR"}
+            self.skin_mesh("_bot", self.prims(.026, only), .03, .019, mat(bot, .85, kind="cloth", sheen=.15),
+                           cut=lambda P: np.maximum(.15 - P[:, 2], P[:, 2] - (L + .16)))
+        if shoes:
+            for n in "LR":
+                a_ = self.J["ft" + n][0]
+                pr = [("ft" + n, lambda P, c=tuple(a_ + Vector((0, -.02, -.005))): d_ell(P, c, (.098, .135, .095))),
+                      ("ft" + n, lambda P, c=tuple(a_ + Vector((0, -.17, -.025))): d_ell(P, c, (.098, .125, .072)))]
+                up, _ = self.skin_mesh("_sh" + n, pr, .03, .014, mat(shoes, .42, coat=.25), cut=lambda P: .018 - P[:, 2], box="ft" + n)
+                so, _ = self.skin_mesh("_so" + n, [(b, lambda P, f=f: f(P) - .012) for b, f in pr], .03, .014, mat("#f6f3ee" if far(shoes, "#ffffff") > .5 else "#3a3f4d", .6),
+                                       cut=lambda P: np.maximum(P[:, 2] - .045, .0 - P[:, 2]), box="ft" + n)
+
+    def robot_body(self):
+        J, bw, L, sz = self.J, self.bw, self.leg, self.shz
+        sp = self.spec
+        a = mat(sp.get("top") or self.skin, .26, metal=.35, coat=.8); b = mat(sp.get("bottom") or dark(self.skin, .3), .3, metal=.45, coat=.6)
+        j = mat("#39404d", .38, metal=.85); K = Kit(self.coll)
+        h = sz - L + .10
+        self.bind(K.box((0, 0, L + h * .56), (.60 * bw, .44 * bw, h * .80), a, bevel=.13), "chest")
+        self.bind(K.box((0, 0, L + .05), (.42 * bw, .34 * bw, .20), b, bevel=.08), "pelvis")
+        self.bind(K.box((0, -.225 * bw, L + h * .60), (.30 * bw, .03, .20), mat("#141922", .1, coat=1), bevel=.03), "chest")
+        for i, c in enumerate(("#ff5a4d", "#ffd23f", "#4be38a")):
+            self.bind(K.ball(((i - 1) * .085 * bw, -.245 * bw, L + h * .60), .024, mat(c, .3, emit=3)), "chest")
+        self.bind(K.cyl((0, 0, sz - .02), .075, .20, j), "chest")
+        for n in "LR":
+            for k, r, m in (("ua", .062, j), ("fa", .078, a), ("th", .07, j), ("sh", .088, b)):
+                p, q = J[k + n]
+                self.bind(K.tube([p, p.lerp(q, .12), p.lerp(q, .88), q] if k in ("fa", "sh") else [p, q], [r * .6, r, r * .92, r * .6] if k in ("fa", "sh") else r, m, 20), k + n)
+                self.bind(K.ball(p, r * 1.18, j if k != "ua" else a), k + n)
+            p, q = J["ha" + n]; d = (q - p).normalized()
+            self.bind(K.ball(p, .075, j), "ha" + n)
+            for s_ in (-1, 1):
+                w = Vector((0, s_, 0))
+                self.bind(K.tube([p + w * .04, p + w * .085 + d * .07, p + w * .035 + d * .16], .024, a, 12), "ha" + n)
+            f = J["ft" + n][0]
+            self.bind(K.box(f + Vector((0, -.07, -.03)), (.20, .36, .13), a, bevel=.05), "ft" + n)
+
+    def bind(self, o, bone):
+        g = o.vertex_groups.new(name=bone); g.add(range(len(o.data.vertices)), 1.0, "REPLACE")
+        mw = Matrix.LocRotScale(o.location, o.rotation_euler.to_quaternion() if o.rotation_mode == "XYZ" else o.rotation_quaternion, o.scale)
+        o.data.transform(mw); o.location = (0, 0, 0); o.rotation_euler = (0, 0, 0); o.scale = (1, 1, 1)
+        a_ = o.modifiers.new("a", "ARMATURE"); a_.object = self.arm
+        o.modifiers.move(len(o.modifiers) - 1, 0)
+        o.parent = self.root
+        return o
+
+    def tail_mesh(self):
+        if not self.tail:
+            return
+        pts = [self.J["t0"][0]] + [self.J[f"t{i}"][1] for i in range(self.tail)]
+        n = len(pts)
+        r = {"cat": [.05, .056, .056, .055, .053, .048, .02], "fox": [.05, .09, .125, .135, .12, .085, .015], "dog": [.055, .055, .048, .038, .012]}.get(self.kind, [.08, .10])[:n]
+        if self.tail == 1:
+            o = Kit(self.coll).ball(pts[1], .115 if self.kind == "bunny" else .085, mat(self.skin, .85, kind="vcol"))
+            V = np.array([v.co for v in o.data.vertices]); paint(o.data, np.tile(rgb(light(self.skin, .5) if self.kind == "bunny" else self.skin), (len(V), 1)))
+            self.bind(o, "t0"); self.fur(o, np.ones(len(V)), np.ones(len(V)), 260, K_=.35)
+            return
+        s0, s1 = np.linspace(0, 1, n), np.linspace(0, 1, 40)
+        P = np.stack([np.interp(s1, s0, [p[i] for p in pts]) for i in range(3)], 1); R = np.interp(s1, s0, r)
+        v, f = tube(P, R, 14)
+        V = np.array(v); C = np.tile(rgb(self.skin), (len(V), 1)); u = np.repeat(s1, 14)
+        if self.kind == "fox":
+            q = sstep(.72, .80, u)[:, None]; C = C * (1 - q) + np.array(light(self.skin, .85)) * q
+        if self.kind == "cat":
+            q = (sstep(.55, .75, np.abs(np.mod(u * 6, 1) - .5) * 2) * .7)[:, None]; C = C * (1 - q) + np.array(dark(self.skin, .5)) * q
+        o = mesh_obj("tail", V, f, mat(self.skin, .85, kind="vcol"), True, self.coll, C)
+        for i in range(self.tail):
+            c = (i + .5) / self.tail; w = np.clip(1 - np.abs(u - c) * self.tail, 0, 1)
+            if i == 0:
+                w[u < c] = 1
+            if i == self.tail - 1:
+                w[u > c] = 1
+            g = o.vertex_groups.new(name=f"t{i}")
+            for k in np.nonzero(w > .01)[0]:
+                g.add([int(k)], float(w[k]), "REPLACE")
+        a_ = o.modifiers.new("a", "ARMATURE"); a_.object = self.arm; o.parent = self.root
+        self.fur(o, np.ones(len(V)), np.ones(len(V)), 700, K_=1.5 if self.kind == "fox" else 1.0)
+
+    def fur(self, o, dens, ln, count, K_=1.0):
+        if not self.furlen or FUR <= 0:
+            return
+        for nm, w in (("_d", dens), ("_l", ln)):
+            g = o.vertex_groups.new(name=nm); w = np.clip(np.asarray(w, float), 0, 1); q = np.round(w * 20).astype(int)
+            for lv in range(1, 21):
+                ix = np.nonzero(q == lv)[0]
+                if len(ix):
+                    g.add(ix.tolist(), lv / 20, "REPLACE")
+        ps = o.modifiers.new("fur", "PARTICLE_SYSTEM").particle_system
+        s = ps.settings
+        s.type = "HAIR"; s.use_advanced_hair = True
+        s.count = int(count * min(1.4, FUR)); s.hair_step = 3; s.render_step = 3; s.display_step = 1
+        s.emit_from = "FACE"; s.use_emit_random = True; s.use_even_distribution = True
+        s.hair_length = self.furlen * K_ * .62
+        nl = self.furlen * K_
+        s.normal_factor = nl * .74; s.object_align_factor = (0, nl * .34, -nl * .40); s.factor_random = nl * .22
+        s.child_type = "INTERPOLATED"; s.child_percent = 2; s.rendered_child_count = int(40 * FUR)
+        s.clump_factor = .12; s.clump_shape = -.1
+        s.roughness_1 = .010; s.roughness_1_size = .5; s.roughness_2 = .012; s.roughness_endpoint = .010
+        s.child_length = 1.0
+        s.root_radius, s.tip_radius, s.radius_scale = 1.0, .12, .0034 / math.sqrt(max(.35, FUR))
+        ps.vertex_group_density = "_d"; ps.vertex_group_length = "_l"; ps.seed = self.seed
+        o.data.materials.append(mat(self.skin, .62, kind="fur", sheen=.2)); s.material = len(o.data.materials)
+        o.show_instancer_for_render = True
+
+    # ── причёска: тысячи прядей, каждая ложится по голове и падает вниз
+    def hair(self):
+        st = self.spec.get("hair", "short"); H = self.H; k = self.hs
+        if st == "bald":
+            return self.beard()
+        rng = np.random.default_rng(self.seed + 11)
+        n = {"afro": 5200, "long": 9000, "bob": 8000, "mohawk": 1500, "grandpa": 1500}.get(st, 6500)
+        d = unit(rng.normal(size=(n * 6, 3)))
+        d = d[H.hairline(d) > rng.uniform(.3, .9, len(d))]
+        if st == "mohawk":
+            d = d[np.abs(d[:, 0]) < .16]
+        if st == "grandpa":
+            d = d[(d[:, 2] < .42) & (d[:, 1] > -.75)]
+        d = d[:n]; n = len(d)
+        LN, lay, grav, curl, frizz = {
+            "short": (.20, .80, .25, .0, .10), "spiky": (.30, .12, .0, .0, .10), "curly": (.34, .45, .35, .040, .22), "long": (1.25, .86, .95, .012, .06), "bob": (.66, .86, .85, .006, .04),
+            "bun": (.40, 1.0, .0, .0, .03), "ponytail": (.44, 1.0, .0, .0, .03), "mohawk": (.36, .05, .0, .0, .06), "slick": (.36, .97, .10, .0, .03),
+            "messy": (.32, .50, .20, .008, .35), "grandpa": (.20, .70, .35, .012, .22), "afro": (.30, .0, .0, .034, .30)}.get(st, (.22, .8, .25, 0, .1))
+        LN *= k
+        up = np.array([0, 0, 1.0])
+        # клочки: соседние волосы тянутся к общему кончику
+        cl = max(30, n // 16); cd = d[rng.choice(n, cl)]; ci = np.argmax(d @ cd.T, 1); cr = rng.normal(size=(cl, 3)); cp = rng.uniform(0, 2 * PI, cl)
+        part = d.copy(); part[:, 1] *= .35; part[:, 0] += np.where(d[:, 0] + .16 > 0, .55, -.55); part[:, 2] = -.35    # от пробора в стороны
+        if st in ("slick", "bun", "ponytail"):
+            tgt = np.array([0, .95, .55 if st == "bun" else .22]); part = tgt - d
+        elif st in ("short", "messy"):
+            part = np.stack([d[:, 0] * .8 + .35, -.55 - .2 * d[:, 1], -.35 * np.ones(n)], 1); bk = d[:, 1] > .1; part[bk] = np.stack([d[bk, 0] * .4, np.full(bk.sum(), .25), np.full(bk.sum(), -1.0)], 1)
+        tan = unit(part - (part * d).sum(1, keepdims=True) * d)
+        v = unit(d * (1 - lay) + tan * lay + cr[ci] * frizz + rng.normal(size=(n, 3)) * frizz * .3)
+        seg = 14 if st in ("long", "bob") else 10
+        L_ = LN * rng.uniform(.8, 1.08, n) * (1 if st not in ("short",) else np.where(d[:, 1] < -.1, 1.25, .75))
+        if st == "bob":
+            L_ = L_ * np.interp(d[:, 1], [-1, -.4, .2], [.42, .55, 1.0])
+        if st == "long":
+            L_ = L_ * np.interp(d[:, 1], [-1, -.5, .1], [.62, .75, 1.0])
+        p = H.surf(d); P = [p]
+        off = (.012 + rng.uniform(0, 1, n) * {"long": .09, "bob": .10, "curly": .10, "messy": .10, "short": .085}.get(st, .05)) * k
+        for i in range(1, seg):
+            g = grav * (i / seg) ** .6
+            v = unit(v * (1 - .30 * g) - up * g * .42)
+            q = P[-1] + v * (L_ / (seg - 1))[:, None]
+            dq = unit(q); lim = np.linalg.norm(H.surf(dq), axis=1) + off * min(1, i / 3)        # не проваливаться в голову
+            r = np.linalg.norm(q, axis=1); q = np.where((r < lim)[:, None], dq * lim[:, None], q)
+            hug = lay * (np.clip(dq[:, 2] * 3 + .6, 0, 1) if grav > .3 else 1) * (lay > .6)
+            q = q + (dq * np.minimum(r, lim * 1.02)[:, None] - q) * np.reshape(hug, (-1, 1) if np.ndim(hug) else (1, 1)) * (r > lim)[:, None]
+            if st in ("long", "bob"):                         # не закрывать лицо
+                fr = (q[:, 1] < -.05) & (np.abs(q[:, 0]) < .40 * k) & (q[:, 2] < .22 * k)
+                q[fr, 0] = np.sign(q[fr, 0] + 1e-6) * .40 * k
+            v = unit(q - P[-1]); P.append(q)
+        P = np.stack(P, 1)
+        s = np.linspace(0, 1, seg)
+        cen = np.stack([P[ci == c].mean(0) if (ci == c).any() else np.zeros((seg, 3)) for c in range(cl)])
+        ck = ((.34 if st in ("long", "bob") else .5) * s ** 1.1)[None, :, None]; P = P * (1 - ck) + cen[ci] * ck
+        if curl:
+            a = s[None] * (26 if st == "afro" else 19) * (1.6 if st == "long" else 1) + cp[ci][:, None]
+            P = P + curl * k * (np.minimum(1, s * 3))[None, :, None] * np.stack([np.cos(a), np.sin(a) * .8, np.sin(a + 1)], 2)
+        if st in ("long", "bob"):                             # после укладки ещё раз: лицо открыто, пряди снаружи головы
+            q = P.reshape(-1, 3); az = np.arctan2(np.abs(q[:, 0]), -q[:, 1]); h = np.hypot(q[:, 0], q[:, 1]); lim_ = np.interp(q[:, 2] / k, [-.1, .2, .42], [1.32, 1.22, 0])
+            fr = (az < lim_) & (q[:, 2] > -1.1 * k); q[fr, 0] = np.sign(q[fr, 0] + 1e-6) * h[fr] * np.sin(lim_[fr]); q[fr, 1] = -h[fr] * np.cos(lim_[fr])
+            dq = unit(q); lim_ = np.linalg.norm(H.surf(dq), axis=1) + .022 * k; rr = np.linalg.norm(q, axis=1); lo = rr < lim_; q[lo] = dq[lo] * lim_[lo][:, None]; P = q.reshape(P.shape)
+        v, f, c = locks(P, (.0072 if st != "afro" else .010) * k, self.hairc)
+        hm = mat(self.hairc, .58, kind="vcol", sheen=.15)
+        mesh_obj("hair", v, f, hm, True, self.coll, c).parent = self.head
+        if st in ("bun", "ponytail"):
+            c0 = H.surf(unit([0, .80, .62 if st == "bun" else .42]))[0]
+            if st == "bun":
+                dd = unit(rng.normal(size=(1700, 3))); ax = unit(np.cross(dd, [.3, .2, 1])); s2 = np.linspace(0, 1.5, 10)
+                q = np.stack([np.cos(a) * dd + np.sin(a) * ax for a in s2], 1) * .17 * k * rng.uniform(.9, 1.05, (1700, 1, 1)) + c0 * 1.14
+            else:
+                m = 1700; b = rng.normal(size=(m, 3)) * .035 * k; s2 = np.linspace(0, 1, 14)
+                q = c0 + b[:, None] * (1 + 1.6 * np.sin(s2 * PI))[None, :, None] + np.stack([0 * s2, .26 * np.sin(s2 * 2.2), .10 * s2 - .95 * s2 ** 1.7], 1)[None] * k * rng.uniform(.85, 1.05, (m, 1, 1))
+                v, f = tube([c0 + np.array([math.cos(a) * .055, .01, math.sin(a) * .055]) * k for a in np.linspace(0, 2 * PI, 17)], .02 * k)
+                mesh_obj("band", v, f, mat(self.spec.get("top") or "#ff5a7a", .6), True, self.coll).parent = self.head
+            v, f, c = locks(q, .0085 * k, self.hairc); mesh_obj("hair2", v, f, hm, True, self.coll, c).parent = self.head
+        self.beard()
+
+    def beard(self):
+        H, k = self.H, self.hs
+        rng = np.random.default_rng(self.seed + 5)
+        hm = mat(self.hairc, .45, kind="vcol", sheen=.1)
+        if "beard" in self.acc:
+            d = unit(rng.normal(size=(60000, 3)))
+            az = np.arctan2(np.abs(d[:, 0]), -d[:, 1]); a = np.arccos(np.clip(d @ H.md, -1, 1))
+            d = d[(d[:, 2] < np.interp(az, [0, .4, 1.2, 1.5], [-.44, -.34, -.10, .05])) & (az < 1.5) & (a > .17)][:3600]
+            s = np.linspace(0, 1, 9)[None, :, None]; L_ = k * rng.uniform(.14, .24, (len(d), 1, 1)) * (.5 + .9 * np.clip(-d[:, 2:3, None], 0, 1))
+            p = H.surf(d)[:, None] + s * L_ * (d[:, None] * .75 + np.array([0, -.12, -.75])) + rng.normal(size=(len(d), 1, 3)) * .03 * s * k
+            v, f, c = locks(p, .0075 * k, self.hairc); mesh_obj("beard", v, f, hm, True, self.coll, c).parent = self.head
+        if "mustache" in self.acc:
+            n = 900; sd = rng.choice((-1, 1), n); u = rng.uniform(0, 1, n)
+            d = H.dirs(sd * (.02 + u * .20), .115 + rng.uniform(-.03, .03, n) - u * .02)
+            s = np.linspace(0, 1, 8)[None, :, None]
+            p = H.surf(d)[:, None] + s * k * .15 * (d[:, None] * .22 + np.stack([sd * .95, 0 * u, -.30 - .1 * u], 1)[:, None]) + s ** 2 * k * .05 * np.array([0, 0, .7])
+            v, f, c = locks(p, .0075 * k, self.hairc); mesh_obj("must", v, f, hm, True, self.coll, c).parent = self.head
+
+    # ── вещи
+    def wear(self):
+        K = Kit(self.coll, self.head); B = Kit(self.coll); k = self.hs; H = self.H; sp = self.spec
+        g = 1.05 + self.furlen * .9
+        r = H.r * g
+
+        def c(n, d):
+            return sp.get(n) or d
+        el = [H.surf(e)[0] for e in H.ed]
+        for a in self.acc:
+            if a in ("glasses", "sunglasses"):
+                m = mat(c("glasses", "#1d1a22"), .25, coat=.6)
+                yy = min(p[1] for p in el) - H.re * .62
+                R = H.re * 1.18
+                for i, p in enumerate(el):
+                    s = (-1, 1)[i]
+                    K.tube([(p[0] + math.cos(q) * R, yy, p[2] + math.sin(q) * R * .92) for q in np.linspace(0, 2 * PI, 37)], .016 * k, m)
+                    K.tube([(p[0] + s * R, yy, p[2]), (s * r[0] * 1.0, -r[1] * .35, p[2] + .01), (s * r[0] * .99, .05, p[2])], .011 * k, m)
+                    K.lathe((p[0], yy, p[2]), [(0, 0), (R, 0)], mat("#0b0b10", .05, coat=1) if a == "sunglasses" else mat("#ffffff", .0, trans=1, alpha=.12), rot=(90, 0, 0))
+                K.tube([(el[0][0] + R, yy, el[0][2] + .02), (0, yy - .015, el[0][2] + .045 * k), (el[1][0] - R, yy, el[1][2] + .02)], .012 * k, m)
+            elif a in ("cap", "beanie", "helmet", "crown"):
+                z0 = (.18 if self.kind == "human" else .33) * k; hr = max(r[0], r[1]) * (1.10 if self.kind == "human" else 1.06 * math.sqrt(max(.2, 1 - (z0 / r[2]) ** 2)))
+                col = c(a, {"cap": "#e5484d", "beanie": "#e8a33d", "helmet": "#ff9f1c", "crown": "#ffcf40"}[a])
+                if a == "crown":
+                    n = 80; R = hr * .72; V, F = [], []
+                    for i in range(n + 1):
+                        q = 2 * PI * i / n; hh = .13 + .15 * abs((i * 6 / n) % 1 - .5) * 2
+                        V += [(R * math.cos(q), R * math.sin(q), 0), (R * 1.08 * math.cos(q), R * 1.08 * math.sin(q), hh * k)]
+                    F = [(2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1) for i in range(n)]
+                    o = K.put(mesh_obj("crown", V, F, mat(col, .18, metal=1), True, self.coll), (0, 0, r[2] * .80)); o.modifiers.new("t", "SOLIDIFY").thickness = .025
+                    for i in range(6):
+                        q = 2 * PI * i / 6; K.ball((R * 1.05 * math.cos(q), R * 1.05 * math.sin(q), r[2] * .80 + .07 * k), .028 * k, mat(("#e5484d", "#3f7bff")[i % 2], .05, coat=1))
+                    continue
+                n, q_ = (192 if a == "beanie" else 48), 16; V = []
+                for i in range(q_ + 1):
+                    e = lerp(0 if a != "helmet" else -.22, PI / 2, i / q_)
+                    for j in range(n):
+                        t = 2 * PI * j / n; rr = math.cos(e) ** .85 if e > 0 else 1
+                        rib = 1 + (.028 * math.cos(t * 24) if a == "beanie" else 0)
+                        V.append((hr * rr * math.cos(t) * rib, hr * rr * math.sin(t) * rib, z0 + max(-.2, math.sin(e)) * (r[2] - z0) * (1.12 if a != "beanie" else 1.24 if self.kind == "human" else 1.42)))
+                F = [(i * n + j, i * n + (j + 1) % n, (i + 1) * n + (j + 1) % n, (i + 1) * n + j) for i in range(q_) for j in range(n)]
+                o = K.put(mesh_obj("hat", V, F, mat(col, .3 if a == "helmet" else .85, coat=.8 if a == "helmet" else 0, sheen=.3 if a != "helmet" else 0), True, self.coll)); o.modifiers.new("t", "SOLIDIFY").thickness = .03
+                if a == "cap":
+                    V, F = [], []
+                    for i in range(9):
+                        for j in range(25):
+                            t = lerp(-2.55, -.59, j / 24); q = 1 + i / 8 * .62 * math.sin((j / 24) * PI) ** .5
+                            V.append((hr * math.cos(t) * (1 + (q - 1) * .25), hr * math.sin(t) * q, z0 + .02 - .10 * (i / 8) ** 2 - .05 * abs(math.cos(t)) * i / 8))
+                    F = [(i * 25 + j, i * 25 + j + 1, (i + 1) * 25 + j + 1, (i + 1) * 25 + j) for i in range(8) for j in range(24)]
+                    o = K.put(mesh_obj("visor", V, F, mat(dark(col, .15), .7), True, self.coll)); o.modifiers.new("t", "SOLIDIFY").thickness = .025
+                if a == "beanie":
+                    K.tube([(hr * 1.03 * math.cos(q), hr * 1.03 * math.sin(q), z0 + .03) for q in np.linspace(0, 2 * PI, 49)], .06 * k, mat(dark(col, .12), .9, kind="cloth", scale=2, sheen=.4))
+                    K.blob((0, 0, r[2] * (1.30 if self.kind == "human" else 1.42)), .11 * k, mat(light(col, .5), .95, kind="cloth", sheen=.5), rough=.5)
+            elif a == "headphones":
+                m = mat(c(a, "#2b2f3a"), .35, coat=.5)
+                K.tube([(math.cos(q) * r[0] * 1.10, .02, math.sin(q) * r[2] * 1.10) for q in np.linspace(0, PI, 25)], .032 * k, m)
+                for s in (-1, 1):
+                    K.cyl((s * r[0] * .97, .02, 0), .15 * k, .11 * k, m, rot=(0, s * 90, 0))
+            elif a == "bow":
+                m = mat(c(a, "#ff5a7a"), .5, sheen=.4); p = H.surf(unit([.42, -.25, .87]))[0] * g
+                for s in (-1, 1):
+                    K.ball((p[0] + s * .10 * k, p[1], p[2] + .03 * k), (.10 * k, .045 * k, .075 * k), m, rot=(0, s * -22, 0))
+                K.ball((p[0], p[1] - .02, p[2] + .03 * k), .04 * k, mat(dark(c(a, "#ff5a7a"), .2), .5))
+            elif a == "earrings":
+                for s in (-1, 1):
+                    K.ball((s * r[0] * 1.0, .0, -.15 * k), .032 * k, mat("#ffcf40", .15, metal=1))
+            elif a == "scarf":
+                m = mat(c(a, "#d93636"), .92, kind="cloth", scale=1.6, sheen=.5); z = self.shz + .075; R = max(.215 * k, .19 * self.bw + .03)
+                self.bind(B.tube([(math.cos(q) * R, math.sin(q) * R * .92, z + .025 * math.sin(q * 2)) for q in np.linspace(0, 2 * PI, 41)], .082, m, 14), "chest")
+                self.bind(B.tube([(math.cos(q) * R * 1.02, math.sin(q) * R * .95 - .01, z - .085 + .02 * math.cos(q)) for q in np.linspace(0, 2 * PI, 41)], .070, m, 14), "chest")
+                yy = -.235 * self.bw * (1.2 if sp.get("build") == "round" else 1)
+                self.bind(B.box((.12, yy - .05, z - .34), (.17, .055, .46), m, bevel=.025, rot=(4, 6, 0)), "chest")
+            elif a == "tie":
+                m = mat(c(a, "#c0263a"), .45, sheen=.3); yy = -.225 * self.bw - .035
+                self.bind(B.ball((0, yy, self.shz - .01), (.045, .035, .04), m), "chest")
+                self.bind(B.lathe((0, yy, self.shz - .50), [(.0, 0), (.075, .08), (.03, .46)], m, n=4), "chest").scale = (1, 1, 1)
+            elif a == "backpack":
+                m = mat(c(a, "#3f7bff"), .8, kind="cloth")
+                self.bind(B.box((0, .36 * self.bw, self.shz - .32), (.50 * self.bw, .26, .62), m, bevel=.10), "chest")
+                self.bind(B.box((0, .50 * self.bw, self.shz - .44), (.34 * self.bw, .12, .28), m, bevel=.05), "chest")
+                for s in (-1, 1):
+                    self.bind(B.tube([(s * .17 * self.bw, .24 * self.bw, self.shz + .02), (s * .185 * self.bw, 0, self.shz + .135), (s * .185 * self.bw, -.24 * self.bw, self.shz - .1), (s * .2 * self.bw, -.2 * self.bw, self.shz - .48)], .032, m), "chest")
+            elif a == "apron":
+                m = mat(c(a, "#f4f1ea"), .85, kind="cloth"); V, F = [], []
+                R = .335 * self.bw * (1.2 if sp.get("build") == "round" else 1)
+                for i in range(13):
+                    for j in range(21):
+                        t = lerp(-PI * .92, -PI * .08, j / 20); w = 1 if i > 5 else lerp(.45, 1, i / 6)
+                        V.append((R * math.cos(-PI / 2 + (t + PI / 2) * w) * 1.02, R * .86 * math.sin(-PI / 2 + (t + PI / 2) * w), lerp(self.shz - .12, self.leg - .12, i / 12)))
+                F = [(i * 21 + j, i * 21 + j + 1, (i + 1) * 21 + j + 1, (i + 1) * 21 + j) for i in range(12) for j in range(20)]
+                o = mesh_obj("apron", V, F, m, True, self.coll); o.modifiers.new("t", "SOLIDIFY").thickness = .015; self.bind(o, "pelvis")
+            elif a == "cape":
+                m = mat(c(a, "#c0263a"), .7, sheen=.5); V, F = [], []
+                for i in range(17):
+                    for j in range(25):
+                        q = lerp(-1, 1, j / 24); w = .30 + .34 * i / 16
+                        V.append((q * w * self.bw, .20 * self.bw + .10 * i / 16 - .10 * abs(q) ** 3 + .03 * math.sin(q * 13) * i / 16, lerp(self.shz + .06, .22, i / 16)))
+                F = [(i * 25 + j, i * 25 + j + 1, (i + 1) * 25 + j + 1, (i + 1) * 25 + j) for i in range(16) for j in range(24)]
+                o = mesh_obj("cape", V, F, m, True, self.coll); o.modifiers.new("t", "SOLIDIFY").thickness = .012; self.bind(o, "chest")
+                w = o.modifiers.new("w", "WAVE"); w.height = .03; w.width = .4; w.speed = .02; w.use_normal = False
+            elif "acc_" + a in EXT:
+                EXT["acc_" + a](K, self)
+
+    # ── кадр
+    def show(self, on):
+        self.coll.hide_render = not on
+
+    def pose(self, st, t):
+        """st — состояние из мультдвижка (поза, эмоция, рот, место) + поворот тела yaw"""
+        p = st["pose"]; sd = st["seed"]; face = 1 if st["face"] >= 0 else -1
+        L, bw = self.leg, self.bw
+        run, talk = p["run"], st["open"]
+        breath = math.sin(t * 2.3 + sd) * .010
+        sq = breath + p["st"] + st["squash"] + talk * .012
+        hop = 0.0
+        ph = t * 9 * max(run, .6)
+        if run > .05:
+            hop = abs(math.sin(ph)) * 24 * S * min(1, run)
+        if p["hop"] > .01:
+            k = (t * 1.7 + sd) % 1
+            hop = 4 * k * (1 - k) * 190 * S * p["hop"]; sq += (.08 if .1 < k < .9 else -.11) * p["hop"]
+        dance = st.get("dance")
+        sway = math.sin(t * 1.3 + sd * 2) * 2.2 + (math.sin(t * 7) * 11 if dance else 0)
+        sc = st["scale"]
+        y3 = -st["depth"]; z3 = max(0, -st["y"] * S)
+        self.root.scale = (sc * (1 - sq * .5), sc * (1 - sq * .5), sc * (1 + sq))
+        lie = p["lie"]
+        yaw = math.radians(st["yaw"])
+        R = Matrix.Rotation(yaw, 4, "Z")
+        if lie > .01:
+            R = Matrix.Rotation(lerp(0, -face * PI / 2, lie), 4, "Y") @ Matrix.Rotation(yaw * .4, 4, "Z")
+        off = Vector((-face * 1.2 * lie * sc, 0, .33 * bw * lie * sc))
+        self.root.rotation_mode = "QUATERNION"; self.root.rotation_quaternion = R.to_quaternion()
+        self.root.location = Vector(((st["x"] - 540) * S + math.sin(t * 61) * p["shk"] * S, y3, z3 + hop * sc)) + off
+        PB = self.arm.pose.bones
+        sit = p["sit"]
+        hz = L * (1 - .52 * sit) - (abs(math.sin(ph)) * .03 if run > .05 else 0)
+        lean = math.radians(p["lean"]); fw = -1                                   # вперёд — это −Y
+        # таз, грудь
+        J = self.J
+        Mp = Matrix.Translation((math.sin(t * 7) * .06 if dance else math.sin(t * .8 + sd) * .012, 0, hz - L)) @ self.about(J["pelvis"][0], Matrix.Rotation(-fw * -lean * .5 if False else lean * .5, 4, "X") @ Matrix.Rotation(math.radians(sway) * .6, 4, "Y"))
+        Mc = Mp @ self.about(J["chest"][0], Matrix.Rotation(lean * .7, 4, "X") @ Matrix.Rotation(math.radians(sway) * -.9, 4, "Y") @ Matrix.Rotation((math.sin(ph) * .14 if run > .05 else math.sin(t * 1.1 + sd) * .03) , 4, "Z"))
+        self.set(PB, "pelvis", Mp); self.set(PB, "chest", Mc)
+        # руки
+        rl = {1: (p["rx"], p["ry"]), -1: (p["lx_"], p["ly_"])}
+        for s, n in ((-1, "L"), (1, "R")):
+            q = s * face                                      # «своя» рука в мультдвижке — со стороны взгляда
+            tx, ty = rl[q]; tx = tx * q                       # наружу от тела — плюс
+            g = p["gest"] * (1 + 1.6 * talk)
+            tx += math.sin(t * 4.1 + q + sd) * g * .5; ty += math.sin(t * 5.3 + q * 2 + sd) * g
+            fwd = .06
+            if run > .05:
+                a = ph + (0 if s > 0 else PI)
+                tx, ty, fwd = .10, .72 - abs(math.cos(a)) * .22, math.cos(a) * .55 * min(1.2, .6 + run * .4)
+            else:
+                rr = math.hypot(tx, ty)
+                fwd = .10 + .62 * math.sqrt(max(0, 1 - min(1, rr) ** 2))
+                if ty < .55 and tx < .5:
+                    fwd = max(fwd, .42)
+                fwd = max(fwd, .55 * POSE_FRONT.get(st["posename"], 0))
+                if st["posename"] == "hips":
+                    tx, ty, fwd = .10 + .06 * bw, .60, .10
+                if st["posename"] == "point" and q > 0:
+                    tx, ty, fwd = .74, .0, .58
+                if st["posename"] == "wave" and q > 0:
+                    tx += math.sin(t * 11) * .22
+                if st["posename"] == "facepalm" and q > 0:
+                    tx, ty, fwd = -.42, -.62, .52
+                if st["posename"] == "cross":
+                    tx, ty, fwd = -.52, .42, .46
+                if st["posename"] == "think" and q > 0:
+                    tx, ty, fwd = -.30, -.10, .60
+                if st["posename"] in ("idle", "sad"):
+                    tx = max(tx, .18)
+            sh = Mc @ J["ua" + n][0]
+            Rc = Mc.to_3x3()
+            tg = sh + Rc @ Vector((s * tx, fw * fwd, -ty)) * self.AL
+            el, ha = self.ik(sh, tg, self.AL / 2, Rc @ Vector((s * (.9 if ty > .2 or st["posename"] == "hips" else .5), .55, -.55 if ty > -.4 else -.1)))
+            self.seg(PB, "ua" + n, sh, el); self.seg(PB, "fa" + n, el, ha)
+            self.seg(PB, "ha" + n, ha, ha + (ha - el).normalized() * .16)
+            if q > 0:
+                self.hand = (ha.copy(), (ha - el).normalized())
+        # ноги
+        for s, n in ((-1, "L"), (1, "R")):
+            hp = Mp @ J["th" + n][0]
+            fx, fz, fa = 0.0, 0.0, 0.0
+            sx = s * self.hipx * 1.12
+            if run > .05:
+                a = ph + (PI if s > 0 else 0); m = min(1.25, .55 + run * .4)
+                fx = math.cos(a) * 112 * S * m; fz = max(0, -math.sin(a)) * 84 * S * min(1, .5 + run * .4); fa = -math.sin(a) * .5
+            elif p["hop"] > .01 and hop > .04:
+                sx *= 1.4; fa = -.4
+            elif dance:
+                fz = max(0, math.sin(t * 7 + s * 1.5)) * .12
+            if sit > .01:
+                fx = lerp(fx, .34 + .08 * s, sit); fa = .5 * sit
+            an = Vector((sx, fw * fx, .09 + fz))
+            kn, an = self.ik(hp, an, (J["th" + n][1] - J["th" + n][0]).length, Vector((s * .15, fw, .1)), (J["sh" + n][1] - J["sh" + n][0]).length)
+            self.seg(PB, "th" + n, hp, kn); self.seg(PB, "sh" + n, kn, an)
+            self.set(PB, "ft" + n, Matrix.Translation(an) @ Matrix.Rotation(fa, 4, "X") @ Matrix.Rotation(s * .14, 4, "Z") @ Matrix.Translation(-J["ft" + n][0]))
+        # хвост
+        M = Mp
+        for i in range(self.tail):
+            a = J[f"t{i}"][0]
+            up = {"cat": .30, "fox": .05, "dog": .26}.get(self.kind, 0)
+            wag = math.sin(t * (9 if self.kind == "dog" and st["emotion"] in ("happy", "laugh", "love") else 2.2) - i * .6 + sd) * (.20 if self.tail > 1 else .05)
+            if st["emotion"] in ("sad", "scared", "cry"):
+                up = -.22
+            M = M @ self.about(a, Matrix.Rotation(up, 4, "X") @ Matrix.Rotation(wag, 4, "Z"))
+            self.set(PB, f"t{i}", M)
+        # голова
+        nk = Mc @ Vector((0, .0, self.shz + .13))
+        look = clamp(st["lookx"] + st["emo"]["lx"] * .4, -1, 1)
+        nod = math.sin(t * 6.1 + sd) * .035 * min(1, talk * 2) + talk * .05
+        hd = Matrix.Rotation(look * .42 + math.sin(t * .9 + sd) * .03, 4, "Z") @ Matrix.Rotation((st["looky"] + p["ply"]) * .28 + nod - lean * .35, 4, "X") @ Matrix.Rotation(math.radians(p["tilt"]) * face + math.sin(t * 1.7 + sd) * .015, 4, "Y")
+        Rh = Mc.to_quaternion().slerp(Quaternion(), .5).to_matrix().to_4x4() @ hd
+        ctr = nk + Rh.to_3x3() @ Vector((0, -.03, (self.H.r[2] * .86)))
+        self.head.location = ctr; self.head.rotation_quaternion = Rh.to_quaternion()
+        self.headw = ctr
+        self.H.pose(st, t)
+
+    def head_world(self):
+        return self.root.matrix_world @ self.headw
+
+    @staticmethod
+    def about(p, M):
+        return Matrix.Translation(p) @ M @ Matrix.Translation(-Vector(p))
+
+    def set(self, PB, n, D):
+        if n in PB:
+            PB[n].matrix = D @ self.arm.data.bones[n].matrix_local
+
+    def seg(self, PB, n, a, b):
+        a0, b0 = self.J[n]
+        q = (b0 - a0).rotation_difference(b - a)
+        self.set(PB, n, Matrix.Translation(a) @ q.to_matrix().to_4x4() @ Matrix.Translation(-a0))
+
+    @staticmethod
+    def ik(a, t, l1, pole, l2=None):
+        l2 = l2 or l1
+        d = t - a; n = max(1e-4, d.length); m = (l1 + l2) * .998
+        if n > m:
+            t = a + d / n * m; d = t - a; n = m
+        n = max(n, abs(l1 - l2) + .01)
+        k = (l1 * l1 - l2 * l2 + n * n) / (2 * n); h = math.sqrt(max(0, l1 * l1 - k * k)); u = d.normalized()
+        w = pole - u * pole.dot(u)
+        w = w.normalized() if w.length > 1e-4 else Vector((0, 1, 0))
+        return a + u * k + w * h, t
+
+
+# ════════════════════════════════════════════════════════════ декорации
+SKY = {"day": ("#6fb4f2", "#dcefff"), "morning": ("#8fb6e8", "#ffdcb0"), "evening": ("#3f3d7a", "#ff9a5c"), "night": ("#060a1c", "#1b2750")}
+
+
+def world(top, bot, power):
+    w = bpy.context.scene.world or bpy.data.worlds.new("w"); bpy.context.scene.world = w
+    w.use_nodes = True; nt = w.node_tree; nt.nodes.clear()
+    o = nt.nodes.new("ShaderNodeOutputWorld"); b = nt.nodes.new("ShaderNodeBackground"); b.inputs[1].default_value = power
+    r = nt.nodes.new("ShaderNodeValToRGB"); t = nt.nodes.new("ShaderNodeTexCoord"); s = nt.nodes.new("ShaderNodeSeparateXYZ")
+    r.color_ramp.elements[0].color, r.color_ramp.elements[1].color = (*rgb(bot), 1), (*rgb(top), 1)
+    r.color_ramp.elements[0].position, r.color_ramp.elements[1].position = .02, .45
+    L = nt.links; L.new(t.outputs["Generated"], s.inputs[0]); L.new(s.outputs[2], r.inputs[0]); L.new(r.outputs[0], b.inputs[0]); L.new(b.outputs[0], o.inputs[0])
+
+
+def lights(K, time_, inside, focus=(0, 0, 1.9)):
+    """Киношный свет: рисующий, заполняющий, контровой + солнце/луна по времени суток"""
+    c = {"day": ("#fff1dc", "#cfe3ff", "#ffffff"), "morning": ("#ffd9a8", "#cfdcff", "#ffe6c0"), "evening": ("#ffb070", "#8f9dff", "#ff8a4a"), "night": ("#9fb8ff", "#40508f", "#7fa0ff")}[time_]
+    k = {"day": 1.0, "morning": .95, "evening": .85, "night": .55}[time_]
+    if inside:
+        K.light((-3.1, -4.6, 5.0), 430 * k, 2.2, c[0], focus)
+        K.light((3.6, -5.2, 2.6), 130 * k, 3.4, c[1], focus, glossy=False)
+        K.light((1.6, 2.0, 4.9), 300 * k, 1.4, c[2], focus)
+        K.light((-1.8, 1.9, 4.6), 160 * k, 1.2, c[1], focus)
+        if time_ in ("evening", "night"):
+            K.light((0, .4, 5.4), 210, .9, "#ffc98a", (0, 0, 0))
+    else:
+        d = {"day": (-4, -5, 9), "morning": (-8, -4, 5), "evening": (7, 3.5, 3.4), "night": (-5, 3, 8)}[time_]
+        K.light(d, {"day": 3.6, "morning": 3.0, "evening": 3.4, "night": .75}[time_], .05, c[0], (0, 0, 1), "SUN")
+        K.light((-3.6, -6, 4.4), {"evening": 520, "night": 330}.get(time_, 260) * k, 3.5, {"evening": "#ffd9b8"}.get(time_, c[0]), focus)
+        K.light((2.6, 3.2, 4.6), 380 * k, 1.8, c[2], focus)
+        K.light((4, -6, 2), (220 if time_ == "evening" else 90) * k, 4, c[1], focus, glossy=False)
+
+
+def window(K, x, z, w, h, t, y=2.52, frame="#f6f2ea", curtain=None):
+    top, bot = SKY[t]
+    e = {"day": 2.2, "morning": 2.0, "evening": 1.5, "night": .35}[t]
+    m = bpy.data.materials.new("sky"); m.use_nodes = True; N, L = m.node_tree.nodes, m.node_tree.links
+    b = N["Principled BSDF"]; tc = N.new("ShaderNodeTexCoord"); s = N.new("ShaderNodeSeparateXYZ"); r = N.new("ShaderNodeValToRGB")
+    r.color_ramp.elements[0].color, r.color_ramp.elements[1].color = (*rgb(bot), 1), (*rgb(top), 1)
+    r.color_ramp.elements[0].position, r.color_ramp.elements[1].position = .2, .85
+    L.new(tc.outputs["Generated"], s.inputs[0]); L.new(s.outputs[1], r.inputs[0]); L.new(r.outputs[0], b.inputs["Emission Color"])
+    b.inputs["Base Color"].default_value = (0, 0, 0, 1); b.inputs["Emission Strength"].default_value = e
+    K.quad((x, y + .02, z), w, h, m)
+    if t != "night":
+        for i, (dx, dz, r_) in enumerate(((-.22, .18, .16), (-.06, .22, .20), (.12, .18, .14))):
+            K.ball((x + dx * w, y, z + dz * h), (r_ * w * .7, .01, r_ * w * .34), mat("#ffffff", 1, emit=e * .55))
+    else:
+        K.ball((x + w * .22, y, z + h * .22), (.13, .01, .13), mat("#fff3c8", 1, emit=5))
+    for i, (dx, rr, col) in enumerate(((-.30, .42, "#5f9e57"), (.28, .5, "#4a8a4c"))):
+        K.ball((x + dx * w, y + .005, z - h * .52), (rr * w, .01, h * .24), mat(mixc(col, bot, .25), 1, emit={"night": .03}.get(t, .35)))
+    f = mat(frame, .4, coat=.3)
+    for dx in (-.5, 0, .5):
+        K.box((x + dx * w, y - .04, z), (.09 if dx else .055, .12, h + .10), f, .015)
+    for dz in (-.5, .05, .5):
+        K.box((x, y - .046, z + dz * h), (w + .13, .13, .095 if dz != .05 else .05), f, .015)
+    K.box((x, y - .16, z - h * .5 - .05), (w + .34, .34, .07), f, .02)
+    if curtain:
+        for s_ in (-1, 1):
+            V, F = [], []
+            for i in range(24):
+                for j in range(40):
+                    q = j / 39; V.append((x + s_ * (w * .5 + .28 - q * .52), y - .20 + .045 * math.sin(q * 34) * (1 + .3 * i / 23), z + h * .5 + .22 - i / 23 * (h + 1.0)))
+            F = [(i * 40 + j, i * 40 + j + 1, (i + 1) * 40 + j + 1, (i + 1) * 40 + j) for i in range(23) for j in range(39)]
+            K.put(mesh_obj("curtain", V, F, mat(curtain, .85, sheen=.4), True, K.coll))
+        K.tube([(x - w * .5 - .5, y - .22, z + h * .5 + .24), (x + w * .5 + .5, y - .22, z + h * .5 + .24)], .028, mat("#b08a4a", .3, metal=1))
+
+
+def plant(K, x, y, s=1.0, pot="#c8643c", seed=1):
+    K.lathe((x, y, 0), [(0, 0), (.17 * s, 0), (.24 * s, .36 * s), (.27 * s, .36 * s), (.27 * s, .43 * s), (.21 * s, .43 * s), (.20 * s, .38 * s), (0, .38 * s)], mat(pot, .7, kind="noise", scale=3))
+    rng = random.Random(seed); V, F = [], []
+    for i in range(22):
+        a = i * 2.4 + rng.random() * .4; ln = s * rng.uniform(.65, 1.15); el = rng.uniform(.5, 1.2); d = Vector((math.cos(a), math.sin(a), 0)); sd = Vector((-d.y, d.x, 0)); n0 = len(V)
+        for q in range(9):
+            u = q / 8; c = Vector((x, y, .38 * s)) + d * (ln * u * math.cos(el)) + Vector((0, 0, ln * (u * math.sin(el) - .55 * u * u)))
+            w = .085 * s * math.sin(PI * min(1, u * .93 + .06)) ** .8
+            V += [c - sd * w + Vector((0, 0, w * .5)), c, c + sd * w + Vector((0, 0, w * .5))]
+        for q in range(8):
+            for j in (0, 1):
+                F.append((n0 + q * 3 + j, n0 + q * 3 + j + 1, n0 + q * 3 + j + 4, n0 + q * 3 + j + 3))
+    K.put(mesh_obj("leaf", V, F, mat("#3f8f4a", .42, kind="noise", c2="#2a6b3a", scale=3, sss=.1), True, K.coll))
+
+
+def room(K, wall, floor, fkind="wood", t="day", trim="#f6f2ea", fscale=1.0, wkind="plaster", wainscot=None, wc2=None):
+    K.box((0, 2.68, 3.4), (9.2, .2, 6.9), mat(wall, .85, kind=wkind, c2=wc2), 0)
+    for s in (-1, 1):
+        K.box((s * 4.45, -1.2, 3.4), (.2, 7.8, 6.9), mat(wall, .85, kind="plaster"), 0)
+    K.quad((0, -1.6, 0), 10, 9.2, mat(floor, .32 if fkind != "cloth" else .95, kind=fkind, scale=fscale, coat=.25 if fkind in ("wood", "tile") else 0), rot=(0, 0, 0))
+    K.box((0, 2.55, .11), (8.9, .06, .22), mat(trim, .4), .015)
+    if wainscot:
+        K.box((0, 2.56, .75), (8.9, .05, 1.5), mat(wainscot, .5), .01)
+        for i in range(-6, 7):
+            K.box((i * .7, 2.52, .75), (.05, .05, 1.45), mat(light(wainscot, .12), .5), .012)
+        K.box((0, 2.50, 1.53), (8.9, .10, .08), mat(light(wainscot, .2), .4), .02)
+    lights(K, t, True)
+    world(*{"day": ("#dfe9ff", "#fff1e0"), "morning": ("#dfe4ff", "#ffe2c0"), "evening": ("#6a6aa8", "#ffb88a"), "night": ("#1c2450", "#2a2f55")}[t], {"day": .38, "morning": .34, "evening": .26, "night": .16}[t])
+
+
+def books(K, x, y, z, w, seed=0, h=.42):
+    rng = random.Random(seed); u = 0
+    while u < w - .05:
+        b = rng.uniform(.045, .10); hh = h * rng.uniform(.68, 1)
+        K.box((x + u + b / 2, y, z + hh / 2), (b * .94, .26, hh), mat(rng.choice(("#b5453c", "#2f6d8a", "#d9a441", "#4a7a52", "#6b4a86", "#e4dccb", "#35404f")), .6), .008); u += b
+
+
+def shelf(K, x, y, z, w, h, rows=3, wood="#9a6b42", seed=0):
+    m = mat(wood, .45, kind="wood", coat=.2)
+    for s in (-1, 1):
+        K.box((x + s * w / 2, y, z + h / 2), (.06, .36, h), m, .01)
+    for i in range(rows + 1):
+        K.box((x, y, z + h * i / rows), (w + .06, .36, .055), m, .01)
+        if i < rows:
+            if (i + seed) % 3 == 1:
+                K.lathe((x - w * .2, y, z + h * i / rows + .03), [(0, 0), (.09, 0), (.14, .14), (.06, .27), (.075, .32), (.06, .32)], mat("#3f8ea0", .2, coat=.6)); K.ball((x + w * .2, y, z + h * i / rows + .16), .12, mat("#d98c4a", .5))
+            else:
+                books(K, x - w * .45, y, z + h * i / rows + .03, w * .82, seed * 7 + i, h / rows * .8)
+
+
+def table(K, x, y, w, d, h, wood="#a8703f", legs=.07):
+    m = mat(wood, .4, kind="wood", coat=.3)
+    K.box((x, y, h - .04), (w, d, .09), m, .025); K.box((x, y, h - .15), (w * .9, d * .84, .13), m, .01)
+    for a in (-1, 1):
+        for b in (-1, 1):
+            K.box((x + a * (w / 2 - .12), y + b * (d / 2 - .10), (h - .1) / 2), (legs * 1.5, legs * 1.5, h - .1), m, .02)
+
+
+def lamp(K, x, y, h=2.6, c="#ffe0a8", on=True):
+    b = mat("#3a3230", .35, metal=.8); K.cyl((x, y, 0), .22, .05, b); K.tube([(x, y, .03), (x, y, h - .2)], .022, b)
+    K.lathe((x, y, h - .28), [(.33, 0), (.20, .42), (.19, .42), (.32, 0)], mat(c, .8, emit=1.6 if on else 0, sss=.2))
+    if on:
+        K.light((x, y - .05, h - .1), 45, .16, "#ffc47a", kind="POINT")
+
+
+def tree(K, x, y, h=4.0, c="#4f9a48", seed=1, pine=False):
+    b = mat("#6d4a33", .9, kind="stone", scale=2)
+    if pine:
+        K.cyl((x, y, 0), .13 * h / 4, h * .3, b)
+        for i in range(5):
+            r = h * .25 * (1 - i / 5.6); z = h * (.18 + .155 * i)
+            o = K.lathe((x, y, z), [(r, 0), (r * .8, h * .03), (r * .28, h * .19), (0, h * .27)], mat(c, .9, kind="grass", scale=5, bump=1.0), n=26)
+            co = np.empty(len(o.data.vertices) * 3, np.float32); o.data.vertices.foreach_get("co", co); co = co.reshape(-1, 3); a = np.arctan2(co[:, 1], co[:, 0]); co[:, 2] -= np.hypot(co[:, 0], co[:, 1]) * .12 * (1 + np.sin(a * 13 + i)); o.data.vertices.foreach_set("co", co.ravel())
+        return
+    rng = random.Random(seed); K.tube([(x, y, 0), (x + .05, y, h * .25), (x - .04, y, h * .55)], [.17 * h / 4, .12 * h / 4, .08 * h / 4], b, 12)
+    for i in range(7):
+        a = i * 2.4; r = h * .13 if i else 0
+        leaves(K, (x + math.cos(a) * r, y + math.sin(a) * r * .8, h * (.62 + .06 * rng.uniform(-1, 2.4))), h * rng.uniform(.14, .20), c, seed * 10 + i)
+
+
+def leaves(K, loc, r, c, seed, n=900, size=.075):
+    """Крона из настоящих листиков, а не гладкий шар"""
+    K.blob(loc, r * .86, mat(dark(c, .45), .9), seed, .3)
+    rng = np.random.default_rng(seed); d = unit(rng.normal(size=(n, 3))); p = np.array(loc) + d * (r * rng.uniform(.80, 1.12, n) * (1 + .15 * np.sin(d @ np.array([5, 3, 4]) + seed)))[:, None]
+    u = unit(np.cross(d, rng.normal(size=(n, 3)))); w = unit(np.cross(d, u) + d * .5); s = (size * rng.uniform(.7, 1.3, n) * max(.6, r / .7))[:, None]
+    V = np.stack([p - u * s, p + w * s * .5, p + u * s, p - w * s * .5], 1).reshape(-1, 3); b = np.arange(n)[:, None] * 4
+    C = np.repeat(np.array(rgb(c))[None] * rng.uniform(.6, 1.45, (n, 1)) * (.75 + .35 * d[:, 2:3]), 4, 0)
+    K.put(mesh_obj("leaves", V, b + np.arange(4), mat(c, .55, kind="vcol", sss=.12), False, K.coll, np.clip(C, 0, 1)))
+
+
+def grass(K, c="#5da548", y0=-6.5, y1=6, w=9, n=26000, h=.17, path=None):
+    rng = np.random.default_rng(2); x, y = rng.uniform(-w, w, n), rng.uniform(y0, y1, n)
+    if path:
+        k = np.abs(x - .5 * np.sin(y * .8)) > path; x, y = x[k], y[k]
+    n = len(x); a = rng.uniform(0, 2 * PI, n); s = np.linspace(0, 1, 4)[None, :, None]; L_ = (h * rng.uniform(.5, 1.3, n))[:, None, None]
+    P = np.stack([x, y, 0 * x], 1)[:, None] + s * L_ * np.array([0, 0, 1.0]) + s ** 2 * L_ * .7 * np.stack([np.cos(a), np.sin(a), -.3 + 0 * a], 1)[:, None]
+    v, f, col = locks(P, .009, c, 3); K.put(mesh_obj("grass", v, f, mat(c, .6, kind="vcol", sss=.05), True, K.coll, col))
+
+
+def ground(K, c, kind="grass", rough=.95, c2=None, scale=1.0, bump=0):
+    K.quad((0, 20, -.005), 90, 70, mat(c, rough, kind=kind, c2=c2, scale=scale, bump=bump), rot=(0, 0, 0))
+
+
+def clouds(K, t, n=6, seed=1):
+    rng = random.Random(seed); m = mat({"day": "#ffffff", "morning": "#fff0e0", "evening": "#ffb79a", "night": "#2a3560"}[t], 1, emit={"night": .02}.get(t, .35))
+    for i in range(n):
+        x, y, z = rng.uniform(-12, 12), rng.uniform(17, 26), rng.uniform(6.5, 13)
+        for j in range(5):
+            K.blob((x + (j - 2) * .9, y, z + .5 * math.sin(j * 1.4)), (1.0, .8, rng.uniform(.55, .95)), m, i * 9 + j, .12)
+
+
+def hills(K, c1="#6fb255", c2="#5a9a56"):
+    for x, y, r, h, c in ((-9, 20, 12, 3.4, c1), (8, 24, 14, 4.6, c2), (0, 30, 20, 6, mixc(c2, "#a8c8e0", .4))):
+        K.ball((x, y, -.4), (r, 6, h), mat(c, 1, kind="grass", scale=.6))
+
+
+def building(K, x, y, w, h, c, seed=0, lit=False, shop=None):
+    rng = random.Random(seed); K.box((x, y, h / 2), (w, 2, h), mat(c, .85, kind="brick" if seed % 2 else "plaster", scale=2), .03); K.box((x, y - .05, h), (w + .2, 2.2, .18), mat(light(c, .4), .6), .03)
+    n = max(2, int(w / .8)); z = 2.6 if shop else 1.2
+    while z < h - .6:
+        for i in range(n):
+            on = rng.random() < (.55 if lit else .1); xx = x - w / 2 + w * (i + .5) / n
+            K.box((xx, y - 1.0, z), (.44, .06, .72), mat("#ffd58a" if on and lit else "#7fa6c4", .08, coat=1, emit=2.2 if on and lit else 0), .01); K.box((xx, y - 1.02, z - .40), (.56, .14, .06), mat("#efe8dc", .5), .01)
+        z += 1.25
+    if shop:
+        K.box((x, y - 1.0, .95), (w * .8, .08, 1.5), mat("#a8d0e0", .06, coat=1, emit=.9 if lit else .1), .02); V, F = [], []
+        for i in range(17):
+            V += [(x - w * .45 + w * .9 * i / 16, y - 1.0, 2.15), (x - w * .45 + w * .9 * i / 16, y - 1.75, 1.78)]
+        for col, k in ((shop, 0), ("#ffffff", 1)):
+            K.put(mesh_obj("awn", V, [(2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1) for i in range(k, 16, 2)], mat(col, .8), False, K.coll))
+
+
+def bg_room(K, t):
+    room(K, "#d9c3a0", "#9a6236", "wood", t, wainscot="#e9e2d2"); window(K, -1.55, 3.45, 1.7, 2.1, t, curtain="#c4684e")
+    f = mat("#3f7f86", .9, kind="cloth", scale=1.4, sheen=.6); x = 1.25; K.box((x, 1.70, .52), (2.7, 1.0, .44), f, .12); K.box((x, 2.16, 1.12), (2.7, .36, 1.0), f, .15)
+    for s in (-1, 1):
+        K.box((x + s * 1.38, 1.70, .72), (.34, 1.08, .80), f, .14); K.box((x + s * .62, 1.62, .82), (1.14, .86, .24), mat("#4a8f96", .9, kind="cloth", scale=1.4, sheen=.6), .10)
+        K.box((x + s * .95, 1.80, 1.16), (.52, .18, .50), mat("#e8b04a" if s < 0 else "#d9694a", .9, kind="cloth", scale=2, sheen=.6), .09, rot=(-14, s * 8, 0))
+    for x, z, w, h, c in ((.75, 3.55, .85, 1.05, "#d9694a"), (1.85, 3.75, .95, .70, "#4a7fa0")):
+        K.box((x, 2.55, z), (w, .06, h), mat("#4a3324", .4, kind="wood"), .015); K.box((x, 2.51, z), (w * .8, .03, h * .8), mat(c, .6, kind="noise", c2="#f2e0b8", scale=1.4), .005)
+    K.quad((0, -.6, .006), 5.0, 2.9, mat("#b9483f", .97, kind="cloth", c2="#8d2f35", sheen=.4), rot=(0, 0, 0)); K.quad((0, -.6, .010), 4.5, 2.4, mat("#e6d3ae", .97, kind="cloth", sheen=.4), rot=(0, 0, 0))
+    lamp(K, 3.35, 1.7); plant(K, -3.25, 1.6, 1.25); shelf(K, -3.75, 2.2, 1.9, .9, 2.2, 3, seed=2)
+
+
+def bg_kitchen(K, t):
+    room(K, "#f0dcb4", "#d8cbb8", "tile", t, fscale=.75); K.box((0, 2.56, 2.35), (8.9, .04, 1.5), mat("#eef2ee", .15, kind="tile", scale=1.6, coat=.6), 0)
+    c = mat("#c9503f", .35, coat=.5); top = mat("#efe6d6", .18, kind="stone", c2="#cdbfa8", scale=2, bump=.02, coat=.6); g = mat("#c9a04a", .22, metal=1)
+    K.box((0, 2.12, .72), (8.6, .84, 1.30), c, .02); K.box((0, 2.08, 1.42), (8.8, .98, .10), top, .025); K.box((0, 2.2, .06), (8.6, .7, .12), mat("#2f2624", .7), 0)
+    for i in range(-4, 5):
+        K.box((i * .92, 1.69, .74), (.84, .05, 1.08), c, .025); K.box((i * .92, 1.655, .74), (.62, .03, .86), mat(light("#c9503f", .10), .35, coat=.5), .02); K.tube([(i * .92 - .14, 1.61, 1.16), (i * .92 + .14, 1.61, 1.16)], .016, g)
+    window(K, -.1, 3.55, 1.9, 1.75, t)
+    for x in (-2.7, 2.7):
+        K.box((x, 2.32, 3.9), (1.9, .56, 1.5), c, .025)
+        for s in (-1, 1):
+            K.box((x + s * .47, 2.02, 3.9), (.86, .05, 1.38), mat(light("#c9503f", .08), .35, coat=.5), .025); K.ball((x + s * .10, 1.97, 3.42), .032, g)
+    st = mat("#c3c8cd", .25, metal=.95); K.box((2.3, 1.98, .74), (1.2, .92, 1.34), st, .03); K.box((2.3, 1.50, .66), (.92, .03, .66), mat("#0c0e12", .06, coat=1), .03); K.tube([(1.9, 1.44, 1.10), (2.7, 1.44, 1.10)], .024, st)
+    for dx in (-.28, .28):
+        K.cyl((2.3 + dx, 2.0, 1.47), .19, .025, mat("#15161a", .5))
+    K.lathe((2.02, 2.0, 1.50), [(0, 0), (.21, 0), (.22, .24), (.24, .25), (.20, .26), (0, .30)], mat("#2f7f8a", .2, coat=.8)); K.ball((2.02, 2.0, 1.82), .035, g); K.tube([(2.22, 2, 1.62), (2.38, 2, 1.70), (2.46, 2, 1.80)], .025, mat("#2f7f8a", .2, coat=.8))
+    K.tube([(-.55, 2.3, 1.47), (-.55, 2.3, 2.05), (-.55, 2.15, 2.18), (-.55, 1.98, 2.12), (-.55, 1.97, 2.0)], .032, st)
+    for i, (r, h, cc) in enumerate(((.12, .36, "#e8b04a"), (.11, .30, "#e8b04a"), (.10, .24, "#e8b04a"))):
+        K.lathe((-2.0 - i * .30, 2.2, 1.47), [(0, 0), (r, 0), (r, h), (r * 1.06, h), (r * .8, h + .06), (0, h + .07)], mat(cc, .3, coat=.6))
+    K.box((1.05, 2.1, 1.50), (.62, .40, .04), mat("#a8703f", .5, kind="wood"), .015)
+    for i in range(3):
+        K.ball((.92 + i * .15, 2.05, 1.60), .085, mat(("#d9382e", "#e8a52e", "#7fae3a")[i], .3, coat=.4))
+    plant(K, -3.55, .9, 1.1, "#3f7f86", 4); lamp_c(K, 0, .3, 4.9)
+
+
+def lamp_c(K, x, y, z, c="#e8b04a"):
+    K.tube([(x, y, z + .3), (x, y, 7)], .012, mat("#222222", .6)); K.lathe((x, y, z), [(.36, 0), (.30, .16), (.10, .30), (0, .32)], mat(c, .3, coat=.6)); K.ball((x, y, z + .06), .09, mat("#ffe2ae", 1, emit=9))
+
+
+def bg_bedroom(K, t):
+    room(K, "#a9b8d6", "#b98a5c", "wood", t); window(K, -1.5, 3.5, 1.7, 2.0, t, curtain="#e6c26a"); w = mat("#8a5a38", .4, kind="wood", coat=.3); x = 1.6
+    K.box((x, 2.45, 1.25), (2.5, .16, 1.9), w, .08); K.box((x, 1.35, .42), (2.4, 2.2, .36), w, .04); K.box((x, 1.35, .74), (2.3, 2.1, .36), mat("#f6f2ea", .9, kind="cloth"), .14)
+    K.box((x, .95, .92), (2.42, 1.5, .24), mat("#5a78c4", .9, kind="cloth", scale=1.2, sheen=.6), .11)
+    for s in (-1, 1):
+        K.box((x + s * .55, 2.02, 1.10), (.95, .50, .30), mat("#fffaf0", .9, kind="cloth", sheen=.5), .14, rot=(18, 0, 0))
+    K.box((-.05, 2.2, .42), (.7, .6, .84), w, .03); K.lathe((-.05, 2.2, .84), [(0, 0), (.13, 0), (.05, .06), (.04, .30), (0, .3)], mat("#e8b04a", .3, coat=.5)); K.lathe((-.05, 2.2, 1.10), [(.24, 0), (.15, .30), (.14, .30), (.23, 0)], mat("#ffe6bd", .8, emit=1.6))
+    if t in ("night", "evening"):
+        K.light((-.05, 2.0, 1.3), 40, .12, "#ffb869", kind="POINT")
+    K.quad((-.6, -.7, .008), 3.6, 2.6, mat("#e9dcc6", .98, kind="cloth", sheen=.6), rot=(0, 0, 0)); shelf(K, -3.6, 2.25, 0, 1.2, 3.2, 4, seed=5)
+    for i in range(5):
+        K.ball((.6 + i * .42, 2.5, 4.6 - .22 * math.sin(i / 4 * PI)), .06, mat(("#ffd23f", "#ff7a8a", "#7fd0ff")[i % 3], .4, emit=1.2))
+
+
+def bg_office(K, t):
+    room(K, "#c9d2d6", "#7a828c", "cloth", t, fscale=1.5); window(K, -1.7, 3.3, 2.2, 2.4, t); window(K, 1.3, 3.3, 2.2, 2.4, t); w = "#c89a66"
+    table(K, 1.9, 1.35, 2.6, 1.0, 1.35, w); K.box((1.9, 1.62, 2.0), (1.15, .05, .70), mat("#15181f", .15, coat=.8), .02); K.box((1.9, 1.585, 2.0), (1.06, .01, .62), mat("#3f7fd0", .3, emit=1.4), 0); K.box((1.9, 1.62, 1.5), (.10, .10, .34), mat("#8a9099", .3, metal=.9), .01)
+    K.box((1.9, 1.15, 1.40), (.80, .26, .03), mat("#e8eaee", .5), .01); K.lathe((2.75, 1.25, 1.37), [(0, 0), (.085, 0), (.095, .20), (.085, .20), (.078, .02)], mat("#e5484d", .3, coat=.5)); books(K, .85, 1.55, 1.37, .4, 3)
+    shelf(K, -3.55, 2.2, 0, 1.3, 3.6, 4, "#8d6a4a", 3); plant(K, -2.35, 2.0, 1.2, "#f0ece4", 8); lamp_c(K, 0, .4, 5.0, "#3a4150")
+
+
+def bg_school(K, t):
+    room(K, "#e6dcb8", "#a5713f", "wood", t, wainscot="#5f8a6a"); K.box((-.4, 2.52, 3.25), (4.4, .08, 2.1), mat("#8a5a38", .5, kind="wood"), .03); K.box((-.4, 2.46, 3.25), (4.1, .04, 1.85), mat("#24493a", .85, kind="noise", c2="#2f5a48", scale=1.2), .01); K.box((-.4, 2.40, 2.18), (3.6, .16, .06), mat("#8a5a38", .5), .01)
+    K.text("2 + 2 = 5 ?", (-.4, 2.42, 3.3), .55, "#f2f2ea"); window(K, 3.0, 3.5, 1.3, 2.1, t); table(K, 2.6, 1.2, 1.8, .9, 1.25); books(K, 2.1, 1.3, 1.26, .5, 2); K.ball((3.2, 1.2, 1.54), .24, mat("#4a90c8", .3, kind="noise", c2="#5fae5a", scale=1.4, coat=.5)); K.cyl((3.2, 1.2, 1.25), .13, .06, mat("#8a5a38", .4)); plant(K, -3.5, 1.7, 1.1, seed=9)
+
+
+def bg_shop(K, t):
+    room(K, "#f2e6c8", "#cfc6ba", "tile", t, fscale=.7); rng = random.Random(4); w = mat("#a8703f", .45, kind="wood", coat=.2)
+    for x in (-2.4, 0, 2.4):
+        K.box((x, 2.5, 2.3), (2.2, .1, 4.0), w, .02)
+        for r in range(5):
+            z = .35 + r * .82; K.box((x, 2.2, z), (2.2, .62, .07), w, .015)
+            for i in range(7):
+                c = rng.choice(("#d9382e", "#e8a52e", "#3f8ea0", "#7fae3a", "#8a4a9a", "#f0ece4")); xx = x - .92 + i * .31; k = rng.random()
+                if k < .4:
+                    K.box((xx, 2.12, z + .25), (.23, .28, .42), mat(c, .4, coat=.3), .015)
+                elif k < .75:
+                    K.cyl((xx, 2.12, z + .035), .10, .34, mat(c, .25, metal=.4))
+                else:
+                    K.lathe((xx, 2.12, z + .035), [(0, 0), (.09, 0), (.09, .26), (.035, .36), (.035, .46), (0, .46)], mat(c, .1, coat=1))
+    K.box((2.7, .7, .65), (2.2, .8, 1.3), mat("#2f7f8a", .4, coat=.4), .04); K.box((2.7, .7, 1.33), (2.4, .95, .08), w, .02); K.box((2.5, .7, 1.55), (.5, .42, .36), mat("#2b3038", .4), .05); lamp_c(K, -1.4, .6, 4.9, "#d9382e"); lamp_c(K, 1.4, .6, 4.9, "#d9382e")
+
+
+def bg_street(K, t):
+    outdoor(K, t); ground(K, "#6a6d74", "stone", .8, "#54575e", 2.5, .12); K.box((0, 1.0, .06), (40, 3.0, .14), mat("#b9b3a8", .85, kind="tile", scale=.9), .02); lit = t in ("evening", "night")
+    for i, (x, w, h, c) in enumerate(((-7.2, 3.4, 8.5, "#a8705a"), (-3.6, 3.2, 6.2, "#d9b27a"), (-.2, 3.2, 7.6, "#b5523f"), (3.3, 3.4, 5.8, "#7f9a9a"), (7.0, 3.6, 8.0, "#c98a5a"))):
+        building(K, x, 4.0, w, h, c, i, lit, ("#d9382e", "#2f7f8a", "#e8a52e")[i % 3])
+    for x in (-3.4, 3.5):
+        m = mat("#23272e", .4, metal=.7); K.tube([(x, .1, .1), (x, .1, 3.9), (x + .1, -.05, 4.2), (x + .35, -.2, 4.25)], .05, m); K.lathe((x + .4, -.22, 4.02), [(.2, 0), (.12, .16), (0, .2)], m); K.ball((x + .4, -.22, 4.02), .11, mat("#ffe2ae", 1, emit=14 if lit else .3))
+        if lit:
+            K.light((x + .4, -.3, 3.9), 160, .2, "#ffc47a", kind="POINT")
+    for x in (-1.9, 2.1):
+        tree(K, x, 1.7, 3.6, seed=int(x * 3) + 9)
+
+
+def bg_night_city(K, t):
+    bg_street(K, "night")
+    for x, z, c, s in ((-3.6, 3.1, "#ff3f8a", "BAR"), (.2, 3.1, "#35d6ff", "24/7"), (3.4, 3.1, "#ffd23f", "CAFE")):
+        K.text(s, (x, 2.88, z), .52, c, emit=9); K.light((x, 2.4, z), 70, .4, c, kind="POINT")
+
+
+def outdoor(K, t):
+    lights(K, t, False); world(*SKY[t], {"day": .85, "morning": .75, "evening": .55, "night": .30}[t])
+    if t == "night":
+        rng = random.Random(1); m = mat("#ffffff", 1, emit=6)
+        for _ in range(70):
+            K.ball((rng.uniform(-16, 16), 34, rng.uniform(5, 22)), rng.uniform(.02, .06), m)
+        K.ball((5, 32, 14), 1.3, mat("#fff3d0", 1, emit=2.6))
+    clouds(K, t)
+
+
+def bg_park(K, t):
+    outdoor(K, t); ground(K, "#4c8a3a", "grass", c2="#3a6e30"); hills(K); grass(K, "#5da548", path=.0)
+    for i, (x, y, h) in enumerate(((-3.5, 2.6, 4.8), (3.7, 3.2, 5.4), (-6.5, 6, 6), (6.8, 7, 6.4), (1.2, 8.5, 5.2), (-2.4, 10, 5.6))):
+        tree(K, x, y, h, ("#4f9a48", "#6aa63f", "#3f8a4a")[i % 3], i + 1)
+    w = mat("#a8703f", .5, kind="wood")
+    for z, y in ((.62, 1.45), (.62, 1.65), (.62, 1.85), (1.0, 2.02), (1.22, 2.08)):
+        K.box((.9, y, z), (2.2, .16 if z < .7 else .05, .05 if z < .7 else .16), w, .015)
+    for x in (0.0, 1.8):
+        K.box((x, 1.72, .32), (.07, .55, .60), mat("#2a2e35", .5, metal=.7), .015)
+    flowers(K)
+
+
+def flowers(K, n=46, seed=3):
+    rng = random.Random(seed)
+    for _ in range(n):
+        x, y = rng.uniform(-4.5, 4.5), rng.uniform(-2.5, 2.4); c = rng.choice(("#ffd23f", "#ff7a8a", "#ffffff", "#b98aff")); h = rng.uniform(.16, .28)
+        K.tube([(x, y, 0), (x + .01, y, h)], .008, "#3f8a3a", 4); K.ball((x, y, h), (.045, .045, .022), mat(c, .6, sss=.2)); K.ball((x, y, h + .015), .016, mat("#e8a52e", .7))
+
+
+def bg_forest(K, t):
+    outdoor(K, t); ground(K, "#4a6b34", "grass", c2="#4f3f28"); grass(K, "#4f8a3c", n=16000, h=.22, path=.55); rng = random.Random(7)
+    for i in range(22):
+        x = rng.choice((-1, 1)) * rng.uniform(2.2, 9); y = rng.uniform(1.5, 14); tree(K, x, y, rng.uniform(5, 8.5), rng.choice(("#2f6b45", "#3a7a4a", "#2a5f4a")), i, True)
+    for i in range(5):
+        K.blob((rng.uniform(-4, 4), rng.uniform(1.2, 3), .1), rng.uniform(.25, .5), mat("#8a8d8a", .9, kind="stone", c2="#5f6a52"), i, .3)
+    for x, y in ((-2.2, .8), (-1.95, 1.0), (2.6, .6)):
+        K.lathe((x, y, 0), [(0, 0), (.05, 0), (.04, .22), (0, .24)], "#f2e8d8"); K.lathe((x, y, .18), [(.17, 0), (.15, .07), (.08, .13), (0, .15)], mat("#d9382e", .3, coat=.5))
+
+
+def bg_beach(K, t):
+    outdoor(K, t); K.quad((0, -1, 0), 40, 11, mat("#ecd29a", .95, kind="noise", c2="#d9b878", scale=1.5, bump=.35), rot=(0, 0, 0)); K.quad((0, 29, .02), 90, 50, mat("#1f8fb0", .06, kind="noise", c2="#3fc0c8", scale=.8, bump=.4, coat=1), rot=(0, 0, 0)); K.quad((0, 4.3, .03), 40, .5, mat("#ffffff", .8, kind="noise", c2="#bfe8ee", scale=3), rot=(0, 0, 0))
+    for x, y, s in ((-3.4, 2.0, -1), (3.6, 2.6, 1)):
+        p = [(x + s * -.25 * (i / 8) ** 2 * 3, y, i / 8 * 5) for i in range(9)]; K.tube(p, [.17 - .008 * i for i in range(9)], mat("#8a6a48", .9, kind="stone", scale=3), 12); q = Vector(p[-1]); V, F = [], []
+        for i in range(10):
+            a = i * .63; d = Vector((math.cos(a), math.sin(a), 0)); sd = Vector((-d.y, d.x, 0)); n0 = len(V)
+            for j in range(13):
+                u = j / 12; c = q + d * 2.0 * u + Vector((0, 0, .55 * u - 1.7 * u * u)); w = .26 * math.sin(PI * min(1, u * .9 + .08)) * (1 if j % 2 else .72); V += [c - sd * w - Vector((0, 0, w * .5)), c, c + sd * w - Vector((0, 0, w * .5))]
+            F += [(n0 + j * 3 + k, n0 + j * 3 + k + 1, n0 + j * 3 + k + 4, n0 + j * 3 + k + 3) for j in range(12) for k in (0, 1)]
+        K.put(mesh_obj("palm", V, F, mat("#3f9a4a", .5, sss=.1), True, K.coll))
+    K.tube([(1.9, 1.5, 0), (2.05, 1.6, 2.7)], .03, "#f0ece4"); V, F = [], []
+    for i in range(7):
+        for j in range(33):
+            a = 2 * PI * j / 32; r = 1.35 * math.sin(i / 6 * 1.2) / math.sin(1.2); V.append((2.05 + r * math.cos(a), 1.6 + r * math.sin(a), 2.75 - .75 * (1 - math.cos(i / 6 * 1.2))))
+    for c, k in (("#e5484d", 0), ("#fffaf0", 1)):
+        K.put(mesh_obj("umb", V, [(i * 33 + j, i * 33 + j + 1, (i + 1) * 33 + j + 1, (i + 1) * 33 + j) for i in range(6) for j in range(32) if j // 4 % 2 == k], mat(c, .8), True, K.coll))
+
+
+def bg_winter(K, t):
+    outdoor(K, t); K.quad((0, 20, 0), 90, 70, mat("#eef4fb", .75, kind="noise", c2="#d5e2f2", scale=.7, bump=.5, sss=.2), rot=(0, 0, 0)); rng = random.Random(5)
+    for x, y, r, h in ((-9, 20, 12, 3.4), (8, 24, 14, 4.6)):
+        K.ball((x, y, -.4), (r, 6, h), mat("#e2ecf7", .9))
+    for i in range(16):
+        x = rng.choice((-1, 1)) * rng.uniform(2.4, 9); y = rng.uniform(2, 13); h = rng.uniform(4, 7); tree(K, x, y, h, "#dfeaf2" if i % 2 else "#4a7a68", i, True)
+    m = mat("#f7faff", .8, sss=.3); K.blob((2.7, 1.6, .42), .52, m, 1, .05); K.blob((2.7, 1.6, 1.12), .38, m, 2, .05); K.blob((2.7, 1.6, 1.66), .27, m, 3, .05); K.lathe((2.7, 1.34, 1.66), [(.045, 0), (0, .32)], mat("#ff8a2e", .6), rot=(95, 0, 0))
+    for s in (-1, 1):
+        K.ball((2.7 + s * .09, 1.36, 1.75), .028, mat("#111111", .3)); K.tube([(2.7 + s * .3, 1.6, 1.2), (2.7 + s * .75, 1.55, 1.55)], .02, "#5a4030")
+
+
+def bg_space(K, t):
+    world("#02030a", "#0a0c24", .25); lights(K, "day", False); ground(K, "#8b8794", "stone", .95, "#6a6674", .8, .8); rng = random.Random(3); m = mat("#ffffff", 1, emit=8)
+    for _ in range(160):
+        K.ball((rng.uniform(-18, 18), 38, rng.uniform(1, 28)), rng.uniform(.02, .07), m)
+    K.ball((-5, 34, 13), 4.2, mat("#3f7fd0", .5, kind="noise", c2="#6fc06a", scale=.35, coat=.4)); K.ball((8, 36, 20), 2.2, mat("#d9a05a", .7, kind="noise", c2="#a8603a", scale=.4))
+    for i in range(12):
+        x, y, r = rng.uniform(-6, 6), rng.uniform(1.6, 12), rng.uniform(.3, 1.1); K.lathe((x, y, -.02), [(r * .7, .0), (r * .95, .10 * r), (r * 1.25, 0)], mat("#8b8794", .95, kind="stone", c2="#6a6674")); K.blob((x + r * 1.5, y, .1), r * .3, mat("#7a7684", .95, kind="stone"), i, .4)
+    w = mat("#f0f2f5", .25, metal=.3, coat=.8); K.lathe((3.1, 4.0, .7), [(.42, 0), (.62, .7), (.58, 1.9), (.30, 2.8), (0, 3.3)], w); K.lathe((3.1, 4.0, 2.75), [(.44, 0), (.30, .75), (0, 1.26)], mat("#e5484d", .3, coat=.7)); K.ball((3.1, 3.44, 2.2), (.20, .08, .20), mat("#7fd0ff", .05, coat=1, emit=.6))
+    for i in range(3):
+        a = i * 2.1 - .5; K.box((3.1 + .62 * math.cos(a), 4 + .62 * math.sin(a), .62), (.12, .5, 1.1), mat("#e5484d", .3, coat=.7), .05, rot=(0, 0, math.degrees(a) + 90))
+
+
+def bg_castle(K, t):
+    room(K, "#8f8a86", "#6f6a68", "tile", t, wkind="brick", wc2="#75706e", fscale=.6)
+    for x in (-1.9, 1.9):
+        window(K, x, 3.7, .95, 2.4, t, frame="#5a5552")
+    for s in (-1, 1):
+        K.cyl((s * 3.55, 1.6, 0), .34, 6.6, mat("#9a9490", .9, kind="stone", c2="#7f7a76")); K.cyl((s * 3.55, 1.6, 0), .48, .3, mat("#8a8480", .9, kind="stone")); K.tube([(s * 3.3, 1.3, 2.7), (s * 3.1, 1.05, 2.95)], .035, mat("#3a2a20", .8)); K.blob((s * 3.08, 1.02, 3.12), (.09, .09, .18), mat("#ff9a2e", 1, emit=22), 2, .3); K.light((s * 3.0, .9, 3.2), 120, .15, "#ff9a4a", kind="POINT")
+    K.box((0, 2.5, 3.6), (1.25, .04, 2.9), mat("#a82436", .9, kind="cloth", sheen=.5), .01); K.quad((0, -1.3, .008), 1.8, 7.2, mat("#a82436", .95, kind="cloth", sheen=.5), rot=(0, 0, 0)); g = mat("#d9a83f", .25, metal=1); K.box((0, 1.95, .75), (1.1, .9, .5), g, .06); K.box((0, 2.3, 1.7), (1.1, .2, 1.9), g, .08); K.box((0, 1.9, 1.04), (.86, .7, .14), mat("#a82436", .9, sheen=.5), .06)
+
+
+def bg_lab(K, t):
+    room(K, "#b8c8d2", "#8a98a4", "tile", t, fscale=.8); K.box((0, 2.1, .7), (8.6, .9, 1.35), mat("#e9eef2", .3, coat=.4), .03); K.box((0, 2.08, 1.42), (8.8, 1.0, .08), mat("#39434f", .2, coat=.6), .02)
+    for i, (x, c) in enumerate(((-2.4, "#4be38a"), (-1.8, "#ff5a8a"), (-1.2, "#35b6ff"), (1.7, "#ffd23f"))):
+        g = mat("#dff2ff", .02, trans=.92, coat=1); K.lathe((x, 2.0, 1.46), [(0, 0), (.20, 0), (.20, .03), (.07, .32), (.06, .50), (.075, .52)], g); K.lathe((x, 2.0, 1.475), [(0, 0), (.17, 0), (.17, .02), (.10, .17), (0, .17)], mat(c, .1, emit=1.8))
+    K.box((0, 2.5, 3.35), (2.9, .10, 1.7), mat("#11161e", .15, coat=.8), .04); K.box((0, 2.44, 3.35), (2.66, .02, 1.48), mat("#0f4a5a", .3, emit=.6), .01); K.tube([(-1.2 + i * .1, 2.41, 3.3 + .35 * math.sin(i * .9) * math.sin(i * .23)) for i in range(25)], .018, mat("#4be3c8", 1, emit=6)); shelf(K, -3.2, 2.3, 2.4, 1.4, 2.0, 2, "#c3ccd4", 1); shelf(K, 3.2, 2.3, 2.4, 1.4, 2.0, 2, "#c3ccd4", 4); lamp_c(K, 0, .4, 5.0, "#e9eef2")
+
+
+def bg_studio(K, t, c="#5a7fd0"):
+    """Студийный фон-циклорама: для gradient, burst и всего незнакомого"""
+    V, F = [], []
+    for i, (y, z) in enumerate([(-8, 0), (1.6, 0)] + [(1.6 + 1.6 * math.sin(a), 1.6 - 1.6 * math.cos(a)) for a in np.linspace(.15, PI / 2, 10)] + [(3.2, 9)]):
+        V += [(-9, y, z), (9, y, z)]
+    F = [(2 * i, 2 * i + 1, 2 * i + 3, 2 * i + 2) for i in range(len(V) // 2 - 1)]
+    K.put(mesh_obj("cyc", V, F, mat(c, .75), True, K.coll)); lights(K, t, True); K.light((0, 1.0, 5.6), 420, 1.0, "#ffffff", (0, 3.2, 2.6)); world("#dfe9ff", "#ffffff", .30)
+
+
+def _text(self, s, loc, size, color="#ffffff", emit=0.0):
+    c = bpy.data.curves.new("t", "FONT"); c.body = str(s); c.size = size; c.align_x, c.align_y = "CENTER", "CENTER"; c.extrude = .02; c.materials.append(mat(color, .4, emit=emit))
+    f = FONT.get("f")
+    if f:
+        c.font = f
+    return self.put(link(bpy.data.objects.new("t", c), self.coll), loc, (90, 0, 0))
+
+
+Kit.text = _text
+FONT, EXT = {}, {}
+SETS = {"room": bg_room, "kitchen": bg_kitchen, "bedroom": bg_bedroom, "office": bg_office, "school": bg_school, "shop": bg_shop, "street": bg_street, "night_city": bg_night_city, "park": bg_park,
+        "forest": bg_forest, "beach": bg_beach, "winter": bg_winter, "space": bg_space, "castle": bg_castle, "lab": bg_lab}
+
+
+# ════════════════════════════════════════════════════════════ предметы (начало координат — низ предмета, размер ≈ .5–.8)
+def make_prop(K, name, spec=None):
+    n = str(name)
+    if "prop_" + n in EXT:
+        return EXT["prop_" + n](K)
+    if n == "phone":
+        K.box((0, 0, .17), (.17, .025, .34), mat("#14161c", .15, coat=1), .02); K.box((0, -.015, .17), (.15, .004, .30), mat("#7fc4ff", .3, emit=1.6), 0)
+    elif n == "cup":
+        m = mat("#e5484d", .22, coat=.7); K.lathe((0, 0, 0), [(0, 0), (.09, 0), (.115, .05), (.12, .24), (.108, .24), (.10, .05), (0, .04)], m); K.tube([(.11, 0, .19), (.19, 0, .18), (.19, 0, .08), (.11, 0, .06)], .017, m); K.cyl((0, 0, .20), .105, .01, mat("#4a2a18", .1))
+    elif n == "money":
+        for i in range(6):
+            K.box((.01 * (i % 2), 0, .03 + i * .035), (.42, .20, .03), mat("#6fae6a", .8, kind="noise", c2="#4f8a52", scale=8), .004, rot=(0, 0, (i * 37) % 9 - 4)); K.box((.01 * (i % 2), 0, .03 + i * .035), (.07, .205, .032), mat("#f0ece0", .7), .003, rot=(0, 0, (i * 37) % 9 - 4))
+    elif n == "book":
+        K.box((0, 0, .20), (.30, .07, .40), mat("#2f5da8", .5), .012); K.box((.012, 0, .20), (.29, .052, .37), mat("#f4eedd", .9), .004)
+    elif n == "box":
+        m = mat("#c0915c", .9, kind="noise", c2="#a87a48", scale=3); K.box((0, 0, .26), (.62, .50, .52), m, .012); K.box((0, -.002, .26), (.09, .505, .525), mat("#e4cfa0", .4, coat=.4), .004)
+    elif n == "sword":
+        K.lathe((0, 0, .22), [(0, 0), (.045, 0), (.04, .80), (0, .95)], mat("#d8dee6", .12, metal=1), n=4); K.box((0, 0, .20), (.26, .06, .05), mat("#d9a83f", .25, metal=1), .015); K.cyl((0, 0, 0), .028, .19, mat("#5a3420", .7)); K.ball((0, 0, 0), .04, mat("#d9a83f", .25, metal=1))
+    elif n == "flower":
+        K.tube([(0, 0, 0), (.02, 0, .22), (0, 0, .42)], .012, "#3f8a3a")
+        for i in range(8):
+            a = i * PI / 4; K.ball((.085 * math.cos(a), -.02, .44 + .085 * math.sin(a)), (.055, .018, .055), mat("#ff7a9a", .6, sss=.3))
+        K.ball((0, -.03, .44), .045, mat("#ffd23f", .7))
+    elif n == "gift":
+        K.box((0, 0, .20), (.44, .44, .40), mat("#e5484d", .35, coat=.4), .015); r = mat("#ffd23f", .3, coat=.5); K.box((0, 0, .20), (.08, .45, .41), r, .006); K.box((0, 0, .20), (.45, .08, .41), r, .006)
+        for s in (-1, 1):
+            K.ball((s * .09, 0, .45), (.10, .045, .055), r, rot=(0, s * -25, 0))
+    elif n == "pizza":
+        K.lathe((0, 0, 0), [(0, 0), (.36, 0), (.38, .03), (.36, .055), (.33, .035), (0, .035)], mat("#d99a4a", .7, kind="noise", c2="#c07f36", scale=5)); K.cyl((0, 0, .032), .325, .014, mat("#f2c24a", .45, kind="noise", c2="#e0702e", scale=5, coat=.2))
+        for i in range(7):
+            a = i * 2.4; r = .08 + .032 * i; K.cyl((r * math.cos(a), r * math.sin(a), .043), .052, .012, mat("#b8322a", .4))
+    elif n == "ball":
+        K.ball((0, 0, .22), .22, mat("#e5484d", .35, coat=.4)); K.tube([(.222 * math.cos(a), .222 * math.sin(a), .22) for a in np.linspace(0, 2 * PI, 33)], .014, "#ffffff")
+    elif n == "table":
+        table(K, 0, 0, 2.0, .9, 1.15)
+    elif n == "chair":
+        w = mat("#a8703f", .4, kind="wood", coat=.3); K.box((0, 0, .62), (.62, .60, .07), w, .03); K.box((0, .27, 1.12), (.60, .06, .90), w, .03)
+        for a in (-1, 1):
+            for b in (-1, 1):
+                K.box((a * .25, b * .24, .30), (.06, .06, .60), w, .015)
+    elif n == "plant":
+        plant(K, 0, 0, 1.0)
+    elif n == "lamp":
+        lamp(K, 0, 0)
+    elif n == "tree":
+        tree(K, 0, 0, 4)
+    elif n.startswith("card:"):                                    # рисованный предмет из ext.py → картонная картинка в сцене
+        img = bpy.data.images.load(n[5:]); m = bpy.data.materials.new("card"); m.use_nodes = True; N, L = m.node_tree.nodes, m.node_tree.links; t = N.new("ShaderNodeTexImage"); t.image = img
+        b = N["Principled BSDF"]; L.new(t.outputs[0], b.inputs["Base Color"]); L.new(t.outputs[1], b.inputs["Alpha"]); b.inputs["Roughness"].default_value = .7
+        o = K.quad((0, 0, (spec or {}).get("cz", .5)), (spec or {}).get("cw", 1), (spec or {}).get("ch", 1), m); uv = o.data.uv_layers.new()
+        for l, c in zip(uv.data, ((0, 0), (1, 0), (1, 1), (0, 1)), strict=False):
+            l.uv = c
+    else:
+        make_prop(K, "box")
+
+
+def new_coll(n):
+    c = bpy.data.collections.new(n); bpy.context.scene.collection.children.link(c); return c
+
+
+def drop(c):
+    for o in list(c.objects):
+        d = o.data; bpy.data.objects.remove(o, do_unlink=True)
+        try:
+            if d is not None and d.users == 0:
+                {bpy.types.Mesh: bpy.data.meshes, bpy.types.Curve: bpy.data.curves, bpy.types.TextCurve: bpy.data.curves}.get(type(d), bpy.data.lights).remove(d)
+        except Exception:
+            pass
+    bpy.data.collections.remove(c)
+
+
+# ════════════════════════════════════════════════════════════ съёмка
+FUR = 1.0
+
+
+def gpu():
+    try:
+        p = bpy.context.preferences.addons["cycles"].preferences
+        for k in ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL"):
+            try:
+                p.compute_device_type = k; p.get_devices()
+                if [d for d in p.devices if d.type == k]:
+                    for d in p.devices:
+                        d.use = d.type == k
+                    return k
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return None
+
+
+def setup(plan):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    sc = bpy.context.scene; r = sc.render
+    r.resolution_x, r.resolution_y, r.resolution_percentage = plan["w"], plan["h"], 100
+    r.image_settings.file_format = "PNG"; r.image_settings.color_mode = "RGB"; r.image_settings.compression = 12
+    r.use_persistent_data = True; r.fps = plan["fps"]
+    g = gpu(); eng = plan.get("engine", "film")
+    if eng == "fast" and (g or plan.get("force")):
+        names = [e.identifier for e in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items]
+        r.engine = "BLENDER_EEVEE_NEXT" if "BLENDER_EEVEE_NEXT" in names else "BLENDER_EEVEE"
+        e = sc.eevee; e.taa_render_samples = plan.get("samples") or 48
+        for k, v in (("use_raytracing", True), ("use_gtao", True), ("use_shadows", True), ("use_soft_shadows", True)):
+            try:
+                setattr(e, k, v)
+            except Exception:
+                pass
+        try:
+            r.hair_type = "STRIP"
+        except Exception:
+            pass
+    else:
+        r.engine = "CYCLES"; c = sc.cycles
+        c.device = "GPU" if g else "CPU"; c.samples = plan.get("samples") or 64; c.use_adaptive_sampling = True; c.adaptive_threshold = .03
+        c.max_bounces = 6; c.diffuse_bounces = 3; c.glossy_bounces = 3; c.transmission_bounces = 4; c.transparent_max_bounces = 8; c.volume_bounces = 0
+        c.sample_clamp_indirect = 4; c.caustics_reflective = c.caustics_refractive = False
+        c.use_denoising = True
+        try:
+            c.denoiser = "OPTIX" if g == "OPTIX" else "OPENIMAGEDENOISE"
+            c.denoising_input_passes = "RGB_ALBEDO_NORMAL"
+        except Exception:
+            try:
+                c.use_denoising = False
+            except Exception:
+                pass
+        sc.cycles_curves.shape = "RIBBONS"
+    vs = sc.view_settings; vs.view_transform = "AgX"
+    for lk in ("AgX - Medium High Contrast", "Medium High Contrast"):
+        try:
+            vs.look = lk; break
+        except Exception:
+            continue
+    vs.exposure = .08
+    cam = bpy.data.cameras.new("cam"); o = link(bpy.data.objects.new("cam", cam)); sc.camera = o
+    cam.sensor_fit = "VERTICAL"; cam.sensor_height = 24; cam.lens = 24 / 2 / math.tan(math.radians(30) / 2); cam.clip_end = 200
+    cam.dof.use_dof = True; cam.dof.aperture_blades = 7
+    return g, r.engine
+
+
+def shoot_cam(c, focus):
+    cam = bpy.context.scene.camera
+    fov = math.radians(30); D = 3.2 / c["z"] / math.tan(fov / 2)
+    tg = Vector(((c["x"] - 540) * S, 0, (1560 - c["y"]) * S)); orb = math.radians(c.get("orbit", 0))
+    pos = tg + Vector((math.sin(orb) * D, -math.cos(orb) * D, .16 * D * c.get("high", .35)))
+    pos.z = max(.25, pos.z)
+    cam.location = pos
+    q = (tg - pos).to_track_quat("-Z", "Y") @ Quaternion((0, 0, 1), math.radians(-c.get("rot", 0)))
+    cam.rotation_mode = "QUATERNION"; cam.rotation_quaternion = q
+    cam.data.dof.focus_distance = max(.8, (Vector(focus) - pos).length) if focus is not None else D
+    cam.data.dof.aperture_fstop = {"close": .55, "medium": .8}.get(c.get("kind"), 1.5)
+    return cam
+
+
+def main(path):
+    global FUR
+    plan = json.loads(Path(path).read_text(encoding="utf-8")); out = Path(plan["out"]); out.mkdir(parents=True, exist_ok=True)
+    g, eng = setup(plan); print("GPU:", g, "ENGINE:", eng, flush=True)
+    FUR = float(plan.get("fur", 1.0 if g else .6))
+    try:
+        if plan.get("font"):
+            FONT["f"] = bpy.data.fonts.load(plan["font"])
+    except Exception:
+        pass
+    e = Path(plan["root"]) / "ext3d.py"
+    if e.exists():
+        sp = importlib.util.spec_from_file_location("ext3d", e); m = importlib.util.module_from_spec(sp)
+        for k, v in globals().items():
+            if not k.startswith("__"):
+                setattr(m, k, v)
+        sp.loader.exec_module(m); EXT.update({k: getattr(m, k) for k in dir(m) if k.startswith(("prop_", "bg_", "acc_"))})
+    todo = [f for f in plan["frames"] if not (out / f"{f['n']:05d}.png").exists()]
+    print("FRAMES", len(todo), flush=True)
+    chars, cur, setc, propc, hold = {}, None, None, None, {}
+    sc = bpy.context.scene
+    from bpy_extras.object_utils import world_to_camera_view as w2c
+    for f in todo:
+        t0 = time.time()
+        s = plan["scenes"][f["s"]]; key = (s["bg"], s["time"])
+        if cur is None or cur[:2] != key:
+            if setc:
+                drop(setc)
+            setc = new_coll("set"); K = Kit(setc); fn = EXT.get("bg_" + s["bg"]) or SETS.get(s["bg"])
+            if fn:
+                fn(K, s["time"])
+            else:
+                bg_studio(K, s["time"], {"burst": "#e8a52e", "gradient": "#5a7fd0"}.get(s["bg"], "#7a8fb0"))
+        if cur is None or cur[2] != f["s"]:
+            if propc:
+                drop(propc)
+            propc = new_coll("props"); props = []
+            for p in s["props"]:
+                h = link(bpy.data.objects.new("p", None), propc); h.location = ((p["x"] - 540) * S, -p.get("depth", 0), max(0, -p.get("y", 0) * S)); k = p.get("scale", 1.6) / 1.6
+                h.scale = (k, k, k); h.rotation_euler = (0, math.radians(p.get("rot", 0)), math.radians(p.get("turn", 0))); n0 = set(propc.objects); make_prop(Kit(propc, h), p["type"], p); props.append((p, [o for o in propc.objects if o not in n0]))
+        cur = (*key, f["s"])
+        for p, obs in props:
+            on = p.get("t", 0) <= f["t"] < p.get("until", 1e9)
+            for o in obs:
+                o.hide_render = not on
+        seen = set(); heads = {}
+        for a in f["actors"]:
+            n = a["who"]
+            if n not in chars:
+                c = plan["chars"][n]; chars[n] = Char(n, c["spec"], c["dims"], c["seed"], new_coll("c_" + n)); print("CHAR", n, round(time.time() - t0, 1), flush=True)
+            seen.add(n); chars[n].show(True); chars[n].pose(a, f["T"])
+        for n, c in chars.items():
+            if n not in seen:
+                c.show(False)
+        bpy.context.view_layer.update()
+        for a in f["actors"]:                                      # предмет в руке
+            n = a["who"]; h = a.get("hold"); k = hold.get(n)
+            if (k and k[0]) != h:
+                if k and k[1]:
+                    drop(k[1])
+                hc = None; e_ = None
+                if h:
+                    hc = new_coll("hold"); e_ = link(bpy.data.objects.new("h", None), hc); make_prop(Kit(hc, e_), h, a.get("holdspec"))
+                hold[n] = k = (h, hc, e_)
+            if k and k[1]:
+                c = chars[n]; p, d = c.hand; w = c.root.matrix_world; q = .16 if h not in ("sword", "flower") else .04
+                k[2].location = w @ (p + d * .10 + Vector((0, -.09, -q))); k[2].scale = [a["scale"] * (1.0 if h != "box" else .8)] * 3; k[2].rotation_euler = (0, 0, math.radians(a["yaw"]) * .8); k[1].hide_render = False
+        for n, k in hold.items():
+            if k and k[1] and n not in seen:
+                k[1].hide_render = True
+        fo = f["cam"].get("who"); focus = chars[fo].head_world() if fo in seen else None
+        if focus is None and seen:
+            focus = min((chars[n].head_world() for n in seen), key=lambda v: v.y)
+        cam = shoot_cam(f["cam"], focus); bpy.context.view_layer.update()
+        for n in seen:
+            p = w2c(sc, cam, chars[n].head_world() + Vector((0, 0, 0))); heads[n] = [round(p.x * 1080, 1), round((1 - p.y) * 1920, 1)]
+        fp = out / f"{f['n']:05d}"
+        sc.render.filepath = str(fp) + "_tmp.png"
+        bpy.ops.render.render(write_still=True)
+        Path(str(fp) + ".json").write_text(json.dumps(heads, ensure_ascii=False), encoding="utf-8")
+        Path(str(fp) + "_tmp.png").replace(str(fp) + ".png")
+        print(f"FRAME {f['n']} {time.time() - t0:.2f}", flush=True)
+    print("DONE", flush=True)
+
+
+if __name__ == "__main__":
+    a_ = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
+    try:
+        main(a_[0])
+    except Exception:
+        import traceback
+        traceback.print_exc(); print("FAILED", flush=True); sys.stdout.flush()
+        sys.exit(1)

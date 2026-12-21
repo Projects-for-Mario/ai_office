@@ -55,6 +55,8 @@ def ready() -> bool:
 def brand(key: str, **override) -> dict:
     b = dict(BRANDS.get(key, BRANDS["comedy"]))
     b.update({k: v for k, v in override.items() if v})
+    if b.get("avatar") and "://" not in b["avatar"] and not (ROOT / "public" / b["avatar"]).exists():
+        b["avatar"] = "letter"               # своей картинки нет — кружок с буквой, рендер не падает
     return b
 
 

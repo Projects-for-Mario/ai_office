@@ -32,6 +32,17 @@ export const Hook: React.FC<{ text: string; brand: Brand }> = ({ text, brand }) 
   );
 };
 
+/** Аватар канала; картинки нет — кружок цвета канала с первой буквой названия. */
+const Avatar: React.FC<{ brand: Brand; style: React.CSSProperties }> = ({ brand, style }) =>
+  brand.avatar && brand.avatar !== "letter" ? (
+    <Img src={src(brand.avatar)} style={style} />
+  ) : (
+    <div style={{ ...style, boxSizing: "border-box", containerType: "size", display: "flex", justifyContent: "center", alignItems: "center", overflow: "hidden",
+      background: `linear-gradient(135deg, ${brand.color}, ${brand.color2})` }}>
+      <span style={{ fontFamily: FONT, fontWeight: 900, fontSize: "56cqh", lineHeight: 1, color: "#fff" }}>{(brand.name || "★").trim().slice(0, 1).toUpperCase()}</span>
+    </div>
+  );
+
 /** Знак канала: в начале выскакивает крупно, потом уезжает в угол и остаётся маленьким. */
 export const BrandBug: React.FC<{ brand: Brand; intro?: boolean }> = ({ brand, intro = true }) => {
   const frame = useCurrentFrame();
@@ -46,7 +57,7 @@ export const BrandBug: React.FC<{ brand: Brand; intro?: boolean }> = ({ brand, i
   return (
     <div style={{ position: "absolute", left: x, top: y, width: size, height: size, scale: appear,
       opacity: interpolate(move, [0, 1], [1, 0.85]) }}>
-      <Img src={src(brand.avatar)} style={{ width: "100%", height: "100%", borderRadius: "50%",
+      <Avatar brand={brand} style={{ width: "100%", height: "100%", borderRadius: "50%",
         border: `${Math.round(size / 18)}px solid #fff`, boxShadow: "0 8px 24px rgba(0,0,0,.45)", objectFit: "cover" }} />
     </div>
   );
@@ -64,7 +75,7 @@ export const Outro: React.FC<{ brand: Brand; text?: string; frames: number }> = 
   return (
     <AbsoluteFill style={{ backgroundColor: `rgba(10,10,20,${0.7 * inn})` }}>
       <AbsoluteFill style={{ justifyContent: "center", alignItems: "center", translate: `0 ${(1 - inn) * 320}px`, opacity: inn }}>
-        <Img src={src(brand.avatar)} style={{ width: 260, height: 260, borderRadius: "50%", border: "12px solid #fff",
+        <Avatar brand={brand} style={{ width: 260, height: 260, borderRadius: "50%", border: "12px solid #fff",
           boxShadow: "0 14px 40px rgba(0,0,0,.5)", objectFit: "cover" }} />
         <div style={{ marginTop: 34, fontFamily: FONT, fontWeight: 900, fontSize: 70, color: "#fff", letterSpacing: -1 }}>
           {brand.name}
@@ -111,7 +122,7 @@ export const TitleCard: React.FC<{ brand: Brand; kicker?: string; title: string;
           translate: `0 ${Math.sin((frame + i * 9) / 12) * 18}px`,
         }} />
       ))}
-      <Img src={src(brand.avatar)} style={{ width: 230, height: 230, borderRadius: "50%", border: "12px solid #fff",
+      <Avatar brand={brand} style={{ width: 230, height: 230, borderRadius: "50%", border: "12px solid #fff",
         scale: a(0), boxShadow: "0 14px 40px rgba(0,0,0,.4)", objectFit: "cover" }} />
       {kicker ? (
         <div style={{ marginTop: 40, scale: a(5), rotate: "-4deg", background: brand.accent, color: INK, fontFamily: FONT,

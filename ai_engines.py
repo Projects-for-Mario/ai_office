@@ -55,7 +55,7 @@ ENGINES = {
 
 API_PROVIDERS = {
     "openai": {"name": "OpenAI (ChatGPT API)", "base": "https://api.openai.com/v1", "model": "gpt-4.1-mini", "key": True},
-    "gemini": {"name": "Google Gemini API", "base": "https://generativelanguage.googleapis.com/v1beta/openai", "model": "gemini-2.5-flash", "key": True},
+    "gemini": {"name": "Google Gemini API", "base": "https://generativelanguage.googleapis.com/v1beta/openai", "model": "gemini-3.5-flash", "key": True},
     "nvidia": {"name": "NVIDIA (бесплатно)", "base": "https://integrate.api.nvidia.com/v1", "model": "meta/llama-3.3-70b-instruct", "key": True,
                "url": "https://build.nvidia.com", "hint": "Бесплатный ключ: build.nvidia.com → войди → любой модели → Get API Key. Модель можно сменить (например nvidia/llama-3.1-nemotron-70b-instruct)."},
     "freellmapi": {"name": "FreeLLMAPI (свой шлюз)", "base": "http://localhost:3001/v1", "model": "free", "key": True,
@@ -71,20 +71,25 @@ MODELS = {
     "claude": [
         {"id": "", "name": "Авто (по умолчанию)", "cost": "$$", "rec": True,
          "for": "Claude Code сам выбирает модель под аккаунт и задачу"},
-        {"id": "sonnet", "name": "Sonnet 5.5", "cost": "$$",
-         "for": "цеха, монтаж и ежедневная работа — лучший баланс цены и качества"},
-        {"id": "opus", "name": "Opus 5.5", "cost": "$$$",
-         "for": "самые сложные задачи и разбор — лимит уходит быстрее всего"},
+        {"id": "opus", "name": "Opus 5.6 — новая", "cost": "$$$",
+         "for": "мультики, сценарии, монтаж, сложные задачи — новая модель, лучшая для цехов"},
+        {"id": "fable", "name": "Fable 5.2 — новая, самая умная", "cost": "$$$$",
+         "for": "самая сильная модель Claude: лучшие сценарии и режиссура, но лимит уходит вдвое быстрее Opus"},
+        {"id": "sonnet", "name": "Sonnet 5.6 — новая", "cost": "$$",
+         "for": "ежедневная работа — лучший баланс цены и качества"},
         {"id": "haiku", "name": "Haiku 5.5", "cost": "$",
          "for": "простые правки, статусы, короткие ответы — экономит лимит"},
+        {"id": "claude-opus-5-5", "name": "Opus 5.5 (прошлая)", "cost": "$$$", "for": "предыдущий выпуск Opus"},
+        {"id": "claude-sonnet-5-5", "name": "Sonnet 5.5 (прошлая)", "cost": "$$", "for": "предыдущий выпуск Sonnet"},
     ],
     "codex": [
         {"id": "", "name": "Авто (выбор Codex)", "cost": "—", "rec": True,
          "for": "офис не навязывает модель — Codex берёт выбранную в своём /model"},
+        {"id": "gpt-6.3-astra", "name": "GPT-6.3 Astra — новая", "cost": "$$$$",
+         "for": "самая сильная модель OpenAI: сценарии и сложная работа — токенов уходит больше всего"},
         {"id": "gpt-6.2-sol", "name": "GPT-6.2 Sol", "cost": "$$",
-         "for": "сложный код и агентные задачи — новее и дешевле прошлых Sol"},
-        {"id": "gpt-6.2-astra", "name": "GPT-6.2 Astra", "cost": "$$$$",
-         "for": "самый умный, компьютерное управление — токенов уходит больше всего"},
+         "for": "сложный код и агентные задачи — цена и качество"},
+        {"id": "gpt-6.2-astra", "name": "GPT-6.2 Astra", "cost": "$$$$", "for": "прошлая Astra"},
         {"id": "gpt-6.1-terra", "name": "GPT-6.1 Terra", "cost": "$",
          "for": "рутинные правки — баланс скорости и цены"},
         {"id": "gpt-6.1-sol", "name": "GPT-6.1 Sol", "cost": "$$", "for": "сложный код, прошлый выпуск"},
@@ -96,12 +101,14 @@ MODELS = {
     "gemini": [
         {"id": "", "name": "Авто (по умолчанию)", "cost": "$$", "rec": True,
          "for": "CLI сам выбирает Pro или Flash под задачу"},
-        {"id": "gemini-2.5-pro", "name": "2.5 Pro", "cost": "$$$",
-         "for": "исследования, длинные тексты, сложный разбор"},
-        {"id": "gemini-2.5-flash", "name": "2.5 Flash", "cost": "$",
-         "for": "тексты, подписи, идеи — быстро и дёшево"},
-        {"id": "gemini-2.5-flash-lite", "name": "2.5 Flash-Lite", "cost": "$",
-         "for": "самый дешёвый, простые задачи"},
+        {"id": "gemini-3.1-pro-preview", "name": "3.1 Pro", "cost": "$$$",
+         "for": "сценарии, исследования, сложный разбор"},
+        {"id": "gemini-3.8-flash", "name": "3.8 Flash — новая", "cost": "$$",
+         "for": "быстрая и сильная — ежедневная работа"},
+        {"id": "gemini-3.5-flash", "name": "3.5 Flash", "cost": "$", "for": "тексты, подписи, идеи"},
+        {"id": "gemini-3.5-flash-lite", "name": "3.5 Flash-Lite", "cost": "$", "for": "самая дешёвая, простые задачи"},
+        {"id": "gemini-2.5-pro", "name": "2.5 Pro (прошлая)", "cost": "$$$", "for": "предыдущее поколение"},
+        {"id": "gemini-2.5-flash", "name": "2.5 Flash (прошлая)", "cost": "$", "for": "предыдущее поколение, есть бесплатный лимит"},
     ],
     "qwen": [
         {"id": "", "name": "Авто (выбор Qwen)", "cost": "—", "rec": True,
@@ -124,10 +131,10 @@ API_MODELS = {
         {"id": "gpt-4.1", "name": "GPT-4.1", "cost": "$$", "for": "сложнее и точнее, дороже"},
     ],
     "gemini": [
-        {"id": "gemini-2.5-flash", "name": "2.5 Flash", "cost": "$", "rec": True,
-         "for": "тексты и подписи — дёшево, есть бесплатный лимит"},
-        {"id": "gemini-2.5-pro", "name": "2.5 Pro", "cost": "$$$", "for": "сложные тексты и разбор"},
-        {"id": "gemini-2.5-flash-lite", "name": "2.5 Flash-Lite", "cost": "$", "for": "самый дешёвый"},
+        {"id": "gemini-3.5-flash", "name": "3.5 Flash", "cost": "$", "rec": True, "for": "тексты и подписи — дёшево"},
+        {"id": "gemini-3.8-flash", "name": "3.8 Flash — новая", "cost": "$$", "for": "умнее, для сценариев"},
+        {"id": "gemini-3.1-pro-preview", "name": "3.1 Pro", "cost": "$$$", "for": "сложные тексты и разбор"},
+        {"id": "gemini-2.5-flash", "name": "2.5 Flash (прошлая)", "cost": "$", "for": "есть бесплатный лимит"},
     ],
     "deepseek": [
         {"id": "deepseek-chat", "name": "DeepSeek Chat", "cost": "$", "rec": True,
@@ -146,7 +153,11 @@ API_MODELS = {
     ],
 }
 
-STATE = {"busy": {}, "msg": {}}
+# Насколько глубоко ИИ думает. Codex без этой настройки берёт уровень самой модели, а у новых Astra/Sol он «low» —
+# поэтому сценарии и мультики у ChatGPT получались поверхностными. Цеха всегда просят «high», если владелец не выбрал другое.
+EFFORTS = {"low": "Экономно", "high": "Высокое", "max": "Максимум"}
+
+STATE = {"busy": {}, "msg": {}, "ver": {}, "latest": {}}
 _lock = threading.Lock()
 CFG = {"read": None, "write": None}      # офис подставляет read_settings()/settings_set() при импорте
 
@@ -210,6 +221,100 @@ def engine_model(eid: str) -> str:
     return cfg().get(f"AI_MODEL_{eid}", "")
 
 
+def effort_default() -> str:
+    e = cfg().get("AI_EFFORT", "")
+    return e if e in EFFORTS else "high"
+
+
+def fit_model(eid: str, model: str) -> str:
+    """Модель чужого ИИ агенту не передаём: раньше «экономная» haiku уходила в Codex, тот отвечал ошибкой, и идеи не получались."""
+    m = (model or "").lower()
+    own = ("claude" if m in ("haiku", "sonnet", "opus", "fable") or m.startswith("claude") else
+           "codex" if m.startswith(("gpt-", "codex", "o3", "o4")) else "gemini" if m.startswith("gemini") else
+           "qwen" if m.startswith("qwen") else "")
+    return engine_model(eid) if own and own != eid else model
+
+
+def codex_live_models() -> list[dict]:
+    """Список моделей, который Codex сам получил для аккаунта владельца (новые модели появляются без обновления офиса)."""
+    try:
+        d = json.loads((HOME / ".codex" / "models_cache.json").read_text(encoding="utf-8"))
+        out = []
+        for m in d.get("models") or []:
+            if m.get("slug") and m.get("visibility", "list") == "list":
+                out.append({"id": str(m["slug"]), "name": str(m.get("display_name") or m["slug"]).replace("-", " ").replace("GPT ", "GPT-"),
+                            "cost": "—", "for": "доступна в твоём аккаунте ChatGPT"})
+        return out
+    except Exception:
+        return []
+
+
+def models_of(eid: str) -> list[dict]:
+    base = MODELS.get(eid, [])
+    if eid != "codex":
+        return base
+    live = codex_live_models()
+    if not live:
+        return base
+    known = {m["id"]: m for m in base}
+    return [base[0]] + [known.get(m["id"], m) for m in live]
+
+
+_flags: dict = {}
+
+
+def _supports(exe: str, flag: str) -> bool:
+    """Знает ли установленный CLI этот ключ (старые версии падают на незнакомом)."""
+    try:
+        k = (exe, flag, os.path.getmtime(exe))
+    except OSError:
+        return False
+    if k not in _flags:
+        try:
+            r = subprocess.run(_wrap(exe) + ["--help"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               timeout=40, stdin=subprocess.DEVNULL, creationflags=NOWIN)
+            if not r.stdout:
+                return False
+            _flags[k] = flag in r.stdout
+        except Exception:
+            return False
+    return _flags[k]
+
+
+def _vt(v: str) -> tuple:
+    return tuple(int(x) for x in re.findall(r"\d+", v or "")[:3])
+
+
+def _versions():
+    """Раз в 6 часов в фоне: какая версия CLI стоит и какая последняя — чтобы предложить «Обновить» (новые модели требуют свежий CLI)."""
+    for eid, e in ENGINES.items():
+        ex = exe_of(eid)
+        if not ex:
+            STATE["ver"].pop(eid, None)
+            continue
+        try:
+            r = subprocess.run(_wrap(ex) + ["--version"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               timeout=40, stdin=subprocess.DEVNULL, creationflags=NOWIN)
+            m = re.search(r"\d+\.\d+\.\d+", r.stdout or "")
+            STATE["ver"][eid] = m.group(0) if m else ""
+        except Exception:
+            pass
+        try:
+            req = urllib.request.Request(f"https://registry.npmjs.org/{e['npm']}/latest", headers={"User-Agent": "ai-office"})
+            STATE["latest"][eid] = str(json.loads(urllib.request.urlopen(req, timeout=15).read().decode()).get("version") or "")
+        except Exception:
+            pass
+
+
+_ver_at = [0.0]
+
+
+def versions_refresh(force: bool = False):
+    if force or time.time() - _ver_at[0] > 6 * 3600:
+        _ver_at[0] = time.time()
+        threading.Thread(target=_versions, daemon=True).start()
+
+
 def api_conf_for(prov: str) -> dict:
     """Настройки API-провайдера с его собственным ключом (AI_API_KEY_<провайдер>)."""
     c = cfg()
@@ -267,7 +372,7 @@ def logged_hint(eid: str) -> bool | None:
 # ----------------------------------------------------------------------------- запуск агента
 
 def agent_cmd(eid: str, tools: list[str] | None, cwd: Path, edit: bool, model: str = "", add_dirs: list[Path] | None = None,
-              out_file: Path | None = None) -> tuple[list[str], str, dict]:
+              out_file: Path | None = None, effort: str = "") -> tuple[list[str], str, dict]:
     """Команда для одного задания (текст задания — через stdin). Возвращает (cmd, parse, env_extra).
     parse: claude_json | gemini_json | file:<путь> | text."""
     exe = exe_of(eid)
@@ -275,6 +380,7 @@ def agent_cmd(eid: str, tools: list[str] | None, cwd: Path, edit: bool, model: s
         raise RuntimeError(f"{ENGINES.get(eid, {}).get('name', eid)} не установлен — подключи ИИ в мастере (кнопка 🧠)")
     add_dirs = add_dirs or []
     env = {}
+    model = fit_model(eid, model)
     if eid == "claude":
         args = ["-p", "Выполни задание из входных данных.", "--output-format", "json"]
         if tools:
@@ -285,6 +391,8 @@ def agent_cmd(eid: str, tools: list[str] | None, cwd: Path, edit: bool, model: s
             args += ["--add-dir", str(d)]
         if model:
             args += ["--model", model]
+        if effort in EFFORTS and _supports(exe, "--effort"):
+            args += ["--effort", effort]
         return _wrap(exe) + args, "claude_json", env
     if eid == "codex":
         of = out_file or Path(tempfile.gettempdir()) / f"codex_{int(time.time() * 1000)}.txt"
@@ -297,6 +405,8 @@ def agent_cmd(eid: str, tools: list[str] | None, cwd: Path, edit: bool, model: s
             args += ["--add-dir", str(d)]
         if model:
             args += ["-m", model]
+        if effort in EFFORTS:
+            args += ["-c", f"model_reasoning_effort={'xhigh' if effort == 'max' else effort}"]
         args += ["Выполни задание из входных данных (stdin). Отвечай по-русски."]
         return _wrap(exe) + args, f"file:{of}", env
     if eid in ("gemini", "qwen"):
@@ -379,17 +489,17 @@ def agent_order() -> list[str]:
 
 
 def run_agent(prompt: str, tools: list[str] | None, cwd: Path, timeout: int = 1200, edit: bool = False, model: str = "",
-              eid: str = "", add_dirs: list[Path] | None = None) -> str:
+              eid: str = "", add_dirs: list[Path] | None = None, effort: str = "") -> str:
     """Запуск агента. Если явно не выбран другой — при лимите основного берём следующего установленного агента,
     чтобы офис не вставал. Если все упёрлись в лимит — вернём текст последнего (там его поймает очередь студии)."""
     if eid:
-        return _run_one(prompt, tools, cwd, timeout, edit, model, eid, add_dirs)
+        return _run_one(prompt, tools, cwd, timeout, edit, model, eid, add_dirs, effort)
     last = ""
     for cand in agent_order():
         if LIMITED.get(cand, 0) > time.time():
             continue
         try:
-            out = _run_one(prompt, tools, cwd, timeout, edit, model, cand, add_dirs)
+            out = _run_one(prompt, tools, cwd, timeout, edit, model, cand, add_dirs, effort)
         except Exception as e:
             last = str(e)
             continue
@@ -402,11 +512,11 @@ def run_agent(prompt: str, tools: list[str] | None, cwd: Path, timeout: int = 12
 
 
 def _run_one(prompt: str, tools: list[str] | None, cwd: Path, timeout: int, edit: bool, model: str,
-             eid: str, add_dirs: list[Path] | None) -> str:
+             eid: str, add_dirs: list[Path] | None, effort: str = "") -> str:
     eid = eid or current()
     if not eid:
         raise RuntimeError("ИИ не подключён — нажми 🧠 в офисе и выбери ИИ")
-    cmd, parse, env_x = agent_cmd(eid, tools, cwd, edit, model or engine_model(eid), add_dirs)
+    cmd, parse, env_x = agent_cmd(eid, tools, cwd, edit, fit_model(eid, model) or engine_model(eid), add_dirs, effort=effort)
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                          encoding="utf-8", errors="replace", cwd=str(cwd), creationflags=NOWIN, env=dict(os.environ, **env_x))
     try:
@@ -471,6 +581,7 @@ def text(prompt: str, cwd: Path, timeout: int = 600, web: bool = False, model: s
 def status() -> dict:
     out = []
     cur = current()
+    versions_refresh()
     for k, e in ENGINES.items():
         ex = exe_of(k)
         out.append({"id": k, "name": e["name"], "emoji": e["emoji"], "vendor": e["vendor"], "about": e["about"],
@@ -478,10 +589,11 @@ def status() -> dict:
                     "busy": STATE["busy"].get(k, False), "msg": STATE["msg"].get(k, ""), "login_hint": e["login_hint"],
                     "supports_key": bool(e.get("key")), "key_url": (e.get("key") or {}).get("url", ""),
                     "key_hint": (e.get("key") or {}).get("hint", ""),
-                    "models": MODELS.get(k, []), "model": engine_model(k)})
+                    "models": models_of(k), "model": engine_model(k), "version": STATE["ver"].get(k, ""), "latest": STATE["latest"].get(k, ""),
+                    "update": bool(ex and STATE["ver"].get(k) and _vt(STATE["latest"].get(k, "")) > _vt(STATE["ver"][k]))})
     a = api_conf()
     node = shutil.which("node") or shutil.which("node.exe")
-    return {"engines": out, "current": cur, "text_mode": cfg().get("AI_TEXT", "agent"),
+    return {"engines": out, "current": cur, "effort": effort_default(), "efforts": EFFORTS, "text_mode": cfg().get("AI_TEXT", "agent"),
             "api": {"provider": a["provider"], "base": a["base"], "model": a["model"], "has_key": bool(a["key"]),
                     "ready": api_ready(), "msg": STATE["msg"].get("api", "")},
             "providers": [{"id": k, **{x: v[x] for x in ("name", "base", "model", "key")}, "url": v.get("url", ""), "hint": v.get("hint", ""),
@@ -510,13 +622,15 @@ def install(eid: str) -> str:
         STATE["busy"][eid] = True
         STATE["msg"][eid] = "⏳ ставлю (1–3 минуты)…"
         try:
-            r = subprocess.run(_wrap(npm) + ["install", "-g", e["npm"]], capture_output=True, text=True, encoding="utf-8",
+            r = subprocess.run(_wrap(npm) + ["install", "-g", e["npm"] + "@latest"], capture_output=True, text=True, encoding="utf-8",
                                errors="replace", timeout=900, creationflags=NOWIN, stdin=subprocess.DEVNULL)
-            STATE["msg"][eid] = "✅ установлен — теперь «Войти»" if exe_of(eid) else "⚠️ не поставился: " + (r.stderr or r.stdout)[-200:]
+            had = logged_hint(eid)
+            STATE["msg"][eid] = ("✅ обновлён до последней версии" if had else "✅ установлен — теперь «Войти»") if r.returncode == 0 and exe_of(eid) else "⚠️ не поставился: " + (r.stderr or r.stdout)[-200:]
         except Exception as ex:
             STATE["msg"][eid] = f"⚠️ {ex}"
         finally:
             STATE["busy"][eid] = False
+            versions_refresh(True)
     threading.Thread(target=run, daemon=True).start()
     return f"Ставлю {e['name']}…"
 

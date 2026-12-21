@@ -453,7 +453,7 @@ async function viewWs(id){
       <div class="agrid">${attnF.map(x => `<div class="acard ${x.status}" onclick="openItem('${id}','${x.id}')">${cover(x, 'acov')}
         <div class="abody"><b>${title(x)}</b><div class="muted">Этап ${x.stage + 1} из ${N}: ${esc(stg(x).emoji)} ${esc(stg(x).name)}</div>${prog(x)}
           <div class="why">${why(x)}</div>
-          <div class="row" style="margin-top:8px">${['review', 'owner'].includes(x.status) ? `<button class="btn ok" onclick="event.stopPropagation();openItem('${id}','${x.id}')">Посмотреть и одобрить</button>` : `<button class="btn" onclick="event.stopPropagation();wsAct('${id}','retry','${x.id}')">🔁 Повторить</button><button class="btn ghost" onclick="event.stopPropagation();openItem('${id}','${x.id}')">Подробнее</button>`}</div>
+          <div class="row" style="margin-top:8px">${['review', 'owner'].includes(x.status) ? `<button class="btn ok" onclick="event.stopPropagation();openItem('${id}','${x.id}')">Посмотреть и одобрить</button><button class="btn ghost" title="Начать ролик с первого этапа" onclick="event.stopPropagation();if(confirm('Начать этот ролик с первого этапа? Задание и замечания сохранятся.'))wsAct('${id}','restart','${x.id}')">⏮ Заново</button>` : `<button class="btn" onclick="event.stopPropagation();wsAct('${id}','retry','${x.id}')">🔁 Повторить</button><button class="btn ghost" onclick="event.stopPropagation();openItem('${id}','${x.id}')">Подробнее</button>`}</div>
         </div></div>`).join('')}</div>` : ''}
     <h3>⚙️ В производстве <span class="muted">${flowF.length}</span></h3>
     ${flowF.length ? `<div class="flist">${flowF.map(x => `<div class="frow ${x.status}" onclick="openItem('${id}','${x.id}')">${cover(x, 'fcov')}
@@ -773,6 +773,8 @@ async function openItem(ws, id){
       </div></div>` : ''}
     <div class="row" style="margin-top:10px">
       ${st === 'failed' ? `<button class="btn" onclick="wsAct('${ws}','retry','${id}')">🔁 Повторить</button>` : ''}
+      ${['review', 'owner'].includes(st) && !noVid ? `<button class="btn" onclick="if(confirm('Сделать этап «${esc(s.name)}» заново?'))wsAct('${ws}','retry','${id}')" title="Сотрудник сделает текущий этап заново">🔁 Повторить этап</button>` : ''}
+      ${!noVid ? `<button class="btn" onclick="if(confirm('Начать этот ролик с первого этапа? Задание и замечания сохранятся.'))wsAct('${ws}','restart','${id}')" title="Сделать ролик с самого начала — с первого этапа">⏮ Начать заново</button>` : ''}
       ${st === 'paused' ? `<button class="btn go" onclick="wsAct('${ws}','start','${id}')">▶ Продолжить</button>` : ''}
       ${st === 'working' ? `<button class="btn" onclick="wsAct('${ws}','stop','${id}')">⏹ Остановить</button>` : ''}
       ${['pub_wait', 'ready', 'done'].includes(st) || s.type === 'publish' ? `<button class="btn go" onclick="wsAct('${ws}','publish_now','${id}')">📤 Опубликовать сейчас</button>` : ''}

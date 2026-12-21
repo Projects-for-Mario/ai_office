@@ -619,7 +619,7 @@ class Head:
             self.brow.append(o)
         self.tear = []
         for i in range(2):
-            t = Kit(ch.coll, ch.head).ball((0, 0, 0), (.022, .022, .032), mat("#dff2ff", .02, trans=.9, coat=1)); t.hide_render = True
+            t = Kit(ch.coll, ch.head).ball((0, 0, 0), (.022, .022, .032), mat("#cfeaff", .05, coat=1, emit=.35)); t.hide_render = True
             self.tear.append(t)
 
     emats = None
@@ -1072,7 +1072,8 @@ class Char:
                     k = ((x * x + (z - np.sqrt(np.abs(x)) * .8) ** 2) < .8) if pat == "heart" else (np.hypot(x, z) < .62 + .34 * np.cos(5 * np.arctan2(x, z)))
                     C = np.where((k & (V[:, 1] < 0))[:, None], pcol, C)
                 elif pat == "suit":
-                    k = ((np.abs(V[:, 0]) < (V[:, 2] - lerp(L, sz, .38)) * .34) & (V[:, 1] < 0))[:, None]; C = np.where(k, np.asarray(rgb(pc)), C)
+                    w_ = (V[:, 2] - lerp(L, sz, .38)) * .34 - np.abs(V[:, 0]); k = (sstep(-.012, .012, w_) * (V[:, 1] < 0))[:, None]; lp = (sstep(-.075, -.06, w_) * (V[:, 1] < 0) * (V[:, 2] > lerp(L, sz, .42)))[:, None]
+                    C = C * (1 - .28 * lp); C = C * (1 - k) + np.asarray(rgb(pc)) * k
                 rib = (V[:, 2] < hem + .045)[:, None] * .22; C = C * (1 - rib)
                 return C
             self.skin_mesh("_top", self.prims(.030, only), .045, .019, mat(top, .82, kind="vcol", sheen=.35), colr=tc,
@@ -1191,7 +1192,7 @@ class Char:
         if st == "bald":
             return self.beard()
         rng = np.random.default_rng(self.seed + 11)
-        n = {"afro": 5200, "long": 5200, "mohawk": 1500, "grandpa": 1500}.get(st, 6500)
+        n = {"afro": 5200, "long": 9000, "bob": 8000, "mohawk": 1500, "grandpa": 1500}.get(st, 6500)
         d = unit(rng.normal(size=(n * 6, 3)))
         d = d[H.hairline(d) > rng.uniform(.3, .9, len(d))]
         if st == "mohawk":
@@ -1237,12 +1238,16 @@ class Char:
         P = np.stack(P, 1)
         s = np.linspace(0, 1, seg)
         cen = np.stack([P[ci == c].mean(0) if (ci == c).any() else np.zeros((seg, 3)) for c in range(cl)])
-        ck = (.55 * s ** 1.1)[None, :, None]; P = P * (1 - ck) + cen[ci] * ck
+        ck = ((.34 if st in ("long", "bob") else .5) * s ** 1.1)[None, :, None]; P = P * (1 - ck) + cen[ci] * ck
         if curl:
             a = s[None] * (26 if st == "afro" else 19) * (1.6 if st == "long" else 1) + cp[ci][:, None]
             P = P + curl * k * (np.minimum(1, s * 3))[None, :, None] * np.stack([np.cos(a), np.sin(a) * .8, np.sin(a + 1)], 2)
+        if st in ("long", "bob"):                             # после укладки ещё раз: лицо открыто, пряди снаружи головы
+            q = P.reshape(-1, 3); az = np.arctan2(np.abs(q[:, 0]), -q[:, 1]); h = np.hypot(q[:, 0], q[:, 1]); lim_ = np.interp(q[:, 2] / k, [-.1, .2, .42], [1.32, 1.22, 0])
+            fr = (az < lim_) & (q[:, 2] > -1.1 * k); q[fr, 0] = np.sign(q[fr, 0] + 1e-6) * h[fr] * np.sin(lim_[fr]); q[fr, 1] = -h[fr] * np.cos(lim_[fr])
+            dq = unit(q); lim_ = np.linalg.norm(H.surf(dq), axis=1) + .022 * k; rr = np.linalg.norm(q, axis=1); lo = rr < lim_; q[lo] = dq[lo] * lim_[lo][:, None]; P = q.reshape(P.shape)
         v, f, c = locks(P, (.0072 if st != "afro" else .010) * k, self.hairc)
-        hm = mat(self.hairc, .52, kind="vcol", sheen=.1)
+        hm = mat(self.hairc, .58, kind="vcol", sheen=.15)
         mesh_obj("hair", v, f, hm, True, self.coll, c).parent = self.head
         if st in ("bun", "ponytail"):
             c0 = H.surf(unit([0, .80, .62 if st == "bun" else .42]))[0]
@@ -1296,7 +1301,7 @@ class Char:
                     K.lathe((p[0], yy, p[2]), [(0, 0), (R, 0)], mat("#0b0b10", .05, coat=1) if a == "sunglasses" else mat("#ffffff", .0, trans=1, alpha=.12), rot=(90, 0, 0))
                 K.tube([(el[0][0] + R, yy, el[0][2] + .02), (0, yy - .015, el[0][2] + .045 * k), (el[1][0] - R, yy, el[1][2] + .02)], .012 * k, m)
             elif a in ("cap", "beanie", "helmet", "crown"):
-                hr = max(r[0], r[1]) * (1.10 if self.kind == "human" else 1.03); z0 = .18 * k
+                z0 = (.18 if self.kind == "human" else .33) * k; hr = max(r[0], r[1]) * (1.10 if self.kind == "human" else 1.06 * math.sqrt(max(.2, 1 - (z0 / r[2]) ** 2)))
                 col = c(a, {"cap": "#e5484d", "beanie": "#e8a33d", "helmet": "#ff9f1c", "crown": "#ffcf40"}[a])
                 if a == "crown":
                     n = 80; R = hr * .72; V, F = [], []
@@ -1308,13 +1313,13 @@ class Char:
                     for i in range(6):
                         q = 2 * PI * i / 6; K.ball((R * 1.05 * math.cos(q), R * 1.05 * math.sin(q), r[2] * .80 + .07 * k), .028 * k, mat(("#e5484d", "#3f7bff")[i % 2], .05, coat=1))
                     continue
-                n, q_ = 48, 16; V = []
+                n, q_ = (192 if a == "beanie" else 48), 16; V = []
                 for i in range(q_ + 1):
                     e = lerp(0 if a != "helmet" else -.22, PI / 2, i / q_)
                     for j in range(n):
                         t = 2 * PI * j / n; rr = math.cos(e) ** .85 if e > 0 else 1
-                        rib = 1 + (.018 * math.cos(t * 24) if a == "beanie" else 0)
-                        V.append((hr * rr * math.cos(t) * rib, hr * rr * math.sin(t) * rib, z0 + max(-.2, math.sin(e)) * (r[2] - z0) * (1.12 if a != "beanie" else 1.22)))
+                        rib = 1 + (.028 * math.cos(t * 24) if a == "beanie" else 0)
+                        V.append((hr * rr * math.cos(t) * rib, hr * rr * math.sin(t) * rib, z0 + max(-.2, math.sin(e)) * (r[2] - z0) * (1.12 if a != "beanie" else 1.24 if self.kind == "human" else 1.42)))
                 F = [(i * n + j, i * n + (j + 1) % n, (i + 1) * n + (j + 1) % n, (i + 1) * n + j) for i in range(q_) for j in range(n)]
                 o = K.put(mesh_obj("hat", V, F, mat(col, .3 if a == "helmet" else .85, coat=.8 if a == "helmet" else 0, sheen=.3 if a != "helmet" else 0), True, self.coll)); o.modifiers.new("t", "SOLIDIFY").thickness = .03
                 if a == "cap":
@@ -1327,7 +1332,7 @@ class Char:
                     o = K.put(mesh_obj("visor", V, F, mat(dark(col, .15), .7), True, self.coll)); o.modifiers.new("t", "SOLIDIFY").thickness = .025
                 if a == "beanie":
                     K.tube([(hr * 1.03 * math.cos(q), hr * 1.03 * math.sin(q), z0 + .03) for q in np.linspace(0, 2 * PI, 49)], .06 * k, mat(dark(col, .12), .9, kind="cloth", scale=2, sheen=.4))
-                    K.blob((0, 0, r[2] * 1.30), .11 * k, mat(light(col, .5), .95, kind="cloth", sheen=.5), rough=.5)
+                    K.blob((0, 0, r[2] * (1.30 if self.kind == "human" else 1.42)), .11 * k, mat(light(col, .5), .95, kind="cloth", sheen=.5), rough=.5)
             elif a == "headphones":
                 m = mat(c(a, "#2b2f3a"), .35, coat=.5)
                 K.tube([(math.cos(q) * r[0] * 1.10, .02, math.sin(q) * r[2] * 1.10) for q in np.linspace(0, PI, 25)], .032 * k, m)
@@ -1553,9 +1558,9 @@ def lights(K, time_, inside, focus=(0, 0, 1.9)):
     else:
         d = {"day": (-4, -5, 9), "morning": (-8, -4, 5), "evening": (7, 3.5, 3.4), "night": (-5, 3, 8)}[time_]
         K.light(d, {"day": 3.6, "morning": 3.0, "evening": 3.4, "night": .75}[time_], .05, c[0], (0, 0, 1), "SUN")
-        K.light((-3.6, -6, 4.4), 260 * k, 3.5, c[0], focus)
+        K.light((-3.6, -6, 4.4), {"evening": 520, "night": 330}.get(time_, 260) * k, 3.5, {"evening": "#ffd9b8"}.get(time_, c[0]), focus)
         K.light((2.6, 3.2, 4.6), 380 * k, 1.8, c[2], focus)
-        K.light((4, -6, 2), 90 * k, 4, c[1], focus, glossy=False)
+        K.light((4, -6, 2), (220 if time_ == "evening" else 90) * k, 4, c[1], focus, glossy=False)
 
 
 def window(K, x, z, w, h, t, y=2.52, frame="#f6f2ea", curtain=None):

@@ -25,6 +25,10 @@ from pathlib import Path
 import numpy as np
 import skia
 
+import sound
+
+SFX, MOODS = sound.SFX, sound.MOODS
+
 W, H = 1080, 1920
 GROUND = 1560
 NOWIN = 0x08000000 if os.name == "nt" else 0
@@ -288,8 +292,6 @@ BGS = ("room", "kitchen", "bedroom", "office", "school", "shop", "street", "nigh
        "castle", "lab", "burst", "gradient")
 FX = ("shake", "flash", "speedlines", "stars", "sparkles", "hearts", "confetti", "rain", "snow", "dust", "smoke", "sparks", "exclaim",
       "question", "anger", "zzz", "sweat", "notes", "money", "boom")
-SFX = ("pop", "whoosh", "boing", "ding", "thud", "hit", "slide", "sad", "tada", "tick", "scream", "magic")
-MOODS = ("fun", "chill", "sad", "tense", "epic", "sneaky")
 
 
 def anim_params(e):
@@ -1514,7 +1516,8 @@ def build(movie, root):
             op, wd = mouth_track(fake, fps)
             lines.append(dict(ln, start=s, end=s + d, op=op, wd=wd))
             if len(a):
-                audio.append((str(f), T + s, float(ln.get("volume", 1))))
+                xs = next((float(a.get("x", 540)) for a in sc.get("actors") or [] if a.get("who") == ln.get("who")), 540.0)
+                audio.append((str(f), T + s, float(ln.get("volume", 1)), clamp((xs - 540) / 540, -1, 1) * .22))
             t = max(t, s + d) + float(sc.get("gap", .16))
         dur = float(sc.get("dur") or 0) or max(1.6, (max([l["end"] for l in lines]) if lines else 1.8) + float(sc.get("tail", .55)))
         if lines and not sc.get("dur"):
@@ -1917,133 +1920,66 @@ class Painter:
 
 
 # ─────────────────────────────────────────────────────────── звук: музыка и эффекты без авторских прав (синтез)
-SR = 44100
+SR = sound.SR
 
 
-def tone(f, d, a=.01, r=.2, kind="pluck"):
-    n = int(SR * d); t = np.arange(n) / SR
-    if kind == "pluck":
-        s = sum(np.sin(2 * np.pi * f * k * t) * np.exp(-t * (3.2 + 2.6 * k)) / k for k in (1, 2, 3, 4))
-    elif kind == "bass":
-        s = (np.sin(2 * np.pi * f * t) + .35 * np.sin(4 * np.pi * f * t)) * np.exp(-t * 3.4)
-    elif kind == "pad":
-        s = sum(np.sin(2 * np.pi * f * k * t) for k in (1, 1.004, .996, 2.001)) / 3.4
-        e = np.minimum(1, t / .35) * np.minimum(1, (d - t) / .5); s = s * np.clip(e, 0, 1)
-    else:
-        s = np.sin(2 * np.pi * f * t) * np.exp(-t * 6)
-    e = np.minimum(1, t / max(1e-3, a)) * np.minimum(1, (d - t) / max(1e-3, min(r, d / 2)))
-    return s * np.clip(e, 0, 1)
-
-
-def add(buf, s, t, g=1.0):
+def add(buf, s, t, g=1.0, pan=0.0):
+    """Подмешать моно или стерео; pan −1…1 — место в кадре"""
     i = int(t * SR)
     if 0 <= i < len(buf):
-        n = min(len(s), len(buf) - i)
-        buf[i:i + n] += s[:n] * g
+        n = min(len(s), len(buf) - i); q = s[:n] if s.ndim == 2 else np.repeat(s[:n, None], 2, 1)
+        buf[i:i + n] += q * np.array([min(1, 1 - pan), min(1, 1 + pan)]) * g
 
 
-def make_music(mood, dur, seed=1):
-    r = np.random.default_rng(seed)
-    bpm = {"fun": 118, "chill": 84, "sad": 66, "tense": 96, "epic": 104, "sneaky": 92}.get(mood, 110)
-    prog = {"fun": [(0, 4, 7), (7, 11, 14), (9, 12, 16), (5, 9, 12)], "chill": [(0, 4, 11), (9, 12, 16), (5, 9, 16), (7, 11, 14)],
-            "sad": [(9, 12, 16), (5, 9, 12), (0, 4, 7), (7, 11, 14)], "tense": [(9, 12, 16), (9, 13, 15), (8, 11, 14), (9, 12, 15)],
-            "epic": [(9, 12, 16), (5, 9, 12), (0, 4, 7), (7, 11, 14)], "sneaky": [(9, 12, 16), (9, 12, 16), (2, 5, 9), (4, 8, 11)]}.get(mood, [(0, 4, 7), (5, 9, 12)])
-    beat, buf = 60 / bpm, np.zeros(int((dur + 2) * SR), np.float64)
-    hz = lambda n: 130.81 * 2 ** (n / 12)
-    noise = r.normal(0, 1, SR)
-    t, bar = 0.0, 0
-    while t < dur + 1:
-        ch = prog[bar % len(prog)]
-        if mood in ("chill", "sad", "epic", "tense"):
-            for n in ch:
-                add(buf, tone(hz(n), beat * 4.2, kind="pad"), t, .10)
-        for i in range(8):
-            u = t + i * beat / 2
-            if mood in ("fun", "sneaky"):
-                if i % 2 == 1:
-                    for n in ch:
-                        add(buf, tone(hz(n + 12), .22, kind="pluck"), u, .10)
-                if r.random() < .55:
-                    add(buf, tone(hz(int(r.choice(ch)) + 24), .4, kind="pluck"), u, .11)
-            elif mood in ("chill", "sad"):
-                add(buf, tone(hz(ch[[0, 1, 2, 1, 0, 2, 1, 2][i]] + 12), .9, kind="pluck"), u, .12)
-            elif i % 2 == 0 or mood == "epic":
-                add(buf, tone(hz(ch[0]), .25, kind="bass"), u, .20)
-            if i in (0, 4) or (mood == "fun" and i == 3):
-                add(buf, tone(hz(ch[0] - 12), .5, kind="bass"), u, .30)
-            if mood in ("fun", "epic", "sneaky"):
-                if i in (0, 4):
-                    k = np.arange(int(.16 * SR)) / SR; add(buf, np.sin(2 * np.pi * (48 * k + 9 * (1 - np.exp(-k * 32)))) * np.exp(-k * 19), u, .42)
-                if i in (2, 6):
-                    k = np.arange(int(.10 * SR)) / SR; add(buf, noise[:len(k)] * np.exp(-k * 42), u, .085)
-                k = np.arange(int(.03 * SR)) / SR; add(buf, np.diff(noise[:len(k) + 1]) * np.exp(-k * 160), u, .03)
-        t += beat * 4; bar += 1
-    buf = buf[:int(dur * SR)]
-    n = min(len(buf), int(1.2 * SR)); buf[-n:] *= np.linspace(1, 0, n)
-    return buf / (np.abs(buf).max() + 1e-9) * .8
-
-
-def make_sfx(name):
-    r = np.random.default_rng(7)
-    k = lambda d: np.arange(int(d * SR)) / SR
-    if name == "pop":
-        t = k(.12); return np.sin(2 * np.pi * (420 * t + 1900 * t * t)) * np.exp(-t * 32)
-    if name in ("whoosh", "slide"):
-        t = k(.42); n = r.normal(0, 1, len(t)); n = np.convolve(n, np.ones(24) / 24, "same"); e = np.sin(np.pi * t / t[-1]) ** 2
-        return n * e * 2.4 if name == "whoosh" else np.sin(2 * np.pi * (900 * t - 780 * t * t)) * e * .5
-    if name == "boing":
-        t = k(.6); return np.sin(2 * np.pi * (190 * t + 9 * np.sin(2 * np.pi * 9 * t))) * np.exp(-t * 5)
-    if name in ("ding", "tada", "magic", "sad"):
-        seq = {"ding": [(0, 1318)], "tada": [(0, 523), (.11, 659), (.22, 784), (.33, 1046)], "magic": [(i * .05, 900 * 1.122 ** i) for i in range(9)], "sad": [(0, 392), (.26, 370), (.52, 349), (.78, 311)]}[name]
-        out = np.zeros(int(1.7 * SR))
-        for u, f in seq:
-            add(out, tone(f, .8, kind="pluck"), u, .6)
-        return out
-    if name in ("thud", "hit"):
-        t = k(.3); s = np.sin(2 * np.pi * (46 * t + 10 * (1 - np.exp(-t * 28)))) * np.exp(-t * 13)
-        return s + (r.normal(0, 1, len(t)) * np.exp(-t * 55) * .6 if name == "hit" else 0)
-    if name == "scream":
-        t = k(.5); return np.sin(2 * np.pi * (700 * t + 340 * t * t + 5 * np.sin(2 * np.pi * 22 * t))) * np.sin(np.pi * t / t[-1]) * .5
-    t = k(.04); return r.normal(0, 1, len(t)) * np.exp(-t * 130)
-
-
-FX_SFX = {"boom": "hit", "exclaim": "pop", "question": "pop", "shake": "thud", "flash": "whoosh", "hearts": "magic", "sparkles": "magic", "confetti": "tada", "speedlines": "whoosh", "stars": "ding", "anger": "thud"}
+FX_SFX = {"boom": "boom", "exclaim": "pop", "question": "pop", "shake": "thud", "flash": "whoosh", "hearts": "magic", "sparkles": "magic", "confetti": "tada", "speedlines": "swish", "stars": "ding", "anger": "thud"}
 
 
 def mix_audio(film, movie, root, out):
+    """Сведение в стерео: голоса по местам в кадре, звуки действий, атмосфера сцены и музыка, которая уступает голосу"""
     n = int((film["total"] + .05) * SR)
-    voice, fxb = np.zeros(n), np.zeros(n)
-    for f, t, g in film["audio"]:
-        a = load_audio(f, SR).astype(np.float64)
-        m = np.sqrt(np.mean(a[np.abs(a) > .01] ** 2)) if (np.abs(a) > .01).any() else 1
-        add(voice, a * min(4, .16 / (m + 1e-9)), t, g)
+    voice, fxb = np.zeros((n, 2)), np.zeros((n, 2)); sm = lambda name: sound.sfx(name) if name in SFX else np.zeros((1, 2))
+    for f, t, g, pan in film["audio"]:
+        a = load_audio(f, SR).astype(np.float64); loud = np.abs(a) > .01
+        add(voice, a * min(4, .16 / ((np.sqrt(np.mean(a[loud] ** 2)) if loud.any() else 1) + 1e-9)), t, g, pan)
     for sc in film["scenes"]:
+        x_of = {a["who"]: clamp((a["x"] - 540) / 540, -1, 1) * .5 for a in sc["A"]}
         for s in sc.get("sfx") or []:
             nm = s.get("name") or s.get("file") or "pop"
-            a = make_sfx(nm) if nm in SFX else load_audio(root / nm, SR).astype(np.float64)
-            add(fxb, a, sc["t0"] + float(s.get("t", 0)), .28 * float(s.get("volume", 1)))
+            add(fxb, sm(nm) if nm in SFX else load_audio(root / nm, SR).astype(np.float64) * .8, sc["t0"] + float(s.get("t", 0)), .46 * float(s.get("volume", 1)), float(s.get("pan", x_of.get(s.get("who"), 0))))
         for g in sc.get("fx") or []:
             if g["type"] in FX_SFX and not g.get("mute"):
-                add(fxb, make_sfx(FX_SFX[g["type"]]), sc["t0"] + float(g.get("t", 0)), .22)
+                add(fxb, sm(FX_SFX[g["type"]]), sc["t0"] + float(g.get("t", 0)), .34, x_of.get(g.get("who"), 0))
+        for a in sc["A"]:                                 # шаги того, кто идёт
+            ks = [k for k in a["keys"] if k.get("x") is not None]
+            for p, q in zip(ks, ks[1:]):
+                d, dx = q["t"] - p["t"], abs(q["x"] - p["x"])
+                if d > .25 and dx > 120 and not sc.get("mute_steps"):
+                    k = max(2, round(d / (.30 if dx / d < 900 else .19)))
+                    for i in range(k):
+                        u = (i + .5) / k; add(fxb, sound.step(i), sc["t0"] + p["t"] + d * u, .20, clamp((p["x"] + (q["x"] - p["x"]) * u - 540) / 540, -1, 1) * .5)
         if sc["i"] and sc.get("transition", "cut" if sc["i"] % 3 else "wipe") == "wipe":
-            add(fxb, make_sfx("whoosh"), max(0, sc["t0"] - .08), .16)
+            add(fxb, sm("whoosh"), max(0, sc["t0"] - .12), .30)
+        place = sc.get("ambience", "" if movie.get("ambience", True) in (False, "none") else sc.get("bg", "room"))
+        if place and place != "none":
+            add(fxb, sound.ambience(str(place), sc["dur"], sc["i"] + 1), sc["t0"], .055 * float(sc.get("ambience_volume", 1)))
     mus = movie.get("music", "fun")
     if mus and mus != "none":
-        a = make_music(mus, film["total"], len(film["scenes"])) if mus in MOODS else load_audio(root / mus, SR).astype(np.float64)
+        a = sound.music(mus, film["total"], int(movie.get("music_seed", len(film["scenes"]) + len(film["audio"])))) if mus in MOODS else load_audio(root / mus, SR).astype(np.float64)
         if len(a):
-            a = np.tile(a, n // len(a) + 1)[:n]
+            a = a if a.ndim == 2 else np.repeat(a[:, None], 2, 1)
+            a = np.tile(a, (n // len(a) + 1, 1))[:n] if len(a) < n * .97 else np.pad(a, ((0, max(0, n - len(a))), (0, 0)))[:n]
             hop = 1024                                    # музыка сама приглушается под голосом
             env = np.array([np.sqrt(np.mean(voice[i:i + hop] ** 2)) for i in range(0, n, hop)])
-            d = np.where(env > .012, .30, 1.0); q = np.ones(len(d)); v = 1.0
+            d = np.where(env > .012, .34, 1.0); q = np.ones(len(d)); v = 1.0
             for i in range(len(d)):
-                v += (d[i] - v) * (.5 if d[i] < v else .07); q[i] = v
-            g = np.interp(np.arange(n), np.arange(len(q)) * hop, q)
-            m = np.sqrt(np.mean(a ** 2)) + 1e-9
-            voice = voice + a / m * .052 * g * float(movie.get("music_volume", 1))
+                v += (d[i] - v) * (.5 if d[i] < v else .05); q[i] = v
+            g = np.interp(np.arange(n), np.arange(len(q)) * hop, q)[:, None]
+            sp = np.fft.rfft(a, axis=0); w = np.fft.rfftfreq(n, 1 / SR); sp *= (1 - .45 * np.exp(-(np.log2(np.maximum(w, 20) / 2200) / .9) ** 2))[:, None]    # окно под разборчивость речи
+            a = np.fft.irfft(sp, n, axis=0); voice = voice + a / (np.sqrt(np.mean(a ** 2)) + 1e-9) * .058 * g * float(movie.get("music_volume", 1))
     s = np.tanh((voice + fxb) * 1.15)
     raw = out.with_suffix(".f32")
     s.astype(np.float32).tofile(raw)
-    r = subprocess.run([ffmpeg(), "-y", "-v", "error", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", str(raw), "-af", "loudnorm=I=-14:TP=-1.2:LRA=9,aresample=48000", "-ac", "2", str(out)], capture_output=True, text=True, creationflags=NOWIN)
+    r = subprocess.run([ffmpeg(), "-y", "-v", "error", "-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", str(raw), "-af", "loudnorm=I=-14:TP=-1.2:LRA=9,aresample=48000", "-ac", "2", str(out)], capture_output=True, text=True, creationflags=NOWIN)
     raw.unlink(missing_ok=True)
     if r.returncode:
         raise SystemExit("звук: " + r.stderr[-400:])
@@ -2231,7 +2167,7 @@ def check(movie, root):
                 er.append(f"сцена {i}: эффекта «{f.get('type')}» нет, есть: {', '.join(FX)}")
         for f in s.get("sfx") or []:
             nm = str(f.get("name") or f.get("file") or "")
-            if nm not in SFX and not (root / nm).is_file():
+            if nm not in SFX and not (nm and (root / nm).is_file()):
                 er.append(f"сцена {i}: звука «{nm}» нет, есть: {', '.join(SFX)} (или файл)")
     if er:
         return er, tip
@@ -2259,12 +2195,13 @@ DOCS = f"""# movie.json — весь мультик в одном файле (в
 {{
  "style": "{' | '.join(STYLES)}",
  "hook": "короткая фраза-крючок на экране в первые 2 секунды (по желанию)",
- "music": "{' | '.join(MOODS)} | none | файл.mp3",   "music_volume": 1, "subs": true,
+ "music": "{' | '.join(MOODS)} | none | файл.mp3",   "music_volume": 1, "ambience": true, "subs": true,
  "chars": {{ "Имя": {{
      "kind": "{' | '.join(KINDS)}",
      "build": "{' | '.join(BUILD)}",
      "skin": "#hex", "hair": "{' | '.join(HAIR)}", "hair_color": "#hex", "eye_color": "#hex", "eyes": "big|small", "lashes": true,
      "top": "#hex", "bottom": "#hex", "shoes": "#hex", "sleeves": "long|short", "pattern": "stripes|dots|hoodie|suit|heart|star", "pattern_color": "#hex",
+     "voice": "st_6", "tone": 0, "sex": "м|ж",   ← голос (список: tts.py list), тембр −4…+4 (+3 малыш, −3 великан)
      "acc": [{', '.join(ACCS)}],  "cap|scarf|cape|bow|tie|glasses|beanie": "#hex — цвет вещи" }} }},
  "scenes": [ {{
      "bg": "{' | '.join(BGS)} | картинка.png",  "time": "day | morning | evening | night",
@@ -2274,16 +2211,20 @@ DOCS = f"""# movie.json — весь мультик в одном файле (в
      "shots": [ {{ "t": 0, "shot": "wide|two|medium|close", "who": "Имя", "push": 0.08, "tilt": 0, "shake": 0 }} ],
      "props": [ {{ "type": "box", "x": 800, "y": 40, "scale": 1.6 }} ],
      "fx": [ {{ "type": "exclaim", "t": 1.2, "dur": 1, "who": "Имя" }}, {{ "type": "boom", "t": 3, "text": "БАБАХ!" }} ],
-     "sfx": [ {{ "name": "boing", "t": 1.2 }} ],
+     "sfx": [ {{ "name": "boing", "t": 1.2, "who": "Имя", "volume": 1 }} ],   "ambience": "по фону сам | {' | '.join(sound.AMB)} | none",
      "dur": 0, "tail": 0.55, "transition": "cut | wipe" }} ]
 }}
 эмоции: {', '.join(EMO)}
 позы: {', '.join(POSES)}
 эффекты fx: {', '.join(FX)} (с who — у головы персонажа, без who — на весь экран; звук к ним ставится сам)
-звуки sfx: {', '.join(SFX)} или файл
+музыка music: {'; '.join(f'{k} — {v}' for k, v in sound.MOOD_RU.items())}
+звуки sfx: {'; '.join(f'{k} — {v[0]}' for k, v in sound.FXS.items())}; или файл
+
+ОЗВУЧКА ВСЕГО МУЛЬТИКА — одной командой: tts.py movie movie.json (голос из chars.<имя>.voice, эмоция из реплики; поле audio запишется само).
+Поменял реплику — запусти ещё раз: переозвучится только она. "say" у реплики — как произносить, если написано иначе («ЧЁ?!» → "say": "Чо?!").
 
 Что движок делает САМ (не описывай это): губы по звуку реплики, моргание, дыхание, жесты под эмоцию, взгляд на говорящего, походку (если у keys меняется x:
-быстро — бег), смену планов и наезды камеры (если нет shots), размытие фона, субтитры по словам, музыку с приглушением под голос, громкость.
+быстро — бег), смену планов и наезды камеры (если нет shots), размытие фона, субтитры по словам, музыку с приглушением под голос, шаги идущего, атмосферу места (птицы, улица, море), стерео, громкость.
 Длина сцены = длина реплик + хвост; "dur" нужен только сцене без реплик. Вход/уход: x от -250 до 1330 за краем кадра.
 
 ext.py рядом с movie.json — свои предметы и фоны, доступны все функции движка:

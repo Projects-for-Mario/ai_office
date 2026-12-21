@@ -22,13 +22,15 @@ import studio_ws
 O: dict = {}                      # функции офиса (передаёт office.py при старте)
 VOICES = [["ru-RU-DmitryNeural", "Дмитрий — мужской"], ["ru-RU-SvetlanaNeural", "Светлана — женский"],
           ["en-US-AndrewMultilingualNeural", "Эндрю — живой мужской"], ["en-US-AvaMultilingualNeural", "Ава — живой женский"],
-          ["en-US-BrianMultilingualNeural", "Брайан — спокойный мужской"]]
+          ["en-US-BrianMultilingualNeural", "Брайан — спокойный мужской"],
+          ["st_6", "Борис — низкий мужской, без интернета"], ["st_8", "Тимур — живой мужской, без интернета"], ["st_2", "Соня — мягкий женский, без интернета"], ["st_4", "Марта — спокойный женский, без интернета"]]
 IDLE_FREE = 300                   # секунд без речи — процесс распознавания выключается и отдаёт память
 
 # ---------------------------------------------------------------------------- речь: отдельный процесс в Python студии
 
 VOICE_PY = r'''"""Уши и голос Джарвиса: читает задания строками JSON из stdin, отвечает строками JSON в stdout."""
 import asyncio, json, os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.stdin.reconfigure(encoding="utf-8"); sys.stdout.reconfigure(encoding="utf-8")
 M = {"m": None}
 def model(name):
@@ -54,8 +56,18 @@ for line in sys.stdin:
                 condition_on_previous_text=False, initial_prompt=j.get("hint") or None)
             r["text"] = " ".join(s.text.strip() for s in segs if s.no_speech_prob < 0.7).strip()
         elif j["op"] == "tts":
-            import edge_tts
-            asyncio.run(asyncio.wait_for(edge_tts.Communicate(j["text"], j["voice"], rate="+8%").save(j["out"]), 20))
+            v = j["voice"]
+            try:
+                if v.startswith("st_"):
+                    raise LookupError
+                import edge_tts
+                asyncio.run(asyncio.wait_for(edge_tts.Communicate(j["text"], v, rate="+8%").save(j["out"]), 15))
+            except Exception as e:                       # студийный голос со склада: выбран или Microsoft не ответил
+                import contextlib, tts
+                if not tts.st_ready():
+                    raise RuntimeError("голос Microsoft не ответил, а студийные голоса не установлены" if not v.startswith("st_") else "студийные голоса не установлены") from e
+                with contextlib.redirect_stdout(sys.stderr):
+                    tts.say(j["text"], v if v.startswith("st_") else "st_2" if any(x in v for x in ("Svetlana", "Ava")) else "st_6", j["out"], rate="+5%")
     except Exception as e:
         r = {"id": j.get("id"), "ok": False, "err": f"{type(e).__name__}: {e}"[:300]}
     print(json.dumps(r, ensure_ascii=False), flush=True)

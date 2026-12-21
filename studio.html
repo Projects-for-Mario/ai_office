@@ -1029,9 +1029,10 @@ async function viewVoices(id){
   $('#view').innerHTML = `<div class="row" style="justify-content:space-between"><h2>🎧 Голоса · ${esc(d.ws.emoji)} ${esc(d.ws.name)}</h2><button class="btn" onclick="go('ws/${id}')">← К роликам</button></div>
     ${st.voices === undefined ? '<div class="card" style="border-color:#ffb86b">⏳ Офис ещё не перезапустился на новой версии — подбор голосов заработает через несколько минут.</div>' : ''}
     <div class="card" style="margin-top:10px"><b style="font-size:16px">Голоса персонажей сейчас</b>
-      <div style="margin-top:6px;display:grid;gap:4px">${cur || '<span class="muted">не выбраны — цех подбирает сам (обычно Дмитрий со сдвигом тона)</span>'}</div></div>
+      <div style="margin-top:6px;display:grid;gap:4px">${cur || '<span class="muted">не выбраны — цех сам даёт каждому герою свой голос</span>'}</div></div>
     <div class="card" style="margin-top:12px"><b style="font-size:16px">Движки озвучки</b>
       <div style="display:grid;gap:6px;margin-top:6px">
+        <div>🎙 Студийные голоса на компьютере, 10 штук — ${(st.voices || []).some(v => v.id.startsWith('st_')) ? '<span class="ok-dot" style="font-weight:400">работают</span>' : '<a href="#tools">установить на Складе</a>'}</div>
         <div>🆓 Microsoft (обычные и многоязычные) — <span style="color:var(--ok)">работают</span></div>
         <div>🧬 Chatterbox — живая подача с эмоциями на видеокарте${st.gpu ? ' (' + esc(st.gpu) + ')' : ''} — ${st.chatterbox ? '<span style="color:#55efc4">установлен</span>' : st.gpu ? '<span style="color:#ffb86b">ставится сам в фоне (~6 ГБ)</span>' : 'нужна видеокарта NVIDIA'}</div>
         <div>⭐ ElevenLabs — самый естественный голос (платно, есть бесплатный лимит) — ${st.eleven ? '<span style="color:var(--ok)">ключ введён</span> <button class="btn ghost" onclick="elKey(\'\')">убрать ключ</button>' : `<input type="password" id="elKey" placeholder="ключ API с elevenlabs.io → Profile → API keys" style="width:320px" autocomplete="off"> <button class="btn" onclick="elKey($('#elKey').value)">Сохранить</button>`}</div>
@@ -1043,7 +1044,7 @@ async function viewVoices(id){
       <div class="row" style="gap:8px;margin-top:6px"><button class="btn go" ${st.busy ? 'disabled' : ''} onclick="voiceTest('${id}')">🎙 Озвучить всеми голосами</button>
         <span class="muted">${st.busy ? `⏳ озвучиваю… ${st.done || 0} из ${st.total || ''}` : st.err ? '⚠️ ' + esc(st.err) : 'Все голоса проходят студийную обработку: чистка, ровная громкость'}</span></div></div>
     <div class="card" style="margin-top:12px"><b style="font-size:16px">2. Послушай и выбери</b>
-      <div class="muted">«Многоязычные» голоса — новые, интонация у них живее. Скорость: +0% обычно, +10% бодрее.</div>
+      <div class="muted">Студийные работают без интернета и играют эмоции, «многоязычные» — голоса Microsoft с живой интонацией. Скорость: +0% обычно, +10% бодрее.</div>
       <div style="display:grid;gap:8px;margin-top:10px">${(st.voices || []).map(v => `<div class="row" style="gap:10px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);border-radius:10px;padding:8px 10px">
         <b style="min-width:300px">${esc(v.name)}</b>
         ${v.ok ? `<audio controls preload="none" src="/api/ws/vt?ws=${id}&f=${encodeURIComponent(v.id)}&t=${esc(st.text || '').length}" style="height:34px"></audio>` : `<span class="muted">${st.busy ? '⏳' : '— ещё не озвучен'}</span>`}

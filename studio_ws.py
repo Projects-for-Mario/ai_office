@@ -1624,6 +1624,9 @@ def voice_test(wid: str, text: str):
                                errors="replace", timeout=600, creationflags=NOWIN)
             if r.returncode != 0:
                 st["err"] = (r.stderr or "").strip().splitlines()[-1][:200] if r.stderr else "не получилось"
+            elif "⚠" in (r.stdout or ""):          # сказано запасным голосом — на пробе это обман: пусть будет видно, что голос недоступен
+                (d / f"{v}.mp3").unlink(missing_ok=True)
+                st["err"] = "часть голосов сейчас недоступна (Microsoft не отвечает) — выбери студийный"
         except Exception as e:
             st["err"] = str(e)[:200]
         st["done"] += 1

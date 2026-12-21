@@ -473,7 +473,7 @@ async function viewWs(id){
 function wsFilter(id, i){ WS_FILTER[id] = WS_FILTER[id] === i ? null : i; clearInterval(timer); viewWs(id); }
 async function wsAct(ws, action, id, text){
   const r = await post('/api/ws/action', { ws, id: id || '', action, text: text || '' }); toast(r.msg); await load();
-  if (id && ['approve', 'redo', 'back', 'skip', 'retry', 'publish_now', 'delete'].includes(action)) { closeItem(); return; }  // замечание отправлено — возвращаемся к доске
+  if (id && ['approve', 'redo', 'back', 'skip', 'retry', 'restart', 'publish_now', 'delete'].includes(action)) { closeItem(); return; }  // замечание отправлено — возвращаемся к доске
   if (CURITEM && id) openItem(ws, id); else route();
 }
 
@@ -724,6 +724,8 @@ async function openItem(ws, id){
   if (!it) return;
   const s = w.stages[it.stage] || {};
   const vids = files.filter(f => /\.(mp4|webm|mov)$/i.test(f.f) && !f.f.startsWith('input/')).sort((a, b) => (/^final/.test(b.f) - /^final/.test(a.f)));
+  const nxt = w.stages[it.stage + 1], needVid = (s.type || 'ai') === 'ai' && ((nxt && nxt.type === 'publish') || /final\.mp4/.test(s.do || ''));
+  const noVid = needVid && ['review', 'owner'].includes(it.status) && !files.some(f => /^final[^/]*\.mp4$/i.test(f.f));
   const auds = files.filter(f => /\.(mp3|wav|m4a)$/i.test(f.f)).slice(0, 12);
   const imgs = files.filter(f => /\.(png|jpe?g|webp)$/i.test(f.f)).slice(0, 12);
   const chars = files.filter(f => /\.(png|webp)$/i.test(f.f) && /char|персонаж|hero/i.test(f.f)).slice(0, 16);
@@ -741,12 +743,14 @@ async function openItem(ws, id){
       ${aiPick('it_ai', it.ai, w.ai && w.ai.engine ? 'Как в цехе — ' + aiLabel(w.ai) : 'Как в цехе (основной ИИ офиса)')}
       <div class="row" style="margin-top:8px"><button class="btn" onclick="itemAi('${ws}','${id}')">💾 Сохранить ИИ ролика</button><span class="muted" style="font-size:12.5px">Действует со следующего этапа.</span></div></details>
     ${vids.length ? `<video controls preload="metadata" src="${url(vids[0].f)}"></video><div class="files">${vids.map(v => `<a href="${url(v.f)}" target="_blank">🎞 ${esc(v.f)}</a>`).join('')}</div>`
+      : noVid ? `<p style="margin:10px 0;color:var(--warn)">⚠️ Этап «${esc(s.name)}» должен был сделать видео, но файла final.mp4 нет — одобрять нечего. Нажми «🔁 Повторить этап» ниже, а если и прошлые этапы не оставили файлов (в «Файлах ролика» пусто) — «⏮ Начать ролик заново».</p>`
       : `<p class="muted" style="margin:10px 0">Готового видео пока нет — сотрудник ещё работает над этим этапом.</p>`}
     <div style="background:${['review', 'owner'].includes(st) ? '#2f2a4d' : 'var(--card2)'};border:1px solid ${['review', 'owner'].includes(st) ? 'var(--accent)' : 'var(--line)'};border-radius:13px;padding:12px 14px;margin-top:12px">
       <label style="margin-top:0">✍️ Что поправить? Напиши замечание сотруднику</label>
       <textarea id="cmt" placeholder="Например: «на последних кадрах звук взрыва искажён — убери искажение», «голос ниже и медленнее», «субтитры крупнее», «концовку смешнее»"></textarea>
       <div class="row" style="margin-top:10px">
-        ${['review', 'owner'].includes(st) ? `<button class="btn ok" onclick="wsAct('${ws}','approve','${id}',$('#cmt').value)">✅ Одобрить</button>` : ''}
+        ${['review', 'owner'].includes(st) && !noVid ? `<button class="btn ok" onclick="wsAct('${ws}','approve','${id}',$('#cmt').value)">✅ Одобрить</button>` : ''}
+        ${noVid ? `<button class="btn ok" onclick="wsAct('${ws}','retry','${id}')" title="Этап должен был сделать видео, но его нет — сотрудник сделает этап заново">🔁 Повторить этап</button><button class="btn" onclick="if(confirm('Начать этот ролик с первого этапа? Задание и замечания сохранятся.'))wsAct('${ws}','restart','${id}')" title="Если и прошлые этапы не оставили файлов — сделать ролик с самого начала">⏮ Начать ролик заново</button>` : ''}
         <button class="btn go" onclick="sendRework('${ws}','${id}')" title="Напиши замечание выше — сотрудник переделает ролик с учётом него">✍️ Отправить на переделку</button>
       </div>
       <div class="muted" style="margin-top:8px">💡 Напиши выше, что поправить, и нажми «Отправить на переделку» — ${esc(s.who || 'сотрудник')} переделает ролик с учётом замечания.</div>

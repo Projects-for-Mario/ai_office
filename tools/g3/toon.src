@@ -2144,7 +2144,12 @@ def cover(film, t, text, out):
     """Обложка: самый яркий кадр без субтитров + крупный крючок в 1–3 строки."""
     f = dict(film, subs=False, hook=None, scenes=[dict(s, fx=[x for x in s.get("fx") or [] if x["type"] not in ("boom", "flash")]) for s in film["scenes"]])
     s = Painter(f).draw(t)
-    c = s.getCanvas()
+    cover_text(s.getCanvas(), text)
+    save_png(s, out)
+    print(f"обложка: {out}")
+
+
+def cover_text(c, text):
     rows, cur, size = [], "", 190
     words = (text or "").upper().split()
     while words and size > 90 and max(text_w(w, size) for w in words) > 960:
@@ -2161,8 +2166,6 @@ def cover(film, t, text, out):
             [skia.Point(0, top - size * 1.6), skia.Point(0, top + size)], [C4("#0c0618", 0), C4("#0c0618", .62)])))
         for i, q in enumerate(rows):
             text_out(c, q, W / 2, top + i * size * 1.02, size, "#ffe14d" if i == len(rows) - 1 else "#ffffff", 20)
-    save_png(s, out)
-    print(f"обложка: {out}")
 
 
 def chars_sheet(film, out):

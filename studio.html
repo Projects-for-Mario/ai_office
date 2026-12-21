@@ -234,7 +234,7 @@ function viewHome(){
           </div>
         </div>
       </div>`;
-    timer = setInterval(async () => { if (!location.hash.slice(1) && !clipOpen()) { await load(); if (!document.querySelector('.modal.open') && (S.workshops.length || S.agents.length)) viewHome(); } }, 8000);
+    clearInterval(timer); timer = setInterval(async () => { if (!location.hash.slice(1) && !clipOpen()) { await load(); if (!document.querySelector('.modal.open') && (S.workshops.length || S.agents.length)) viewHome(); } }, 8000);
     return;
   }
   $('#view').innerHTML = `
@@ -263,7 +263,7 @@ function viewHome(){
       <div class="grid">${S.agents.map(a => `
       <div class="card"><div class="ws-h"><span class="em">${a.type === 'rehab' ? '📺' : '😂'}</span><div style="flex:1"><b style="font-size:16px">${esc(a.name)}</b><div class="muted">${a.instagram ? '@' + esc(a.instagram) : 'канал'}</div></div></div>
       <div class="row" style="margin-top:12px"><button class="btn go" onclick="panel('agent:${a.id}:overview')">📂 Открыть</button><button class="btn" onclick="panel('instagram:${a.id}')">📸 Instagram</button><button class="btn" onclick="panel('tiktok:${a.id}')">🎵 TikTok</button><button class="btn" onclick="panel('youtube:${a.id}')">▶ YouTube</button><button class="btn" onclick="clipToggle('${a.id}')">🎬 Нарезки</button></div><div id="clip-${a.id}" style="display:none;margin-top:12px"></div></div>`).join('')}</div>` : ''}`;
-  timer = setInterval(async () => { if (!location.hash.slice(1) && !clipOpen()) { await load(); if (!document.querySelector('.modal.open')) viewHome(); } }, 8000);
+  clearInterval(timer); timer = setInterval(async () => { if (!location.hash.slice(1) && !clipOpen()) { await load(); if (!document.querySelector('.modal.open')) viewHome(); } }, 8000);
 }
 // каналы (старые агенты) — их пульт /classic во встроенном окне, но с тем же боковым меню, что у цехов
 function viewChannel(g){
@@ -468,7 +468,7 @@ async function viewWs(id){
   const V = $('#view');                     // ничего не поменялось — не перерисовываем страницу (раньше всё мигало раз в 10 с)
   if (V.dataset.v !== 'ws/' + id || V._html !== VH) { V.innerHTML = VH; V._html = VH; V.dataset.v = 'ws/' + id; }
   ideasBox(id);
-  timer = setInterval(() => { if (location.hash === '#ws/' + id && !document.querySelector('.modal.open') && !$('#newBox').innerHTML && !ideasBusy()) viewWs(id); }, 10000);
+  clearInterval(timer); timer = setInterval(() => { if (location.hash === '#ws/' + id && !document.querySelector('.modal.open') && !$('#newBox').innerHTML && !ideasBusy()) viewWs(id); }, 10000);
 }
 function wsFilter(id, i){ WS_FILTER[id] = WS_FILTER[id] === i ? null : i; clearInterval(timer); viewWs(id); }
 async function wsAct(ws, action, id, text){

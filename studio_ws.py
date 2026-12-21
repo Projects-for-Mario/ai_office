@@ -745,12 +745,15 @@ try:
             res["text"] = str(d.get("response", "") if res["ok"] else d["error"])
         elif parse.startswith("file:"):
             f = Path(parse[5:])
-            res["text"] = f.read_text(encoding="utf-8", errors="replace") if f.exists() else (r.stdout or r.stderr or "")[-4000:]
+            res["text"] = f.read_text(encoding="utf-8", errors="replace").strip() if f.exists() else ""
             res["ok"] = r.returncode == 0
+            if not res["ok"] or not res["text"]:    # ошибка (например, лимит ChatGPT) пишется в stderr — не теряем её
+                tail = ((r.stderr or "")[-3000:] + "\n" + (r.stdout or "")[-1500:]).strip()
+                res["text"] = (res["text"] + "\n\n" + tail).strip()
         else:
             raise ValueError
     except Exception:
-        res["text"] = (r.stdout or r.stderr or "")[-4000:]
+        res["text"] = ((r.stdout or "")[-3000:] + "\n" + (r.stderr or "")[-3000:]).strip()
         res["ok"] = r.returncode == 0
 except subprocess.TimeoutExpired:
     res["text"] = "Этап не уложился во время и был остановлен"
@@ -2317,6 +2320,7 @@ def start_stage(w: dict, it: dict):
     si = it["stage"]
     it.pop("retry_at", None)
     it.pop("limit_requeued", None)
+    it.pop("empty_requeued", None)
     if (it.get("error") or "").startswith("ИИ упёрся в лимит"):
         it["error"] = ""
     d = item_dir(w["id"], it["id"])
@@ -2371,6 +2375,8 @@ def check_stage_result(w: dict, it: dict, res: dict) -> dict:
     if not res.get("ok"):
         return res
     si, text = it["stage"], (res.get("text") or "")
+    if len(text) < 1500 and _LIMIT_HARD_RX.search(text):
+        return dict(res, ok=False)                # ИИ вернул «успех», но на деле упёрся в лимит — ждём сброса
     if _NO_ACCESS_RX.search(text):
         return dict(res, ok=False, text=text + "\n\nИИ не получил доступ к папке ролика (запрос разрешения не прошёл) — файлы не созданы. "
                     "Если это ChatGPT (Codex) — обнови офис: в новой версии Codex работает в папке ролика без запросов разрешения.")
@@ -2418,7 +2424,7 @@ def finish_stage(w: dict, it: dict, res: dict):
     lim = None if res.get("ok") else _limit_reset(text)
     if lim:
         it["limit_waits"] = it.get("limit_waits", 0) + 1
-        if it["limit_waits"] > 6:
+        if it["limit_waits"] > 12:
             # этап слишком долго не проходит (лимиты ИИ или нехватка памяти) — не крутим бесконечно, зовём владельца
             it["status"], it["error"] = "failed", "этап долго не проходит (лимиты ИИ или мало памяти) — нужна твоя проверка"
             it.pop("retry_at", None)
@@ -2454,31 +2460,66 @@ def finish_stage(w: dict, it: dict, res: dict):
     item_save(w["id"], it)
 
 
-_LIMIT_RX = re.compile(r"(usage limit|hit your (?:usage |session |weekly )?limit|limit reached|rate.?limit|5-hour limit|out of (?:extra )?usage)", re.I)
+_LIMIT_RX = re.compile(r"(usage.limit|hit your (?:usage |session |weekly |daily )?limit|limit reached|rate.?limit|5-hour limit|"
+                       r"out of (?:extra )?usage|usage_limit_reached|usage_not_included|insufficient_quota|quota.exceeded|"
+                       r"exceeded (?:your )?(?:current )?quota|resource.exhausted|too many requests|(?:status|code|http)\W{0,3}429\b|exceeded retry limit|"
+                       r"out of credits|credits? (?:are )?depleted|credit limit|spend.limit)", re.I)
+# Короткие сообщения «упёрся в лимит», когда ИИ всё же вернул код успеха (бывает у Codex/Gemini)
+_LIMIT_HARD_RX = re.compile(r"(hit your (?:usage |session |weekly |daily )?limit|usage limit reached|usage_limit_reached|"
+                            r"insufficient_quota|quota exceeded|resource_exhausted|out of credits)", re.I)
+_MON = {m: i + 1 for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"))}
+
+
+def _hm(h: int, mi: int, ap: str):
+    ap = (ap or "").lower().replace(".", "")
+    if ap == "pm" and h < 12:
+        h += 12
+    if ap == "am" and h == 12:
+        h = 0
+    return (h, mi) if h < 24 and mi < 60 else None
 
 
 def _limit_reset(text: str):
-    """Если этап упал из‑за лимита подписки ИИ — вернуть время, когда пробовать снова, иначе None."""
+    """Если этап упал из‑за лимита подписки ИИ (Claude, ChatGPT/Codex, Gemini…) — вернуть время, когда пробовать снова, иначе None."""
     if not text or not _LIMIT_RX.search(text):
         return None
     nowd = dt.datetime.now()
-    m = re.search(r"resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", text, re.I)
+    pad = dt.timedelta(minutes=2)
+    # «try again in 2 days 3 hours 15 minutes» / «retry in 45s» / «через 3 ч»
+    m = re.search(r"(?:try again|retry|resets?)\s+in\s+((?:\d+(?:\.\d+)?\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b[\s,and]*)+)", text, re.I)
     if m:
-        h, mi, ap = int(m.group(1)), int(m.group(2) or 0), (m.group(3) or "").lower()
-        if ap == "pm" and h < 12:
-            h += 12
-        if ap == "am" and h == 12:
-            h = 0
-        if h < 24 and mi < 60:
-            t = nowd.replace(hour=h, minute=mi, second=0, microsecond=0)
-            if t <= nowd:
-                t += dt.timedelta(days=1)
-            return t + dt.timedelta(minutes=2)
-    m = re.search(r"\|(\d{10})\b", text)          # формат «limit reached|<unix-время>»
+        sec = 0.0
+        for n, u in re.findall(r"(\d+(?:\.\d+)?)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b", m.group(1), re.I):
+            u = u.lower()
+            sec += float(n) * (86400 if u.startswith("d") else 3600 if u.startswith("h") else 60 if u.startswith("m") else 1)
+        if sec > 0:
+            return nowd + dt.timedelta(seconds=max(sec, 600)) + pad     # не дёргаем ИИ чаще раза в 10 минут
+    # «try again at Dec 23rd, 2026 5:12 PM» / «try again at 5:12 PM» / «resets at 3pm» / «resets 14:30»
+    m = re.search(r"(?:try again|resets?|available again)\s+(?:at|on|after)?\s*"
+                  r"(?:(?:[A-Za-z]{3,9},?\s+)?([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s*(\d{4})?,?\s*(?:at\s+)?)?"
+                  r"(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?", text, re.I)
+    if m and (m.group(5) or m.group(6) or m.group(1)):
+        hm = _hm(int(m.group(4)), int(m.group(5) or 0), m.group(6))
+        mon = _MON.get((m.group(1) or "").lower()[:3])
+        if hm:
+            try:
+                if mon:
+                    t = dt.datetime(int(m.group(3) or nowd.year), mon, int(m.group(2)), hm[0], hm[1])
+                    if t < nowd - dt.timedelta(days=200):
+                        t = t.replace(year=t.year + 1)
+                else:
+                    t = nowd.replace(hour=hm[0], minute=hm[1], second=0, microsecond=0)
+                    if t <= nowd:
+                        t += dt.timedelta(days=1)
+                if t > nowd:
+                    return t + pad
+            except ValueError:
+                pass
+    m = re.search(r"(?:\||resets?_at\"?\s*[:=]\s*\"?)(\d{10})\b", text)          # «limit reached|<unix-время>» / "resets_at": <unix>
     if m:
         t = dt.datetime.fromtimestamp(int(m.group(1)))
         if t > nowd:
-            return t + dt.timedelta(minutes=2)
+            return t + pad
     return nowd + dt.timedelta(minutes=30)
 
 
@@ -2489,6 +2530,7 @@ def advance(w: dict, it: dict):
     it["limit_waits"] = 0
     it.pop("retry_at", None)
     it.pop("limit_requeued", None)
+    it.pop("empty_requeued", None)
     it.pop("mem_waits", None)
     it.pop("mem_noted", None)
     if it["stage"] >= len(w["stages"]):
@@ -2840,6 +2882,10 @@ def tick():
                     lim = dt.datetime.now()
                 it.update(status="queued", tries=0, limit_requeued=1, retry_at=lim.isoformat(timespec="minutes"),
                           error=f"ИИ упёрся в лимит подписки — продолжу сам после {lim:%H:%M}")
+                item_save(w["id"], it)
+            elif stt == "failed" and not it.get("empty_requeued") and (it.get("error") or "").strip() in ("", "этап не получился"):
+                # ИИ упал молча (раньше так терялось сообщение о лимите ChatGPT) — один раз пробуем снова сами
+                it.update(status="queued", tries=1, empty_requeued=1, error="ИИ ничего не ответил — пробую этап ещё раз")
                 item_save(w["id"], it)
             elif stt == "queued" and w.get("active", True):
                 if it.get("retry_at") and it["retry_at"] > dt.datetime.now().isoformat(timespec="minutes"):

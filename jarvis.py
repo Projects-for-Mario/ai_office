@@ -138,7 +138,7 @@ def stop_all():
 
 def _first_run() -> bool:
     try:
-        return not any((Path.home() / ".cache" / "huggingface" / "hub").glob("models--*faster-whisper-small"))
+        return not any((Path.home() / ".cache" / "huggingface" / "hub").glob("models--*faster-whisper-small/snapshots/*/model.bin"))
     except OSError:
         return False
 
@@ -154,7 +154,8 @@ def listen(wav: bytes) -> dict:
     finally:
         src.unlink(missing_ok=True)
     if not r.get("ok"):
-        return {"ok": False, "msg": "Не расслышал: " + r.get("err", "?")}
+        why = "модель распознавания речи не скачалась — проверь интернет и повтори" if first else r.get("err", "?")
+        return {"ok": False, "msg": "Не расслышал: " + why}
     t = r.get("text", "").strip()
     if re.search(r"субтитр|продолжение следует|dimatorzok|спасибо за просмотр", t, re.I):   # whisper так «слышит» тишину
         t = ""

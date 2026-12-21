@@ -365,7 +365,9 @@ def _kill_tree(pid: int):
             pass
 
 
-_LIMIT_RX = re.compile(r"(usage limit|hit your (?:usage |session |weekly )?limit|limit reached|rate.?limit|5-hour limit|out of (?:extra )?usage|quota exceeded)", re.I)
+_LIMIT_RX = re.compile(r"(usage.limit|hit your (?:usage |session |weekly |daily )?limit|limit reached|rate.?limit|5-hour limit|"
+                       r"out of (?:extra )?usage|usage_limit_reached|usage_not_included|insufficient_quota|quota.exceeded|"
+                       r"exceeded (?:your )?(?:current )?quota|resource.exhausted|too many requests|exceeded retry limit|out of credits)", re.I)
 LIMITED: dict[str, float] = {}      # агент → до какого времени не трогаем (упёрся в лимит)
 
 

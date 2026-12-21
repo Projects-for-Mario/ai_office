@@ -1116,7 +1116,7 @@ def ws_update(wid: str, patch: dict) -> str:
             who = str(who).strip()[:40]
             if not x:
                 vs.pop(who, None)
-            elif who and re.fullmatch(r"(cb_)?[a-z]{2}-[A-Z]{2}-\w+Neural|el_[A-Za-z0-9]{10,40}|oa_[a-z]{2,12}", str(x.get("voice", ""))):
+            elif who and re.fullmatch(r"st_[0-9]|(cb_)?[a-z]{2}-[A-Z]{2}-\w+Neural|el_[A-Za-z0-9]{10,40}|oa_[a-z]{2,12}", str(x.get("voice", ""))):
                 vs[who] = {"voice": x["voice"], "rate": re.sub(r"[^\d+\-%]", "", str(x.get("rate") or "+0%"))[:5] or "+0%"}
                 if x["voice"].startswith("cb_"):      # образец тембра для Chatterbox храним в цехе (проба может смениться)
                     src = vt_dir(w["id"]) / f"{x['voice'][3:]}.mp3"

@@ -679,6 +679,17 @@ def name_of(tid):
     return next((t["name"].split(" (")[0].split(" — ")[0] for t in W.builtin_tools() if t["id"] == tid), tid)
 
 
+def room(tid: str):
+    """Хватит ли места: переполненный диск остановил бы весь офис"""
+    m = re.search(r"([\d.]+)\s*(ГБ|МБ)", RECIPES[tid][2])
+    try:
+        need, free = (float(m[1]) * (1024 if m[2] == "ГБ" else 1) * 1.3 + 500 if m else 0), shutil.disk_usage(W.TOOLS if W.TOOLS.exists() else Path.home()).free / 1048576
+    except OSError:
+        return
+    if m and free < need:
+        raise Fail(f"мало места на диске: нужно {need / 1024:.1f} ГБ, свободно {free / 1024:.1f} ГБ")
+
+
 def work():
     """Очередь: по одной установке, чтобы они не мешали друг другу; после каждой — проверка"""
     while True:
@@ -690,7 +701,7 @@ def work():
         inst, chk, _ = RECIPES[tid]; j = Job(tid)
         try:
             if inst and not only_check:
-                j.say("начинаю установку…"); inst(j)
+                room(tid); j.say("начинаю установку…"); inst(j)
             j.say("проверяю в работе…"); m = chk(); db_set(tid, ok=True, msg=m, at=W.now()); j.say(m, "ok")
             if tid in ("blender", "real3d"):
                 for t in ("blender", "real3d"):
@@ -795,11 +806,16 @@ def lack(w: dict, tools: list[dict] | None = None) -> list[dict]:
     return out
 
 
-def for_shop(w: dict) -> list[str]:
-    """Цех создан или изменён: недостающее — в начало очереди установки, не дожидаясь первого ролика"""
+def for_shop(w: dict, had=()) -> list[str]:
+    """Цех создан или изменён: недостающее — в начало очереди установки, не дожидаясь первого ролика.
+    Список запоминаем в цехе (kit): ждут установку и повторяют её только такие цеха, а работавшие до этого идут как шли.
+    had — что цеху было нужно до правки: без этого он уже работал, из-за сохранения настроек не ставим."""
     d = db()                                                          # сломанное чиним не чаще раза в час: настройки цеха сохраняют часто
-    todo = [x["id"] for x in lack(w) if x["auto"] and (x["state"] == "none" or x["state"] == "bad" and (d.get(x["id"]) or {}).get("try", 0) < time.time() - 3600)]
+    todo = [x["id"] for x in lack(w) if x["auto"] and x["id"] not in had and (x["state"] == "none" or x["state"] == "bad" and (d.get(x["id"]) or {}).get("try", 0) < time.time() - 3600)]
     if todo:
+        with W.LOCK:
+            cur = W.ws_get(w["id"]) or w
+            w["kit"] = cur["kit"] = list(dict.fromkeys([*(cur.get("kit") or []), *todo])); w["kit_at"] = cur["kit_at"] = int(time.time()); W.ws_save(cur)
         for t in todo:
             db_set(t, **{"try": time.time()})
         W.log(f"склад: цеху «{w.get('name')}» ставлю — " + ", ".join(name_of(t) for t in todo))
@@ -810,13 +826,13 @@ def for_shop(w: dict) -> list[str]:
 
 
 def wait(w: dict, s: dict) -> bool:
-    """Этапу нужен инструмент, который прямо сейчас ставится. Не поставился — цех не держим, работаем без него."""
-    going = {t for t, j in list(JOBS.items()) if j.get("state") in ("queue", "work") and any(q == (t, False) for q in QUEUE) or j.get("state") == "work"}
-    if not going or s.get("type", "ai") != "ai":
+    """Этапу нового цеха нужен инструмент, который прямо сейчас ставится. Не поставился или ставится дольше часа — цех не держим, работаем без него."""
+    going = {t for t in w.get("kit") or [] if (JOBS.get(t) or {}).get("state") in ("queue", "work") and (t, True) not in QUEUE}
+    if not going or w.get("kit_at", 0) < time.time() - 3600 or s.get("type", "ai") != "ai":
         return False
-    T = {t["id"]: t["ok"] for t in W.builtin_tools() if t["id"] in going}
-    kind, need = W.stage_kind(s), [t for t in needs(w) if t in going and not T.get(t)]      # переустановка рабочего инструмента цех не держит
-    return any(not kind or not W.ROUTE.get(t, ("",))[0] or kind in W.ROUTE[t][0].split() for t in need)
+    ok = {t["id"] for t in W.builtin_tools() if t["ok"]}               # переустановка рабочего инструмента цех не держит
+    kind = W.stage_kind(s)
+    return any(not kind or not W.ROUTE.get(t, ("",))[0] or kind in W.ROUTE[t][0].split() for t in going - ok)
 
 
 def tell(tid: str, why: str):
@@ -840,12 +856,15 @@ def more_text() -> str:
 
 
 def auto():
-    """Раз в сутки сами доставляем то, без чего цеха не работают, и то, что нужно созданным цехам"""
+    """Раз в сутки сами доставляем то, без чего цеха не работают, и то, что не встало при создании цеха"""
     if RUN["on"] or W.STATE["setup"].startswith("⏳") or not W.studio_py().exists() or RUN.get("auto_at", 0) > time.time() - 600:
         return
     RUN["auto_at"] = time.time(); d = db(); fresh = time.time() - 86400; T = {t["id"]: t for t in W.builtin_tools()}; need = [t for t in BASIC if not T[t]["ok"]]
-    for w in W.ws_list():
-        need += [t for t in needs(w) if t not in need and t in T and not T[t]["ok"] and RECIPES[t][0] and not (t == "voice_clone" and not W.gpu_info().get("nvidia"))] if w.get("active", True) else []
+    shops = [w for w in W.ws_list() if w.get("active", True)]
+    if not T["blender"]["ok"] and any(W.style_engine(w) in ("blender", "real") or W._blender_stages(w) for w in shops):
+        need.append("blender")
+    need += [t for w in shops for t in w.get("kit") or [] if t in T and not T[t]["ok"] and t not in need and RECIPES.get(t, (None,))[0]]      # не встало при создании цеха — пробуем ещё
+    need = list(dict.fromkeys(need))
     need = [t for t in need if (d.get(t) or {}).get("try", 0) < fresh]
     for t in need:
         db_set(t, **{"try": time.time()})

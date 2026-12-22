@@ -83,6 +83,8 @@ details>summary{cursor:pointer;font-weight:650;min-height:32px}
 .imgs{display:flex;gap:8px;overflow-x:auto;margin-top:10px}.imgs img{height:120px;border-radius:12px;background:#fff2;flex:none}
 audio{width:100%;height:42px;margin-top:6px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+.cst{display:grid;grid-template-columns:auto auto 1fr;gap:4px 14px;align-items:center;font-size:13px;color:var(--muted);margin-top:11px;white-space:nowrap}
+.cst b{color:var(--txt)} .cst small{font-size:11.5px;font-weight:400;color:var(--muted)} .cst em{font-style:normal;font-size:11.5px;opacity:.85} .cst u{grid-column:2/-1;text-decoration:none;white-space:normal}
 </style>
 </head>
 <body>
@@ -94,7 +96,7 @@ audio{width:100%;height:42px;margin-top:6px}
 <div id="toast" role="status"></div>
 <div id="sh" onclick="if(event.target===this)shut()"><div id="shb"></div></div>
 <div id="offs"><div><div style="font-size:56px" id="ofi">💤</div><h2 style="font-size:23px;margin:12px 0" id="oft"></h2><p class="m" id="ofd"></p><button class="btn p w" style="margin-top:18px;min-height:56px;font-size:18px" id="ofb" onclick="offStart(this)">▶ Включить офис</button></div></div>
-<div id="gate"><div style="text-align:center"><div style="font-size:52px">🏭</div><h2 style="font-size:23px;margin:10px 0">Подключи телефон к офису</h2>
+<div id="gate"><div style="text-align:center"><img src="/icon.png?v=2" alt="" width="72" height="72" style="border-radius:17px"><h2 style="font-size:23px;margin:10px 0">Подключи телефон к офису</h2>
   <p class="m">На ПК: «Настройки» → «Телефон» → «Добавить телефон». Наведи камеру на QR или введи код с экрана.</p>
   <input type="text" id="code" placeholder="ABCD-2345" autocomplete="one-time-code" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="9">
   <button class="btn p w" style="margin-top:14px" onclick="doPair($('#code').value)">Подключить</button>
@@ -115,6 +117,10 @@ if (/iPhone|iPod/.test(navigator.userAgent) && navigator.standalone === true && 
 }
 // ---------- вход: токен живёт в телефоне; если страница открыта по постоянному адресу — хранит его внешняя страница
 const store = { get() { try { return localStorage.getItem("tok") || ""; } catch { return ""; } }, set(t) { try { t ? localStorage.setItem("tok", t) : localStorage.removeItem("tok"); } catch {} } };
+// приметы телефона (без личных данных): офис по ним понимает, что это тот же телефон, а не новый
+const SIG = [IOS ? "ios" : /Android/.test(navigator.userAgent) ? "android" : "web", Math.min(screen.width, screen.height) + "x" + Math.max(screen.width, screen.height), devicePixelRatio, ((navigator.userAgent.match(/Android [\d.]+; ([^;)]+)/) || [])[1] || "").trim().replace(/\s+/g, "-")].join("|");
+const PID = (() => { try { let p = localStorage.getItem("pid"); if (!p) { p = [...crypto.getRandomValues(new Uint8Array(12))].map(x => x.toString(16).padStart(2, "0")).join(""); localStorage.setItem("pid", p); } return p; } catch { return ""; } })();
+const HD = () => ({ Authorization: "Bearer " + TOK, "X-Phone": SIG, ...(FRAMED ? { "X-Shell": "1" } : {}) });
 const up = m => { if (FRAMED && SHELL) parent.postMessage(m, SHELL); };
 function saveTok(t) { TOK = t; if (FRAMED) up({ t: "save", token: t }); else { store.set(t); history.replaceState(history.state, "", "/"); } }
 async function boot(token, code) {
@@ -134,7 +140,7 @@ function gate(on, m) { $("#gate").classList.toggle("on", on); if (m !== undefine
 async function doPair(code, quiet) {
   code = String(code || "").trim(); if (!code) return gate(true, "Введи код с экрана ПК");
   try {
-    const r = await fetch("/api/pair", { method: "POST", body: JSON.stringify({ code, name: /iPad/.test(navigator.userAgent) ? "iPad" : IOS ? "iPhone" : /Android/.test(navigator.userAgent) ? "Android" : "Браузер" }) }), j = await r.json();
+    const r = await fetch("/api/pair", { method: "POST", body: JSON.stringify({ code, sig: SIG, pid: PID, shell: FRAMED ? 1 : 0, name: /iPad/.test(navigator.userAgent) ? "iPad" : IOS ? "iPhone" : /Android/.test(navigator.userAgent) ? "Android" : "Браузер" }) }), j = await r.json();
     if (!j.token) return gate(true, j.msg || "Не получилось");
     saveTok(j.token); gate(false, ""); if (!quiet) begin();
   } catch { gate(true, "Нет связи с ПК — попробуй ещё раз"); }
@@ -151,7 +157,7 @@ let FAILN = 0;
 function online(ok) { FAILN = ok ? 0 : FAILN + 1; const l = $("#link"), off = FAILN > 1; l.className = off ? "off" : ""; l.lastElementChild.textContent = off ? "нет связи с ПК" : "ПК на связи"; if (ok) up({ t: "alive" }); }
 async function api(op, b, quiet) {
   let r;
-  try { r = await fetch("/api/" + op, { method: "POST", headers: { Authorization: "Bearer " + TOK }, body: JSON.stringify(b || {}) }); }
+  try { r = await fetch("/api/" + op, { method: "POST", headers: HD(), body: JSON.stringify(b || {}) }); }
   catch { online(false); if (!quiet) toast("Нет связи с ПК"); return null; }
   if (r.status === 401) { saveTok(""); gate(true, "Этот телефон отключён на ПК — подключи заново"); return null; }
   let j; try { j = await r.json(); } catch { online(false); if (!quiet) toast("ПК не отвечает"); return null; }
@@ -232,8 +238,10 @@ function waitCard(x) {
 async function quick(ws, id, a, b) { b.disabled = true; const r = await act(ws, id, a); b.disabled = false; if (r) toast(r.msg); LAST = ""; draw(false); }
 const vid = x => `<button class="vid" onclick="${open_(x)}"><div class="pic ${wideX(x) ? "wd" : ""}" style="${cover(x)}">${x.cv ? "" : esc(shopOf(x.ws).emoji)}<span class="pl">▶</span></div><div class="t cl" style="font-size:14.5px;margin-top:7px">${esc(x.title || "Ролик")}</div><div class="m" style="font-size:13px">${esc(shopOf(x.ws).name)}</div></button>`;
 // ---------- каналы-нарезчики: Рехаб, СМЕХОТЕРАПИЯ и другие
-const num = n => n == null ? "—" : n >= 1e6 ? (n / 1e6).toFixed(1).replace(".0", "") + " млн" : n >= 1e4 ? Math.round(n / 1e3) + " тыс." : String(n);
-const stat = c => c && c.nets && c.nets.length ? c.nets.map(n => `<div class="m" style="font-size:13px">${({ tiktok: "🎵", youtube: "▶️", instagram: "📸" })[n.net] || ""} ${[n.followers != null ? `<b style="color:var(--txt)">${num(n.followers)}</b> подп.` : "", n.last != null ? `<b style="color:var(--txt)">${num(n.last)}</b> просм. у последнего` : ""].filter(Boolean).join(" · ")}</div>`).join("") : "";
+const num = n => n == null ? "—" : n >= 1e6 ? (n / 1e6).toFixed(1).replace(".0", "").replace(".", ",") + " млн" : n >= 1e4 ? Math.round(n / 1e3) + " тыс." : String(n).replace(/\B(?=(\d{3})+$)/g, " ");
+const NIC = { tiktok: "🎵", youtube: "▶️", instagram: "📸" }, NWHY = { wait: "собираю данные…", err: "пока не получил данные, повторю сам", none: "роликов пока нет" };
+const stat = c => c && c.nets && c.nets.length ? `<div class="cst">${c.nets.some(n => !n.st) ? "<i></i><em>подписчики</em><em>последний ролик</em>" : ""}${c.nets.map(n => `<span>${NIC[n.net] || ""} ${esc(n.name)}</span>${
+  n.st ? `<u>${esc(NWHY[n.st] || "")}</u>` : `<b>${num(n.followers)}</b><b>${n.last != null ? num(n.last) + " <small>просм.</small>" : "—"}</b>`}`).join("")}</div>` : "";
 const curl = (x, more) => `/ma?a=${encodeURIComponent(x.a)}&f=${encodeURIComponent(x.name)}&t=${MT}&v=${Math.round(x.ts)}${more || ""}`;
 const chanOf = id => (HOME && (HOME.chans || []).find(c => c.id === id)) || { name: "" };
 let CLIPS = {};
@@ -267,7 +275,7 @@ function setLang(l) { try { localStorage.setItem("lang", l); } catch {} location
 const PAGE = {
   channel(f, d) {
     const s = d.shop; $("#ti").textContent = s.name;
-    put(`<div class="card"><div class="row"><div style="font-size:34px">📸</div><div class="g1"><div class="t">${esc(s.name)}</div><div class="m">${s.on ? "🟢 работает" : "⚪ остановлен"}${s.handle ? " · @" + esc(s.handle) : ""}</div>${stat(s.chan)}</div></div>
+    put(`<div class="card"><div class="row"><div style="font-size:34px">📸</div><div class="g1"><div class="t">${esc(s.name)}</div><div class="m">${s.on ? "🟢 работает" : "⚪ остановлен"}${s.handle ? " · @" + esc(s.handle) : ""}</div></div></div>${stat(s.chan)}
       <button class="btn w ${s.on ? "" : "p"}" style="margin-top:12px" onclick="CLIPS.on=null;${s.on ? "ask('Остановить канал?','Он перестанет готовить и публиковать ролики, пока не включишь снова.','Остановить',()=>chDo('stop'))" : "chDo('start')"}">${s.on ? "⏹ Остановить" : "▶ Запустить"}</button></div>
       ${[["Ждут публикации", d.items.filter(x => x.queue)], ["Остальные", d.items.filter(x => !x.queue)]].map(([n, l]) => l.length ? `<h2>${n} · ${l.length}</h2><div class="grid">${l.map(clip).join("")}</div>` : "").join("") || '<div class="empty">Готовых роликов пока нет</div>'}`, f);
   },
@@ -280,8 +288,8 @@ const PAGE = {
   },
   shops(f) {
     put(`${HOME.shops.map(s => `<button class="card" style="width:100%;text-align:left" onclick="go('shop',{ws:'${esc(s.id)}',title:'Цех'})"><div class="row"><div style="font-size:32px">${esc(s.emoji)}</div><div class="g1"><div class="t">${esc(s.name)}</div>
-      <div class="m">${s.active ? "" : "⏸ на паузе · "}в работе ${s.working} · в очереди ${s.queued} · готово ${s.done}</div>${stat(s.chan)}</div>${s.review ? `<span class="pill review">✋ ${s.review}</span>` : s.failed ? `<span class="pill failed">! ${s.failed}</span>` : '<span class="m">›</span>'}</div></button>`).join("")}${(HOME.chans || []).map(c => `<button class="card" style="width:100%;text-align:left" onclick="go('channel',{a:'${esc(c.id)}',title:'Канал'})"><div class="row"><div style="font-size:32px">📸</div><div class="g1"><div class="t">${esc(c.name)}</div>
-      <div class="m">${c.on ? "🟢 работает" : "⚪ остановлен"} · готовых роликов ${c.ready}</div>${stat(c.chan)}</div><span class="m">›</span></div></button>`).join("")}${HOME.shops.length + (HOME.chans || []).length ? "" : '<div class="empty">Цехов пока нет</div>'}
+      <div class="m">${s.active ? "" : "⏸ на паузе · "}в работе ${s.working} · в очереди ${s.queued} · готово ${s.done}</div></div>${s.review ? `<span class="pill review">✋ ${s.review}</span>` : s.failed ? `<span class="pill failed">! ${s.failed}</span>` : '<span class="m">›</span>'}</div>${stat(s.chan)}</button>`).join("")}${(HOME.chans || []).map(c => `<button class="card" style="width:100%;text-align:left" onclick="go('channel',{a:'${esc(c.id)}',title:'Канал'})"><div class="row"><div style="font-size:32px">📸</div><div class="g1"><div class="t">${esc(c.name)}</div>
+      <div class="m">${c.on ? "🟢 работает" : "⚪ остановлен"} · готовых роликов ${c.ready}</div></div><span class="m">›</span></div>${stat(c.chan)}</button>`).join("")}${HOME.shops.length + (HOME.chans || []).length ? "" : '<div class="empty">Цехов пока нет</div>'}
       <button class="btn w" onclick="go('make')">＋ Новый цех по описанию</button>`, f);
   },
   ready(f) { const c = HOME.clips || []; put(HOME.ready.length + c.length ? `${HOME.ready.length ? `<div class="grid">${HOME.ready.map(vid).join("")}</div>` : ""}${c.length ? `<h2>Каналы — ждут публикации</h2><div class="grid">${c.map(clip).join("")}</div>` : ""}` : '<div class="empty">Готовых роликов пока нет</div>', f); },
@@ -402,7 +410,7 @@ async function showAi() { AI = null; if (!await aiGet()) return; sheet(`<h3>По
 // ---------- новый ролик
 function nStyle() { const l = shopOf(CUR.ws).styles || [], f0 = shopOf(CUR.ws).format; $("#nfm").innerHTML = `<h2>Формат видео</h2>${fmtChips(f0 === "1:1" ? "" : f0 || "9:16", "chipOn(this)")}`; $("#nst").innerHTML = l.length ? `<h2>Стиль этого ролика</h2><select id="nsty" aria-label="Стиль ролика"><option value="">🎨 Как в настройках цеха</option>${l.map(([k, n]) => `<option value="${esc(k)}">${esc(n)}</option>`).join("")}</select>` : ""; }
 function addFiles(inp) { for (const f of inp.files) f.size > 95e6 ? toast(`«${f.name}» больше 95 МБ — загрузи его на ПК`) : FILES.push(f); inp.value = ""; $("#fl").innerHTML = FILES.map((f, i) => `<div class="card row" style="margin:10px 0 0;padding:10px 14px"><span class="g1 m cl">${esc(f.name)} · ${(f.size / 1048576).toFixed(1)} МБ</span><button class="btn s" onclick="FILES.splice(${i},1);addFiles({files:[]})" aria-label="Убрать">✕</button></div>`).join(""); }
-function send(ws, id, f, on, ban) { return new Promise(ok => { const x = new XMLHttpRequest(); x.open("POST", `/api/upload?ws=${encodeURIComponent(ws)}&id=${encodeURIComponent(id)}&name=${encodeURIComponent(f.name)}${ban ? "&banner=" + ban : ""}`); x.setRequestHeader("Authorization", "Bearer " + TOK); x.upload.onprogress = e => on(Math.round(e.loaded / e.total * 100)); x.onload = () => { let r = {}; try { r = JSON.parse(x.responseText); } catch {} ok(r.ok ? "" : r.msg || "ошибка " + x.status); }; x.onerror = () => ok("связь оборвалась"); x.send(f); }); }
+function send(ws, id, f, on, ban) { return new Promise(ok => { const x = new XMLHttpRequest(); x.open("POST", `/api/upload?ws=${encodeURIComponent(ws)}&id=${encodeURIComponent(id)}&name=${encodeURIComponent(f.name)}${ban ? "&banner=" + ban : ""}`); for (const [k, v] of Object.entries(HD())) x.setRequestHeader(k, v); x.upload.onprogress = e => on(Math.round(e.loaded / e.total * 100)); x.onload = () => { let r = {}; try { r = JSON.parse(x.responseText); } catch {} ok(r.ok ? "" : r.msg || "ошибка " + x.status); }; x.onerror = () => ok("связь оборвалась"); x.send(f); }); }
 async function create() {
   const b = $("#ngo"), ws = CUR.ws, text = $("#nb").value.trim(), ai = aiRead("#nai"), fs = FILES.slice(), sty = ($("#nsty") || {}).value || "", f1 = $("#nf1").classList.contains("on"), fm = ($("#nfm .chip.on") || { dataset: {} }).dataset.f || ""; b.disabled = true; let r;
   if (fs.length) {

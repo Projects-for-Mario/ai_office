@@ -749,4 +749,4 @@ def auto():
         W.log("склад: ставлю сам — " + ", ".join(name_of(t) for t in need)); put(need)
 
 
-own_paths(); own_browser()
+refresh_path(); own_paths(); own_browser()

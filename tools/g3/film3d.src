@@ -123,7 +123,7 @@ def plan(film, root, times, tmp, w, h, **kw):
             orb += (toon.ease(toon.clamp((t - sh["t"]) / max(.3, sh["end"] - sh["t"]))) - .5) * 5 * (1 if sc["i"] % 2 else -1)     # камера плавно «дышит»
         frames.append(dict(n=n, T=T, s=si, t=t, actors=acts, cam=dict(x=x, y=y, z=z, rot=rot, kind=kind, who=who, orbit=orb, high=sh.get("high", .35 if kind == "wide" else .22))))
     font = next((str(p) for p in (Path(r"C:\Windows\Fonts\ariblk.ttf"), Path(r"C:\Windows\Fonts\arialbd.ttf"), Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")) if p.exists()), "")
-    return dict(w=w, h=h, fps=fps, root=str(root), chars=chars, scenes=scenes, frames=frames, font=font, **kw)
+    return dict(w=w, h=h, fps=fps, root=str(root), chars=chars, scenes=scenes, frames=frames, font=font, look="voxel" if film.get("style") == "voxel" else "", **kw)
 
 
 def run(pl, tmp, out, quiet=False):
@@ -286,7 +286,8 @@ def say(d, out):
 
 DOCS = """# 3D-мультик: тот же movie.json, что у toon.py (поля, позы, эмоции, fx, sfx — см. toon.py docs), но картинку снимает Blender.
 Отличия и что важно для реалистичной картинки:
-- "style" не важен. Герои — объёмные, с мехом (cat dog bear bunny fox), кожей и причёсками из прядей (human), металлом и экраном-лицом (robot), желе (blob).
+- "style": "voxel" — всё из кубиков с пиксельной фактурой (герои, комнаты, деревья, облака): цвета бери сочные и чистые, мех, ткань и кожа не нужны, рендер быстрее.
+  Любой другой "style" — реалистичная картинка. Герои — объёмные, с мехом (cat dog bear bunny fox), кожей и причёсками из прядей (human), металлом и экраном-лицом (robot), желе (blob).
   Цвета бери ПРИРОДНЫЕ, приглушённые (рыжий #c9772e, а не #ff8000; кожа #e8b08a): кислотные цвета выдают дешёвую графику.
   Зверь одет, только если top/bottom заметно отличаются от skin. Дополнительно: "belly": "#hex" (живот и морда), "patch" (пятно и уши собаки), "nose", "lips", "brow_color", "fur": 0.6–1.5 (длина меха).
 - Фоны bg — настоящие комнаты и улицы со светом: room kitchen bedroom office school shop street night_city park forest beach winter space castle lab; gradient и burst — студия.

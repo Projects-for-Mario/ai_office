@@ -33,7 +33,7 @@ CODE = ["office.py", "studio_ws.py", "sklad.py", "office_dist.py", "home.html", 
         "bleep.py", "budget_check.py", "ext_prep.py", "start_office.bat", "stop_office_force.bat", "office_license.py",
         "activate.html", "license_public.txt", "contacts.json", "revoked.json", "migrate_helper.py", "launcher.pyw",
         "office.ico", "office_icon.png", "setup.ico", "wizard_small.bmp", "wizard_big.bmp", "changelog.json", "ai_engines.py", "secure.py", "license_server.txt", "pack_loader.py", "pack_key.py", "fix_pin.ps1", "jarvis.py", "jarvis.js",
-        "phone_link.py", "phone.html", "qrcode.js"]
+        "phone_link.py", "phone.html", "qrcode.js", "chan_stats.py"]
 CODE_DIRS = ["design/setup_ui", "pk", "tools/g1", "tools/g3"]
 # шаблоны агентов-нарезчиков: только код и нужные картинки, без settings/.env/data/venv
 AGENT_TEMPLATE_EXT = (".py", ".onnx", ".txt", ".bat", ".jpg", ".png", ".md")

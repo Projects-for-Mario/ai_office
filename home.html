@@ -31,6 +31,26 @@
     --txt:#eef1f6; --muted:#9aa3b2; --accent:#5b8dff; --accent2:#89abff; --on-accent:#ffffff;
     --ok:#34d399; --warn:#f6c652; --bad:#fb7185;
   }
+  [data-theme="yb_aqua"]{
+    --bg:#061026; --bg2:#0a1836; --panel:#0f2147; --panel2:#162c5c; --line:#254079;
+    --txt:#f2f6ff; --muted:#9db3dc; --accent:#ffd52e; --accent2:#3fe0d0; --on-accent:#1a1400;
+    --ok:#34d399; --warn:#ffb648; --bad:#ff7d8f;
+  }
+  [data-theme="yb_coral"]{
+    --bg:#081233; --bg2:#0c1942; --panel:#122254; --panel2:#1a2e6b; --line:#2b4389;
+    --txt:#f4f6ff; --muted:#a5b4e0; --accent:#ffcf24; --accent2:#ff8f7a; --on-accent:#1a1400;
+    --ok:#34d399; --warn:#ffb648; --bad:#ff7d8f;
+  }
+  [data-theme="yk_orange"]{
+    --bg:#0a0a08; --bg2:#11110d; --panel:#181812; --panel2:#212118; --line:#34331f;
+    --txt:#fffdf2; --muted:#b9b59d; --accent:#ffd60a; --accent2:#ff9838; --on-accent:#1a1400;
+    --ok:#34d399; --warn:#ffb648; --bad:#ff7d8f;
+  }
+  [data-theme="yk_cyan"]{
+    --bg:#08090b; --bg2:#0f1114; --panel:#15181c; --panel2:#1e2227; --line:#2e343b;
+    --txt:#f7fafc; --muted:#a4aeb8; --accent:#ffe019; --accent2:#4cc9ff; --on-accent:#1a1400;
+    --ok:#34d399; --warn:#ffb648; --bad:#ff7d8f;
+  }
 
   *{box-sizing:border-box}
   html,body{margin:0;height:100%}
@@ -83,6 +103,13 @@
   .h1{font-size:23px;font-weight:800;margin:2px 0 4px}
   .h1 b{color:var(--accent2)}
   .sub{color:var(--muted);margin:0 0 20px;font-size:14px}
+  .orow{display:flex;align-items:center;gap:14px;padding:11px 0;border-top:1px solid var(--line)} .orow:first-child{border-top:0}
+  .orow>div{flex:1;min-width:0} .orow b{display:block;font-size:15px} .orow span,.rpair span{display:block;color:var(--muted);font-size:13px;margin-top:2px} .orow .inp{width:76px;flex:none}
+  .opts,.rem{min-height:0;padding:6px 17px;max-width:860px} .opts .muted,.rem .muted{padding:8px 0;color:var(--muted)} .orow .rst{display:inline;font-size:12.5px;font-weight:600;margin-left:8px;color:var(--warn)} .orow .rst.ok{color:var(--ok)}
+  .swt{position:relative;flex:none;width:46px;height:26px;cursor:pointer} .swt input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer} .swt i{position:absolute;inset:0;border-radius:99px;background:var(--line);pointer-events:none;transition:background .15s}
+  .swt i::after{content:"";position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:transform .15s} .swt input:checked+i{background:var(--accent)} .swt input:checked+i::after{transform:translateX(20px)} .swt input:focus-visible+i{outline:2px solid var(--accent2);outline-offset:2px}
+  .rpair{display:flex;gap:18px;align-items:center;flex-wrap:wrap;background:var(--panel2);border-radius:14px;padding:14px;margin:12px 0} .rpair>div:last-child{flex:1;min-width:240px} .rpair .qr{width:190px;height:190px;background:#fff;border-radius:10px;overflow:hidden} .rpair .qr svg{width:100%;height:100%;display:block} .rpair a{color:var(--accent2)}
+  .rcode{font:800 26px/1 ui-monospace,Consolas,monospace;letter-spacing:3px;margin:10px 0;user-select:text;-webkit-user-select:text}
   .sec{display:flex;align-items:center;gap:10px;margin:26px 0 12px;font-size:17px;font-weight:700}
   .sec .ic{color:var(--accent2)}
   .sec small{font-weight:500;color:var(--muted);font-size:13px}
@@ -106,6 +133,10 @@
   .chead .st{margin-left:auto}
   .cdesc{color:var(--muted);font-size:13.5px;margin:12px 0 14px;flex:1}
   .crow{display:flex;gap:8px;flex-wrap:wrap}
+  .card{position:relative;overflow:hidden} .card>*{position:relative}
+  .card>.cbars{position:absolute;right:0;bottom:0;width:62%;height:66%;opacity:.15;pointer-events:none;-webkit-mask-image:linear-gradient(90deg,transparent,#000 55%);mask-image:linear-gradient(90deg,transparent,#000 55%)}
+  .cbars rect{fill:var(--accent)}
+  .cstat{display:flex;flex-direction:column;gap:3px;font-size:12.5px;color:var(--muted);margin:-4px 0 13px} .cstat b{color:var(--txt);font-weight:700}
   .btn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);background:var(--panel2);
        border-radius:11px;padding:9px 13px;font-size:13.5px;font-weight:600}
   .btn:hover{border-color:var(--accent)}
@@ -227,6 +258,10 @@
         <p class="sub">Внешний вид, голосовой помощник, промпты и помощь.</p>
         <div class="sec"><span class="ic">🎨</span>Цветовая тема</div>
         <div class="themes" id="themes"></div>
+        <div class="sec"><span class="ic">📱</span>Телефон <small>управление цехами с iPhone и Android, пока ПК включён</small></div>
+        <div class="card rem" id="remBox"><div class="muted">Загружаю…</div></div>
+        <div class="sec"><span class="ic">🎛</span>Функции офиса</div>
+        <div class="card opts" id="optBox"><div class="muted">Загружаю…</div></div>
         <div class="sec"><span class="ic">🧰</span>Инструменты офиса</div>
         <div class="tiles">
           <button class="tile" onclick="openJarvis()"><span class="ti">🎙</span><span><b>Джарвис</b><span class="td">голосовой помощник офиса: сводки и управление голосом</span></span></button>
@@ -272,6 +307,10 @@ const THEMES = [
   {id:"ocean",    nm:"Синяя",     a:"#2f6df6", b:"#121b2b", c:"#0a1018"},
   {id:"emerald",  nm:"Зелёная",   a:"#10b981", b:"#0f2220", c:"#081210"},
   {id:"graphite", nm:"Графит",    a:"#5b8dff", b:"#171a20", c:"#0c0d10"},
+  {id:"yb_aqua", nm:"Жёлто-синяя с бирюзой", a:"#ffd52e", b:"#0f2147", c:"#061026", d:"#3fe0d0"},
+  {id:"yb_coral", nm:"Жёлто-синяя с кораллом", a:"#ffcf24", b:"#122254", c:"#081233", d:"#ff8f7a"},
+  {id:"yk_orange", nm:"Жёлто-чёрная с оранжевым", a:"#ffd60a", b:"#181812", c:"#0a0a08", d:"#ff9838"},
+  {id:"yk_cyan", nm:"Жёлто-чёрная с голубым", a:"#ffe019", b:"#15181c", c:"#08090b", d:"#4cc9ff"},
 ];
 function applyTheme(id){
   document.documentElement.setAttribute("data-theme", id === "purple" ? "" : id);
@@ -282,7 +321,7 @@ function buildThemes(){
   const box = $("#themes"); box.innerHTML = "";
   THEMES.forEach(t => {
     const b = el("button", "th"); b.dataset.id = t.id;
-    b.innerHTML = `<div class="sw"><i style="background:${t.c}"></i><i style="background:${t.b}"></i><i style="background:${t.a}"></i></div><div class="nm">${t.nm}</div>`;
+    b.innerHTML = `<div class="sw"><i style="background:${t.c}"></i><i style="background:${t.b}"></i><i style="background:${t.a}"></i>${t.d ? `<i style="background:${t.d}"></i>` : ""}</div><div class="nm">${t.nm}</div>`;
     b.onclick = () => applyTheme(t.id);
     box.appendChild(b);
   });
@@ -300,6 +339,7 @@ function show(view){
   document.querySelectorAll("#nav button[data-view]").forEach(b => b.classList.toggle("on", b.dataset.view === view));
   if (view === "updates") loadUpdates();
   if (view === "ai") aiOpen();
+  if (view === "settings") { remLoad(); optLoad(); }
   // держим адрес в согласии с вкладкой: иначе после «Цеха» обновление страницы снова открывает /#settings
   const want = view === "shops" ? "" : "#" + view;
   if (location.hash !== want) try { history.replaceState(null, "", location.pathname + location.search + want); } catch(e){}
@@ -404,6 +444,17 @@ function dragify(card, box){
     document.addEventListener("pointercancel", onUp);   // иначе DRAGGING «залипает» и список цехов перестаёт обновляться
   });
 }
+/* Небольшая статистика канала: столбики просмотров на фоне карточки и строка с цифрами */
+const short = n => n == null ? "—" : n >= 1e6 ? (n / 1e6).toFixed(1).replace(".0", "") + " млн" : n >= 1e4 ? Math.round(n / 1e3) + " тыс." : String(n).replace(/\B(?=(\d{3})+$)/g, " ");
+const NET_IC = {tiktok:"🎵", youtube:"▶️", instagram:"📸"};
+function chanHtml(c){
+  if (!c || !c.nets || !c.nets.length) return "";
+  const b = c.bars || [], mx = Math.max(1, ...b), bw = 100 / Math.max(b.length, 8);
+  const bars = b.length > 1 ? `<svg class="cbars" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">${b.map((v, i) => {
+    const h = Math.max(1.2, 38 * Math.sqrt(v / mx)); return `<rect x="${(100 - (b.length - i) * bw + bw * .14).toFixed(2)}" y="${(40 - h).toFixed(2)}" width="${(bw * .72).toFixed(2)}" height="${h.toFixed(2)}"/>`; }).join("")}</svg>` : "";
+  return bars + `<div class="cstat">${c.nets.map(n => `<span title="${esc(n.name)}${n.title ? " · последний ролик: " + esc(n.title) : ""}${n.at ? " · обновлено " + esc(n.at.replace("T", " ")) : ""}">${NET_IC[n.net] || ""} ${
+    [n.followers != null ? `<b>${short(n.followers)}</b> подп.` : "", n.last != null ? `<b>${short(n.last)}</b> просм. у последнего` : ""].filter(Boolean).join(" · ")}</span>`).join("")}</div>`;
+}
 function wsCard(w, box){
   const b = shopBadge(w);
   const card = el("div", "card" + (b.cls === "b-wait" ? " wait" : ""));
@@ -415,7 +466,7 @@ function wsCard(w, box){
             <div class="badge ${b.cls}"><span class="dot"></span>${esc(b.txt)}</div></div>
        <span class="st"></span>
      </div>
-     <div class="cdesc">${esc(shopDesc(w))}</div>
+     <div class="cdesc">${esc(shopDesc(w))}</div>${chanHtml(w.chan)}
      <div class="crow">
        <button class="btn primary" data-open>▶ Открыть</button>
        <button class="btn" data-toggle>${w.active ? "❚❚ Пауза" : "▶ Запустить"}</button>
@@ -429,7 +480,7 @@ function wsCard(w, box){
   card.querySelector("[data-toggle]").onclick = async (ev) => {
     ev.target.disabled = true;
     await post("/api/ws/action", {ws: w.id, action: w.active ? "pause" : "resume"});
-    tick();
+    SHOPS_SIG = ""; tick();
   };
   dragify(card, box);
   return card;
@@ -446,7 +497,7 @@ function agCard(a, box){
             <div class="badge ${b.cls}"><span class="dot"></span>${esc(b.txt)}</div></div>
        <span class="st"></span>
      </div>
-     <div class="cdesc">Канал-нарезки — сам готовит и публикует ролики${handle ? " · " + esc(handle) : ""}.</div>
+     <div class="cdesc">Канал-нарезки — сам готовит и публикует ролики${handle ? " · " + esc(handle) : ""}.</div>${chanHtml(a.chan)}
      <div class="crow">
        <button class="btn primary" data-open>▶ Открыть</button>
        <button class="btn" data-toggle>${a.running ? "⏹ Стоп" : "▶ Запустить"}</button>
@@ -464,19 +515,67 @@ function agCard(a, box){
   card.querySelector("[data-toggle]").onclick = async (ev) => {
     ev.target.disabled = true;
     await post("/api/action", {agent: a.id, action: a.running ? "stop" : "start"});
-    setTimeout(tick, 1500);
+    setTimeout(() => { SHOPS_SIG = ""; tick(); }, 1500);
   };
   dragify(card, box);
   return card;
 }
+let SHOPS_SIG = "";
 function renderShops(ws, agents){
   const box = $("#shops");
+  // рисуем заново, только если карточки изменились: без лишней работы и мигания каждые 5 секунд
+  const sig = JSON.stringify([(ws||[]).map(w => [w.id, w.name, w.emoji, w.color, w.active, shopBadge(w), shopDesc(w), w.chan]),
+                              (agents||[]).map(a => [a.id, a.name, a.color, a.running, a.instagram, agentBadge(a), a.stats && a.stats.ready, a.chan]), localStorage.getItem("aio_order")]);
+  if (sig === SHOPS_SIG) return;
+  SHOPS_SIG = sig;
   const items = [].concat((ws||[]).map(w => ({id: w.id, kind: "ws", data: w})),
                           (agents||[]).map(a => ({id: a.id, kind: "ag", data: a})));
   if (!items.length){ box.innerHTML = '<div class="empty">Пока нет цехов. Создай первый кнопкой «Новый цех».</div>'; return; }
   box.innerHTML = "";
   orderApply(items).forEach(it => box.appendChild(it.kind === "ws" ? wsCard(it.data, box) : agCard(it.data, box)));
 }
+
+/* ---------- Функции офиса ---------- */
+const swt = (on, act, dis) => `<label class="swt"><input type="checkbox" ${on ? "checked" : ""} ${dis ? "disabled" : ""} onchange="${act}"><i></i></label>`;
+function optDraw(l){
+  $("#optBox").innerHTML = (l || []).map(o => `<div class="orow"><div><b>${esc(o.name)}</b><span>${esc(o.hint)}</span></div>${o.kind === "bool"
+    ? swt(o.value, `optSet('${o.key}',this.checked)`) : `<select class="inp" onchange="optSet('${o.key}',this.value)">${[1,2,3].map(n => `<option ${n === o.value ? "selected" : ""}>${n}</option>`).join("")}</select>`}</div>`).join("");
+}
+async function optLoad(){ try{ optDraw((await getJSON("/api/office_opts")).opts); }catch(e){} }
+async function optSet(key, value){ const r = await post("/api/office_opts", {key, value}); if (r.msg) toastAI(r.msg); if (r.opts) optDraw(r.opts); }
+
+/* ---------- Телефон ---------- */
+let REM = null, remTimer = 0, remPair = null;
+const remAgo = t => { if (!t) return "ещё не заходил"; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 2 ? "сейчас на связи" : m < 60 ? m + " мин назад" : m < 1440 ? Math.round(m / 60) + " ч назад" : Math.round(m / 1440) + " дн. назад"; };
+function qrLib(){ return window.qrcode ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement("script"); s.src = "/qrcode.js"; s.onload = ok; s.onerror = no; document.head.appendChild(s); }); }
+async function remLoad(){
+  clearTimeout(remTimer);
+  try{ REM = await getJSON("/api/remote"); }catch(e){ return; }
+  if (remPair && Date.now() > remPair.end) remPair = null;
+  remDraw();
+  if (!$("#v-settings").classList.contains("hide") && REM.on) remTimer = setTimeout(remLoad, REM.live && !remPair ? 15000 : 4000);
+}
+function remDraw(){
+  const r = REM, box = $("#remBox"), dev = r.devices || [];
+  const st = !r.on ? "" : r.live ? '<span class="rst ok">● на связи</span>' : `<span class="rst">● ${esc(r.msg || "подключаюсь…")}</span>`;
+  const html = `<div class="orow"><div><b>Доступ с телефона ${st}</b><span>${r.on ? "Смотри готовые ролики, одобряй, пиши правки и ставь новые ролики в работу из любого места." : "Включи — и открой офис на телефоне. Порты открывать не нужно, ничего ставить на телефон тоже."}</span></div>${swt(r.on, "remSet('on',this.checked)")}</div>
+  ${r.on ? `<div class="crow" style="margin:12px 0 4px"><button class="btn primary" onclick="remNew(false)" ${r.live ? "" : "disabled"}>➕ Добавить телефон</button>${r.lan_url ? '<button class="btn" onclick="remNew(true)">По домашнему Wi-Fi</button>' : ""}</div>
+  ${remPair ? `<div class="rpair"><div class="qr">${remPair.svg}</div><div><b>Наведи камеру телефона на код</b><span>Откроется страница офиса — телефон привяжется сам. Код действует 10 минут и только один раз.</span>
+     <span>Не сканируется? Открой на телефоне <a href="#" onclick="navigator.clipboard.writeText(remPair.link).then(()=>toastAI('Ссылка скопирована'));return false">ссылку (скопировать)</a> или введи код:</span><div class="rcode">${esc(remPair.code)}</div>
+     <span>📌 Чтобы офис был как приложение: iPhone — «Поделиться» → «На экран „Домой“», Android — меню ⋮ → «Добавить на главный экран».</span></div></div>` : ""}
+  ${dev.map(d => `<div class="orow"><div><b>📱 ${esc(d.name || "Телефон")}</b><span>${esc(remAgo(d.last))}</span></div><button class="btn" onclick="remDel('${esc(d.id)}')">Отключить</button></div>`).join("") || '<div class="muted" style="margin:10px 0">Телефонов пока нет.</div>'}
+  <div class="orow"><div><b>Не усыплять ПК</b><span>пока доступ включён, компьютер не уходит в сон — иначе с телефона его не достать (экран гаснет как обычно)</span></div>${swt(r.awake, "remSet('awake',this.checked)")}</div>
+  <div class="orow"><div><b>Доступ по домашнему Wi-Fi</b><span>запасной путь, когда нет интернета; Windows может спросить разрешение сети</span></div>${swt(r.lan, "remSet('lan',this.checked)")}</div>` : ""}`;
+  if (box.dataset.h !== html) { box.dataset.h = html; box.innerHTML = html; }
+}
+async function remSet(k, on){ const r = await post("/api/remote/" + k, {on}); if (r.msg) toastAI(r.msg); if (k === "on" && !on) remPair = null; remLoad(); }
+async function remNew(lan){
+  const r = await post("/api/remote/pair", {lan}); if (!r.link) { toastAI(r.msg || "Не получилось, повтори через полминуты"); return; }
+  try{ await qrLib(); const q = qrcode(0, "M"); q.addData(r.link); q.make(); remPair = {link: r.link, code: r.code, end: Date.now() + r.sec * 1000, svg: q.createSvgTag({cellSize: 4, margin: 8, scalable: true})}; }
+  catch(e){ remPair = {link: r.link, code: r.code, end: Date.now() + r.sec * 1000, svg: ""}; }
+  remLoad();
+}
+async function remDel(id){ if (!confirm("Отключить этот телефон? Чтобы вернуть, понадобится новый код.")) return; const r = await post("/api/remote/revoke", {id}); toastAI(r.msg || "Готово"); remLoad(); }
 
 /* ---------- Обновления ---------- */
 async function loadUpdates(){
@@ -815,7 +914,8 @@ setTimeout(async () => {
   }
 }, 1500);
 tick();
-TIMER = setInterval(tick, 5000);
+TIMER = setInterval(() => { if (!document.hidden) tick(); }, 5000);      // свёрнутое окно сервер не дёргает
+document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
 </script>
 <script src="/jarvis.js" defer></script>
 </body>

@@ -157,6 +157,7 @@ STYLES = {
     "comic": dict(line=11, lc="#120d14", shade="cel", sk=0.32, rim=False, eye="big", post="halftone"),
     "doodle": dict(line=6, lc="#27304f", shade="hatch", sk=0.0, rim=False, eye="dot", post="paper"),
     "pixel": dict(line=10, lc="#241a33", shade="cel", sk=0.3, rim=False, eye="big", post="pixel"),
+    "voxel": dict(line=10, lc="#241a33", shade="cel", sk=0.3, rim=False, eye="big", post="pixel"),
     "cutout": dict(line=0, lc=None, shade="paper", sk=0.18, rim=False, eye="dot", post="paper"),
     "noir": dict(line=8, lc="#0b0b10", shade="cel", sk=0.42, rim=True, eye="big", post="noir"),
     "neon": dict(line=5, lc="#120a2a", shade="cel", sk=0.36, rim=True, eye="big", post="neon"),

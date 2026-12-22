@@ -158,7 +158,7 @@ def media_ok(t: str) -> bool:
 
 # ---------------------------------------------------------------- что может телефон
 WS_OPS = {"action", "ideas_gen", "idea_add", "idea_set", "pub_text", "pub_text_set", "pub_text_gen", "cover_upload", "cover_gen",
-          "cover_reset", "hero_set", "hero_sketch", "hero_approve", "hero_off", "hero_upload", "hero_pin", "voice_test", "voice_state",
+          "cover_reset", "hero_set", "hero_sketch", "hero_approve", "hero_redraw", "hero_look_del", "idea_style", "hero_off", "hero_upload", "hero_pin", "voice_test", "voice_state",
           "watch_add", "watch_del", "new_item", "design", "create", "update", "style_presets"}
 ACTS = {"pause", "resume", "new", "approve", "redo", "back", "restart", "retry", "skip", "pub_time", "publish_now", "start", "stop",
         "delete", "ai", "brief"}
@@ -171,6 +171,7 @@ def _shop(w: dict, its: list[dict]) -> dict:
     act = [i for i in its if i.get("status") not in ("done", "failed")]
     return {"id": w["id"], "name": w["name"], "emoji": w.get("emoji", "🏭"), "color": w.get("color", "#74b9ff"),
             "active": w.get("active", True), "goal": (w.get("goal") or "")[:200],
+            "styles": [[x["id"], f"{x['emoji']} {x['name']}"] for x in O["studio_ws"].STYLE_PRESETS] if O["studio_ws"]._is_cartoon(w) else [],
             "stages": [{"name": s["name"], "emoji": s.get("emoji", ""), "who": s["who"], "type": s.get("type", "ai"),
                         "approve": bool(s.get("approve"))} for s in w["stages"]],
             "review": sum(1 for i in its if i.get("status") in ("review", "owner")),
@@ -217,7 +218,7 @@ def view_shop(ws: str) -> dict:
     keep.update(ideas_mode=w.get("ideas_mode") or "auto", style_preset=W.style_preset_of(w)["id"],
                 stages=w["stages"], cartoon=W._is_cartoon(w))
     return {"shop": _shop(w, W.items(ws)), "ws": keep, "items": _items(w), "ideas": W.ideas(ws)[-80:],
-            "hero": dict(W.hero_of(w), files=W.hero_files(ws)),
+            "hero": W.hero_state(w),
             "presets": [{k: p[k] for k in ("id", "emoji", "name", "desc", "engine")} for p in W.STYLE_PRESETS] if keep["cartoon"] else []}
 
 
@@ -355,8 +356,8 @@ class H(BaseHTTPRequestHandler):
             p = None
             if u.path == "/m" and (MEDIA.search(f) or f in ("script.md", "idea.md")):
                 p = W.file_path(ws, q.get("id", ""), f)
-            elif u.path == "/mh" and W.ws_get(ws) and f in W.hero_files(ws):
-                p = W.hero_dir(ws) / f
+            elif u.path == "/mh" and W.ws_get(ws) and f in W.hero_files(ws, q.get("style", "")):
+                p = W.hero_dir(ws, q.get("style", "")) / f
             elif u.path == "/mv" and W.ws_get(ws) and re.fullmatch(r"[\w\-]+", f):
                 p = W.vt_dir(ws) / f"{f}.mp3"
             if p and p.is_file():

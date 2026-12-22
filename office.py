@@ -5875,6 +5875,14 @@ def tiktok_stats(aid: str) -> dict:
     return {r[0]: r[1] for r in rows}
 
 
+def chan_of(x: dict, agent: bool = False) -> dict | None:
+    """Подписчики и просмотры для карточки цеха или канала; сеть не трогает — читает собранное в фоне."""
+    try:
+        return (chan_stats.of_agent if agent else chan_stats.of_ws)(x) if chan_stats.O else None
+    except Exception:
+        return None
+
+
 def html_escape(t: str) -> str:
     return t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -6083,6 +6091,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(jarvis_report(int((q.get("days") or ["7"])[0] or 7), (q.get("agent") or [""])[0]))
         elif u.path == "/api/remote":     # доступ с телефона: состояние для «Настроек»
             self._json(phone_link.state())
+        elif u.path == "/api/office_opts":
+            self._json({"opts": office_opts()})
         elif u.path == "/api/ws":
             self._json(studio_ws.summary())
         elif u.path == "/api/ws/items":
@@ -6104,9 +6114,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_file(fp)
             self.send_error(404)
         elif u.path == "/api/ws/hero":    # картинки главного персонажа цеха
-            wid_, f_ = q.get("ws", [""])[0], q.get("f", [""])[0]
-            if studio_ws.ws_get(wid_) and re.fullmatch(r"[\w\-. ]+", f_) and f_ in studio_ws.hero_files(wid_):
-                return self._send_file(studio_ws.hero_dir(wid_) / f_)
+            wid_, f_, st_ = q.get("ws", [""])[0], q.get("f", [""])[0], q.get("style", [""])[0]
+            if studio_ws.ws_get(wid_) and re.fullmatch(r"[\w\-. ]+", f_) and f_ in studio_ws.hero_files(wid_, st_):
+                return self._send_file(studio_ws.hero_dir(wid_, st_) / f_)
             self.send_error(404)
         elif u.path == "/api/ws/file":
             f_ = studio_ws.file_path(q.get("ws", [""])[0], q.get("id", [""])[0], q.get("f", [""])[0])
@@ -6135,7 +6145,8 @@ class Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/ws/workshop":
             w_ = studio_ws.ws_get(q.get("ws", [""])[0])
             self._json({"ws": w_, "bible": studio_ws.bible(w_["id"]) if w_ else "", "lessons": studio_ws.lessons(w_["id"]) if w_ else "",
-                        "hero": dict(studio_ws.hero_of(w_), files=studio_ws.hero_files(w_["id"])) if w_ else {},
+                        "hero": studio_ws.hero_state(w_) if w_ else {}, "cartoon": studio_ws._is_cartoon(w_) if w_ else False,
+                        "style": studio_ws.style_preset_of(w_)["id"] if w_ else "",
                         "ideas": studio_ws.ideas(w_["id"]) if w_ else [],
                         "tt": login_status("tiktok", w_["id"])[1] if w_ else "",
                         "tt_ok": login_status("tiktok", w_["id"])[0] if w_ else False,
@@ -6144,7 +6155,7 @@ class Handler(BaseHTTPRequestHandler):
                         "yt": login_status("youtube", w_["id"])[1] if w_ else "",
                         "yt_ok": login_status("youtube", w_["id"])[0] if w_ else False})
         elif u.path == "/api/state":
-            self._json({"agents": [dict(state_of(a), phone=phone_info(a)) for a in load_agents()], "tasks": tasks_list(),
+            self._json({"agents": [dict(state_of(a), phone=phone_info(a), chan=chan_of(a, True)) for a in load_agents()], "tasks": tasks_list(),
                         "time": f"{dt.datetime.now():%H:%M:%S}", "bot": bool(read_settings(SETTINGS).get("TG_BOT_TOKEN")),
                         "bot_owner": bool(ometa("tg_owner")),
                         "windows": read_settings(SETTINGS).get("AGENT_WINDOWS", "hidden"),
@@ -6153,7 +6164,7 @@ class Handler(BaseHTTPRequestHandler):
                                        last=STAFF.get(f"role:{r['id']}", {}).get("last", "")) for r in roles_load()],
                         "staff": {k: {"busy": staff_busy(k), "last": STAFF.get(k, {}).get("last", "")}
                                   for k in STAFF_KEYS},
-                        "ws": studio_ws.state_lite(),
+                        "ws": [dict(w_, chan=chan_of(w_)) for w_ in studio_ws.state_lite()],
                         "net": {"off": NET["off"], "since": NET["since"], "stopped": NET["stopped"]},
                         "ver": int((BASE / "index.html").stat().st_mtime), "reload": RELOAD, "work": WORK["n"],
                         "learners": [{"id": r["id"], "name": r["name"], "group": r["group"], "life": r["life"]}
@@ -6382,6 +6393,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": True})
         if u.path.startswith("/api/remote/"):
             return self._json(phone_link.post(u.path[12:], b))
+        if u.path == "/api/office_opts":
+            return self._json({"msg": office_opt_set(str(b.get("key", "")), b.get("value")), "opts": office_opts()})
         if u.path.startswith("/api/ws/"):
             return self._json(ws_post(u.path[8:], b))
         if u.path == "/api/action" and a:
@@ -6799,8 +6812,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": False})
             settings_set_office("JARVIS_VOICE", v_)
             return self._json({"ok": True})
+        if u.path == "/api/jarvis/lang":
+            v_ = str(b.get("lang", ""))
+            if v_ in jarvis.LANGS:
+                settings_set_office("JARVIS_LANG", v_)
+            return self._json({"ok": v_ in jarvis.LANGS})
+        if u.path == "/api/jarvis/job":
+            return self._json(jarvis.job(str(b.get("id", ""))))
         if u.path == "/api/jarvis/say":
-            mp3 = jarvis.speak(b.get("text", ""))
+            mp3 = jarvis.speak(b.get("text", ""), str(b.get("lang", "")))
             if not mp3:                        # нет интернета или голоса — страница прочитает голосом Windows
                 return self._json({"ok": False})
             self.send_response(200)
@@ -8611,6 +8631,7 @@ import office_dist  # noqa: E402
 import office_license  # noqa: E402
 import jarvis  # noqa: E402
 import phone_link  # noqa: E402
+import chan_stats  # noqa: E402
 
 LICENSE = {"ok": None}
 
@@ -8944,6 +8965,46 @@ def notify_loop():
                 log(f"уведомления цехов: {str(e)[:120]}")
 
 
+# ---------------------------------------------------------------- переключатели офиса: «Настройки → Функции офиса» и голос (Джарвис)
+OFFICE_OPTS = [
+    # ключ, название, пояснение, вид, по умолчанию
+    ("WS_PAUSE_ALL", "Пауза для всех цехов", "новые этапы не начинаются; то, что уже делается, доработает", "bool", "0"),
+    ("WS_PARALLEL", "Роликов одновременно", "больше — быстрее, но сильнее нагружает ПК и лимиты ИИ", "1-3", "1"),
+    ("WS_CLEAN", "Автоочистка", "ролик опубликован — кадры, черновики и скачанные исходники удаляются; готовое видео, обложка, тексты и твои файлы остаются", "bool", "1"),
+    ("AUTOSTART_AGENTS", "Запускать каналы вместе с офисом", "каналы-нарезчики включаются сами при старте", "bool", "1"),
+    ("AUTORESTART_AGENTS", "Поднимать упавшие каналы", "если канал неожиданно остановился, офис запустит его снова", "bool", "1"),
+    ("TIKTOK_SMART_CAPTIONS", "Умные подписи TikTok", "ИИ пишет подпись по содержанию ролика", "bool", "1"),
+    ("YT_AI_TITLES", "Умные названия YouTube", "ИИ придумывает название и описание", "bool", "1"),
+]
+
+
+def office_opts() -> list[dict]:
+    cfg, out = read_settings(SETTINGS), []
+    for k, name, hint, kind, d in OFFICE_OPTS:
+        if k in ("AUTOSTART_AGENTS", "AUTORESTART_AGENTS", "TIKTOK_SMART_CAPTIONS", "YT_AI_TITLES") and not load_agents():
+            continue                                    # у кого нет каналов-нарезчиков, тому эти строки ни к чему
+        v = str(cfg.get(k) or d)
+        out.append({"key": k, "name": name, "hint": hint, "kind": kind, "value": v == "1" if kind == "bool" else int(v) if v.isdigit() else int(d)})
+    return out
+
+
+def office_opt_set(key: str, value) -> str:
+    o = next((x for x in OFFICE_OPTS if x[0] == key), None)
+    if not o:
+        return "Нет такой настройки"
+    if o[3] == "bool":
+        on = value in (True, 1, "1", "true", "on", "да", "вкл")
+        settings_set_office(key, "1" if on else "0")
+        return f"{o[1]}: {'включено' if on else 'выключено'}"
+    lo, hi = map(int, o[3].split("-"))
+    try:
+        n = max(lo, min(hi, int(value)))
+    except (TypeError, ValueError):
+        return f"{o[1]}: нужно число от {lo} до {hi}"
+    settings_set_office(key, str(n))
+    return f"{o[1]}: {n}"
+
+
 def ws_post(path: str, b: dict) -> dict:
     W = studio_ws
     try:
@@ -8960,7 +9021,7 @@ def ws_post(path: str, b: dict) -> dict:
             return {"msg": W.ws_watch_del(b.get("ws", ""), b.get("url", ""))}
         if path == "action":
             return {"msg": W.action(b.get("ws", ""), b.get("id", ""), b.get("action", ""), b.get("text", ""),
-                                    ai=b.get("ai") if isinstance(b.get("ai"), dict) else None)}
+                                    ai=b.get("ai") if isinstance(b.get("ai"), dict) else None, style=b.get("style"))}
         if path == "voice_test":        # одна фраза всеми голосами — подбор на слух
             wid_ = b.get("ws", "")
             if not W.ws_get(wid_):
@@ -9030,7 +9091,14 @@ def ws_post(path: str, b: dict) -> dict:
             threading.Thread(target=W.hero_sketch, args=(wid_, str(b.get("comment") or "")[:1000]), daemon=True).start()
             return {"msg": "Художник рисует эскиз главного персонажа — пришлю, когда будет готово"}
         if path == "hero_approve":
-            return {"msg": W.hero_approve(b.get("ws", ""))}
+            return {"msg": W.hero_approve(b.get("ws", ""), str(b.get("style") or ""))}
+        if path == "hero_redraw":       # тот же герой в других стилях рисовки
+            st = b.get("styles") if isinstance(b.get("styles"), list) else []
+            return {"msg": W.hero_redraw(b.get("ws", ""), [str(x) for x in st], str(b.get("comment") or "")[:1000])}
+        if path == "hero_look_del":
+            return {"msg": W.hero_look_del(b.get("ws", ""), str(b.get("style") or ""))}
+        if path == "idea_style":
+            return {"msg": W.idea_style(b.get("ws", ""), b.get("id", ""), str(b.get("style") or ""))}
         if path == "hero_off":
             W.hero_set(b.get("ws", ""), on=False)
             return {"msg": "Главный персонаж отключён — цех придумывает героев сам"}
@@ -9042,7 +9110,7 @@ def ws_post(path: str, b: dict) -> dict:
         if path == "idea_add":          # идея владельца — сразу одобрена, цех возьмёт по очереди (или сразу, start=True)
             if not W.ws_get(b.get("ws", "")) or not str(b.get("title") or "").strip():
                 return {"msg": "Напиши название ролика"}
-            x = W.idea_add(b["ws"], str(b["title"]), str(b.get("pitch") or ""), "owner", "approved")
+            x = W.idea_add(b["ws"], str(b["title"]), str(b.get("pitch") or ""), "owner", "approved", str(b.get("style") or ""))
             if b.get("start"):
                 return {"msg": W.idea_set(b["ws"], x["id"], "start")}
             return {"msg": "Идея добавлена — цех возьмёт её в работу по очереди"}
@@ -9481,6 +9549,7 @@ def main():
     threading.Thread(target=hang_watch, daemon=True, name="hang_watch").start()
     threading.Timer(5, ensure_tray).start()
     phone_link.start(globals())
+    chan_stats.start(globals())
     start_channel_bots()
     if "--no-browser" not in sys.argv:
         threading.Timer(1.0, lambda: webbrowser.open(f"http://localhost:{PORT}")).start()

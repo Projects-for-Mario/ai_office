@@ -18,6 +18,10 @@
 [data-theme=ocean]{--bg:#0a1018;--panel:#121b2b;--panel2:#1a273d;--line:#28374f;--txt:#eaf1fb;--muted:#94a8c3;--accent:#2f6df6;--accent2:#7aa2ff}
 [data-theme=emerald]{--bg:#081210;--panel:#0f2220;--panel2:#17332d;--line:#24453f;--txt:#e8f5ef;--muted:#8fb6ab;--accent:#0f9f70;--accent2:#34d399}
 [data-theme=graphite]{--bg:#0c0d10;--panel:#171a20;--panel2:#20252e;--line:#2f3541;--txt:#eef1f6;--muted:#9aa3b2;--accent:#4a7bf0;--accent2:#89abff}
+[data-theme=yb_aqua]{--bg:#061026;--panel:#0f2147;--panel2:#162c5c;--line:#254079;--txt:#f2f6ff;--muted:#9db3dc;--accent:#ffd52e;--accent2:#3fe0d0;--on:#1a1400}
+[data-theme=yb_coral]{--bg:#081233;--panel:#122254;--panel2:#1a2e6b;--line:#2b4389;--txt:#f4f6ff;--muted:#a5b4e0;--accent:#ffcf24;--accent2:#ff8f7a;--on:#1a1400}
+[data-theme=yk_orange]{--bg:#0a0a08;--panel:#181812;--panel2:#212118;--line:#34331f;--txt:#fffdf2;--muted:#b9b59d;--accent:#ffd60a;--accent2:#ff9838;--on:#1a1400}
+[data-theme=yk_cyan]{--bg:#08090b;--panel:#15181c;--panel2:#1e2227;--line:#2e343b;--txt:#f7fafc;--muted:#a4aeb8;--accent:#ffe019;--accent2:#4cc9ff;--on:#1a1400}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font:16px/1.45 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%;overscroll-behavior:none}
 button,input,textarea,select{font:inherit;color:inherit}
@@ -136,7 +140,7 @@ async function api(op, b, quiet) {
   let j; try { j = await r.json(); } catch { online(false); if (!quiet) toast("ПК не отвечает"); return null; }
   online(true); if (j.t) MT = j.t; return j;
 }
-const act = (ws, id, action, text, ai) => api("action", { ws, id, action, text: text || "", ...(ai ? { ai } : {}) });
+const act = (ws, id, action, text, ai, style) => api("action", { ws, id, action, text: text || "", ...(ai ? { ai } : {}), ...(style ? { style } : {}) });
 const url = (ws, id, f, x) => `/m?ws=${encodeURIComponent(ws)}&id=${encodeURIComponent(id)}&f=${encodeURIComponent(f)}&t=${MT}${x || ""}`;
 const cover = x => x.cv ? `background-image:url('${esc(url(x.ws, x.id, "cover.jpg", "&v=" + x.cv))}')` : "";
 let TT; function toast(m) { if (!m) return; const t = $("#toast"); t.textContent = m; t.classList.add("on"); clearTimeout(TT); TT = setTimeout(() => t.classList.remove("on"), 3600); }
@@ -209,18 +213,19 @@ const PAGE = {
   ready(f) { put(HOME.ready.length ? `<div class="grid">${HOME.ready.map(vid).join("")}</div>` : '<div class="empty">Готовых роликов пока нет</div>', f); },
   more(f) {
     put(`<div class="card"><button class="sw" onclick="homeScreen()">📲 <span>Значок на экран «Домой»</span></button><button class="sw" onclick="go('make')">🏭 <span>Новый цех по описанию</span></button><button class="sw" onclick="showAi()">🧠 <span>Какие ИИ подключены</span></button></div>
-    <h2>Цвет</h2><div class="chips">${[["", "Фиолетовый"], ["red", "Красный"], ["ocean", "Синий"], ["emerald", "Зелёный"], ["graphite", "Графит"]].map(([k, n]) => `<button class="chip ${theme() === k ? "on" : ""}" onclick="setTheme('${k}')">${n}</button>`).join("")}</div>
+    <h2>Цвет</h2><div class="chips">${[["", "Фиолетовый"], ["red", "Красный"], ["ocean", "Синий"], ["emerald", "Зелёный"], ["graphite", "Графит"], ["yb_aqua", "Жёлто-синий, бирюза"], ["yb_coral", "Жёлто-синий, коралл"], ["yk_orange", "Жёлто-чёрный, оранжевый"], ["yk_cyan", "Жёлто-чёрный, голубой"]].map(([k, n]) => `<button class="chip ${theme() === k ? "on" : ""}" onclick="setTheme('${k}')">${n}</button>`).join("")}</div>
     <h2>Этот телефон</h2><div class="card"><div class="m">Подключён к ПК «${esc(HOME.pc)}», офис ${esc(HOME.version)}. Входы в соцсети, ключи ИИ и установка программ — только на самом ПК.</div>
     <button class="btn bad w" style="margin-top:12px" onclick="ask('Отвязать телефон?','Чтобы зайти снова, понадобится новый код с экрана ПК.','Отвязать',async()=>{await api('unpair');saveTok('');gate(true,'Телефон отвязан')},'bad')">Отвязать этот телефон</button></div>`, f);
   },
   new(f) {
     if (!f) return; const id = CUR.ws || (HOME.shops[0] || {}).id; if (!id) return put('<div class="empty">Сначала создай цех<br><button class="btn p" style="margin-top:12px" onclick="go(\'make\')">＋ Новый цех</button></div>', true);
     FILES = []; CUR.ws = id;
-    put(`<h2>Цех</h2><div class="chips" id="nsh">${HOME.shops.map(s => `<button class="chip ${s.id === id ? "on" : ""}" data-id="${esc(s.id)}" onclick="CUR.ws=this.dataset.id;document.querySelectorAll('#nsh .chip').forEach(c=>c.classList.toggle('on',c===this))">${esc(s.emoji)} ${esc(s.name)}</button>`).join("")}</div>
+    put(`<h2>Цех</h2><div class="chips" id="nsh">${HOME.shops.map(s => `<button class="chip ${s.id === id ? "on" : ""}" data-id="${esc(s.id)}" onclick="CUR.ws=this.dataset.id;document.querySelectorAll('#nsh .chip').forEach(c=>c.classList.toggle('on',c===this));nStyle()">${esc(s.emoji)} ${esc(s.name)}</button>`).join("")}</div>
     <h2>Что снять?</h2><textarea id="nb" style="min-height:150px" placeholder="Например: кот-курьер впервые везёт пиццу, а лифт сломан. Или вставь ссылку на видео."></textarea>
     <label class="btn w" style="margin-top:12px">📎 Добавить фото или видео<input type="file" id="nf" multiple accept="image/*,video/*,audio/*" hidden onchange="addFiles(this)"></label><div id="fl"></div>
+    <div id="nst"></div>
     <details class="card" style="margin-top:12px" ontoggle="if(this.open)aiBox('#nai',{})"><summary>🧠 Какой ИИ делает ролик</summary><div id="nai" style="margin-top:8px"></div></details>
-    <button class="btn p w" id="ngo" onclick="create()">🎬 В работу</button><p class="m" style="text-align:center">Оставишь пустым — цех придумает ролик сам.</p>`, true);
+    <button class="btn p w" id="ngo" onclick="create()">🎬 В работу</button><p class="m" style="text-align:center">Оставишь пустым — цех придумает ролик сам.</p>`, true); nStyle();
   },
   make(f) {
     if (!f) return;
@@ -285,15 +290,16 @@ function aiRead(sel) { const b = $(sel); if (!b || !b.querySelector(".ae")) retu
 async function showAi() { AI = null; if (!await aiGet()) return; sheet(`<h3>Подключённые ИИ</h3>${AI.engines.filter(e => e.installed).map(e => `<div class="card"><div class="t">${esc(e.emoji)} ${esc(e.name)}${e.id === AI.current ? " · основной" : ""}</div><div class="m">${e.logged ? "вход есть" : "вход не выполнен"}${e.model ? " · " + esc(e.model) : ""}${e.msg ? "<br>" + esc(e.msg) : ""}</div></div>`).join("") || '<p class="m">Ни один ИИ не установлен.</p>'}<p class="m">Подключать и входить — на ПК.</p><button class="btn w" onclick="shut()">Закрыть</button>`); }
 
 // ---------- новый ролик
+function nStyle() { const l = shopOf(CUR.ws).styles || []; $("#nst").innerHTML = l.length ? `<h2>Стиль этого ролика</h2><select id="nsty" aria-label="Стиль ролика"><option value="">🎨 Как в настройках цеха</option>${l.map(([k, n]) => `<option value="${esc(k)}">${esc(n)}</option>`).join("")}</select>` : ""; }
 function addFiles(inp) { for (const f of inp.files) f.size > 95e6 ? toast(`«${f.name}» больше 95 МБ — загрузи его на ПК`) : FILES.push(f); inp.value = ""; $("#fl").innerHTML = FILES.map((f, i) => `<div class="card row" style="margin:10px 0 0;padding:10px 14px"><span class="g1 m cl">${esc(f.name)} · ${(f.size / 1048576).toFixed(1)} МБ</span><button class="btn s" onclick="FILES.splice(${i},1);addFiles({files:[]})" aria-label="Убрать">✕</button></div>`).join(""); }
 function send(ws, id, f, on) { return new Promise(ok => { const x = new XMLHttpRequest(); x.open("POST", `/api/upload?ws=${encodeURIComponent(ws)}&id=${encodeURIComponent(id)}&name=${encodeURIComponent(f.name)}`); x.setRequestHeader("Authorization", "Bearer " + TOK); x.upload.onprogress = e => on(Math.round(e.loaded / e.total * 100)); x.onload = () => { let r = {}; try { r = JSON.parse(x.responseText); } catch {} ok(r.ok ? "" : r.msg || "ошибка " + x.status); }; x.onerror = () => ok("связь оборвалась"); x.send(f); }); }
 async function create() {
-  const b = $("#ngo"), ws = CUR.ws, text = $("#nb").value.trim(), ai = aiRead("#nai"), fs = FILES.slice(); b.disabled = true; let r;
+  const b = $("#ngo"), ws = CUR.ws, text = $("#nb").value.trim(), ai = aiRead("#nai"), fs = FILES.slice(), sty = ($("#nsty") || {}).value || ""; b.disabled = true; let r;
   if (fs.length) {
     const n = await api("new_item", { ws, text }); if (!n || !n.id) { b.disabled = false; return toast((n || {}).msg); }
     for (let i = 0; i < fs.length; i++) { let e = ""; for (let k = 0; k < 3; k++) { e = await send(ws, n.id, fs[i], p => b.textContent = `Загружаю ${i + 1} из ${fs.length}: ${p}%`); if (!e) break; } if (e) { act(ws, n.id, "delete"); b.disabled = false; b.textContent = "🎬 В работу"; return toast(`«${fs[i].name}»: ${e}`); } }
-    r = await act(ws, n.id, "start", text || "Обработай загруженные файлы в духе цеха", ai);
-  } else r = await act(ws, "", "new", text, ai);
+    r = await act(ws, n.id, "start", text || "Обработай загруженные файлы в духе цеха", ai, sty);
+  } else r = await act(ws, "", "new", text, ai, sty);
   b.disabled = false; b.textContent = "🎬 В работу"; if (!r) return; toast(r.msg); FILES = []; $("#nb").value = ""; navigator.vibrate && navigator.vibrate(30); go("home", {}, true);
 }
 

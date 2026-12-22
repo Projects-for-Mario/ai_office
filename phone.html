@@ -165,10 +165,10 @@ async function draw(first) {
   if (first && !(HOME && ROOT.includes(p))) put('<div class="empty">Загружаю…</div>', true);
   if (ROOT.includes(p) || p === "make") {
     if (first && HOME) PAGE[p](first);
-    if (!first || !HOME || p !== "make") { const h = await api("home", {}, !first); if (!h || !h.shops || key !== JSON.stringify(CUR)) return; const had = HOME; HOME = h; badge(); if (["new", "more", "make"].includes(p)) { if (!had) PAGE[p](true); } else PAGE[p](!had); }
+    if (!first || !HOME || p !== "make") { const h = await api("home", {}, !first); if (!h || !h.shops || key !== JSON.stringify(CUR)) return; const had = HOME; if (had && had.version !== h.version && p !== "new" && p !== "make" && !busy()) return location.reload(); HOME = h; badge(); if (["new", "more", "make"].includes(p)) { if (!had) PAGE[p](true); } else PAGE[p](!had); }
   } else {
     if (!first && busy()) return;
-    const d = await api(p, { ws: CUR.ws, id: CUR.id }, !first); if (!d || key !== JSON.stringify(CUR)) return;
+    const d = await api(p, { ws: CUR.ws, id: CUR.id, a: CUR.a }, !first); if (!d || key !== JSON.stringify(CUR)) return;
     if (!d.shop) return put(`<div class="empty">${esc(d.msg || "Не найдено")}</div>`, true);
     if (!first && busy()) return;
     PAGE[p](first, d);
@@ -197,7 +197,45 @@ function waitCard(x) {
 }
 async function quick(ws, id, a, b) { b.disabled = true; const r = await act(ws, id, a); b.disabled = false; if (r) toast(r.msg); LAST = ""; draw(false); }
 const vid = x => `<button class="vid" onclick="${open_(x)}"><div class="pic" style="${cover(x)}">${x.cv ? "" : esc(shopOf(x.ws).emoji)}<span class="pl">▶</span></div><div class="t cl" style="font-size:14.5px;margin-top:7px">${esc(x.title || "Ролик")}</div><div class="m" style="font-size:13px">${esc(shopOf(x.ws).name)}</div></button>`;
+// ---------- каналы-нарезчики: Рехаб, СМЕХОТЕРАПИЯ и другие
+const num = n => n == null ? "—" : n >= 1e6 ? (n / 1e6).toFixed(1).replace(".0", "") + " млн" : n >= 1e4 ? Math.round(n / 1e3) + " тыс." : String(n);
+const stat = c => c && c.nets && c.nets.length ? c.nets.map(n => `<div class="m" style="font-size:13px">${({ tiktok: "🎵", youtube: "▶️", instagram: "📸" })[n.net] || ""} ${[n.followers != null ? `<b style="color:var(--txt)">${num(n.followers)}</b> подп.` : "", n.last != null ? `<b style="color:var(--txt)">${num(n.last)}</b> просм. у последнего` : ""].filter(Boolean).join(" · ")}</div>`).join("") : "";
+const curl = (x, more) => `/ma?a=${encodeURIComponent(x.a)}&f=${encodeURIComponent(x.name)}&t=${MT}&v=${Math.round(x.ts)}${more || ""}`;
+const chanOf = id => (HOME && (HOME.chans || []).find(c => c.id === id)) || { name: "" };
+let CLIPS = {};
+const clip = x => { const k = x.a + "/" + x.name; CLIPS[k] = x; return `<button class="vid" data-k="${esc(k)}" onclick="clipOpen(this.dataset.k)"><div class="pic" style="background-image:url('${esc(curl(x, "&th=1"))}')"><span class="pl">▶</span></div><div class="t cl" style="font-size:14.5px;margin-top:7px">${esc((x.caption || "Ролик").split("\n")[0])}</div><div class="m" style="font-size:13px">${esc(CUR.p === "channel" ? x.label : chanOf(x.a).name)}</div></button>`; };
+function clipOpen(k) {
+  const x = CLIPS[k]; CLIPS.on = x;
+  sheet(`<video class="big" controls playsinline preload="metadata" poster="${esc(curl(x, "&th=1"))}" src="${esc(curl(x))}"></video><div class="m" style="margin:10px 0">${esc(x.label)} · ${x.dur ? x.dur + " с · " : ""}${x.size_mb} МБ · ${esc(x.made)}</div>
+    <a class="btn w" style="display:grid;place-items:center;text-decoration:none;color:inherit" href="${esc(curl(x, "&dl=1"))}" download>⬇ Сохранить на телефон</a>${x.link ? `<a class="btn w" style="display:grid;place-items:center;text-decoration:none;color:inherit;margin-top:10px" href="${esc(x.link)}" target="_blank" rel="noopener">Открыть в Instagram</a>` : ""}
+    ${x.queue ? `<label class="f">Подпись</label><textarea id="ccap" style="min-height:120px">${esc(x.caption)}</textarea><div class="two" style="margin-top:10px"><button class="btn" onclick="chDo('caption',$('#ccap').value)">Сохранить подпись</button><button class="btn p" onclick="ask('Опубликовать сейчас?','Канал выложит этот ролик в Instagram в ближайшую минуту.','Опубликовать',()=>chDo('publish'))">Опубликовать</button></div>` : x.caption ? `<p class="m" style="white-space:pre-wrap">${esc(x.caption)}</p>` : ""}<button class="btn w" style="margin-top:10px" onclick="shut()">Закрыть</button>`);
+}
+async function chDo(action, text) { const x = CLIPS.on, a = x ? x.a : CUR.a; const r = await api("channel_do", { a, action, name: x ? x.name : "", text: text || "" }); if (!r) return; shut(); toast(r.msg); draw(false); }
+// ---------- офис на ПК: версия, обновление, перезапуск
+let OFC = null, OFW = null, OFT;                 // OFW — ждём, пока офис поднимется заново
+function offDraw() {
+  const e = $("#ofc"), o = OFC; if (!e || !o) return;
+  const wait = OFW ? "🔄 Офис перезапускается — обычно до минуты. Страница оживёт сама." : o.busy ? "⬇️ Ставлю обновление…" : o.pending ? "Обновление скачано. Офис перезапустится, когда закончит текущую работу, самое позднее минут через 20. Или нажми «Перезапустить» сейчас." : "";
+  e.innerHTML = `<div class="t">Версия ${esc(o.version || "—")}</div><div class="m">${o.self ? "Этот офис сам раздаёт обновления другим." : o.update ? `🔔 Есть новая версия ${esc(o.update)}. ${esc(o.notes)}` : o.auto ? "Новые версии ставятся сами в течение 10 минут." : "Обновления ставятся по кнопке."}</div>
+    ${wait ? `<p style="margin:10px 0 0">${wait}</p>` : o.msg && o.msg.startsWith("⚠️") ? `<p style="color:var(--bad);margin:10px 0 0;overflow-wrap:anywhere">${esc(o.msg)}</p>` : ""}
+    <div class="${o.self ? "" : "two"}" style="margin-top:12px">${o.self ? "" : `<button class="btn ${o.update ? "p" : ""}" ${OFW || o.busy || o.pending ? "disabled" : ""} onclick="offUp(this)">${o.update ? "Обновить" : "Проверить обновления"}</button>`}<button class="btn ${o.self ? "w" : ""}" ${OFW || o.busy ? "disabled" : ""} onclick="ask('Перезапустить офис?','Офис на ПК закроется и сам откроется снова, обычно до минуты. Цеха и каналы продолжат работу.','Перезапустить',()=>offRe())">Перезапустить</button></div>`;
+}
+async function offLoad() {
+  clearTimeout(OFT); if (!$("#ofc")) return;
+  const o = await api("office", {}, true); if (!$("#ofc")) return;
+  if (o && o.boot) { if (OFW && o.boot !== OFW.boot) { OFW = null; toast("✅ Офис перезапущен"); } OFC = o; }
+  if (OFW && Date.now() - OFW.at > 180000) { OFW = null; toast("Офис долго не отвечает — загляни на ПК"); }
+  offDraw(); clearTimeout(OFT); OFT = setTimeout(offLoad, OFW || (OFC && (OFC.busy || OFC.pending)) ? 3000 : 20000);
+}
+async function offUp(b) { b.disabled = true; const r = await api("office_do", { action: OFC.update ? "update" : "check" }); if (r) toast(r.msg); offLoad(); }
+async function offRe(force) { const r = await api("office_do", { action: "restart", force: !!force }); if (!r) return; if (r.ask) return ask("Всё равно перезапустить?", r.ask, "Перезапустить", () => offRe(true), "bad"); if (!r.ok) return toast(r.msg); OFW = { boot: r.boot, at: Date.now() }; offDraw(); clearTimeout(OFT); OFT = setTimeout(offLoad, 4000); }
 const PAGE = {
+  channel(f, d) {
+    const s = d.shop; $("#ti").textContent = s.name;
+    put(`<div class="card"><div class="row"><div style="font-size:34px">📸</div><div class="g1"><div class="t">${esc(s.name)}</div><div class="m">${s.on ? "🟢 работает" : "⚪ остановлен"}${s.handle ? " · @" + esc(s.handle) : ""}</div>${stat(s.chan)}</div></div>
+      <button class="btn w ${s.on ? "" : "p"}" style="margin-top:12px" onclick="CLIPS.on=null;${s.on ? "ask('Остановить канал?','Он перестанет готовить и публиковать ролики, пока не включишь снова.','Остановить',()=>chDo('stop'))" : "chDo('start')"}">${s.on ? "⏹ Остановить" : "▶ Запустить"}</button></div>
+      ${[["Ждут публикации", d.items.filter(x => x.queue)], ["Остальные", d.items.filter(x => !x.queue)]].map(([n, l]) => l.length ? `<h2>${n} · ${l.length}</h2><div class="grid">${l.map(clip).join("")}</div>` : "").join("") || '<div class="empty">Готовых роликов пока нет</div>'}`, f);
+  },
   home(f) {
     const h = HOME;
     put(`${h.net ? "" : '<div class="card" style="border-color:var(--warn)">⚠️ На ПК нет интернета — цеха на паузе и продолжат сами.</div>'}
@@ -207,15 +245,17 @@ const PAGE = {
   },
   shops(f) {
     put(`${HOME.shops.map(s => `<button class="card" style="width:100%;text-align:left" onclick="go('shop',{ws:'${esc(s.id)}',title:'Цех'})"><div class="row"><div style="font-size:32px">${esc(s.emoji)}</div><div class="g1"><div class="t">${esc(s.name)}</div>
-      <div class="m">${s.active ? "" : "⏸ на паузе · "}в работе ${s.working} · в очереди ${s.queued} · готово ${s.done}</div></div>${s.review ? `<span class="pill review">✋ ${s.review}</span>` : s.failed ? `<span class="pill failed">! ${s.failed}</span>` : '<span class="m">›</span>'}</div></button>`).join("") || '<div class="empty">Цехов пока нет</div>'}
+      <div class="m">${s.active ? "" : "⏸ на паузе · "}в работе ${s.working} · в очереди ${s.queued} · готово ${s.done}</div>${stat(s.chan)}</div>${s.review ? `<span class="pill review">✋ ${s.review}</span>` : s.failed ? `<span class="pill failed">! ${s.failed}</span>` : '<span class="m">›</span>'}</div></button>`).join("")}${(HOME.chans || []).map(c => `<button class="card" style="width:100%;text-align:left" onclick="go('channel',{a:'${esc(c.id)}',title:'Канал'})"><div class="row"><div style="font-size:32px">📸</div><div class="g1"><div class="t">${esc(c.name)}</div>
+      <div class="m">${c.on ? "🟢 работает" : "⚪ остановлен"} · готовых роликов ${c.ready}</div>${stat(c.chan)}</div><span class="m">›</span></div></button>`).join("")}${HOME.shops.length + (HOME.chans || []).length ? "" : '<div class="empty">Цехов пока нет</div>'}
       <button class="btn w" onclick="go('make')">＋ Новый цех по описанию</button>`, f);
   },
-  ready(f) { put(HOME.ready.length ? `<div class="grid">${HOME.ready.map(vid).join("")}</div>` : '<div class="empty">Готовых роликов пока нет</div>', f); },
+  ready(f) { const c = HOME.clips || []; put(HOME.ready.length + c.length ? `${HOME.ready.length ? `<div class="grid">${HOME.ready.map(vid).join("")}</div>` : ""}${c.length ? `<h2>Каналы — ждут публикации</h2><div class="grid">${c.map(clip).join("")}</div>` : ""}` : '<div class="empty">Готовых роликов пока нет</div>', f); },
   more(f) {
     put(`<div class="card"><button class="sw" onclick="homeScreen()">📲 <span>Значок на экран «Домой»</span></button><button class="sw" onclick="go('make')">🏭 <span>Новый цех по описанию</span></button><button class="sw" onclick="showAi()">🧠 <span>Какие ИИ подключены</span></button></div>
+    <h2>Офис на ПК</h2><div class="card" id="ofc"><div class="m">Загружаю…</div></div>
     <h2>Цвет</h2><div class="chips">${[["", "Фиолетовый"], ["red", "Красный"], ["ocean", "Синий"], ["emerald", "Зелёный"], ["graphite", "Графит"], ["yb_aqua", "Жёлто-синий, бирюза"], ["yb_coral", "Жёлто-синий, коралл"], ["yk_orange", "Жёлто-чёрный, оранжевый"], ["yk_cyan", "Жёлто-чёрный, голубой"]].map(([k, n]) => `<button class="chip ${theme() === k ? "on" : ""}" onclick="setTheme('${k}')">${n}</button>`).join("")}</div>
     <h2>Этот телефон</h2><div class="card"><div class="m">Подключён к ПК «${esc(HOME.pc)}», офис ${esc(HOME.version)}. Входы в соцсети, ключи ИИ и установка программ — только на самом ПК.</div>
-    <button class="btn bad w" style="margin-top:12px" onclick="ask('Отвязать телефон?','Чтобы зайти снова, понадобится новый код с экрана ПК.','Отвязать',async()=>{await api('unpair');saveTok('');gate(true,'Телефон отвязан')},'bad')">Отвязать этот телефон</button></div>`, f);
+    <button class="btn bad w" style="margin-top:12px" onclick="ask('Отвязать телефон?','Чтобы зайти снова, понадобится новый код с экрана ПК.','Отвязать',async()=>{await api('unpair');saveTok('');gate(true,'Телефон отвязан')},'bad')">Отвязать этот телефон</button></div>`, f); offLoad();
   },
   new(f) {
     if (!f) return; const id = CUR.ws || (HOME.shops[0] || {}).id; if (!id) return put('<div class="empty">Сначала создай цех<br><button class="btn p" style="margin-top:12px" onclick="go(\'make\')">＋ Новый цех</button></div>', true);

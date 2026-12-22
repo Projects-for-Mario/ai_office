@@ -163,7 +163,7 @@ STATE = {"clicked": False, "sched_fail": False, "dom": None, "why": "", "login":
 
 def _dismiss(page):
     """Всплывающие окна TikTok Studio, которые перекрывают кнопки. Настройки аккаунта не меняем — только «Отмена»/«Понятно»."""
-    for name in ("Got it", "Понятно", "Not now", "Не сейчас"):
+    for name in ("Got it", "Понятно", "Зрозуміло", "Not now", "Не сейчас", "Не зараз"):
         try:
             b = page.get_by_role("button", name=name, exact=True)
             if b.count() and b.first.is_visible():
@@ -267,6 +267,37 @@ def set_location(page) -> None:
             pass
 
 
+# TikTok может открыться на языке аккаунта, а не браузера — узнаём кнопки и даты на трёх языках
+ALLOW = r"^\s*(Allow|Разрешить|Дозволити)\s*$"
+ASK_SAVE = r"saved for scheduled posting|(сохран|хран)[^\n]{0,80}(заплан|отлож)|(заплан|отлож)[^\n]{0,80}(сохран|хран)|(збер)[^\n]{0,80}(заплан|відклад)|(заплан|відклад)[^\n]{0,80}(збер)"
+MONTHS = ["jan янв січ", "feb фев лют", "mar мар бер", "apr апр кві", "may май мая тра", "jun июн чер", "jul июл лип", "aug авг сер", "sep сен вер", "oct окт жов", "nov ноя лис", "dec дек гру"]
+
+
+def _months(text: str) -> set:
+    """Номера месяцев, названных в тексте: «Dec 24, 2026», «24 дек. 2026 г.», «Грудень 2026»"""
+    import re as _re
+    w = {x[:3] for x in _re.findall(r"[^\W\d_]{3,}", text.lower())}
+    return {i for i, m in enumerate(MONTHS, 1) if w & set(m.split())}
+
+
+def _is_date(text: str, t) -> bool:
+    import re as _re
+    n = [int(x) for x in _re.findall(r"\d+", text)]
+    m = _months(text)
+    if m:
+        return m == {t.month} and sorted(n) == sorted([t.day, t.year])
+    return n in ([t.day, t.month, t.year], [t.year, t.month, t.day])      # «24.12.2026», «2026-12-24»
+
+
+def _asks_save(page):
+    """Видимые кнопки «Разрешить» в окне «сохранить видео до выхода по расписанию»"""
+    import re as _re
+    if not (_re.search(ASK_SAVE, _seen(page, "[role=dialog], [class*=odal]"), _re.I) or
+            any(x.is_visible() for x in page.get_by_text("Allow your video to be saved for scheduled posting?").all())):
+        return None
+    return [x for x in page.get_by_role("button", name=_re.compile(ALLOW, _re.I)).all() if x.is_visible()]
+
+
 def my_schedule(page, schedule):
     """Отложенная публикация в новом TikTok Studio: «When to post» → «Schedule» → дата → время.
     Если что-то не так — сохраняем разметку страницы для разбора и сообщаем офису (он опубликует в нужное время сам)."""
@@ -285,13 +316,12 @@ def my_schedule(page, schedule):
                 raise
         time.sleep(1.5)
         # TikTok спрашивает разрешение хранить ролик до публикации — подтверждаем, только если владелец разрешил
-        dlg = page.get_by_text("Allow your video to be saved for scheduled posting?")
         for _ in range(4):                    # TikTok может спросить «Allow» дважды подряд
-            if not (dlg.count() and dlg.first.is_visible()):
+            btns = _asks_save(page)
+            if btns is None:
                 break
             if os.environ.get("TIKTOK_ALLOW_SCHEDULE", "0") != "1":
                 raise RuntimeError("TikTok спрашивает разрешение на отложенную публикацию — нужно согласие владельца")
-            btns = [x for x in page.get_by_role("button", name="Allow", exact=True).all() if x.is_visible()]
             if btns:
                 try:                          # окно мог уже закрыть обработчик из _install_handlers — тогда кнопки больше нет
                     btns[-1].click(timeout=5000, no_wait_after=True)
@@ -307,18 +337,28 @@ def my_schedule(page, schedule):
         # Новый TikTok Studio: дата и время — выпадающие списки (combobox «Select date» / «Select time»)
         date_cb = page.locator("[role='combobox'][aria-label='Select date']").first
         time_cb = page.locator("[role='combobox'][aria-label='Select time']").first
+        try:
+            date_cb.wait_for(state="visible", timeout=6000)
+        except Exception:                                # подписи на другом языке — узнаём по содержимому: у времени «18:00»
+            import re as _re
+            pk = [c for c in page.locator("[role='combobox']:has(.Picker__value)").all() if c.is_visible()]
+            tm = [c for c in pk if _re.fullmatch(r"\d{1,2}:\d{2}", c.locator(".Picker__value").inner_text().strip())]
+            dd = [c for c in pk if _re.search(r"20\d\d", c.locator(".Picker__value").inner_text())]
+            if not tm or not dd:
+                raise RuntimeError("не нашёл поля даты и времени") from None
+            date_cb, time_cb = dd[0], tm[0]
         date_cb.wait_for(state="visible", timeout=10000)
         val = lambda cb: cb.locator(".Picker__value").inner_text().strip()
         want_d = f"{t:%b} {t.day}, {t.year}"           # как показывает TikTok: «Nov 2, 2026»
         want_t = f"{t.hour:02d}:{t.minute:02d}"
-        if val(date_cb) != want_d:
+        if not _is_date(val(date_cb), t):
             date_cb.click()
             time.sleep(1)
             for _ in range(2):                           # нужный месяц: листаем вперёд, если надо
                 pop = page.locator("[role='dialog'], [class*='Picker__content'], [class*='calendar'], [class*='Calendar']")
-                if want_d.split()[0] in (pop.first.inner_text() if pop.count() else "") or not pop.count():
+                if not pop.count() or t.month in _months(pop.first.inner_text()):
                     break
-                nxt = [a for a in page.locator("[aria-label*='ext'], [class*='next'], [class*='Next'], [data-icon='ChevronRight'], [data-icon='ArrowRight']").all() if a.is_visible()]
+                nxt = [a for a in page.locator("[aria-label*='ext'], [aria-label*='ледующ'], [aria-label*='аступн'], [class*='next'], [class*='Next'], [data-icon='ChevronRight'], [data-icon='ArrowRight']").all() if a.is_visible()]
                 if not nxt:
                     break
                 nxt[-1].click()
@@ -336,9 +376,9 @@ def my_schedule(page, schedule):
                     time.sleep(1)
                 except Exception:
                     continue
-                if val(date_cb) == want_d:
+                if _is_date(val(date_cb), t):
                     break
-        if val(date_cb) != want_d:
+        if not _is_date(val(date_cb), t):
             raise RuntimeError(f"дата не выставилась: «{val(date_cb)}» вместо «{want_d}»")
         if val(time_cb) != want_t:
             time_cb.click()
@@ -406,7 +446,8 @@ def my_goto_upload(page) -> None:
     import re as _re
 
     from tiktok_uploader import config
-    page.goto(str(config.paths.upload))
+    u = str(config.paths.upload)
+    page.goto(u if "lang=" in u else u + ("&" if "?" in u else "?") + "lang=en")
     t0 = time.time()
     while time.time() - t0 < 120:
         if logged_out(page):

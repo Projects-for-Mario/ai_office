@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>ИИ-офис</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0e0c15">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="ИИ-офис">
+<meta name="format-detection" content="telephone=no">
+<link rel="apple-touch-icon" href="/icon.png">
+<style>
+:root{--bg:#0e0c15;--panel:#1a1626;--panel2:#241e35;--line:#2f2944;--txt:#eceaf3;--muted:#a59fbd;--accent:#8b5cf6;--accent2:#a78bfa;--on:#fff;
+  --ok:#34d399;--warn:#f6c652;--bad:#fb7185;--top:env(safe-area-inset-top,0px);--bot:env(safe-area-inset-bottom,0px)}
+[data-theme=red]{--bg:#0a0a0a;--panel:#161616;--panel2:#212121;--line:#303030;--txt:#fff;--muted:#b4b4b4;--accent:#e11d2a;--accent2:#f8707a}
+[data-theme=ocean]{--bg:#0a1018;--panel:#121b2b;--panel2:#1a273d;--line:#28374f;--txt:#eaf1fb;--muted:#94a8c3;--accent:#2f6df6;--accent2:#7aa2ff}
+[data-theme=emerald]{--bg:#081210;--panel:#0f2220;--panel2:#17332d;--line:#24453f;--txt:#e8f5ef;--muted:#8fb6ab;--accent:#0f9f70;--accent2:#34d399}
+[data-theme=graphite]{--bg:#0c0d10;--panel:#171a20;--panel2:#20252e;--line:#2f3541;--txt:#eef1f6;--muted:#9aa3b2;--accent:#4a7bf0;--accent2:#89abff}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font:16px/1.45 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%;overscroll-behavior:none}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer;touch-action:manipulation}
+#top{position:fixed;inset:0 0 auto;z-index:5;padding:var(--top) 8px 0;background:var(--bg);border-bottom:1px solid var(--line)}
+#top>div{height:54px;display:flex;align-items:center;gap:8px;max-width:760px;margin:auto}
+#top h1{font-size:19px;margin:0;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-left:8px}
+#top .bk{width:44px;height:44px;border:0;background:none;font-size:26px;flex:none;padding:0}
+#link{font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px;padding-right:8px;white-space:nowrap}
+#link i{width:9px;height:9px;border-radius:50%;background:var(--ok)}#link.off i{background:var(--bad)}
+#v{height:100%;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:calc(var(--top) + 68px) 14px calc(var(--bot) + 92px)}
+#v>div{max-width:760px;margin:auto}
+#nav{position:fixed;inset:auto 0 0;z-index:5;background:var(--panel);border-top:1px solid var(--line);padding-bottom:var(--bot)}
+#nav>div{display:grid;grid-template-columns:repeat(5,1fr);max-width:760px;margin:auto}
+#nav button{border:0;background:none;height:62px;font-size:11.5px;color:var(--muted);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;position:relative;padding:0}
+#nav button span{font-size:21px;line-height:1.1;filter:grayscale(1);opacity:.75}
+#nav button.on{color:var(--txt);font-weight:700}#nav button.on span{filter:none;opacity:1}
+#nav .plus span{background:var(--accent);color:var(--on);width:44px;height:34px;border-radius:12px;display:grid;place-items:center;font-size:24px;filter:none;opacity:1}
+#nav b{position:absolute;top:6px;left:calc(50% + 6px);min-width:19px;height:19px;border-radius:10px;background:var(--warn);color:#2b2000;font-size:12px;display:grid;place-items:center;padding:0 5px}
+h2{font-size:17px;margin:24px 2px 10px}h2:first-child{margin-top:0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:14px;margin-bottom:12px}
+.row{display:flex;gap:10px;align-items:center}.row.top{align-items:flex-start}.wrap{flex-wrap:wrap}.g1{flex:1;min-width:0}
+.t{font-weight:700;overflow-wrap:anywhere}.m{color:var(--muted);font-size:14px;overflow-wrap:anywhere}.cl{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.th{width:62px;height:104px;border-radius:12px;background:var(--panel2) center/cover;flex:none;display:grid;place-items:center;font-size:26px;border:0;padding:0}
+.btn{min-height:48px;border-radius:14px;border:1px solid var(--line);background:var(--panel2);padding:10px 16px;font-weight:650;text-align:center;text-decoration:none;color:var(--txt);display:inline-flex;align-items:center;justify-content:center;gap:7px}
+.btn.p{background:var(--accent);border-color:var(--accent);color:var(--on)}.btn.ok{background:#12875f;border-color:#12875f;color:#fff}.btn.bad{color:var(--bad)}
+.btn.w{width:100%}.btn.s{min-height:42px;padding:7px 13px;font-size:15px}.btn:disabled{opacity:.5}.btn:active,.chip:active{transform:scale(.98)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pill{font-size:12.5px;font-weight:700;border-radius:9px;padding:3px 9px;background:var(--panel2);white-space:nowrap;display:inline-block}
+.pill.review,.pill.owner{background:var(--warn);color:#2b2000}.pill.working{background:#2f6fd0;color:#fff}.pill.done,.pill.ready{background:#12875f;color:#fff}.pill.failed,.pill.needs_login{background:#b8323f;color:#fff}
+.bar{height:6px;border-radius:4px;background:var(--panel2);overflow:hidden;margin-top:9px}.bar i{display:block;height:100%;background:var(--accent2);border-radius:4px}
+textarea,input[type=text],input[type=time],input[type=date],input[type=number],select{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:12px 14px;font-size:16px;min-height:48px;outline:none;-webkit-appearance:none;appearance:none}
+textarea{min-height:104px;resize:vertical;display:block}textarea:focus,input:focus,select:focus{border-color:var(--accent2)}
+label.f{display:block;font-size:14px;color:var(--muted);margin:14px 2px 6px}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:2px 14px 4px;margin:0 -14px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}.card .chips{margin:0 -14px}
+.chip{flex:none;border:1px solid var(--line);background:var(--panel2);border-radius:13px;padding:9px 13px;font-size:14.5px;min-height:42px}.chip.on{background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:700}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:4px;margin:12px 0 14px}
+.seg button{border:0;background:none;border-radius:11px;min-height:42px;font-weight:650;color:var(--muted);font-size:15px;padding:4px}.seg button.on{background:var(--panel2);color:var(--txt)}
+video.big{width:100%;max-height:66vh;background:#000;border-radius:18px;display:block}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:12px}
+.vid{border:0;padding:0;text-align:left;background:none;min-width:0}.vid .pic{aspect-ratio:9/16;border-radius:16px;background:var(--panel2) center/cover;position:relative;display:grid;place-items:center;font-size:40px;overflow:hidden}
+.vid .pl{position:absolute;right:8px;bottom:8px;width:38px;height:38px;border-radius:50%;background:rgba(0,0,0,.6);color:#fff;display:grid;place-items:center;font-size:15px;padding-left:3px}
+.strip{display:flex;gap:12px;overflow-x:auto;margin:0 -14px;padding:0 14px;scrollbar-width:none}.strip .vid{width:128px;flex:none}
+.sw{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line);width:100%;border-width:1px 0 0;background:none;text-align:left;min-height:52px}.sw:first-child{border-top:0}
+.sw i{margin-left:auto;width:50px;height:30px;border-radius:16px;background:var(--line);position:relative;flex:none;transition:.15s}.sw i:after{content:"";position:absolute;width:24px;height:24px;border-radius:50%;background:#fff;top:3px;left:3px;transition:.15s}.sw.on i{background:var(--ok)}.sw.on i:after{left:23px}
+.empty{text-align:center;color:var(--muted);padding:34px 18px;border:1px dashed var(--line);border-radius:18px;margin-bottom:12px}
+#toast{position:fixed;left:16px;right:16px;bottom:calc(var(--bot) + 78px);z-index:30;background:#f1eefb;color:#171226;border-radius:14px;padding:13px 16px;font-weight:600;text-align:center;opacity:0;pointer-events:none;transition:.2s;max-width:560px;margin:auto}#toast.on{opacity:1}
+#sh{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.6);display:none;align-items:flex-end;justify-content:center}#sh.on{display:flex}
+#sh>div{background:var(--panel);border:1px solid var(--line);border-radius:22px 22px 0 0;width:100%;max-width:760px;max-height:88%;overflow-y:auto;padding:18px 16px calc(var(--bot) + 18px)}
+#sh h3{margin:0 0 12px;font-size:18px}#sh .btn{margin-bottom:9px}
+.hist{border-left:3px solid var(--line);padding:2px 0 2px 12px;margin:12px 0;font-size:14.5px;white-space:pre-wrap;overflow-wrap:anywhere}.hist.bad{border-color:var(--bad)}
+details>summary{cursor:pointer;font-weight:650;min-height:32px}
+#gate{position:fixed;inset:0;z-index:40;background:var(--bg);display:none;overflow:auto;padding:calc(var(--top) + 40px) 22px 40px}#gate.on{display:block}#gate>div{max-width:420px;margin:auto}
+#gate input{text-align:center;font-size:26px;letter-spacing:4px;text-transform:uppercase;font-weight:700}
+.imgs{display:flex;gap:8px;overflow-x:auto;margin-top:10px}.imgs img{height:120px;border-radius:12px;background:#fff2;flex:none}
+audio{width:100%;height:42px;margin-top:6px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="top"><div><button class="bk" id="bk" onclick="history.back()" aria-label="Назад">‹</button><h1 id="ti">ИИ-офис</h1><div id="link"><i></i><span>связь…</span></div></div></div>
+<main id="v"><div id="vv"></div></main>
+<nav id="nav"><div>
+  <button data-g="home"><span>🏠</span>Главная<b id="nb" hidden></b></button><button data-g="shops"><span>🏭</span>Цеха</button>
+  <button data-g="new" class="plus"><span>＋</span>Создать</button><button data-g="ready"><span>🎬</span>Готовые</button><button data-g="more"><span>☰</span>Ещё</button></div></nav>
+<div id="toast" role="status"></div>
+<div id="sh" onclick="if(event.target===this)shut()"><div id="shb"></div></div>
+<div id="gate"><div style="text-align:center"><div style="font-size:52px">🏭</div><h2 style="font-size:23px;margin:10px 0">Подключи телефон к офису</h2>
+  <p class="m">На ПК: «Настройки» → «Телефон» → «Добавить телефон». Наведи камеру на QR или введи код с экрана.</p>
+  <input type="text" id="code" placeholder="ABCD-2345" autocomplete="one-time-code" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="9">
+  <button class="btn p w" style="margin-top:14px" onclick="doPair($('#code').value)">Подключить</button><p id="gm" style="color:var(--warn)"></p></div></div>
+<script>
+"use strict";
+const $ = s => document.querySelector(s), SHELL = "__SHELL__", FRAMED = parent !== window;
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const ST = { working: "в работе", queued: "в очереди", review: "ждёт тебя", owner: "ждёт тебя", done: "готово", failed: "ошибка", paused: "остановлен", pub_wait: "ждёт публикации", ready: "готов", needs_login: "нужен вход на ПК" };
+const WAIT = ["review", "owner"], EFF = { "": "Качество как в офисе", low: "Экономно", medium: "Обычное", high: "Высокое качество", max: "Максимум" };
+let TOK = "", MT = "", HOME = null, AI = null, CUR = { p: "home" }, STANDALONE = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+
+// ---------- вход: токен живёт в телефоне; если страница открыта по постоянному адресу — хранит его внешняя страница
+const store = { get() { try { return localStorage.getItem("tok") || ""; } catch { return ""; } }, set(t) { try { t ? localStorage.setItem("tok", t) : localStorage.removeItem("tok"); } catch {} } };
+const up = m => { if (FRAMED && SHELL) parent.postMessage(m, SHELL); };
+function saveTok(t) { TOK = t; if (FRAMED) up({ t: "save", token: t }); else { store.set(t); history.replaceState(history.state, "", "/"); } }
+async function boot(token, code) {
+  TOK = token || "";
+  if (!TOK && code) await doPair(code, true); else if (!TOK) gate(true);
+  if (TOK) begin();
+}
+if (FRAMED) {
+  let done = false;
+  addEventListener("message", e => { if (e.origin !== SHELL || e.source !== parent || !e.data || e.data.t !== "init" || done) return; done = true; STANDALONE = STANDALONE || !!e.data.standalone; boot(e.data.token, e.data.code); });
+  up({ t: "hello" });
+} else {
+  if (!IOS) { const l = document.createElement("link"); l.rel = "manifest"; l.href = "/manifest.json"; document.head.appendChild(l); }
+  addEventListener("DOMContentLoaded", () => boot(store.get(), location.hash.slice(1)));
+}
+function gate(on, m) { $("#gate").classList.toggle("on", on); if (m !== undefined) $("#gm").textContent = m; }
+async function doPair(code, quiet) {
+  code = String(code || "").trim(); if (!code) return gate(true, "Введи код с экрана ПК");
+  try {
+    const r = await fetch("/api/pair", { method: "POST", body: JSON.stringify({ code, name: /iPad/.test(navigator.userAgent) ? "iPad" : IOS ? "iPhone" : /Android/.test(navigator.userAgent) ? "Android" : "Браузер" }) }), j = await r.json();
+    if (!j.token) return gate(true, j.msg || "Не получилось");
+    saveTok(j.token); gate(false, ""); if (!quiet) begin();
+  } catch { gate(true, "Нет связи с ПК — попробуй ещё раз"); }
+}
+
+// ---------- запросы
+let FAILN = 0;
+function online(ok) { FAILN = ok ? 0 : FAILN + 1; const l = $("#link"), off = FAILN > 1; l.className = off ? "off" : ""; l.lastElementChild.textContent = off ? "нет связи с ПК" : "ПК на связи"; if (ok) up({ t: "alive" }); }
+async function api(op, b, quiet) {
+  let r;
+  try { r = await fetch("/api/" + op, { method: "POST", headers: { Authorization: "Bearer " + TOK }, body: JSON.stringify(b || {}) }); }
+  catch { online(false); if (!quiet) toast("Нет связи с ПК"); return null; }
+  if (r.status === 401) { saveTok(""); gate(true, "Этот телефон отключён на ПК — подключи заново"); return null; }
+  let j; try { j = await r.json(); } catch { online(false); if (!quiet) toast("ПК не отвечает"); return null; }
+  online(true); if (j.t) MT = j.t; return j;
+}
+const act = (ws, id, action, text, ai) => api("action", { ws, id, action, text: text || "", ...(ai ? { ai } : {}) });
+const url = (ws, id, f, x) => `/m?ws=${encodeURIComponent(ws)}&id=${encodeURIComponent(id)}&f=${encodeURIComponent(f)}&t=${MT}${x || ""}`;
+const cover = x => x.cv ? `background-image:url('${esc(url(x.ws, x.id, "cover.jpg", "&v=" + x.cv))}')` : "";
+let TT; function toast(m) { if (!m) return; const t = $("#toast"); t.textContent = m; t.classList.add("on"); clearTimeout(TT); TT = setTimeout(() => t.classList.remove("on"), 3600); }
+function sheet(h) { $("#shb").innerHTML = h; $("#sh").classList.add("on"); $("#shb").scrollTop = 0; }
+function shut() { $("#sh").classList.remove("on"); $("#shb").innerHTML = ""; }
+let YES; function ask(title, text, btn, fn, cls) { YES = fn; sheet(`<h3>${esc(title)}</h3><p class="m">${esc(text)}</p><button class="btn w ${cls || "p"}" onclick="shut();YES()">${esc(btn)}</button><button class="btn w" onclick="shut()">Отмена</button>`); }
+
+// ---------- переходы: у Android работает кнопка «назад»
+function go(p, a, rep) { stopMedia(); CUR = { p, ...(a || {}) }; history[rep ? "replaceState" : "pushState"](CUR, ""); draw(true); }
+addEventListener("popstate", e => { if (e.state) { stopMedia(); shut(); CUR = e.state; draw(true); } });
+document.querySelectorAll("#nav button").forEach(b => b.onclick = () => go(b.dataset.g, b.dataset.g === "new" && CUR.ws ? { ws: CUR.ws } : {}));
+function stopMedia() { document.querySelectorAll("video,audio").forEach(v => { v.pause(); v.removeAttribute("src"); v.load(); }); }
+const TITLES = { home: "ИИ-офис", shops: "Цеха", new: "Новый ролик", ready: "Готовые ролики", more: "Ещё", make: "Новый цех" };
+const ROOT = ["home", "shops", "new", "ready", "more"];
+let LAST = "";
+function put(html, first) { if (!first && html === LAST) return; LAST = html; $("#vv").innerHTML = html; if (first) $("#v").scrollTop = 0; }
+function busy() { const a = document.activeElement; return a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) || [...document.querySelectorAll("#vv textarea,#vv input[type=text]")].some(x => x.value !== x.defaultValue) || [...document.querySelectorAll("video,audio")].some(v => !v.paused || v.currentTime > 0); }
+async function draw(first) {
+  const p = CUR.p, key = JSON.stringify(CUR);
+  $("#bk").style.display = ROOT.includes(p) ? "none" : ""; if (first) $("#ti").textContent = TITLES[p] || CUR.title || "";
+  document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("on", b.dataset.g === (ROOT.includes(p) ? p : p === "make" ? "more" : "shops")));
+  if (first && !(HOME && ROOT.includes(p))) put('<div class="empty">Загружаю…</div>', true);
+  if (ROOT.includes(p) || p === "make") {
+    if (first && HOME) PAGE[p](first);
+    if (!first || !HOME || p !== "make") { const h = await api("home", {}, !first); if (!h || !h.shops || key !== JSON.stringify(CUR)) return; const had = HOME; HOME = h; badge(); if (["new", "more", "make"].includes(p)) { if (!had) PAGE[p](true); } else PAGE[p](!had); }
+  } else {
+    if (!first && busy()) return;
+    const d = await api(p, { ws: CUR.ws, id: CUR.id }, !first); if (!d || key !== JSON.stringify(CUR)) return;
+    if (!d.shop) return put(`<div class="empty">${esc(d.msg || "Не найдено")}</div>`, true);
+    if (!first && busy()) return;
+    PAGE[p](first, d);
+  }
+}
+function badge() { const n = HOME.wait.length, b = $("#nb"); b.hidden = !n; b.textContent = n; }
+function begin() { gate(false); history.replaceState({ p: "home" }, ""); CUR = { p: "home" }; draw(true); }
+setInterval(() => { if (TOK && !document.hidden && !$("#gate").classList.contains("on")) draw(false); }, 6000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && TOK) draw(false); });
+const shopOf = id => (HOME && HOME.shops.find(s => s.id === id)) || { id, name: "", emoji: "🏭", stages: [] };
+const stageOf = (s, x) => s.stages[x.stage] || { name: "", emoji: "", who: "" };
+const open_ = x => `go('item',{ws:'${esc(x.ws)}',id:'${esc(x.id)}',title:'Ролик'})`;
+
+// ---------- экраны
+function progress(s, x) {
+  return `<button class="card" style="width:100%;text-align:left" onclick="${open_(x)}"><div class="row"><div class="g1"><div class="t cl">${esc(x.title || x.brief || "Новый ролик")}</div><div class="m">${esc(s.emoji)} ${esc(s.name)}</div></div><span class="pill ${x.status}">${ST[x.status]}</span></div>
+    <div class="bar"><i style="width:${Math.round((x.stage + (x.status === "working" ? .5 : 0)) / Math.max(1, s.stages.length) * 100)}%"></i></div>
+    <div class="m" style="margin-top:7px">Этап ${x.stage + 1} из ${s.stages.length}: ${esc(stageOf(s, x).emoji)} ${esc(stageOf(s, x).name)}${x.retry_at ? " · лимит ИИ, продолжу в " + esc(String(x.retry_at).slice(11, 16)) : ""}</div></button>`;
+}
+function waitCard(x) {
+  const s = shopOf(x.ws), w = WAIT.includes(x.status);
+  return `<div class="card"><div class="row top"><button class="th" style="${cover(x)}" onclick="${open_(x)}" aria-label="Открыть ролик">${x.cv ? "" : esc(s.emoji)}</button><div class="g1"><span class="pill ${x.status}">${ST[x.status]}</span>
+    <div class="t cl" style="margin-top:6px">${esc(x.title || x.brief || "Новый ролик")}</div><div class="m">${esc(s.name)} · ${esc(stageOf(s, x).name)}</div>${!w && x.error ? `<div class="m cl" style="color:var(--bad)">${esc(x.error)}</div>` : ""}</div></div>
+    <div class="two" style="margin-top:12px"><button class="btn" onclick="${open_(x)}">${x.finals.length ? "▶ Смотреть" : "Открыть"}</button>
+    ${w ? `<button class="btn ok" onclick="quick('${esc(x.ws)}','${esc(x.id)}','approve',this)">✅ Одобрить</button>` : `<button class="btn p" onclick="quick('${esc(x.ws)}','${esc(x.id)}','retry',this)">🔁 Повторить</button>`}</div></div>`;
+}
+async function quick(ws, id, a, b) { b.disabled = true; const r = await act(ws, id, a); b.disabled = false; if (r) toast(r.msg); LAST = ""; draw(false); }
+const vid = x => `<button class="vid" onclick="${open_(x)}"><div class="pic" style="${cover(x)}">${x.cv ? "" : esc(shopOf(x.ws).emoji)}<span class="pl">▶</span></div><div class="t cl" style="font-size:14.5px;margin-top:7px">${esc(x.title || "Ролик")}</div><div class="m" style="font-size:13px">${esc(shopOf(x.ws).name)}</div></button>`;
+const PAGE = {
+  home(f) {
+    const h = HOME;
+    put(`${h.net ? "" : '<div class="card" style="border-color:var(--warn)">⚠️ На ПК нет интернета — цеха на паузе и продолжат сами.</div>'}
+    <h2>Ждут тебя${h.wait.length ? " · " + h.wait.length : ""}</h2>${h.wait.map(waitCard).join("") || '<div class="empty">Всё проверено — новые ролики появятся здесь</div>'}
+    <h2>Сейчас в работе</h2>${h.work.map(x => progress(shopOf(x.ws), x)).join("") || '<div class="empty">Цеха свободны<br><button class="btn p" style="margin-top:12px" onclick="go(\'new\')">＋ Поставить ролик</button></div>'}
+    ${h.ready.length ? `<h2>Готовые</h2><div class="strip">${h.ready.slice(0, 10).map(vid).join("")}</div>` : ""}`, f);
+  },
+  shops(f) {
+    put(`${HOME.shops.map(s => `<button class="card" style="width:100%;text-align:left" onclick="go('shop',{ws:'${esc(s.id)}',title:'Цех'})"><div class="row"><div style="font-size:32px">${esc(s.emoji)}</div><div class="g1"><div class="t">${esc(s.name)}</div>
+      <div class="m">${s.active ? "" : "⏸ на паузе · "}в работе ${s.working} · в очереди ${s.queued} · готово ${s.done}</div></div>${s.review ? `<span class="pill review">✋ ${s.review}</span>` : s.failed ? `<span class="pill failed">! ${s.failed}</span>` : '<span class="m">›</span>'}</div></button>`).join("") || '<div class="empty">Цехов пока нет</div>'}
+      <button class="btn w" onclick="go('make')">＋ Новый цех по описанию</button>`, f);
+  },
+  ready(f) { put(HOME.ready.length ? `<div class="grid">${HOME.ready.map(vid).join("")}</div>` : '<div class="empty">Готовых роликов пока нет</div>', f); },
+  more(f) {
+    put(`<div class="card"><button class="sw" onclick="homeScreen()">📲 <span>Значок на экран «Домой»</span></button><button class="sw" onclick="go('make')">🏭 <span>Новый цех по описанию</span></button><button class="sw" onclick="showAi()">🧠 <span>Какие ИИ подключены</span></button></div>
+    <h2>Цвет</h2><div class="chips">${[["", "Фиолетовый"], ["red", "Красный"], ["ocean", "Синий"], ["emerald", "Зелёный"], ["graphite", "Графит"]].map(([k, n]) => `<button class="chip ${theme() === k ? "on" : ""}" onclick="setTheme('${k}')">${n}</button>`).join("")}</div>
+    <h2>Этот телефон</h2><div class="card"><div class="m">Подключён к ПК «${esc(HOME.pc)}», офис ${esc(HOME.version)}. Входы в соцсети, ключи ИИ и установка программ — только на самом ПК.</div>
+    <button class="btn bad w" style="margin-top:12px" onclick="ask('Отвязать телефон?','Чтобы зайти снова, понадобится новый код с экрана ПК.','Отвязать',async()=>{await api('unpair');saveTok('');gate(true,'Телефон отвязан')},'bad')">Отвязать этот телефон</button></div>`, f);
+  },
+  new(f) {
+    if (!f) return; const id = CUR.ws || (HOME.shops[0] || {}).id; if (!id) return put('<div class="empty">Сначала создай цех<br><button class="btn p" style="margin-top:12px" onclick="go(\'make\')">＋ Новый цех</button></div>', true);
+    FILES = []; CUR.ws = id;
+    put(`<h2>Цех</h2><div class="chips" id="nsh">${HOME.shops.map(s => `<button class="chip ${s.id === id ? "on" : ""}" data-id="${esc(s.id)}" onclick="CUR.ws=this.dataset.id;document.querySelectorAll('#nsh .chip').forEach(c=>c.classList.toggle('on',c===this))">${esc(s.emoji)} ${esc(s.name)}</button>`).join("")}</div>
+    <h2>Что снять?</h2><textarea id="nb" style="min-height:150px" placeholder="Например: кот-курьер впервые везёт пиццу, а лифт сломан. Или вставь ссылку на видео."></textarea>
+    <label class="btn w" style="margin-top:12px">📎 Добавить фото или видео<input type="file" id="nf" multiple accept="image/*,video/*,audio/*" hidden onchange="addFiles(this)"></label><div id="fl"></div>
+    <details class="card" style="margin-top:12px" ontoggle="if(this.open)aiBox('#nai',{})"><summary>🧠 Какой ИИ делает ролик</summary><div id="nai" style="margin-top:8px"></div></details>
+    <button class="btn p w" id="ngo" onclick="create()">🎬 В работу</button><p class="m" style="text-align:center">Оставишь пустым — цех придумает ролик сам.</p>`, true);
+  },
+  make(f) {
+    if (!f) return;
+    put(`<h2>Какой цех нужен?</h2><textarea id="mk" style="min-height:180px" placeholder="Например: 3D-мультики про кота-курьера, минута, смешной финал, выходит каждый вечер в 19:00"></textarea><button class="btn p w" style="margin-top:12px" id="mkb" onclick="design()">🧠 Спроектировать</button><div id="mkr" style="margin-top:14px"></div>`, true);
+  },
+  shop(f, d) {
+    const s = d.shop, t = CUR.tab || "items"; SHOP = d; $("#ti").textContent = s.name;
+    put(`<div class="card"><div class="row"><div style="font-size:34px">${esc(s.emoji)}</div><div class="g1"><div class="t">${esc(s.name)}</div><div class="m cl">${esc(s.goal)}</div></div></div>
+      <div class="two" style="margin-top:12px"><button class="btn p" onclick="go('new',{ws:'${esc(s.id)}'})">＋ Ролик</button><button class="btn" onclick="shopAct('${s.active ? "pause" : "resume"}')">${s.active ? "⏸ Пауза" : "▶ Включить"}</button></div></div>
+      <div class="seg">${[["items", "Ролики"], ["ideas", "Идеи"], ["set", "Настройки"]].map(([k, n]) => `<button class="${t === k ? "on" : ""}" onclick="CUR.tab='${k}';history.replaceState(CUR,'');LAST='';PAGE.shop(true,SHOP)">${n}</button>`).join("")}</div>${TAB[t](d)}`, f);
+  },
+  item(f, d) { ITEM = d; itemPage(f, d); }
+};
+let SHOP, ITEM, FILES = [];
+const TAB = {
+  items(d) {
+    const g = (n, st) => { const l = d.items.filter(x => st.includes(x.status)); return l.length ? `<h2>${n} · ${l.length}</h2>` + l.map(x => ["review", "owner", "failed", "needs_login"].includes(x.status) ? waitCard(x) : ["done", "ready", "pub_wait"].includes(x.status) ? doneRow(x) : progress(d.shop, x)).join("") : ""; };
+    return g("Ждут тебя", ["review", "owner", "failed", "needs_login"]) + g("В работе", ["working", "queued"]) + g("Остановлены", ["paused"]) + g("Готовые", ["done", "ready", "pub_wait"]) || '<div class="empty">Роликов пока нет</div>';
+  },
+  ideas(d) {
+    const l = d.ideas.slice().reverse(), row = x => `<div class="card"><div class="t">${esc(x.title)}</div><div class="m" style="margin-top:4px">${esc(x.pitch)}</div><div class="row wrap" style="margin-top:12px">
+      ${x.status !== "used" ? `<button class="btn s p" onclick="idea('${esc(x.id)}','start')">🎬 Снять сейчас</button>` : ""}${x.status === "proposed" ? `<button class="btn s ok" onclick="idea('${esc(x.id)}','approved')">В очередь</button><button class="btn s" onclick="idea('${esc(x.id)}','rejected')">Не то</button>` : ""}${x.status === "approved" ? '<span class="pill ready">в очереди</span>' : ""}</div></div>`;
+    const a = l.filter(x => x.status === "proposed"), b = l.filter(x => x.status === "approved");
+    return `<input type="text" id="ih" placeholder="О чём придумать (необязательно)"><button class="btn w" style="margin:10px 0 4px" onclick="ideasGen(this)">💡 Придумать 5 идей</button>
+      <h2>Предложены</h2>${a.map(row).join("") || '<div class="empty">Новых идей нет</div>'}${b.length ? "<h2>Одобрены</h2>" + b.map(row).join("") : ""}
+      <h2>Своя идея</h2><input type="text" id="it" placeholder="Название"><textarea id="ip" style="margin-top:8px" placeholder="Коротко, о чём ролик"></textarea><button class="btn w" style="margin-top:10px" onclick="ideaAdd()">Добавить в очередь</button>`;
+  },
+  set(d) {
+    const w = d.ws, sw = (on, n, js) => `<button class="sw ${on ? "on" : ""}" role="switch" aria-checked="${!!on}" onclick="${js}"><span>${n}</span><i></i></button>`, p = w.publish || {};
+    return `<h2>Сколько и откуда</h2><div class="card"><label class="f" style="margin-top:0">Роликов в день цех начинает сам</label><div class="chips">${[0, 1, 2, 3, 5].map(n => `<button class="chip ${w.auto_per_day === n ? "on" : ""}" onclick="patch({auto_per_day:${n}})">${n || "только по заданию"}</button>`).join("")}</div>
+      <label class="f">Идеи роликов</label><div class="chips">${[["auto", "Цех сам"], ["approve", "Предлагает — одобряю"], ["mine", "Только мои"]].map(([k, n]) => `<button class="chip ${w.ideas_mode === k ? "on" : ""}" onclick="patch({ideas_mode:'${k}'})">${n}</button>`).join("")}</div></div>
+    ${d.presets.length ? `<h2>Стиль мультиков</h2><div class="card"><div class="chips">${d.presets.map(x => `<button class="chip ${w.style_preset === x.id ? "on" : ""}" onclick="patch({style_preset:'${esc(x.id)}'})">${esc(x.emoji)} ${esc(x.name)}</button>`).join("")}</div><div class="m" style="margin-top:8px">${esc((d.presets.find(x => x.id === w.style_preset) || {}).desc)}</div></div>` : ""}
+    <h2>Одобрение этапов</h2><div class="card">${w.stages.map((s, i) => s.type === "ai" ? sw(s.approve, esc(s.emoji + " " + s.name), `stageAp(${i})`) : "").join("")}<div class="m">Включено — цех остановится и дождётся тебя.</div></div>
+    <h2>Публикация</h2><div class="card">${sw(p.auto, "Публиковать самому", `patch({publish:{auto:${!p.auto}}})`)}${[["tiktok", "TikTok"], ["youtube", "YouTube"], ["instagram", "Instagram"]].map(([k, n]) => sw(p[k], n, `patch({publish:{${k}:${!p[k]}}})`)).join("")}
+      <label class="f">Время выхода, через запятую</label><input type="text" id="ptm" inputmode="numeric" value="${esc((p.times || []).join(", "))}"><label class="f">Хэштеги</label><input type="text" id="pht" value="${esc(p.hashtags || "")}">
+      <button class="btn w" style="margin-top:12px" onclick="patch({publish:{times:$('#ptm').value,hashtags:$('#pht').value}})">Сохранить</button></div>
+    <h2>ИИ цеха</h2><div class="card"><div id="sai"><button class="btn w" onclick="aiBox('#sai',SHOP.ws.ai||{},a=>patch({ai:a}))">${esc(aiName(w.ai))} — сменить</button></div></div>
+    <h2>Голоса</h2><div class="card">${Object.entries(w.voices || {}).map(([k, v]) => `<div class="m">${esc(k)}: <b style="color:var(--txt)">${esc(v.voice)}</b></div>`).join("") || '<div class="m">Голоса подбирает цех.</div>'}<button class="btn w" style="margin-top:12px" onclick="voices()">🎧 Послушать и выбрать</button></div>
+    <h2>Уведомления</h2><div class="card">${sw(w.tg_notify, "Писать в Telegram, когда ролик ждёт", `patch({tg_notify:${!w.tg_notify}})`)}</div>
+    <h2>Описать изменения</h2><div class="card"><textarea id="tune" placeholder="Например: сделай ролики короче и добавь этап с субтитрами"></textarea><button class="btn w" style="margin-top:10px" id="mkb" onclick="design('${esc(w.id)}')">🧠 Предложить изменения</button><div id="mkr" style="margin-top:12px"></div></div>`;
+  }
+};
+const doneRow = x => `<button class="card row" style="width:100%;text-align:left" onclick="${open_(x)}"><div class="th" style="width:48px;height:80px;${cover(x)}">${x.cv ? "" : "🎬"}</div><div class="g1"><div class="t cl">${esc(x.title || "Ролик")}</div><div class="m">${x.status === "pub_wait" && x.pub_at ? "выйдет " + esc(String(x.pub_at).slice(5, 16).replace("T", " в ")) : esc(String(x.done_at || x.updated || "").slice(0, 10))}</div></div><span class="pill ${x.status}">${ST[x.status]}</span></button>`;
+async function refresh(r) { if (r) toast(r.msg); LAST = ""; const d = await api(CUR.p, { ws: CUR.ws, id: CUR.id }, true); if (d && d.shop) { const y = $("#v").scrollTop; PAGE[CUR.p](true, d); $("#v").scrollTop = y; } }
+const patch = async p => refresh(await api("update", { ws: CUR.ws, patch: p }));
+const shopAct = async a => refresh(await act(CUR.ws, "", a));
+function stageAp(i) { const st = SHOP.ws.stages.map(s => ({ ...s })); st[i].approve = !st[i].approve; patch({ stages: st }); }
+const idea = async (id, status) => refresh(await api("idea_set", { ws: CUR.ws, id, status }));
+async function ideasGen(b) { b.disabled = true; const r = await api("ideas_gen", { ws: CUR.ws, n: 5, hint: $("#ih").value }); $("#ih").value = ""; b.textContent = "💡 Придумывают… (минута)"; if (r) toast(r.msg); }
+async function ideaAdd() { const title = $("#it").value.trim(); if (!title) return toast("Напиши название"); refresh(await api("idea_add", { ws: CUR.ws, title, pitch: $("#ip").value })); }
+
+// ---------- ИИ
+async function aiGet() { return AI || (AI = await api("ai")); }
+function aiName(a) { if (!a || !a.engine) return "Основной ИИ офиса"; const e = AI && AI.engines.find(x => x.id === a.engine); return (e ? e.name : a.engine) + (a.model ? " · " + a.model : ""); }
+async function aiBox(sel, cur, save) {
+  if (!await aiGet() || !$(sel)) return; const E = AI.engines.filter(e => e.installed);
+  $(sel).innerHTML = `<select class="ae"><option value="">Как в цехе / офисе</option>${E.map(e => `<option value="${esc(e.id)}"${e.id === cur.engine ? " selected" : ""}>${esc(e.name)}</option>`).join("")}</select><select class="am" style="margin-top:8px"></select><select class="aq" style="margin-top:8px">${["", ...["low", "medium", "high", "max"]].map(k => `<option value="${k}"${k === (cur.effort || "") ? " selected" : ""}>${EFF[k]}</option>`).join("")}</select>${save ? '<button class="btn p w" style="margin-top:10px">Сохранить</button>' : ""}`;
+  const box = $(sel), fill = () => { const e = E.find(x => x.id === box.querySelector(".ae").value), m = box.querySelector(".am"); m.style.display = e ? "" : "none"; m.innerHTML = e ? (e.models || []).filter(x => x.id !== "__custom").map(x => `<option value="${esc(x.id)}"${x.id === cur.model ? " selected" : ""}>${esc(x.name)}</option>`).join("") : ""; };
+  box.querySelector(".ae").onchange = fill; fill(); if (save) box.querySelector("button").onclick = () => save(aiRead(sel));
+}
+function aiRead(sel) { const b = $(sel); if (!b || !b.querySelector(".ae")) return null; const e = b.querySelector(".ae").value; return { engine: e, model: e ? b.querySelector(".am").value : "", effort: b.querySelector(".aq").value }; }
+async function showAi() { AI = null; if (!await aiGet()) return; sheet(`<h3>Подключённые ИИ</h3>${AI.engines.filter(e => e.installed).map(e => `<div class="card"><div class="t">${esc(e.emoji)} ${esc(e.name)}${e.id === AI.current ? " · основной" : ""}</div><div class="m">${e.logged ? "вход есть" : "вход не выполнен"}${e.model ? " · " + esc(e.model) : ""}${e.msg ? "<br>" + esc(e.msg) : ""}</div></div>`).join("") || '<p class="m">Ни один ИИ не установлен.</p>'}<p class="m">Подключать и входить — на ПК.</p><button class="btn w" onclick="shut()">Закрыть</button>`); }
+
+// ---------- новый ролик
+function addFiles(inp) { for (const f of inp.files) f.size > 95e6 ? toast(`«${f.name}» больше 95 МБ — загрузи его на ПК`) : FILES.push(f); inp.value = ""; $("#fl").innerHTML = FILES.map((f, i) => `<div class="card row" style="margin:10px 0 0;padding:10px 14px"><span class="g1 m cl">${esc(f.name)} · ${(f.size / 1048576).toFixed(1)} МБ</span><button class="btn s" onclick="FILES.splice(${i},1);addFiles({files:[]})" aria-label="Убрать">✕</button></div>`).join(""); }
+function send(ws, id, f, on) { return new Promise(ok => { const x = new XMLHttpRequest(); x.open("POST", `/api/upload?ws=${encodeURIComponent(ws)}&id=${encodeURIComponent(id)}&name=${encodeURIComponent(f.name)}`); x.setRequestHeader("Authorization", "Bearer " + TOK); x.upload.onprogress = e => on(Math.round(e.loaded / e.total * 100)); x.onload = () => { let r = {}; try { r = JSON.parse(x.responseText); } catch {} ok(r.ok ? "" : r.msg || "ошибка " + x.status); }; x.onerror = () => ok("связь оборвалась"); x.send(f); }); }
+async function create() {
+  const b = $("#ngo"), ws = CUR.ws, text = $("#nb").value.trim(), ai = aiRead("#nai"), fs = FILES.slice(); b.disabled = true; let r;
+  if (fs.length) {
+    const n = await api("new_item", { ws, text }); if (!n || !n.id) { b.disabled = false; return toast((n || {}).msg); }
+    for (let i = 0; i < fs.length; i++) { let e = ""; for (let k = 0; k < 3; k++) { e = await send(ws, n.id, fs[i], p => b.textContent = `Загружаю ${i + 1} из ${fs.length}: ${p}%`); if (!e) break; } if (e) { act(ws, n.id, "delete"); b.disabled = false; b.textContent = "🎬 В работу"; return toast(`«${fs[i].name}»: ${e}`); } }
+    r = await act(ws, n.id, "start", text || "Обработай загруженные файлы в духе цеха", ai);
+  } else r = await act(ws, "", "new", text, ai);
+  b.disabled = false; b.textContent = "🎬 В работу"; if (!r) return; toast(r.msg); FILES = []; $("#nb").value = ""; navigator.vibrate && navigator.vibrate(30); go("home", {}, true);
+}
+
+// ---------- новый цех / изменения цеха словами
+let DES;
+async function design(ws) {
+  const text = $(ws ? "#tune" : "#mk").value.trim(); if (!text) return toast("Опиши словами, что нужно"); const b = $("#mkb"); b.disabled = true; b.textContent = "🧠 Проектирую… (1–3 минуты)";
+  const r = await api("design", { text, ws: ws || "" }); let s = {};
+  for (let i = 0; r && r.job && i < 160; i++) { await new Promise(k => setTimeout(k, 4000)); s = await api("design_status", { job: r.job }, true) || { state: "working" }; if (s.state !== "working") break; }
+  if (!$("#mkb")) return; $("#mkb").disabled = false; $("#mkb").textContent = "🧠 Ещё раз"; if (s.state !== "ok") return toast(s.msg || "Не получилось — попробуй ещё раз");
+  DES = s.data; $("#mkr").innerHTML = `<div class="card"><div class="t">${esc(DES.emoji || "🏭")} ${esc(DES.name || "")}</div><div class="m">${esc(DES.goal || "")}</div>${(DES.stages || []).map((x, i) => `<div style="margin-top:8px">${i + 1}. ${esc(x.emoji)} <b>${esc(x.name)}</b> <span class="m">${esc(x.who)}</span></div>`).join("")}</div><button class="btn p w" onclick="applyDesign('${esc(ws || "")}')">${ws ? "Применить к цеху" : "Создать цех"}</button>`;
+}
+async function applyDesign(ws) { if (ws) { $("#tune").value = ""; $("#mkr").innerHTML = ""; return patch(DES); } const r = await api("create", DES); if (!r) return; toast(r.msg); if (r.id) go("shop", { ws: r.id, title: "Цех" }, true); }
+
+// ---------- голоса
+async function voices(text) {
+  if (text !== undefined) { const r = await api("voice_test", { ws: CUR.ws, text }); if (r) toast(r.msg); }
+  const v = await api("voice_state", { ws: CUR.ws }); if (!v) return;
+  sheet(`<h3>Голоса</h3><textarea id="vt" style="min-height:70px" placeholder="Фраза для пробы">${esc(v.text || "")}</textarea><button class="btn w" style="margin-top:8px" ${v.busy ? "disabled" : ""} onclick="voices($('#vt').value)">${v.busy ? "Озвучиваю…" : "🎙 Озвучить всеми голосами"}</button>${v.busy ? '<button class="btn w" onclick="voices()">Обновить</button>' : ""}
+    <label class="f">Кому выбираем голос</label><input type="text" id="vw" value="Диктор">${v.voices.filter(x => x.ok).map(x => `<div class="card" style="margin-top:10px"><div class="t">${esc(x.name)}</div><audio controls preload="none" src="/mv?ws=${encodeURIComponent(CUR.ws)}&f=${encodeURIComponent(x.id)}&t=${MT}"></audio><button class="btn s" style="margin:10px 0 0" onclick="pickVoice('${esc(x.id)}')">Выбрать</button></div>`).join("") || '<p class="m">Проб ещё нет — озвучь фразу, это примерно минута.</p>'}<button class="btn w" onclick="shut()">Закрыть</button>`);
+}
+async function pickVoice(id) { const who = $("#vw").value.trim(); if (!who) return toast("Напиши, кому этот голос"); shut(); patch({ voices: { [who]: { voice: id } } }); }
+
+// ---------- ролик
+const FIX = ["Голос ниже", "Голос живее", "Музыка тише", "Субтитры крупнее", "Короче", "Смешнее концовка", "Ярче картинка", "Меньше пауз"];
+function itemPage(f, d) {
+  const it = d.item, s = d.shop, ws = s.id, id = it.id, st = it.status, sg = stageOf(s, it), w = WAIT.includes(st);
+  const V = d.files.filter(x => /\.(mp4|webm|mov)$/i.test(x.f) && !x.f.startsWith("input/")).sort((a, b) => /^final/.test(b.f) - /^final/.test(a.f) || b.t - a.t), noV = d.needs_video && w && !V.some(x => /^final[^/]*\.mp4$/i.test(x.f));
+  const A = d.files.filter(x => /\.(mp3|wav|m4a)$/i.test(x.f) && !x.f.startsWith("input/")).slice(0, 12), I = d.files.filter(x => /\.(png|jpe?g|webp)$/i.test(x.f) && !x.f.startsWith("input/")).slice(0, 14), D = d.files.filter(x => /\.md$/.test(x.f)), cv = d.files.find(x => x.f === "cover.jpg");
+  const src = x => url(ws, id, x.f, "&v=" + Math.round(x.t)), pub = ["pub_wait", "ready", "done"].includes(st) || sg.type === "publish", can = w && !noV;
+  $("#ti").textContent = it.title || "Новый ролик";
+  put(`${V.length ? `<video class="big" controls playsinline preload="metadata" ${cv ? `poster="${esc(src(cv))}"` : ""} src="${esc(src(V[0]))}"></video><div class="two" style="margin:10px 0 4px"><button class="btn" id="svb" onclick="saveVid()">⬇ Сохранить / отправить</button>${V.length > 1 ? `<select onchange="const v=$('video.big');v.src=this.value;v.play()" aria-label="Версия видео">${V.map(x => `<option value="${esc(src(x))}">${esc(x.f)}</option>`).join("")}</select>` : `<button class="btn" onclick="$('video.big').requestFullscreen?$('video.big').requestFullscreen():$('video.big').webkitEnterFullscreen()">⛶ На весь экран</button>`}</div>` : ""}
+    <div class="card" style="margin-top:12px"><div class="row"><div class="t g1">${esc(it.title || "Новый ролик")}</div><span class="pill ${st}">${ST[st] || esc(st)}</span></div><div class="m" style="margin-top:4px">${esc(s.emoji)} ${esc(s.name)} · этап ${it.stage + 1} из ${s.stages.length}: ${esc(sg.name)}, ${esc(sg.who)}</div><div class="bar"><i style="width:${st === "done" ? 100 : Math.round((it.stage + .5) / Math.max(1, s.stages.length) * 100)}%"></i></div>
+      ${it.error ? `<p style="color:var(--bad);margin:10px 0 0;overflow-wrap:anywhere">${esc(it.error.slice(0, 300))}</p>` : ""}${noV ? '<p style="color:var(--warn);margin:10px 0 0">Этап закончился без видео — одобрять нечего. Повтори этап или начни заново.</p>' : ""}</div>
+    ${can ? `<button class="btn ok w" style="margin-bottom:12px" onclick="doIt('approve')">✅ Одобрить — дальше по конвейеру</button>` : ""}${st === "failed" || noV ? `<button class="btn p w" style="margin-bottom:12px" onclick="doIt('retry')">🔁 Повторить этап</button>` : ""}${st === "paused" ? `<button class="btn p w" style="margin-bottom:12px" onclick="doIt('start')">▶ Продолжить</button>` : ""}
+    <div class="card"><div class="t" style="margin-bottom:9px">Что поправить?</div><textarea id="cm" placeholder="Напиши или надиктуй замечание"></textarea><div class="chips" style="margin-top:9px">${FIX.map(x => `<button class="chip" onclick="const c=$('#cm');c.value+=(c.value.trim()?'. ':'')+this.textContent">${x}</button>`).join("")}</div>
+      <button class="btn p w" style="margin-top:10px" onclick="redo()">✍️ Отправить на переделку</button>${(it.comments || []).slice(-4).reverse().map(c => `<div class="hist"><b>${{ new: "ждёт исправления", taken: "исправляют", done: "исправлено" }[c.state] || "замечание"}</b>\n${esc(c.text)}${c.answer ? "\n🛠 " + esc(c.answer) : ""}</div>`).join("")}</div>
+    <button class="btn w" style="margin-bottom:12px" onclick="acts()">⋯ Другие действия</button>
+    ${V.length || pub ? `<details class="card"><summary>🖼 Обложка</summary><div class="row top" style="margin-top:10px">${cv ? `<img src="${esc(src(cv))}" alt="Обложка" style="width:92px;border-radius:12px">` : ""}<div class="g1"><input type="text" id="ch" placeholder="Какую нарисовать"><button class="btn w s" style="margin-top:8px" onclick="cov('cover_gen',{hint:$('#ch').value},this)">🧠 Нарисовать</button><label class="btn w s" style="margin-top:8px">Своя картинка<input type="file" accept="image/*" hidden onchange="covUp(this)"></label>${it.cover_owner ? `<button class="btn w s" style="margin-top:8px" onclick="cov('cover_reset',{},this)">Вернуть обложку цеха</button>` : ""}</div></div></details>` : ""}
+    ${pub ? `<details class="card" ontoggle="if(this.open)pubLoad()"><summary>📤 Публикация${it.pub_at && st === "pub_wait" ? " · " + esc(it.pub_at.slice(5, 16).replace("T", " в ")) : ""}</summary><div class="two" style="margin-top:10px"><input type="date" id="pd" value="${esc((it.pub_at || "").slice(0, 10))}" aria-label="Дата"><input type="time" id="pt" value="${esc((it.pub_at || "").slice(11, 16) || "19:00")}" aria-label="Время"></div>
+      <div class="two" style="margin-top:8px"><button class="btn s" onclick="pubTime()">Поставить время</button><button class="btn s p" onclick="ask('Опубликовать сейчас?','Ролик выйдет в подключённых соцсетях цеха в ближайшую минуту.','Опубликовать',()=>doIt('publish_now'))">Сейчас</button></div>
+      <label class="f">Название</label><input type="text" id="p1"><label class="f">Описание</label><textarea id="p2"></textarea><label class="f">Хэштеги</label><input type="text" id="p3"><div class="two" style="margin-top:10px"><button class="btn s" onclick="pubGen(this)">🧠 Написать ИИ</button><button class="btn s p" onclick="pubSave()">Сохранить</button></div>${Object.entries(it.pub || {}).map(([k, v]) => `<div class="m" style="margin-top:8px">${v.ok ? "✅" : "⚠️"} ${esc(k)}: ${esc(v.msg)}</div>`).join("")}</details>` : ""}
+    <details class="card" ontoggle="if(this.open)aiBox('#iai',ITEM.item.ai||{},async a=>refresh(await act(CUR.ws,CUR.id,'ai',JSON.stringify(a))))"><summary>🧠 ИИ этого ролика: ${esc(it.ai && it.ai.engine ? aiName(it.ai) : "как в цехе")}</summary><div id="iai" style="margin-top:10px"></div></details>
+    ${it.brief ? `<details class="card"><summary>📝 Задание</summary><p class="m" style="white-space:pre-wrap">${esc(it.brief)}</p></details>` : ""}${D.map(x => `<details class="card" ontoggle="if(this.open)textLoad(this,'${esc(x.f)}')"><summary>📄 ${x.f === "script.md" ? "Сценарий" : "Идея"}</summary><div class="m" style="white-space:pre-wrap;margin-top:8px">Загружаю…</div></details>`).join("")}
+    ${I.length || A.length ? `<details class="card"><summary>🎛 Кадры и звук · ${I.length + A.length}</summary><div class="imgs">${I.map(x => `<img loading="lazy" src="${esc(src(x))}" alt="${esc(x.f)}">`).join("")}</div>${A.map(x => `<div class="m" style="margin-top:10px">${esc(x.f)}</div><audio controls preload="none" src="${esc(src(x))}"></audio>`).join("")}</details>` : ""}
+    <details class="card"><summary>🕒 Ход работы</summary>${(it.history || []).slice().reverse().map(h => `<div class="hist ${h.ok ? "" : "bad"}"><b>${esc(h.stage_name)}</b> · ${esc(h.who)} · ${esc(String(h.at || "").slice(5, 16).replace("T", " "))}\n${esc(h.text)}</div>`).join("") || '<p class="m">Ещё не начинали</p>'}</details>`, f);
+}
+async function doIt(a, text) { stopMedia(); if ($("#cm")) $("#cm").value = a === "approve" ? $("#cm").value : ""; const t = text !== undefined ? text : a === "approve" ? $("#cm").value : ""; const r = await act(CUR.ws, CUR.id, a, t); navigator.vibrate && r && navigator.vibrate(30); if (a === "delete") { if (r) toast(r.msg); return history.back(); } if (r) refresh(r); }
+function redo() { const t = $("#cm").value.trim(); if (!t) return toast("Напиши, что поправить"); doIt("redo", t); }
+function acts() {
+  const st = ITEM.item.status, b = (n, js, c) => `<button class="btn w ${c || ""}" onclick="shut();${js}">${n}</button>`;
+  sheet(`<h3>Действия</h3>${st === "working" ? b("⏹ Остановить", "doIt('stop')") : ""}${WAIT.includes(st) ? b("🔁 Сделать этап ещё раз", "doIt('retry')") : ""}${ITEM.item.stage > 0 ? b("↩ Вернуть на прошлый этап", "doIt('back')") : ""}${b("⏮ Начать ролик заново", "ask('Начать заново?','Ролик пройдёт все этапы с первого. Задание и замечания останутся.','Начать заново',()=>doIt('restart'))")}
+    ${st !== "done" ? b("⏭ Пропустить этап", "ask('Пропустить этап?','Ролик перейдёт к следующему этапу без этого.','Пропустить',()=>doIt('skip'))") : ""}${b("🗑 Убрать в корзину", "ask('Убрать ролик?','Он переедет в корзину цеха на ПК.','Убрать',()=>doIt('delete'),'bad')", "bad")}${b("Закрыть", "")}`);
+}
+async function saveVid() {      // iPhone: «Сохранить видео» есть в системном меню «Поделиться»; Android — обычная загрузка
+  const v = $("video.big"), b = $("#svb"), u = v.currentSrc || v.src, name = (ITEM.item.title || "ролик").replace(/[\\/:*?"<>|]/g, "").slice(0, 60) + ".mp4";
+  if (IOS && navigator.canShare) {
+    if (b.blob) { try { await navigator.share({ files: [b.blob] }); } catch {} return; }
+    b.disabled = true; b.textContent = "Загружаю…";
+    try { b.blob = new File([await full(u, p => b.textContent = `Загружаю ${p}%`)], name, { type: "video/mp4" }); b.textContent = "📤 Готово — поделиться"; if (!navigator.canShare({ files: [b.blob] })) throw 0; } catch { b.blob = null; b.textContent = "⬇ Открыть видео"; b.onclick = () => window.open(u + "&dl=1", "_blank"); }
+    b.disabled = false; return;
+  }
+  const a = document.createElement("a"); a.href = u + "&dl=1"; a.download = name; document.body.appendChild(a); a.click(); a.remove(); toast("Сохраняю видео на телефон");
+}
+async function full(u, on) { const r = await fetch(u); if (!r.ok) throw 0; const n = +r.headers.get("Content-Length"), rd = r.body.getReader(), P = []; let g = 0; for (;;) { const { done, value } = await rd.read(); if (done) break; P.push(value); g += value.length; on(Math.round(g / n * 100)); } return new Blob(P); }
+async function cov(op, x, b) { b.disabled = true; b.textContent = "🧠 Делаю…"; $("#ch").value = ""; refresh(await api(op, { ws: CUR.ws, id: CUR.id, ...x })); }
+function covUp(inp) { const f = inp.files[0]; if (!f) return; const im = new Image(); im.onload = async () => { const k = Math.min(1, 1920 / Math.max(im.width, im.height)), c = document.createElement("canvas"); c.width = im.width * k; c.height = im.height * k; c.getContext("2d").drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(im.src); refresh(await api("cover_upload", { ws: CUR.ws, id: CUR.id, img: c.toDataURL("image/jpeg", .92) })); }; im.onerror = () => toast("Не удалось открыть картинку"); im.src = URL.createObjectURL(f); }
+async function pubLoad() { const d = await api("pub_text", { ws: CUR.ws, id: CUR.id }); if (d && $("#p1")) [["p1", d.title], ["p2", d.description], ["p3", d.hashtags]].forEach(([k, v]) => { const e = $("#" + k); e.value = e.defaultValue = v || ""; }); }
+async function pubSave() { const r = await api("pub_text_set", { ws: CUR.ws, id: CUR.id, data: { title: $("#p1").value, description: $("#p2").value, hashtags: $("#p3").value } }); if (r) { toast(r.msg); pubLoad(); } }
+async function pubGen(b) { b.disabled = true; b.textContent = "Пишет…"; const r = await api("pub_text_gen", { ws: CUR.ws, id: CUR.id }); b.disabled = false; b.textContent = "🧠 Написать ИИ"; if (r) toast(r.msg); pubLoad(); }
+async function pubTime() { const t = $("#pt").value; if (!t) return toast("Выбери время"); refresh(await act(CUR.ws, CUR.id, "pub_time", ($("#pd").value ? $("#pd").value + "T" : "") + t)); }
+async function textLoad(el, f) { const b = el.lastElementChild; try { const r = await fetch(url(CUR.ws, CUR.id, f)); b.textContent = r.ok ? (await r.text()).slice(0, 30000) : "Файла нет"; } catch { b.textContent = "Нет связи с ПК"; } }
+
+// ---------- значок на экране, тема
+const theme = () => { try { return localStorage.getItem("th") || ""; } catch { return ""; } };
+function setTheme(k) { try { localStorage.setItem("th", k); } catch {} document.documentElement.dataset.theme = k; if (HOME && CUR.p === "more") PAGE.more(true); }
+document.documentElement.dataset.theme = theme();
+async function homeScreen() {
+  if (STANDALONE) return toast("Уже открыто со значка — всё настроено");
+  if (IOS) { const r = await api("app_code"); if (r && r.code) { if (FRAMED) up({ t: "code", code: r.code }); else history.replaceState(history.state, "", "/#" + r.code); } }
+  sheet(`<h3>Значок на экран «Домой»</h3>${IOS ? "<p>1. Нажми «Поделиться» (квадрат со стрелкой) внизу Safari.<br>2. Выбери «На экран „Домой“».<br>3. Открой ИИ-офис с нового значка в течение 30 минут — вход перенесётся сам.</p>" : "<p>1. Открой меню Chrome (⋮).<br>2. Выбери «Добавить на гл. экран» или «Установить приложение».</p>"}
+    ${FRAMED ? "" : '<p class="m">Сейчас адрес временный: после перезагрузки ПК он сменится, и значок придётся добавить заново.</p>'}<button class="btn w p" onclick="shut()">Понятно</button>`);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,758 @@
+"""phone_link.py — управление цехами с телефона (iPhone и Android), пока ПК включён.
+
+Сам офис по-прежнему слушает только 127.0.0.1 и наружу не открывается. Для телефона поднимается ОТДЕЛЬНЫЙ маленький
+сервер: он отдаёт страницу phone.html и короткий список действий цехов (смотреть, одобрить, поправить, поставить на
+генерацию…). Ключей, паролей, настроек ПК, установки программ и удаления цехов в этом списке нет.
+
+Вход — только с привязанных телефонов: на ПК «Добавить телефон» даёт QR с одноразовым кодом на 10 минут, телефон
+меняет его на свой токен (на ПК хранится только его хэш). Любой телефон можно отключить на ПК одной кнопкой.
+
+Связь из любой точки — защищённый туннель Cloudflare (cloudflared, без аккаунта и без открытия портов в роутере).
+Адрес туннеля меняется после перезагрузки ПК, поэтому есть постоянный адрес на сервере лицензий (/p/…), который знает
+текущий; если его нет — новый адрес приходит в Telegram. По желанию — ещё и напрямую по домашнему Wi-Fi.
+По умолчанию всё выключено."""
+import datetime as dt
+import hashlib
+import hmac
+import json
+import mimetypes
+import os
+import re
+import secrets
+import signal
+import socket
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent
+CONF = BASE / "data" / "phone.json"
+TUN = BASE / "data" / "phone_tunnel.json"
+TUN_LOG = BASE / "data" / "phone_tunnel.log"
+IS_WIN = os.name == "nt"
+PORT = int(os.environ.get("OFFICE_PORT") or 8765) + 25
+O: dict = {}                                   # функции офиса (globals office.py)
+LOCK = threading.RLock()
+ST = {"started": False, "srv": None, "bind": "", "msg": "", "url": "", "stable": "", "stable_at": 0.0, "bad": 0,
+      "ok_at": 0.0, "ses": "", "tries": 0}
+CODES: dict[str, dict] = {}                    # одноразовые коды привязки: код → {"till", "kind"}
+FAILS = {"n": 0}
+
+# cloudflared — официальная сборка Cloudflare, версия и контрольная сумма закреплены: чужой файл не запустится
+CF_VER = "2026.12.2"
+CF = {"nt": ("cloudflared-windows-amd64.exe", "6957105acaf646bd45a85f651057bde93738a7124dc41d6324f8abfe530a7264"),
+      "posix": ("cloudflared-linux-amd64", "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2")}
+ALPH = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"        # без похожих 0/O и 1/I
+
+
+def log(m: str):
+    (O.get("log") or print)("📱 " + m)
+
+
+def now() -> str:
+    return dt.datetime.now().isoformat(timespec="minutes")
+
+
+# ---------------------------------------------------------------- настройки
+def conf() -> dict:
+    with LOCK:
+        try:
+            c = json.loads(CONF.read_text(encoding="utf-8"))
+        except Exception:
+            c = {}
+        c.setdefault("on", False)
+        c.setdefault("lan", False)
+        c.setdefault("awake", True)
+        c.setdefault("devices", [])
+        if not c.get("secret") or not c.get("id"):
+            c["secret"], c["id"] = secrets.token_hex(32), secrets.token_hex(12)
+            save(c)
+        return c
+
+
+def save(c: dict):
+    with LOCK:
+        CONF.parent.mkdir(parents=True, exist_ok=True)
+        t = CONF.with_suffix(".tmp")
+        t.write_text(json.dumps(c, ensure_ascii=False, indent=1), encoding="utf-8")
+        t.replace(CONF)
+
+
+def _h(t: str) -> str:
+    return hashlib.sha256(t.encode()).hexdigest()
+
+
+def new_code(kind: str = "qr") -> str:
+    """qr — короткий код с экрана ПК (10 минут, его можно набрать руками); app — длинный, для значка и Telegram."""
+    with LOCK:
+        t = time.time()
+        for k in [k for k, v in CODES.items() if v["till"] < t or (kind == "qr" and v["kind"] == "qr")]:
+            CODES.pop(k, None)
+        code = "".join(secrets.choice(ALPH) for _ in range(8)) if kind == "qr" else secrets.token_urlsafe(24)
+        CODES[code] = {"till": t + {"qr": 600, "app": 1800, "tg": 86400}[kind], "kind": kind}
+        if kind == "qr":
+            FAILS["n"] = 0
+        return code
+
+
+def pair(code: str, name: str) -> str | None:
+    """Код → токен устройства. Код одноразовый; после 20 неверных попыток короткий код сгорает."""
+    raw = str(code or "").strip()
+    short = re.sub(r"[^0-9A-Z]", "", raw.upper())
+    with LOCK:
+        key = raw if raw in CODES else short if short in CODES else None
+        x = CODES.pop(key, None) if key else None
+        if not x or x["till"] < time.time():
+            FAILS["n"] += 1
+            if FAILS["n"] >= 20:
+                for k in [k for k, v in CODES.items() if v["kind"] == "qr"]:
+                    CODES.pop(k, None)
+            return None
+        c = conf()
+        tok, did = secrets.token_urlsafe(32), secrets.token_hex(4)
+        name = re.sub(r"[^\w .,()\-]", "", str(name or ""))[:40].strip() or "Телефон"
+        c["devices"] = (c["devices"] + [{"id": did, "name": name, "hash": _h(tok), "created": now(), "last": now()}])[-20:]
+        save(c)
+    log(f"привязан телефон «{name}»")
+    return f"{did}.{tok}"
+
+
+def device(token: str) -> dict | None:
+    did, _, tok = str(token or "").partition(".")
+    if not tok:
+        return None
+    c = conf()
+    for d in c["devices"]:
+        if d["id"] == did and hmac.compare_digest(d["hash"], _h(tok)):
+            if d.get("last", "")[:15] != now()[:15]:                  # не чаще раза в 10 минут
+                with LOCK:
+                    c = conf()
+                    for y in c["devices"]:
+                        if y["id"] == did:
+                            y["last"] = now()
+                    save(c)
+            return d
+    return None
+
+
+def media_token(did: str) -> str:
+    """Для <video>/<img>: заголовок туда не поставить. Действует сутки и только на просмотр файлов роликов."""
+    exp = int(time.time() // 3600 + 25) * 3600                        # меняется раз в час — картинки кэшируются
+    return f"{did}.{exp}.{_msign(did, exp)}"
+
+
+def _msign(did: str, exp: int) -> str:
+    return hmac.new(conf()["secret"].encode(), f"m|{did}|{exp}".encode(), hashlib.sha256).hexdigest()[:40]
+
+
+def media_ok(t: str) -> bool:
+    m = re.fullmatch(r"([0-9a-f]{8})\.(\d{10})\.([0-9a-f]{40})", str(t or ""))
+    return bool(m and int(m[2]) > time.time() and hmac.compare_digest(m[3], _msign(m[1], int(m[2])))
+                and any(d["id"] == m[1] for d in conf()["devices"]))
+
+
+# ---------------------------------------------------------------- что может телефон
+WS_OPS = {"action", "ideas_gen", "idea_add", "idea_set", "pub_text", "pub_text_set", "pub_text_gen", "cover_upload", "cover_gen",
+          "cover_reset", "hero_set", "hero_sketch", "hero_approve", "hero_off", "hero_upload", "hero_pin", "voice_test", "voice_state",
+          "watch_add", "watch_del", "new_item", "design", "create", "update", "style_presets"}
+ACTS = {"pause", "resume", "new", "approve", "redo", "back", "restart", "retry", "skip", "pub_time", "publish_now", "start", "stop",
+        "delete", "ai", "brief"}
+SLOW = {"pub_text_gen", "cover_gen"}             # до пары минут — туннель столько не ждёт, доделываем в фоне
+WAITING = ("review", "owner", "failed", "needs_login")
+UP_MAX = 95_000_000                              # через туннель больше 100 МБ за раз не проходит
+
+
+def _shop(w: dict, its: list[dict]) -> dict:
+    act = [i for i in its if i.get("status") not in ("done", "failed")]
+    return {"id": w["id"], "name": w["name"], "emoji": w.get("emoji", "🏭"), "color": w.get("color", "#74b9ff"),
+            "active": w.get("active", True), "goal": (w.get("goal") or "")[:200],
+            "stages": [{"name": s["name"], "emoji": s.get("emoji", ""), "who": s["who"], "type": s.get("type", "ai"),
+                        "approve": bool(s.get("approve"))} for s in w["stages"]],
+            "review": sum(1 for i in its if i.get("status") in ("review", "owner")),
+            "failed": sum(1 for i in its if i.get("status") in ("failed", "needs_login")),
+            "working": sum(1 for i in its if i.get("status") == "working"),
+            "queued": sum(1 for i in act if i.get("status") in ("queued", "pub_wait")),
+            "done": sum(1 for i in its if i.get("status") in ("done", "ready"))}
+
+
+def _items(w: dict, limit: int = 60) -> list[dict]:
+    W = O["studio_ws"]
+    out = []
+    for x in W.ws_items_view(w["id"], limit):
+        cov = W.item_dir(w["id"], x["id"]) / "cover.jpg"
+        x["cv"] = int(cov.stat().st_mtime) if x.get("cover") and cov.exists() else 0
+        x["ws"], x["brief"], x["last"] = w["id"], (x.get("brief") or "")[:300], (x.get("last") or "")[:200]
+        x["error"] = (x.get("error") or "")[:300]
+        out.append(x)
+    return out
+
+
+def view_home() -> dict:
+    W = O["studio_ws"]
+    shops, items = [], []
+    for w in W.ws_list():
+        its = _items(w)
+        shops.append(_shop(w, W.items(w["id"])))
+        items += its
+    items.sort(key=lambda x: str(x.get("updated") or x.get("created") or ""), reverse=True)
+    return {"shops": shops, "wait": [x for x in items if x["status"] in WAITING][:30],
+            "work": [x for x in items if x["status"] in ("working", "queued")][:30],
+            "ready": [x for x in items if x["finals"] and x["status"] in ("done", "ready", "pub_wait")][:60],
+            "version": O["office_dist"].version().get("display", ""), "net": not (O.get("NET") or {}).get("off"),
+            "pc": socket.gethostname()[:40]}
+
+
+def view_shop(ws: str) -> dict:
+    W = O["studio_ws"]
+    w = W.ws_get(ws)
+    if not w:
+        return {"msg": "Цех не найден"}
+    keep = {k: w.get(k) for k in ("id", "name", "emoji", "goal", "style", "format", "duration", "auto_per_day", "backlog", "active",
+                                  "tg_notify", "publish", "inputs", "voices", "ai", "watch")}
+    keep.update(ideas_mode=w.get("ideas_mode") or "auto", style_preset=W.style_preset_of(w)["id"],
+                stages=w["stages"], cartoon=W._is_cartoon(w))
+    return {"shop": _shop(w, W.items(ws)), "ws": keep, "items": _items(w), "ideas": W.ideas(ws)[-80:],
+            "hero": dict(W.hero_of(w), files=W.hero_files(ws)),
+            "presets": [{k: p[k] for k in ("id", "emoji", "name", "desc", "engine")} for p in W.STYLE_PRESETS] if keep["cartoon"] else []}
+
+
+def view_item(ws: str, iid: str) -> dict:
+    W = O["studio_ws"]
+    w, it = W.ws_get(ws), W.item_get(ws, iid)
+    if not w or not it:
+        return {"msg": "Ролик не найден — возможно, его убрали"}
+    fl = [f for f in W.files_of(ws, iid) if MEDIA.search(f["f"]) or f["f"] in ("script.md", "idea.md")][:400]
+    return {"item": {k: v for k, v in it.items() if k != "pid"}, "files": fl, "shop": _shop(w, W.items(ws)),
+            "needs_video": W.stage_needs_video(w, it["stage"]) if it["stage"] < len(w["stages"]) else False}
+
+
+def view_ai() -> dict:
+    s = O["AI"].status()
+    return {"current": s["current"], "effort": s["effort"], "ready": s["ready"],
+            "engines": [{k: e.get(k) for k in ("id", "name", "emoji", "installed", "logged", "models", "model", "msg")} for e in s["engines"]]}
+
+
+def call(op: str, b: dict) -> dict:
+    """Все запросы телефона. Неизвестное — отказ: список разрешённого короткий и задан выше."""
+    if op == "home":
+        return view_home()
+    if op == "shop":
+        return view_shop(str(b.get("ws", "")))
+    if op == "item":
+        return view_item(str(b.get("ws", "")), str(b.get("id", "")))
+    if op == "ai":
+        return view_ai()
+    if op == "design_status":
+        return O["studio_ws"].design_status(str(b.get("job", "")))
+    if op not in WS_OPS or (op == "action" and b.get("action") not in ACTS):
+        return {"msg": "С телефона это недоступно — открой офис на ПК"}
+    if op not in SLOW:
+        return O["ws_post"](op, b)
+    box: dict = {}
+    th = threading.Thread(target=lambda: box.update(O["ws_post"](op, b)), daemon=True)
+    th.start()
+    th.join(60)
+    return dict(box) if box else {"msg": "Ещё делаю — появится само через минуту", "later": True}
+
+
+# ---------------------------------------------------------------- сервер для телефона
+MEDIA = re.compile(r"\.(mp4|webm|mov|mp3|wav|m4a|png|jpe?g|webp|gif)$", re.I)
+
+
+class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    timeout = 60
+    server_version, sys_version = "office", ""
+
+    def log_message(self, *a):
+        pass
+
+    def _head(self, code: int, ctype: str, n: int, extra: dict | None = None):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(n))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+
+    def _json(self, obj, code=200):
+        b = json.dumps(obj, ensure_ascii=False).encode()
+        self._head(code, "application/json; charset=utf-8", len(b), {"Cache-Control": "no-store"})
+        self.wfile.write(b)
+
+    def _drop(self, obj, code):                  # тело не читали — соединение дальше не используем
+        self.close_connection = True
+        self._json(obj, code)
+
+    def _file(self, f: Path, ctype: str = "", cache: int = 0, dl: bool = False):
+        size = f.stat().st_size
+        a, z, code = 0, size - 1, 200
+        m = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "")
+        if m and (m[1] or m[2]) and size:
+            a = int(m[1]) if m[1] else max(0, size - int(m[2]))
+            z = min(size - 1, int(m[2])) if m[1] and m[2] else size - 1
+            if a > z:
+                return self._head(416, "text/plain", 0, {"Content-Range": f"bytes */{size}"})
+            z, code = min(z, a + 8 * 1048576 - 1), 206
+        ex = {"Accept-Ranges": "bytes", "Cache-Control": f"private, max-age={cache}" if cache else "no-store"}
+        if code == 206:
+            ex["Content-Range"] = f"bytes {a}-{z}/{size}"
+        if dl:
+            ex["Content-Disposition"] = "attachment; filename*=UTF-8''" + urllib.parse.quote(f.name)
+        self._head(code, ctype or mimetypes.guess_type(f.name)[0] or "application/octet-stream", max(0, z - a + 1), ex)
+        left = z - a + 1
+        with open(f, "rb") as fh:
+            fh.seek(a)
+            while left > 0:
+                chunk = fh.read(min(262144, left))
+                if not chunk:
+                    self.close_connection = True
+                    break
+                self.wfile.write(chunk)
+                left -= len(chunk)
+
+    def do_GET(self):
+        try:
+            self._get()
+        except (ConnectionError, TimeoutError):
+            self.close_connection = True
+
+    def do_POST(self):
+        try:
+            self._post()
+        except (ConnectionError, TimeoutError):
+            self.close_connection = True
+
+    def _get(self):
+        u = urllib.parse.urlparse(self.path)
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        if u.path == "/":
+            shell = _server() or "'none'"
+            page = (BASE / "phone.html").read_text(encoding="utf-8").replace("__SHELL__", _server())
+            b = page.encode()
+            return self._head_body(b, "text/html; charset=utf-8", {
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; "
+                f"frame-ancestors {shell}"})
+        if u.path == "/icon.png":
+            return self._file(BASE / "office_icon.png", "image/png", 86400)
+        if u.path == "/manifest.json":
+            return self._head_body(json.dumps(manifest("/"), ensure_ascii=False).encode(), "application/manifest+json", {"Cache-Control": "no-store"})
+        if u.path == "/ping":                    # офис проверяет, что по адресу туннеля отвечает именно он
+            return self._json({"ok": True, "ses": _h(ST["ses"] + str(q.get("n", ""))[:40])[:24]})
+        if u.path in ("/m", "/mh", "/mv"):       # файлы ролика, картинки героя, пробы голосов
+            if not media_ok(q.get("t", "")):
+                return self._json({"msg": "нет доступа"}, 401)
+            W, ws, f = O["studio_ws"], q.get("ws", ""), q.get("f", "")
+            p = None
+            if u.path == "/m" and (MEDIA.search(f) or f in ("script.md", "idea.md")):
+                p = W.file_path(ws, q.get("id", ""), f)
+            elif u.path == "/mh" and W.ws_get(ws) and f in W.hero_files(ws):
+                p = W.hero_dir(ws) / f
+            elif u.path == "/mv" and W.ws_get(ws) and re.fullmatch(r"[\w\-]+", f):
+                p = W.vt_dir(ws) / f"{f}.mp3"
+            if p and p.is_file():
+                return self._file(p, "text/plain; charset=utf-8" if p.suffix == ".md" else "", 3600 if q.get("v") else 0, bool(q.get("dl")))
+        return self._json({"msg": "нет такой страницы"}, 404)
+
+    def _head_body(self, b: bytes, ctype: str, extra: dict):
+        self._head(200, ctype, len(b), extra)
+        self.wfile.write(b)
+
+    def _post(self):
+        u = urllib.parse.urlparse(self.path)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        if n < 0 or self.headers.get("Transfer-Encoding"):
+            return self._drop({"msg": "плохой запрос"}, 400)
+        if u.path == "/api/pair":
+            if n > 2000:
+                return self._drop({"msg": "плохой запрос"}, 400)
+            b = self._body(n)
+            tok = pair(b.get("code", ""), b.get("name", ""))
+            if not tok:
+                time.sleep(1)
+                return self._json({"msg": "Код не подошёл или устарел — возьми новый на ПК: Настройки → Телефон"}, 403)
+            return self._json({"token": tok})
+        d = device((self.headers.get("Authorization") or "").removeprefix("Bearer ").strip())
+        if not d:
+            return self._drop({"msg": "Телефон не привязан", "auth": False}, 401)
+        if not O["license_ok"]():
+            return self._drop({"msg": "Офис не активирован"}, 403)
+        if u.path == "/api/upload":
+            return self._upload(u, n)
+        if n > 22_000_000 or not u.path.startswith("/api/"):
+            return self._drop({"msg": "Слишком большой запрос"}, 413)
+        b, op = self._body(n), u.path[5:]
+        if op == "unpair":
+            revoke(d["id"])
+            return self._json({"msg": "Телефон отвязан"})
+        if op == "app_code":                     # значок на экране «Домой» у iPhone хранит вход отдельно от Safari
+            return self._json({"code": new_code("app")})
+        try:
+            r = call(op, b)
+        except Exception as e:
+            log(f"ошибка запроса {op}: {type(e).__name__}: {str(e)[:150]}")
+            r = {"msg": "Не получилось — попробуй ещё раз"}
+        if op in ("home", "shop", "item"):
+            r["t"] = media_token(d["id"])
+        self._json(r)
+
+    def _body(self, n: int) -> dict:
+        try:
+            b = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            return b if isinstance(b, dict) else {}
+        except ValueError:
+            return {}
+
+    def _upload(self, u, n: int):
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        dst = O["studio_ws"].item_upload_path(q.get("ws", ""), q.get("id", ""), q.get("name", "file.bin"))
+        if not dst or not 0 < n <= UP_MAX or not MEDIA.search(dst.name):
+            return self._drop({"ok": False, "msg": "Нужны фото, видео или звук до 95 МБ — файлы больше загрузи на ПК"}, 400)
+        left = n
+        try:
+            with open(dst, "wb") as fh:
+                while left > 0:
+                    c = self.rfile.read(min(1048576, left))
+                    if not c:
+                        break
+                    fh.write(c)
+                    left -= len(c)
+        finally:
+            if left:
+                dst.unlink(missing_ok=True)
+        if left:
+            return self._drop({"ok": False, "msg": "Загрузка оборвалась"}, 400)
+        self._json({"ok": True, "name": dst.name})
+
+
+class Srv(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = not IS_WIN
+    slots = threading.BoundedSemaphore(80)       # поток запросов снаружи не должен задушить офис
+
+    def server_bind(self):
+        if IS_WIN:
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+    def process_request(self, request, addr):
+        if not self.slots.acquire(blocking=False):
+            return self.shutdown_request(request)
+        try:
+            super().process_request(request, addr)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, addr):
+        try:
+            super().process_request_thread(request, addr)
+        finally:
+            self.slots.release()
+
+    def handle_error(self, request, addr):
+        pass
+
+
+def manifest(start: str) -> dict:
+    return {"name": "ИИ-офис", "short_name": "ИИ-офис", "start_url": start, "scope": start, "display": "standalone", "lang": "ru",
+            "background_color": "#0e0c15", "theme_color": "#0e0c15",
+            "icons": [{"src": "/icon.png", "sizes": "256x256", "type": "image/png", "purpose": "any"}]}
+
+
+def serve(on: bool):
+    want = ("0.0.0.0" if conf()["lan"] else "127.0.0.1") if on else ""
+    if ST["bind"] == want:
+        return
+    if ST["srv"]:
+        ST["srv"].shutdown()
+        ST["srv"].server_close()
+        ST.update(srv=None, bind="")
+    if not want:
+        return
+    for _ in range(12):                          # после перезапуска офиса старый ещё закрывается
+        try:
+            s = Srv((want, PORT), H)
+            break
+        except OSError as e:
+            err = e
+            time.sleep(1)
+    else:
+        ST["msg"] = f"порт {PORT} занят: {err}"
+        return
+    ST.update(srv=s, bind=want)
+    threading.Thread(target=s.serve_forever, daemon=True, name="phone").start()
+
+
+# ---------------------------------------------------------------- туннель Cloudflare
+def cf_exe() -> Path:
+    return BASE / "data" / "bin" / ("cloudflared.exe" if IS_WIN else "cloudflared")
+
+
+def cf_install() -> bool:
+    exe, (name, sha) = cf_exe(), CF["nt" if IS_WIN else "posix"]
+    mark = exe.with_suffix(".ver")
+    if exe.exists() and mark.exists() and mark.read_text() == sha:
+        return True
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    tmp = exe.with_suffix(".part")
+    ST["msg"] = "скачиваю модуль связи Cloudflare (~55 МБ)…"
+    try:
+        h = hashlib.sha256()
+        rq = urllib.request.Request(f"https://github.com/cloudflare/cloudflared/releases/download/{CF_VER}/{name}", headers={"User-Agent": "ai-office"})
+        with urllib.request.urlopen(rq, timeout=60) as r, open(tmp, "wb") as fh:
+            total, got = int(r.headers.get("Content-Length") or 0), 0
+            while chunk := r.read(1048576):
+                fh.write(chunk)
+                h.update(chunk)
+                got += len(chunk)
+                if total:
+                    ST["msg"] = f"скачиваю модуль связи Cloudflare: {got * 100 // total}%"
+        if h.hexdigest() != sha:
+            raise RuntimeError("файл повреждён (не сошлась контрольная сумма)")
+        exe.unlink(missing_ok=True)
+        tmp.replace(exe)
+        if not IS_WIN:
+            exe.chmod(0o755)
+        mark.write_text(sha)
+        return True
+    except Exception as e:
+        tmp.unlink(missing_ok=True)
+        ST["msg"] = f"не скачался модуль связи: {str(e)[:120]} — попробую ещё раз"
+        return False
+
+
+def _tun() -> dict:
+    try:
+        return json.loads(TUN.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _is_cf(pid: int) -> bool:
+    """Тот ли это процесс (номера процессов Windows раздаёт повторно)."""
+    if not pid or not O["studio_ws"].pid_alive(pid):
+        return False
+    try:
+        if IS_WIN:
+            out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True, errors="replace",
+                                 timeout=20, creationflags=0x08000000).stdout
+            return "cloudflared" in out.lower()
+        return "cloudflared" in Path(f"/proc/{pid}/cmdline").read_text(errors="replace")
+    except Exception:
+        return False
+
+
+def tunnel_stop():
+    pid = int(_tun().get("pid") or 0)
+    if _is_cf(pid):
+        try:
+            if IS_WIN:
+                subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, timeout=20, creationflags=0x08000000)
+            else:
+                os.kill(pid, signal.SIGTERM)
+        except Exception as e:
+            log(f"туннель не остановился: {e}")
+    TUN.unlink(missing_ok=True)
+    ST.update(url="", ok_at=0.0, bad=0)
+
+
+def tunnel_start() -> bool:
+    """Туннель живёт отдельным процессом: офис обновился и перезапустился — адрес у телефона прежний."""
+    if not cf_install():
+        return False
+    ST["msg"] = "открываю защищённый туннель…"
+    empty = BASE / "data" / "phone_tunnel.yml"           # чужой ~/.cloudflared/config.yml не должен подмешаться
+    empty.write_text("{}\n", encoding="utf-8")
+    with open(TUN_LOG, "wb") as fh:
+        p = subprocess.Popen([str(cf_exe()), "tunnel", "--config", str(empty), "--no-autoupdate", "--url", f"http://127.0.0.1:{PORT}"],
+                             cwd=str(cf_exe().parent), stdin=subprocess.DEVNULL, stdout=fh, stderr=fh,
+                             creationflags=(0x00000200 | 0x08000000) if IS_WIN else 0, start_new_session=not IS_WIN)
+    TUN.write_text(json.dumps({"pid": p.pid, "url": ""}), encoding="utf-8")
+    for _ in range(45):
+        time.sleep(1)
+        m = re.search(r"https://(?!api\.)[a-z0-9\-]+\.trycloudflare\.com", TUN_LOG.read_text(encoding="utf-8", errors="replace"))
+        if m:
+            TUN.write_text(json.dumps({"pid": p.pid, "url": m[0]}), encoding="utf-8")
+            ST.update(url=m[0], bad=0, ok_at=0.0, msg="туннель открыт, проверяю связь…")
+            time.sleep(6)                                # новое имя появляется в интернете не мгновенно
+            return True
+        if p.poll() is not None:
+            break
+    tunnel_stop()
+    ST["msg"] = "Cloudflare не дал адрес — попробую ещё раз" + (" (проверь интернет или VPN)" if ST["tries"] else "")
+    return False
+
+
+def ping(url: str) -> bool:
+    n = secrets.token_hex(8)
+    try:
+        rq = urllib.request.Request(f"{url}/ping?n={n}", headers={"User-Agent": "ai-office"})
+        with urllib.request.urlopen(rq, timeout=15) as r:
+            return json.loads(r.read(500).decode()).get("ses") == _h(ST["ses"] + n)[:24]
+    except Exception:
+        return False
+
+
+# ---------------------------------------------------------------- постоянный адрес и Telegram
+def _server() -> str:
+    try:
+        s = str(O["office_license"].server() or "").rstrip("/")
+        return s if re.fullmatch(r"https://[\w.\-]+", s) else ""
+    except Exception:
+        return ""
+
+
+def stable_push(force: bool = False):
+    """Сообщаем серверу лицензий текущий адрес туннеля. Старый сервер такого не умеет — тогда просто без постоянного адреса."""
+    if not ST["url"] or (not force and time.time() - ST["stable_at"] < 1800):
+        return
+    ST["stable_at"] = time.time()
+    c = conf()
+    r = O["notify_call"]("/api/phone/register", {"id": c["id"], "url": ST["url"]})
+    ok = bool(r.get("ok")) and r.get("phone") == 1
+    ST["stable"] = f"{_server()}/p/{c['id']}" if ok else ""
+    if ok and c.get("told") != ST["url"]:
+        c["told"] = ST["url"]
+        save(c)
+    elif not ok and c.get("told") != ST["url"] and c["devices"]:       # адрес сменился, постоянного нет — шлём в Telegram
+        t = O["notify_call"]("/api/notify/send", {"text": "📱 <b>Новый адрес ИИ-офиса для телефона</b>\n"
+                             f"{ST['url']}/#{new_code('tg')}\n\nСсылка одноразовая: открой её на своём телефоне (действует сутки)."})
+        if t.get("ok"):
+            c["told"] = ST["url"]
+            save(c)
+
+
+# ---------------------------------------------------------------- присмотр
+def _awake(on: bool):
+    if IS_WIN:                                   # не даём ПК уснуть (экран гаснет как обычно)
+        try:
+            import ctypes
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | (0x00000001 if on else 0))
+        except Exception:
+            pass
+
+
+def _step():
+    c = conf()
+    _awake(bool(c["on"] and c["awake"]))
+    serve(c["on"])
+    if not c["on"]:
+        if ST["url"] or TUN.exists():
+            tunnel_stop()
+        ST["msg"] = ""
+        return 5
+    if not ST["srv"]:
+        return 20
+    t = _tun()
+    if not ST["url"] and t.get("url") and _is_cf(int(t.get("pid") or 0)):
+        ST["url"] = t["url"]                     # офис перезапускался, туннель работает дальше
+    if not ST["url"] or not _is_cf(int(t.get("pid") or 0)):
+        ST["url"] = ""
+        ST["tries"] += 1
+        if not tunnel_start():
+            return min(300, 15 * ST["tries"])
+        ST["tries"] = 0
+    if ping(ST["url"]):
+        ST.update(bad=0, ok_at=time.time(), msg="")
+        stable_push(force=conf().get("told") != ST["url"] and time.time() - ST["stable_at"] > 60)
+        return 45
+    if not O["net_online"]():
+        ST["msg"] = "нет интернета — жду"
+        return 20
+    ST["bad"] += 1
+    ST["msg"] = "проверяю связь через туннель…"
+    if ST["bad"] >= 9:                           # ~2 минуты интернет есть, а адрес не отвечает
+        log("туннель перестал отвечать — открываю заново")
+        tunnel_stop()
+        return 2
+    return 12
+
+
+WAKE = threading.Event()
+
+
+def _loop():
+    while True:
+        try:
+            w = _step()
+        except Exception as e:
+            ST["msg"] = f"ошибка: {str(e)[:120]}"
+            log(ST["msg"])
+            w = 30
+        WAKE.wait(w)
+        WAKE.clear()
+
+
+def start(ns: dict):
+    O.update({k: ns[k] for k in ("log", "studio_ws", "ws_post", "AI", "office_dist", "office_license", "license_ok", "notify_call", "net_online", "NET")})
+    if ST["started"]:
+        return
+    ST.update(started=True, ses=secrets.token_hex(16))
+    threading.Thread(target=_loop, daemon=True, name="phone_link").start()
+
+
+# ---------------------------------------------------------------- управление на ПК (только из окна офиса)
+def lan_ip() -> str:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))
+            return s.getsockname()[0]
+    except OSError:
+        return ""
+
+
+def revoke(did: str) -> bool:
+    with LOCK:
+        c = conf()
+        n = len(c["devices"])
+        c["devices"] = [d for d in c["devices"] if d["id"] != did]
+        save(c)
+        return len(c["devices"]) < n
+
+
+def state() -> dict:
+    c = conf()
+    live = bool(ST["ok_at"] and ST["url"])
+    ip = lan_ip() if c["on"] and c["lan"] else ""
+    return {"on": c["on"], "lan": c["lan"], "awake": c["awake"], "live": live, "msg": ST["msg"], "url": ST["url"] if live else "",
+            "stable": ST["stable"] if live else "", "lan_url": f"http://{ip}:{PORT}" if ip else "",
+            "devices": [{k: d.get(k) for k in ("id", "name", "created", "last")} for d in c["devices"]]}
+
+
+def post(op: str, b: dict) -> dict:
+    with LOCK:
+        c = conf()
+        if op == "on":
+            c["on"] = bool(b.get("on"))
+            save(c)
+            msg = "Включаю доступ с телефона…" if c["on"] else "Доступ с телефона выключен"
+        elif op in ("lan", "awake"):
+            c[op] = bool(b.get("on"))
+            save(c)
+            msg = "Сохранено"
+        elif op == "revoke":
+            msg = "Телефон отключён" if revoke(str(b.get("id", ""))) else "Уже отключён"
+        elif op == "pair":
+            s = state()
+            base = (s["stable"] or s["url"]) if not b.get("lan") else s["lan_url"]
+            if not base:
+                return {"msg": "Связь ещё не готова — подожди полминуты"}
+            code = new_code("qr")
+            return {"code": f"{code[:4]}-{code[4:]}", "link": f"{base}/#{code}" if base != s["stable"] else f"{base}#{code}", "sec": 600}
+        else:
+            return {"msg": "?"}
+    WAKE.set()
+    return dict(state(), msg=msg)

@@ -12,6 +12,7 @@
   • Telegram-бот: уведомления о публикациях и ошибках + управление командами с телефона.
 
 Работает только на этом ПК (адрес 127.0.0.1) — снаружи к офису доступа нет.
+Телефон (по желанию, выключено по умолчанию) ходит не сюда, а на отдельный сервер phone_link.py: только цеха, только привязанные телефоны.
 Только стандартный Python, ничего ставить не нужно.
 """
 from __future__ import annotations
@@ -5788,8 +5789,8 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if u.path == "/jarvis.js":
-            body = (BASE / "jarvis.js").read_bytes()
+        if u.path in ("/jarvis.js", "/qrcode.js"):
+            body = (BASE / u.path[1:]).read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "text/javascript; charset=utf-8")
             self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
@@ -5842,6 +5843,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(jarvis.state())
         elif u.path == "/api/jarvis/report":
             self._json(jarvis_report(int((q.get("days") or ["7"])[0] or 7), (q.get("agent") or [""])[0]))
+        elif u.path == "/api/remote":     # доступ с телефона: состояние для «Настроек»
+            self._json(phone_link.state())
         elif u.path == "/api/ws":
             self._json(studio_ws.summary())
         elif u.path == "/api/ws/items":
@@ -6146,6 +6149,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": False})
             (BASE / "office3d_theme.json").write_text(raw_, encoding="utf-8")
             return self._json({"ok": True})
+        if u.path.startswith("/api/remote/"):
+            return self._json(phone_link.post(u.path[12:], b))
         if u.path.startswith("/api/ws/"):
             return self._json(ws_post(u.path[8:], b))
         if u.path == "/api/action" and a:
@@ -8378,6 +8383,7 @@ AI.CFG["write"] = settings_set_office
 import office_dist  # noqa: E402
 import office_license  # noqa: E402
 import jarvis  # noqa: E402
+import phone_link  # noqa: E402
 
 LICENSE = {"ok": None}
 
@@ -9258,6 +9264,7 @@ def main():
     threading.Thread(target=code_watcher, daemon=True).start()
     threading.Thread(target=hang_watch, daemon=True, name="hang_watch").start()
     threading.Timer(5, ensure_tray).start()
+    phone_link.start(globals())
     start_channel_bots()
     if "--no-browser" not in sys.argv:
         threading.Timer(1.0, lambda: webbrowser.open(f"http://localhost:{PORT}")).start()

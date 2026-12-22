@@ -1,3 +1,4 @@
+import { PHONE_ICON } from "./icon.js";
 // Сервер лицензий ИИ-офиса (Cloudflare Worker + D1).
 // Регистрация: код на почту или вход через Google → заявка владельцу в Telegram → он жмёт «выдать» →
 // сервер подписывает ключ (Ed25519, тот же формат, что office_license.py) → программа забирает ключ сама.
@@ -224,6 +225,60 @@ async function notifyVideo(request, env) {
   return json({ ok: !!r.ok, message_id: r.result?.message_id, msg: r.ok ? "видео отправлено" : (r.description || "Telegram не принял видео") });
 }
 
+// ---------- телефон: постоянный адрес офиса. Туннель на ПК после перезагрузки получает новое имя, а значок на экране телефона
+// всегда открывает /p/<id>: эта страница узнаёт текущий адрес и показывает офис в рамке. Токен входа лежит только в телефоне
+// (в хранилище этой страницы) и отдаётся только рамке с адресом, который зарегистрировал сам офис.
+const PHONE_ID = /^[0-9a-f]{24}$/, PHONE_URL = /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/;
+async function phoneRegister(env, body) {
+  const id = String(body.id || ""), url = String(body.url || ""), machine = String(body.machine || "").toUpperCase();
+  if (!PHONE_ID.test(id) || !PHONE_URL.test(url)) return json({ ok: false, msg: "неверный адрес" }, 400);
+  const old = JSON.parse((await opt(env, `phone:${id}`)) || "null");
+  if (old && old.machine !== machine) return json({ ok: false, msg: "адрес занят другим ПК" }, 403);
+  await opt(env, `phone:${id}`, JSON.stringify({ machine, url, at: Date.now() }));
+  return json({ ok: true, phone: 1 });
+}
+function phonePage(id) {
+  const csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; manifest-src 'self'; frame-src https://*.trycloudflare.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  return new Response(`<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>ИИ-офис</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0e0c15">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="ИИ-офис">
+<style>html,body{margin:0;height:100%;background:#0e0c15;color:#eceaf3;font:16px/1.5 system-ui,-apple-system,sans-serif;overflow:hidden}
+iframe{position:fixed;inset:0;width:100%;height:100%;border:0;display:none}#w{position:fixed;inset:0;display:grid;place-content:center;text-align:center;padding:30px;gap:12px}
+#w p{margin:0;color:#9a93b5}button{font:inherit;font-weight:700;color:#fff;background:#8b5cf6;border:0;border-radius:14px;padding:13px 22px}</style></head><body>
+<div id="w"><div style="font-size:44px">🏭</div><b id="t">Ищу офис…</b><p id="d"></p></div><script>
+(function(){
+var ID=${JSON.stringify(id)},K="office:"+ID,F=null,O="",alive=0,code=location.hash.slice(1);
+var ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+if(!ios){var l=document.createElement("link");l.rel="manifest";l.href="/p/"+ID+"/manifest.json";document.head.appendChild(l)}
+var ic=document.createElement("link");ic.rel="apple-touch-icon";ic.href="/p/"+ID+"/icon.png";document.head.appendChild(ic);
+function get(){try{return localStorage.getItem(K)||""}catch(e){return""}}
+function say(t,d){document.getElementById("t").textContent=t;document.getElementById("d").textContent=d||"";document.getElementById("w").style.display="grid";if(F)F.style.display="none"}
+function open_(u){if(F)F.remove();O=u;alive=Date.now()+25000;F=document.createElement("iframe");F.allow="fullscreen; autoplay; clipboard-write; web-share; microphone";F.allowFullscreen=true;F.src=u+"/";document.body.appendChild(F)}
+function find(){fetch("/p/"+ID+"/where",{cache:"no-store"}).then(function(r){return r.json()}).then(function(r){
+ if(!r.url)return say("Офис не найден","Включи доступ с телефона на ПК: Настройки → Телефон");
+ if(r.url!==O||Date.now()>alive)open_(r.url)}).catch(function(){say("Нет интернета на телефоне","Подключусь сам, как только появится")})}
+addEventListener("message",function(e){if(!F||e.source!==F.contentWindow||e.origin!==O||!e.data)return;var m=e.data;
+ alive=Date.now()+45000;
+ if(m.t==="hello"){document.getElementById("w").style.display="none";F.style.display="block";F.contentWindow.postMessage({t:"init",token:get(),code:code,standalone:navigator.standalone===true||matchMedia("(display-mode: standalone)").matches},O);code=""}
+ if(m.t==="save"){try{m.token?localStorage.setItem(K,String(m.token).slice(0,200)):localStorage.removeItem(K)}catch(x){}history.replaceState(null,"",location.pathname)}
+ if(m.t==="code"&&/^[\\w-]{8,64}$/.test(m.code||""))history.replaceState(null,"",location.pathname+"#"+m.code)});
+setInterval(function(){if(document.hidden)return;if(Date.now()>alive){say("ПК не отвечает","Проверь, что компьютер включён и в сети. Подключусь сам");find()}},8000);
+document.addEventListener("visibilitychange",function(){if(!document.hidden){alive=Math.max(alive,Date.now()+12000);find()}});
+find()})()</script></body></html>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": csp, "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" } });
+}
+async function phoneRoute(env, path) {
+  const [, , id, sub] = path.split("/");
+  if (!PHONE_ID.test(id || "")) return html("Такой страницы нет.", 404);
+  if (!sub) return phonePage(id);
+  if (sub === "where") { const x = JSON.parse((await opt(env, `phone:${id}`)) || "null"); return json({ url: x ? x.url : "" }); }
+  if (sub === "manifest.json") return new Response(JSON.stringify({ name: "ИИ-офис", short_name: "ИИ-офис", lang: "ru", start_url: `/p/${id}`, scope: `/p/${id}`,
+    display: "standalone", background_color: "#0e0c15", theme_color: "#0e0c15", icons: [{ src: `/p/${id}/icon.png`, sizes: "192x192", type: "image/png" }] }),
+    { headers: { "content-type": "application/manifest+json" } });
+  if (sub === "icon.png") return new Response(Uint8Array.from(atob(PHONE_ICON), c => c.charCodeAt(0)), { headers: { "content-type": "image/png", "cache-control": "public, max-age=86400" } });
+  return html("Такой страницы нет.", 404);
+}
+
 export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(dailyDigest(env));
@@ -266,6 +321,11 @@ export default {
       }
       // обновления и новости — только для действующих ключей
       // уведомления цехов: привязка офиса к Telegram, отправка, нажатые кнопки, живая сводка
+      if (path === "/api/phone/register" && request.method === "POST") {
+        if (!(await keyValid(env, body.key, body.machine))) return json({ ok: false, msg: "ключ не действует" }, 403);
+        return await phoneRegister(env, body);
+      }
+      if (path.startsWith("/p/")) return await phoneRoute(env, path);
       if (path.startsWith("/api/notify/") && request.method === "POST") {
         if (!(await keyValid(env, body.key, body.machine))) return json({ ok: false, msg: "ключ не действует" }, 403);
         await notifTables(env);

@@ -382,7 +382,8 @@ WS_FIELDS = {"name": "название", "goal": "цель", "style": "прав�
              "auto_per_day": "роликов в день", "backlog": "запас роликов", "active": "работа цеха", "tg_notify": "уведомления в Telegram", "ideas_mode": "откуда идеи",
              "style_preset": "стиль рисовки", "publish": "публикация", "approve": "проверка этапов", "hero": "главный персонаж"}
 ITEM_ACTS = {"approve": "одобрить", "redo": "переделать", "back": "вернуть на этап назад", "retry": "повторить", "stop": "остановить", "start": "продолжить", "restart": "начать заново",
-             "skip": "пропустить этап", "pub_time": "время публикации", "style": "сменить стиль", "publish_now": "опубликовать", "delete": "убрать в корзину"}
+             "skip": "пропустить этап", "pub_time": "время публикации", "style": "сменить стиль", "publish_now": "опубликовать", "delete": "убрать в корзину",
+             "first": "поставить первым", "first_off": "вернуть в общую очередь"}
 THEMES = {"purple": "фиолетовая", "red": "красно-чёрная", "ocean": "синяя", "emerald": "зелёная", "graphite": "графит", "yb_aqua": "жёлто-синяя с бирюзой",
           "yb_coral": "жёлто-синяя с кораллом", "yk_orange": "жёлто-чёрная с оранжевым", "yk_cyan": "жёлто-чёрная с голубым"}
 CONFIRM: dict = {"a": None, "at": 0.0}             # ждёт «да» от владельца: публикация и удаление
@@ -408,7 +409,7 @@ def _item(w: dict, a: dict) -> dict | None:
     named = sorted((n for n in named if n[0]), key=lambda n: -n[0])
     if named:
         return named[0][1]
-    want = {"approve": ("review", "owner"), "retry": ("failed", "needs_login"), "publish_now": ("ready", "pub_wait"), "stop": ("working", "queued"), "start": ("paused",)}.get(a.get("act"))
+    want = {"approve": ("review", "owner"), "retry": ("failed", "needs_login"), "publish_now": ("ready", "pub_wait"), "stop": ("working", "queued"), "start": ("paused",), "first": ("queued",)}.get(a.get("act"))
     fit = [i for i in its if not want or i.get("status") in want]
     return fit[0] if len(fit) == 1 else None
 
@@ -752,6 +753,7 @@ def think(text: str, history: list, page: str) -> dict:
 ДЕЙСТВИЯ. Просит что-то сделать — добавь в actions, только из этого списка (target — id цеха из данных):
 {{"do":"new_video","target":"…","text":"подробное задание словами владельца; нет темы — пусто","style":"id стиля, только если назван"}}
 {{"do":"item","target":"…","item":"id ролика","act":"{'|'.join(ITEM_ACTS)}","text":"замечание для redo/back; время HH:MM для pub_time","style":"для act=style"}}
+  act first — сделать этот ролик вне очереди («срочно», «в первую очередь», «поставь первым»), first_off — вернуть в общую очередь
 {{"do":"ws_set","target":"…","patch":{{…}}}} — настройки цеха, в patch только то, что просят: name, goal, style (правила стиля), format ("9:16"|"16:9"|"1:1"), duration, lang,
   auto_per_day (0–20 роликов в день сам), ideas_mode ("auto" сам придумывает|"approve" предлагает владельцу|"mine" только идеи владельца), tg_notify, active, style_preset,
   hero {{"on":bool,"name","desc"}}, publish {{"tiktok":bool,"youtube":bool,"instagram":bool,"auto":bool,"times":["HH:MM"],"hashtags":"…"}}, approve {{"key этапа":bool}} (проверка владельцем после этапа)

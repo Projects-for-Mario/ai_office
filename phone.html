@@ -140,7 +140,7 @@ async function api(op, b, quiet) {
   let j; try { j = await r.json(); } catch { online(false); if (!quiet) toast("ПК не отвечает"); return null; }
   online(true); if (j.t) MT = j.t; return j;
 }
-const act = (ws, id, action, text, ai, style) => api("action", { ws, id, action, text: text || "", ...(ai ? { ai } : {}), ...(style ? { style } : {}) });
+const act = (ws, id, action, text, ai, style, first) => api("action", { ws, id, action, text: text || "", ...(ai ? { ai } : {}), ...(style ? { style } : {}), ...(first ? { first } : {}) });
 const url = (ws, id, f, x) => `/m?ws=${encodeURIComponent(ws)}&id=${encodeURIComponent(id)}&f=${encodeURIComponent(f)}&t=${MT}${x || ""}`;
 const cover = x => x.cv ? `background-image:url('${esc(url(x.ws, x.id, "cover.jpg", "&v=" + x.cv))}')` : "";
 let TT; function toast(m) { if (!m) return; const t = $("#toast"); t.textContent = m; t.classList.add("on"); clearTimeout(TT); TT = setTimeout(() => t.classList.remove("on"), 3600); }
@@ -184,7 +184,7 @@ const open_ = x => `go('item',{ws:'${esc(x.ws)}',id:'${esc(x.id)}',title:'Рол
 
 // ---------- экраны
 function progress(s, x) {
-  return `<button class="card" style="width:100%;text-align:left" onclick="${open_(x)}"><div class="row"><div class="g1"><div class="t cl">${esc(x.title || x.brief || "Новый ролик")}</div><div class="m">${esc(s.emoji)} ${esc(s.name)}</div></div><span class="pill ${x.status}">${ST[x.status]}</span></div>
+  return `<button class="card" style="width:100%;text-align:left" onclick="${open_(x)}"><div class="row"><div class="g1"><div class="t cl">${esc(x.title || x.brief || "Новый ролик")}</div><div class="m">${esc(s.emoji)} ${esc(s.name)}</div></div><span class="pill ${x.status}">${x.top ? "⚡ " : ""}${ST[x.status]}</span></div>
     <div class="bar"><i style="width:${Math.round((x.stage + (x.status === "working" ? .5 : 0)) / Math.max(1, s.stages.length) * 100)}%"></i></div>
     <div class="m" style="margin-top:7px">Этап ${x.stage + 1} из ${s.stages.length}: ${esc(stageOf(s, x).emoji)} ${esc(stageOf(s, x).name)}${x.retry_at ? " · лимит ИИ, продолжу в " + esc(String(x.retry_at).slice(11, 16)) : ""}</div></button>`;
 }
@@ -265,7 +265,7 @@ const PAGE = {
     <label class="btn w" style="margin-top:12px">📎 Добавить фото или видео<input type="file" id="nf" multiple accept="image/*,video/*,audio/*" hidden onchange="addFiles(this)"></label><div id="fl"></div>
     <div id="nst"></div>
     <details class="card" style="margin-top:12px" ontoggle="if(this.open)aiBox('#nai',{})"><summary>🧠 Какой ИИ делает ролик</summary><div id="nai" style="margin-top:8px"></div></details>
-    <button class="btn p w" id="ngo" onclick="create()">🎬 В работу</button><p class="m" style="text-align:center">Оставишь пустым — цех придумает ролик сам.</p>`, true); nStyle();
+    <div class="card" style="padding:2px 14px"><button class="sw" id="nf1" role="switch" aria-checked="false" onclick="const o=this.classList.toggle('on');this.setAttribute('aria-checked',o)"><span>⚡ Вне очереди</span><i></i></button></div><button class="btn p w" id="ngo" onclick="create()">🎬 В работу</button><p class="m" style="text-align:center">Оставишь пустым — цех придумает ролик сам.</p>`, true); nStyle();
   },
   make(f) {
     if (!f) return;
@@ -280,15 +280,16 @@ const PAGE = {
   item(f, d) { ITEM = d; itemPage(f, d); }
 };
 let SHOP, ITEM, FILES = [];
+const inQ = (a, b) => (b.status === "working") - (a.status === "working") || (b.top || 0) - (a.top || 0) || (b.prio || 0) - (a.prio || 0) || String(a.updated || "").localeCompare(String(b.updated || ""));
 const TAB = {
   items(d) {
-    const g = (n, st) => { const l = d.items.filter(x => st.includes(x.status)); return l.length ? `<h2>${n} · ${l.length}</h2>` + l.map(x => ["review", "owner", "failed", "needs_login"].includes(x.status) ? waitCard(x) : ["done", "ready", "pub_wait"].includes(x.status) ? doneRow(x) : progress(d.shop, x)).join("") : ""; };
-    return g("Ждут тебя", ["review", "owner", "failed", "needs_login"]) + g("В работе", ["working", "queued"]) + g("Остановлены", ["paused"]) + g("Готовые", ["done", "ready", "pub_wait"]) || '<div class="empty">Роликов пока нет</div>';
+    const g = (n, st, by) => { const l = d.items.filter(x => st.includes(x.status)); if (by) l.sort(by); return l.length ? `<h2>${n} · ${l.length}</h2>` + l.map(x => ["review", "owner", "failed", "needs_login"].includes(x.status) ? waitCard(x) : ["done", "ready", "pub_wait"].includes(x.status) ? doneRow(x) : progress(d.shop, x)).join("") : ""; };
+    return g("Ждут тебя", ["review", "owner", "failed", "needs_login"]) + g("В работе", ["working", "queued"], inQ) + g("Остановлены", ["paused"]) + g("Готовые", ["done", "ready", "pub_wait"]) || '<div class="empty">Роликов пока нет</div>';
   },
   ideas(d) {
     const l = d.ideas.slice().reverse(), row = x => `<div class="card"><div class="t">${esc(x.title)}</div><div class="m" style="margin-top:4px">${esc(x.pitch)}</div><div class="row wrap" style="margin-top:12px">
-      ${x.status !== "used" ? `<button class="btn s p" onclick="idea('${esc(x.id)}','start')">🎬 Снять сейчас</button>` : ""}${x.status === "proposed" ? `<button class="btn s ok" onclick="idea('${esc(x.id)}','approved')">В очередь</button><button class="btn s" onclick="idea('${esc(x.id)}','rejected')">Не то</button>` : ""}${x.status === "approved" ? '<span class="pill ready">в очереди</span>' : ""}</div></div>`;
-    const a = l.filter(x => x.status === "proposed"), b = l.filter(x => x.status === "approved");
+      ${x.status !== "used" ? `<button class="btn s p" onclick="idea('${esc(x.id)}','start')">⚡ Снять первым</button>` : ""}${x.status === "proposed" ? `<button class="btn s ok" onclick="idea('${esc(x.id)}','approved')">В очередь</button><button class="btn s" onclick="idea('${esc(x.id)}','rejected')">Не то</button>` : ""}${x.status === "approved" ? (x === b[0] && x.top ? `<button class="btn s" onclick="idea('${esc(x.id)}','first_off')">⬆ Первая ✕</button>` : b.length > 1 ? `<button class="btn s" onclick="idea('${esc(x.id)}','first')">⬆ Наверх</button>` : '<span class="pill ready">в очереди</span>') : ""}</div></div>`;
+    const a = l.filter(x => x.status === "proposed"), b = d.ideas.filter(x => x.status === "approved").sort((a, b) => (b.top || 0) - (a.top || 0) || (b.by === "owner") - (a.by === "owner") || String(a.created || "").localeCompare(String(b.created || "")));
     return `<input type="text" id="ih" placeholder="О чём придумать (необязательно)"><button class="btn w" style="margin:10px 0 4px" onclick="ideasGen(this)">💡 Придумать 5 идей</button>
       <h2>Предложены</h2>${a.map(row).join("") || '<div class="empty">Новых идей нет</div>'}${b.length ? "<h2>Одобрены</h2>" + b.map(row).join("") : ""}
       <h2>Своя идея</h2><input type="text" id="it" placeholder="Название"><textarea id="ip" style="margin-top:8px" placeholder="Коротко, о чём ролик"></textarea><button class="btn w" style="margin-top:10px" onclick="ideaAdd()">Добавить в очередь</button>`;
@@ -334,12 +335,12 @@ function nStyle() { const l = shopOf(CUR.ws).styles || []; $("#nst").innerHTML =
 function addFiles(inp) { for (const f of inp.files) f.size > 95e6 ? toast(`«${f.name}» больше 95 МБ — загрузи его на ПК`) : FILES.push(f); inp.value = ""; $("#fl").innerHTML = FILES.map((f, i) => `<div class="card row" style="margin:10px 0 0;padding:10px 14px"><span class="g1 m cl">${esc(f.name)} · ${(f.size / 1048576).toFixed(1)} МБ</span><button class="btn s" onclick="FILES.splice(${i},1);addFiles({files:[]})" aria-label="Убрать">✕</button></div>`).join(""); }
 function send(ws, id, f, on) { return new Promise(ok => { const x = new XMLHttpRequest(); x.open("POST", `/api/upload?ws=${encodeURIComponent(ws)}&id=${encodeURIComponent(id)}&name=${encodeURIComponent(f.name)}`); x.setRequestHeader("Authorization", "Bearer " + TOK); x.upload.onprogress = e => on(Math.round(e.loaded / e.total * 100)); x.onload = () => { let r = {}; try { r = JSON.parse(x.responseText); } catch {} ok(r.ok ? "" : r.msg || "ошибка " + x.status); }; x.onerror = () => ok("связь оборвалась"); x.send(f); }); }
 async function create() {
-  const b = $("#ngo"), ws = CUR.ws, text = $("#nb").value.trim(), ai = aiRead("#nai"), fs = FILES.slice(), sty = ($("#nsty") || {}).value || ""; b.disabled = true; let r;
+  const b = $("#ngo"), ws = CUR.ws, text = $("#nb").value.trim(), ai = aiRead("#nai"), fs = FILES.slice(), sty = ($("#nsty") || {}).value || "", f1 = $("#nf1").classList.contains("on"); b.disabled = true; let r;
   if (fs.length) {
     const n = await api("new_item", { ws, text }); if (!n || !n.id) { b.disabled = false; return toast((n || {}).msg); }
     for (let i = 0; i < fs.length; i++) { let e = ""; for (let k = 0; k < 3; k++) { e = await send(ws, n.id, fs[i], p => b.textContent = `Загружаю ${i + 1} из ${fs.length}: ${p}%`); if (!e) break; } if (e) { act(ws, n.id, "delete"); b.disabled = false; b.textContent = "🎬 В работу"; return toast(`«${fs[i].name}»: ${e}`); } }
-    r = await act(ws, n.id, "start", text || "Обработай загруженные файлы в духе цеха", ai, sty);
-  } else r = await act(ws, "", "new", text, ai, sty);
+    r = await act(ws, n.id, "start", text || "Обработай загруженные файлы в духе цеха", ai, sty, f1);
+  } else r = await act(ws, "", "new", text, ai, sty, f1);
   b.disabled = false; b.textContent = "🎬 В работу"; if (!r) return; toast(r.msg); FILES = []; $("#nb").value = ""; navigator.vibrate && navigator.vibrate(30); go("home", {}, true);
 }
 
@@ -374,7 +375,7 @@ function itemPage(f, d) {
   put(`${V.length ? `<video class="big" controls playsinline preload="metadata" ${cv ? `poster="${esc(src(cv))}"` : ""} src="${esc(src(V[0]))}"></video><div class="two" style="margin:10px 0 4px"><button class="btn" id="svb" onclick="saveVid()">⬇ Сохранить / отправить</button>${V.length > 1 ? `<select onchange="const v=$('video.big');v.src=this.value;v.play()" aria-label="Версия видео">${V.map(x => `<option value="${esc(src(x))}">${esc(x.f)}</option>`).join("")}</select>` : `<button class="btn" onclick="$('video.big').requestFullscreen?$('video.big').requestFullscreen():$('video.big').webkitEnterFullscreen()">⛶ На весь экран</button>`}</div>` : ""}
     <div class="card" style="margin-top:12px"><div class="row"><div class="t g1">${esc(it.title || "Новый ролик")}</div><span class="pill ${st}">${ST[st] || esc(st)}</span></div><div class="m" style="margin-top:4px">${esc(s.emoji)} ${esc(s.name)} · этап ${it.stage + 1} из ${s.stages.length}: ${esc(sg.name)}, ${esc(sg.who)}</div><div class="bar"><i style="width:${st === "done" ? 100 : Math.round((it.stage + .5) / Math.max(1, s.stages.length) * 100)}%"></i></div>
       ${it.error ? `<p style="color:var(--bad);margin:10px 0 0;overflow-wrap:anywhere">${esc(it.error.slice(0, 300))}</p>` : ""}${noV ? '<p style="color:var(--warn);margin:10px 0 0">Этап закончился без видео — одобрять нечего. Повтори этап или начни заново.</p>' : ""}</div>
-    ${can ? `<button class="btn ok w" style="margin-bottom:12px" onclick="doIt('approve')">✅ Одобрить — дальше по конвейеру</button>` : ""}${st === "failed" || noV ? `<button class="btn p w" style="margin-bottom:12px" onclick="doIt('retry')">🔁 Повторить этап</button>` : ""}${st === "paused" ? `<button class="btn p w" style="margin-bottom:12px" onclick="doIt('start')">▶ Продолжить</button>` : ""}
+    ${can ? `<button class="btn ok w" style="margin-bottom:12px" onclick="doIt('approve')">✅ Одобрить — дальше по конвейеру</button>` : ""}${st === "failed" || noV ? `<button class="btn p w" style="margin-bottom:12px" onclick="doIt('retry')">🔁 Повторить этап</button>` : ""}${st === "paused" ? `<button class="btn p w" style="margin-bottom:12px" onclick="doIt('start')">▶ Продолжить</button>` : ""}${["working", "queued", "paused"].includes(st) ? topBtn() : ""}
     <div class="card"><div class="t" style="margin-bottom:9px">Что поправить?</div><textarea id="cm" placeholder="Напиши или надиктуй замечание"></textarea><div class="chips" style="margin-top:9px">${FIX.map(x => `<button class="chip" onclick="const c=$('#cm');c.value+=(c.value.trim()?'. ':'')+this.textContent">${x}</button>`).join("")}</div>
       <button class="btn p w" style="margin-top:10px" onclick="redo()">✍️ Отправить на переделку</button>${(it.comments || []).slice(-4).reverse().map(c => `<div class="hist"><b>${{ new: "ждёт исправления", taken: "исправляют", done: "исправлено" }[c.state] || "замечание"}</b>\n${esc(c.text)}${c.answer ? "\n🛠 " + esc(c.answer) : ""}</div>`).join("")}</div>
     <button class="btn w" style="margin-bottom:12px" onclick="acts()">⋯ Другие действия</button>
@@ -389,9 +390,10 @@ function itemPage(f, d) {
 }
 async function doIt(a, text) { stopMedia(); if ($("#cm")) $("#cm").value = a === "approve" ? $("#cm").value : ""; const t = text !== undefined ? text : a === "approve" ? $("#cm").value : ""; const r = await act(CUR.ws, CUR.id, a, t); navigator.vibrate && r && navigator.vibrate(30); if (a === "delete") { if (r) toast(r.msg); return history.back(); } if (r) refresh(r); }
 function redo() { const t = $("#cm").value.trim(); if (!t) return toast("Напиши, что поправить"); doIt("redo", t); }
+const topBtn = pre => `<button class="btn w" style="margin-bottom:12px" onclick="${pre || ""}doIt('${ITEM.item.top ? "first_off" : "first"}')">${ITEM.item.top ? "⚡ Вне очереди — вернуть в общую" : "⚡ Сделать первым в очереди"}</button>`;
 function acts() {
   const st = ITEM.item.status, b = (n, js, c) => `<button class="btn w ${c || ""}" onclick="shut();${js}">${n}</button>`;
-  sheet(`<h3>Действия</h3>${st === "working" ? b("⏹ Остановить", "doIt('stop')") : ""}${WAIT.includes(st) ? b("🔁 Сделать этап ещё раз", "doIt('retry')") : ""}${ITEM.item.stage > 0 ? b("↩ Вернуть на прошлый этап", "doIt('back')") : ""}${b("⏮ Начать ролик заново", "ask('Начать заново?','Ролик пройдёт все этапы с первого. Задание и замечания останутся.','Начать заново',()=>doIt('restart'))")}
+  sheet(`<h3>Действия</h3>${st === "working" ? b("⏹ Остановить", "doIt('stop')") : ""}${WAIT.includes(st) ? b("🔁 Сделать этап ещё раз", "doIt('retry')") : ""}${!["done", "ready", "pub_wait"].includes(st) && !["working", "queued", "paused"].includes(st) ? topBtn("shut();") : ""}${ITEM.item.stage > 0 ? b("↩ Вернуть на прошлый этап", "doIt('back')") : ""}${b("⏮ Начать ролик заново", "ask('Начать заново?','Ролик пройдёт все этапы с первого. Задание и замечания останутся.','Начать заново',()=>doIt('restart'))")}
     ${st !== "done" ? b("⏭ Пропустить этап", "ask('Пропустить этап?','Ролик перейдёт к следующему этапу без этого.','Пропустить',()=>doIt('skip'))") : ""}${b("🗑 Убрать в корзину", "ask('Убрать ролик?','Он переедет в корзину цеха на ПК.','Убрать',()=>doIt('delete'),'bad')", "bad")}${b("Закрыть", "")}`);
 }
 async function saveVid() {      // iPhone: «Сохранить видео» есть в системном меню «Поделиться»; Android — обычная загрузка

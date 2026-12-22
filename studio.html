@@ -428,8 +428,10 @@ async function viewWs(id){
   const stg = x => w.stages[x.stage] || {};
   const prog = x => `<div class="prog">${w.stages.map((s, i) => `<i class="${i < x.stage ? 'p' : i === x.stage ? (x.status === 'working' ? 'w' : 'c') : ''}" title="${esc(s.name)}"></i>`).join('')}</div>`;
   const attn = its.filter(x => ['review', 'owner', 'failed', 'needs_login'].includes(x.status));
+  const ord = x => ({ working: 0, queued: 1, paused: 2 })[x.status] ?? 3;      // «в очереди» — в том порядке, в каком цех их возьмёт
   const flow = its.filter(x => ['working', 'queued', 'pub_wait', 'paused'].includes(x.status))
-                  .sort((a, b) => (b.status === 'working') - (a.status === 'working') || b.stage - a.stage);
+                  .sort((a, b) => ord(a) - ord(b) || (a.status === 'queued' ? (b.top || 0) - (a.top || 0) || (b.prio || 0) - (a.prio || 0) || String(a.updated || '').localeCompare(String(b.updated || '')) : b.stage - a.stage));
+  const topB = x => !['working', 'queued', 'paused'].includes(x.status) ? '' : `<button class="btn ${x.top ? 'go' : 'ghost'}" style="margin-top:6px;padding:4px 10px;font-size:12.5px" onclick="event.stopPropagation();wsAct('${id}','${x.top ? 'first_off' : 'first'}','${x.id}')" title="${x.top ? 'Вернуть в общую очередь' : 'Этот ролик пойдёт раньше остальных во всех цехах'}">${x.top ? '⚡ Вне очереди ✕' : '⚡ Сделать первым'}</button>`;
   const done = its.filter(x => ['done', 'ready'].includes(x.status)).sort((a, b) => String(b.done_at || b.updated || '').localeCompare(String(a.done_at || a.updated || '')));
   const f = WS_FILTER[id];
   const inStage = i => its.filter(x => x.stage === i && !['done', 'ready'].includes(x.status));
@@ -483,7 +485,7 @@ async function viewWs(id){
     <h3>⚙️ В производстве <span class="muted">${flowF.length}</span></h3>
     ${flowF.length ? `<div class="flist">${flowF.map(x => `<div class="frow ${x.status}" onclick="openItem('${id}','${x.id}')">${cover(x, 'fcov')}
         <div class="fmain"><b>${title(x)}</b><div class="muted">${esc(stg(x).emoji)} ${esc(stg(x).name)} · этап ${x.stage + 1}/${N}</div>${prog(x)}${fixB(x)}</div>
-        <div class="fst">${stTxt(x)}</div></div>`).join('')}</div>`
+        <div class="fst">${stTxt(x)}${topB(x) ? `<br>${topB(x)}` : ''}</div></div>`).join('')}</div>`
       : `<div class="empty">${f == null ? 'Сейчас ничего не производится. Нажми «➕ Новый ролик» — или цех сам возьмёт идею по расписанию.' : 'На этом этапе сейчас пусто.'}</div>`}
     <h3>✅ Готово <span class="muted">${done.length}</span></h3>
     ${done.length ? `<div class="dgrid">${done.slice(0, WS_FILTER['all_' + id] ? 300 : 12).map(x => `<div class="dcard" onclick="openItem('${id}','${x.id}')">${cover(x, 'dcov')}
@@ -643,6 +645,7 @@ function newItem(ws){
     ${isCartoon(w) ? `<label>🎨 Стиль рисовки этого ролика</label><div id="nbStyle">${styleChip(ws, '', `newStyle('${ws}')`)}</div>` : ''}
     <label>🧠 ИИ для этого ролика</label>
     ${aiPick('nb_ai', null, w.ai && w.ai.engine ? 'Как в цехе — ' + aiLabel(w.ai) : 'Как в цехе (основной ИИ офиса)')}
+    <label class="row" style="gap:8px;margin-top:10px;cursor:pointer"><input type="checkbox" id="nbFirst" style="width:auto"> ⚡ Вне очереди — раньше остальных роликов</label>
     <div class="row" style="margin-top:10px"><button class="btn go" id="nbGo" onclick="submitItem('${ws}')">▶ В работу</button><button class="btn ghost" onclick="upCancel()">Отмена</button></div></div>`;
   const d = $('#drop'), fi = $('#nbFiles');
   d.onclick = e => { if (e.target === d) fi.click(); };
@@ -737,13 +740,13 @@ async function submitItem(ws){
   const brief = [typed, links.length ? 'Ссылки на видео:\n' + links.join('\n') : ''].filter(Boolean).join('\n\n');
   const L = UP ? UP.list.filter(u => u.st !== 'del') : [];
   if (!brief && !L.length) { toast('Напиши, что сделать, вставь ссылку или добавь файл'); return; }
-  UP && (UP.ai = aiRead('nb_ai'));
-  if (!L.length) { $('#nbGo').disabled = true; const r = await post('/api/ws/action', { ws, action: 'new', text: brief, ai: aiRead('nb_ai'), style: NEWSTYLE }); toast(r.msg); UP = null; $('#newBox').innerHTML = ''; return route(); }
+  UP && (UP.ai = aiRead('nb_ai'), UP.first = $('#nbFirst').checked);
+  if (!L.length) { $('#nbGo').disabled = true; const r = await post('/api/ws/action', { ws, action: 'new', text: brief, ai: aiRead('nb_ai'), style: NEWSTYLE, first: $('#nbFirst').checked }); toast(r.msg); UP = null; $('#newBox').innerHTML = ''; return route(); }
   UP.brief = brief; UP.go = true; upSum();             // если ещё грузится — запустим сами, как только всё загрузится
 }
 async function upStart(){
   const me = UP; if (!me || me.started) return; me.started = true;
-  const r = await post('/api/ws/action', { ws: me.ws, id: me.id, action: 'start', text: me.brief || 'Обработай загруженные файлы в духе цеха', ai: me.ai, style: NEWSTYLE });
+  const r = await post('/api/ws/action', { ws: me.ws, id: me.id, action: 'start', text: me.brief || 'Обработай загруженные файлы в духе цеха', ai: me.ai, style: NEWSTYLE, first: !!me.first });
   toast(r.msg); UP = null; $('#newBox').innerHTML = ''; await load(); route();
 }
 
@@ -768,6 +771,7 @@ async function openItem(ws, id){
     <h2 style="margin-right:30px">${esc(it.title || 'Новый ролик')}</h2>
     <div><span class="pill ${st}">${ST[st] || st}</span> этап ${it.stage + 1}/${w.stages.length}: <b>${esc(s.emoji)} ${esc(s.name)}</b> · ${esc(s.who)}
       ${it.pub_at && st === 'pub_wait' ? ` · публикация ${esc(it.pub_at.replace('T', ' '))}` : ''}</div>
+    ${!['done', 'ready', 'pub_wait'].includes(st) ? `<div style="margin:8px 0"><button class="btn ${it.top ? 'go' : ''}" onclick="wsAct('${ws}','${it.top ? 'first_off' : 'first'}','${id}')">${it.top ? '⚡ Вне очереди — вернуть в общую' : '⚡ Сделать первым в очереди'}</button></div>` : ''}
     ${it.error ? `<p style="color:var(--warn);margin-bottom:4px">${esc(friendlyErr(it.error))}</p>${friendlyErr(it.error).slice(2).trim() !== it.error.trim() ? `<details><summary class="muted" style="cursor:pointer">Технические подробности</summary><pre style="white-space:pre-wrap;font-size:11.5px;color:var(--muted);max-height:200px;overflow:auto">${esc(it.error)}</pre></details>` : ''}` : ''}
     ${it.brief ? `<p class="muted">Задание: ${esc(it.brief)}</p>` : ''}
     ${isCartoon(w) ? `<div style="margin:8px 0">${styleChip(ws, it.style_preset || '', `itemStyle('${ws}','${id}','${it.style_preset || ''}',${files.some(f => /^(final|storyboard|sheet|chars|movie)[^/]*\.(mp4|png|json)$/i.test(f.f))})`)}</div>` : ''}
@@ -1207,12 +1211,13 @@ async function ideasBox(id){
     🦸 <b>Главный персонаж${h_.name ? ': ' + esc(h_.name) : ''}</b> — ${st_ === 'review' ? '👀 эскиз ждёт твоего одобрения' : '🎨 художник рисует эскиз…'} <span class="muted">· открыть →</span></div>` : '';
   if (HERO_HTML[id] !== hh || $('#heroBox').innerHTML === '' && hh) { HERO_HTML[id] = hh; $('#heroBox').innerHTML = hh; }
   const L = d.ideas || [], m = d.ws.ideas_mode || 'auto';
-  const prop = L.filter(x => x.status === 'proposed'), q = L.filter(x => x.status === 'approved'), used = L.filter(x => x.status === 'used').slice(-6).reverse();
+  const prop = L.filter(x => x.status === 'proposed'), q = L.filter(x => x.status === 'approved').sort((a, b) => (b.top || 0) - (a.top || 0) || (b.by === 'owner') - (a.by === 'owner') || String(a.created || '').localeCompare(String(b.created || ''))), used = L.filter(x => x.status === 'used').slice(-6).reverse();
   const row = x => `<div class="idea ${x.status}" style="padding:8px 10px;border:1px solid var(--line);border-radius:10px;margin-top:6px">
     <div class="row" style="justify-content:space-between;align-items:flex-start;gap:8px"><div style="flex:1"><b>${esc(x.title)}</b> <span class="muted">${x.by === 'owner' ? '· моя' : '· от агентов'} · ${IST[x.status] || ''}</span>
       ${x.pitch ? `<div class="muted" style="margin-top:2px">${esc(x.pitch)}</div>` : ''}</div>
       <div class="row" style="gap:4px">${x.status === 'proposed' ? `<button class="btn ok" onclick="ideaSet('${id}','${x.id}','approved')">✅ Одобрить</button><button class="btn ghost" onclick="ideaSet('${id}','${x.id}','rejected')">✖</button>` : ''}
-        ${['proposed', 'approved'].includes(x.status) ? `<button class="btn" onclick="ideaSet('${id}','${x.id}','start')" title="Начать ролик по этой идее прямо сейчас">▶ Сейчас</button>` : ''}
+        ${['proposed', 'approved'].includes(x.status) ? `<button class="btn" onclick="ideaSet('${id}','${x.id}','start')" title="Начать ролик по этой идее раньше всех остальных">⚡ Снять первым</button>` : ''}
+        ${x.status === 'approved' && (q.length > 1 || x.top) ? `<button class="btn ghost" onclick="ideaSet('${id}','${x.id}','${x === q[0] && x.top ? 'first_off' : 'first'}')" title="${x === q[0] && x.top ? 'Вернуть в общую очередь идей' : 'Цех возьмёт эту идею следующей, когда подойдёт время нового ролика'}">${x === q[0] && x.top ? '⬆ Первая ✕' : '⬆ Наверх'}</button>` : ''}
         ${toon && ['proposed', 'approved'].includes(x.status) ? styleChip(id, x.style_preset || '', `ideaStyle('${id}','${x.id}','${x.style_preset || ''}')`) : ''}
         ${x.status === 'used' && x.iid ? `<button class="btn ghost" onclick="openItem('${id}','${x.iid}')">Открыть</button>` : ''}
         ${x.status !== 'used' ? `<button class="btn ghost" onclick="ideaSet('${id}','${x.id}','delete')" title="Удалить">🗑</button>` : ''}</div></div></div>`;
@@ -1224,10 +1229,10 @@ async function ideasBox(id){
       <input type="text" id="idTitle" placeholder="Название ролика — например «Макс чинит летающую машину»" style="margin-top:6px">
       <textarea id="idPitch" placeholder="Коротко, о чём ролик (необязательно): завязка, что происходит, чем кончается" style="min-height:60px"></textarea>
       ${toon ? `<div id="idStyle" style="margin:8px 0">${styleChip(id, IDEASTYLE[id] || '', `myIdeaStyle('${id}')`)}</div>` : ''}
-      <div class="row" style="gap:6px"><button class="btn go" onclick="ideaAdd('${id}',true)">▶ Сделать ролик сейчас</button><button class="btn" onclick="ideaAdd('${id}',false)">＋ В очередь</button></div></div>
+      <div class="row" style="gap:6px"><button class="btn go" onclick="ideaAdd('${id}',true)">⚡ Снять первым</button><button class="btn" onclick="ideaAdd('${id}',false)">＋ В очередь</button></div></div>
     <div class="row" style="margin-top:10px;justify-content:space-between"><b>От агентов</b><button class="btn" id="idGen" onclick="ideasGen('${id}')">🧠 Придумать 5 идей</button></div>
     ${prop.map(row).join('') || '<div class="muted" style="margin-top:4px">Предложений нет. Нажми «Придумать» — агенты предложат названия и сюжеты, ты одобришь лучшие.</div>'}
-    ${q.length ? `<div style="margin-top:10px"><b>Очередь цеха</b> <span class="muted">— цех возьмёт по порядку, мои идеи первыми</span></div>${q.map(row).join('')}` : ''}
+    ${q.length ? `<div style="margin-top:10px"><b>Очередь цеха</b> <span class="muted">— цех возьмёт по порядку сверху вниз</span></div>${q.map(row).join('')}` : ''}
     ${used.length ? `<details style="margin-top:10px"><summary class="muted" style="cursor:pointer">Уже в работе / сделаны (${used.length})</summary>${used.map(row).join('')}</details>` : ''}
   </details>`;
   if (IDEAS_HTML[id] !== html) { IDEAS_HTML[id] = html; box.innerHTML = html; }   // без изменений — не перерисовываем (не мерцает)

@@ -372,7 +372,7 @@ def view_item(ws: str, iid: str) -> dict:
     w, it = W.ws_get(ws), W.item_get(ws, iid)
     if not w or not it:
         return {"msg": "Ролик не найден — возможно, его убрали"}
-    fl = [f for f in W.files_of(ws, iid) if MEDIA.search(f["f"]) or f["f"] in ("script.md", "idea.md")][:400]
+    fl = W.files_cut([f for f in W.files_of(ws, iid) if MEDIA.search(f["f"]) or f["f"] in ("script.md", "idea.md")], 400)
     return {"item": {k: v for k, v in it.items() if k != "pid"}, "files": fl, "shop": _shop(w, W.items(ws)),
             "needs_video": W.stage_needs_video(w, it["stage"]) if it["stage"] < len(w["stages"]) else False}
 

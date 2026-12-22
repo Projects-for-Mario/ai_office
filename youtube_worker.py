@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent / "youtube"
+UK_MON = ["січ.", "лют.", "бер.", "квіт.", "трав.", "черв.", "лип.", "серп.", "вер.", "жовт.", "лист.", "груд."]
 RU_MON = ["янв.", "февр.", "мар.", "апр.", "мая", "июн.", "июл.", "авг.", "сент.", "окт.", "нояб.", "дек."]
 
 
@@ -271,6 +272,8 @@ def _fmt_date(d: dt.date, sample: str) -> str:
     s = sample or ""
     if re.search(r"\d{1,2}\.\d{1,2}\.\d{4}", s):
         return d.strftime("%d.%m.%Y")
+    if re.search(r"\d\s*р\.|[іїєґ]|лют|бер\.|квіт|трав|черв|лип|серп|вер\.|жовт|лист|груд", s, re.I):
+        return f"{d.day} {UK_MON[d.month - 1]} {d.year} р."
     if re.search(r"[а-яё]", s, re.I):
         return f"{d.day} {RU_MON[d.month - 1]} {d.year} г."
     if re.search(r"\d{4}-\d{2}-\d{2}", s):
@@ -282,6 +285,16 @@ def _fmt_time(t: dt.datetime, sample: str) -> str:
     if re.search(r"[AaPp]\.?\s*[Mm]", sample or ""):
         return t.strftime("%I:%M %p").lstrip("0")
     return t.strftime("%H:%M")
+
+
+def _wrong_date(text: str, d: dt.date) -> bool:
+    """Студия не поняла дату и оставила свою: ролик вышел бы не в тот день. Непонятную запись ошибкой не считаем."""
+    from tiktok_worker import _is_date, _months
+    n = [int(x) for x in re.findall(r"\d+", text or "")]
+    m = _months(text or "")
+    if len(m) == 1 and any(x > 2000 for x in n):
+        return m != {d.month} or d.day not in n or d.year not in n
+    return len(n) == 3 and max(n) > 2000 and not _is_date(text, d) and n != [d.month, d.day, d.year]
 
 
 def _wait_upload(page, limit: int = 1500):
@@ -326,8 +339,8 @@ def _open_upload(page, ch: str):
         return
     except Exception:
         pass
-    create_re = re.compile(r"^\s*(Создать|Create)\s*$", re.I)
-    upload_re = re.compile(r"Загрузить видео|Upload videos?", re.I)
+    create_re = re.compile(r"^\s*(Создать|Create|Створити|Erstellen)\s*$", re.I)
+    upload_re = re.compile(r"Загрузить видео|Upload videos?|Завантажити відео|Videos? hochladen", re.I)
     for attempt in range(4):
         try:            # на главной Студии есть отдельная кнопка-стрелка «Загрузить видео» — сначала она
             up = page.get_by_role("button", name=upload_re)
@@ -493,7 +506,7 @@ def cmd_upload(ch: str, video: str, meta_file: str, when: str):
         page.locator("input[type=file]").first.set_input_files(video)
         time.sleep(4)
         try:      # суточный лимит загрузок канала: «Загрузка недоступна. Загрузить это видео можно будет через 24 часа»
-            lim = page.get_by_text(re.compile(r"Загрузка недоступна|можно будет через 24|daily upload limit|"
+            lim = page.get_by_text(re.compile(r"Загрузка недоступна|можно будет через 24|daily upload limit|Завантаження недоступне|"
                                               r"Upload unavailable|upload more videos in 24", re.I))
             if lim.count() and any(x.is_visible() for x in lim.all()[:3]):
                 _snap(page, ch, "0_daily_limit")
@@ -565,6 +578,9 @@ def cmd_upload(ch: str, video: str, meta_file: str, when: str):
             tin.fill(_fmt_time(sched, tin.input_value()))
             tin.press("Enter")
             time.sleep(1)
+            got = page.locator("#datepicker-trigger").first.inner_text(timeout=5000)
+            if _wrong_date(got, sched.date()):
+                raise RuntimeError(f"дата не выставилась: «{' '.join(got.split())[:40]}» вместо {sched:%d.%m.%Y}")
             _snap(page, ch, "2b_schedule_set")
         else:
             page.locator("tp-yt-paper-radio-button[name='PUBLIC']").first.click(timeout=30000)
@@ -590,7 +606,7 @@ def cmd_upload(ch: str, video: str, meta_file: str, when: str):
                     pass
             try:      # окно «Публикация видео запланирована» / «Видео опубликовано» (текст в shadow DOM — ищем локатором)
                 conf = page.get_by_text(re.compile(r"Публикация видео запланирована|Видео опубликовано|Обработка видео|"
-                                                   r"мы установим для|Video scheduled|Video published|"
+                                                   r"мы установим для|Video scheduled|Video published|Публікацію відео заплановано|Відео (опубліковано|заплановано)|Обробка відео|Video (geplant|veröffentlicht)|"
                                                    r"Video processing|we.ll set", re.I))
                 if conf.count() and any(x.is_visible() for x in conf.all()[:3]):
                     ok = True
@@ -606,8 +622,8 @@ def cmd_upload(ch: str, video: str, meta_file: str, when: str):
                 pass
             time.sleep(1)
         _snap(page, ch, "4_after_done")
-        if not ok:
-            raise RuntimeError("после «Запланировать» YouTube не показал подтверждение — ролик мог остаться черновиком")
+        if not ok:          # повтор загрузил бы ролик второй раз — решает владелец
+            out(False, "после «Запланировать» YouTube не показал подтверждение — проверь в YouTube Studio, не остался ли ролик черновиком", maybe_posted=True)
         time.sleep(3)          # даём Студии сохранить, прежде чем закрыть браузер
         m = re.search(r"(?:shorts/|youtu\.be/|v=)([\w-]{11})", link or "")
         if meta.get("related") and not related_ok and m:
@@ -623,6 +639,10 @@ def cmd_upload(ch: str, video: str, meta_file: str, when: str):
                                                        encoding="utf-8")
         except Exception:
             pass
+        if isinstance(e, RuntimeError):
+            out(False, f"YouTube: {str(e)[:250]}")
+        if re.search(r"net::|has been closed", str(e)):
+            out(False, "YouTube Studio не открылась — проверь интернет, повторю сам")
         out(False, f"YouTube не принял ролик: {type(e).__name__}: {str(e)[:220]}")
     finally:
         close_ctx(pw, ctx)
@@ -700,4 +720,6 @@ if __name__ == "__main__":
     except SystemExit:
         raise
     except Exception as e:
+        if re.search(r"existing browser|launch_persistent_context|has been closed", str(e)):       # профиль держит открытое окно
+            out(False, "браузер канала занят — закрой окно YouTube Studio этого цеха, повторю сам")
         out(False, f"ошибка: {str(e)[:300]}")

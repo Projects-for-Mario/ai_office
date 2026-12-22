@@ -6,6 +6,7 @@
 выкладывает final.mp4 в TikTok / YouTube в ближайшее время из расписания цеха.
 
 Подключается из office.py: studio_ws.setup(globals()); studio_ws.start()."""
+import contextlib
 import datetime as dt
 import json
 import os
@@ -3217,10 +3218,11 @@ def ig_seen(w: dict, it: dict, x: dict) -> dict:
     return r if r.get("ok") else {"seen": None}
 
 
-def publish_one(w: dict, it: dict, n: int, f: Path, plat: str, when: dt.datetime | None = None) -> dict:
+def publish_one(w: dict, it: dict, n: int, f: Path, plat: str, when: dt.datetime | None = None, locked: bool = False) -> dict:
     """Одно видео в одну соцсеть. Ответ — запись для it["pub"]; maybe — кнопку нажали, но подтверждения не увидели.
-    when — поставить в расписание самой соцсети (sched в ответе); не вышло — ошибка, а не публикация раньше времени."""
-    meta = publish_meta(w, it, n)
+    when — поставить в расписание самой соцсети (sched в ответе); не вышло — ошибка, а не публикация раньше времени.
+    locked — браузер уже занят для этой загрузки."""
+    meta, lock = publish_meta(w, it, n), contextlib.nullcontext() if locked else O["TT_LOCK"]
     jd = item_dir(w["id"], it["id"]) / ".job"
     jd.mkdir(exist_ok=True)
 
@@ -3230,7 +3232,7 @@ def publish_one(w: dict, it: dict, n: int, f: Path, plat: str, when: dt.datetime
     if plat == "tiktok":
         cf = jd / f"tt_caption_{n}.txt"
         cf.write_text(meta["tiktok"], encoding="utf-8")
-        with O["TT_LOCK"]:
+        with lock:
             try:
                 at = when.astimezone(dt.timezone.utc).replace(tzinfo=None).isoformat(timespec="minutes") if when else "now"
                 r = late_r if late() else O["tt_run"](["upload", w["id"], str(f), str(cf), at], 900, cover=meta["thumb"], **({"allow": True} if when else {}))
@@ -3239,7 +3241,7 @@ def publish_one(w: dict, it: dict, n: int, f: Path, plat: str, when: dt.datetime
     elif plat == "youtube":
         mf = jd / f"yt_meta_{n}.json"
         wj(mf, {k: meta[k] for k in ("title", "description", "tags", "thumb")})
-        with O["TT_LOCK"]:
+        with lock:
             try:
                 r = late_r if late() else O["yt_run"](["upload", w["id"], str(f), str(mf), (when or dt.datetime.now()).isoformat(timespec="minutes")], 2400)
             except Exception as e:
@@ -3826,6 +3828,9 @@ def _action(wid: str, iid: str, act: str, text: str, src: str, ai: dict | None, 
             it.update(status="pub_wait", pub_at=at.isoformat(timespec="minutes"), tries=0, pub_fixed=True)
             item_save(wid, it)
             return f"Опубликуется {at:%d.%m в %H:%M}"
+        if act == "ahead_now":          # поставить в расписание соцсетей, не дожидаясь очереди попыток
+            import ahead
+            return ahead.push(wid, iid)
         if act == "publish_now":
             if w["stages"][it["stage"]].get("type") != "publish" and st_ not in ("ready", "done"):
                 return "Ролик ещё не дошёл до публикации"
@@ -4158,11 +4163,14 @@ def summary() -> dict:
 
 
 def ws_items_view(wid: str, limit: int = 60) -> list[dict]:
+    import ahead
     out, w = [], ws_get(wid) or {}
+    st = ahead.state(wid)
     for i in items(wid)[:limit]:
         x = {k: i.get(k) for k in ("id", "title", "brief", "stage", "status", "created", "updated", "error", "source",
                                    "pub_at", "pub", "done_at", "retry_at", "top", "prio", "more")}
         x["format"] = fmt(w, i)
+        x["nets"] = ahead.plan(w, i, st)
         x["finals"] = [f.name for f in finals(wid, i["id"])]
         x["cover"] = (item_dir(wid, i["id"]) / "cover.jpg").exists()
         x["last"] = (i.get("history") or [{}])[-1].get("text", "")[:300] if i.get("history") else ""

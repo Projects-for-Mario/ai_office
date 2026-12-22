@@ -6118,6 +6118,8 @@ class Handler(BaseHTTPRequestHandler):
             it_ = studio_ws.item_get(w_, i_)
             if it_:
                 it_["format"] = studio_ws.fmt(studio_ws.ws_get(w_) or {}, it_)
+                import ahead
+                it_["nets"] = ahead.plan(studio_ws.ws_get(w_) or {}, it_)
             self._json({"item": it_, "files": studio_ws.files_of(w_, i_) if it_ else []})
         elif u.path == "/api/ws/style":   # кадры эталона
             wid_, f_ = q.get("ws", [""])[0], q.get("f", [""])[0]

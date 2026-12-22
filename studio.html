@@ -90,6 +90,7 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite','yb_aqu
   .frow { display:flex; align-items:center; gap:12px; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:8px 12px; cursor:pointer; } .frow:hover { border-color:var(--accent2); }
   .frow.working { border-left:4px solid #4aa3ff; } .fcov { width:44px; height:64px; object-fit:cover; border-radius:7px; flex:none; background:var(--card2); font-size:18px; }
   .fmain { flex:1; min-width:0; } .fmain b { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; } .fst { flex:0 1 300px; } .fst.wide { flex-basis:440px; } .fst { text-align:right; font-size:12.5px; color:var(--muted); }
+  .nch { display:flex; flex-wrap:wrap; gap:4px 14px; margin-top:6px; font-size:12.5px; color:var(--muted); } .nch span { white-space:nowrap; } .nch i,.nch em { font-style:normal; } .nch b { display:inline; color:var(--ink); font-weight:600; } .nch .ok em { color:var(--ok); } .nch .wt em { color:var(--warn); }
   @media (max-width:700px){ .frow{flex-wrap:wrap} .fst{text-align:left; flex-basis:100%} }
   .dgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; }
   .dcard { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:8px; cursor:pointer; } .dcard:hover { border-color:var(--ok); }
@@ -446,7 +447,7 @@ async function viewWs(id){
     if (x.status === 'working') return `⚙️ ${esc(stg(x).who || 'сотрудник')} работает · ${ago(x.updated)}`;
     if (x.status === 'queued' && x.retry_at) return friendlyErr(x.error || 'ИИ упёрся в лимит');
     if (x.status === 'queued') return x.error ? '🔁 Повторит: ' + friendlyErr(x.error).replace(/^\S+\s/, '') : '⏳ ждёт своей очереди';
-    if (x.status === 'pub_wait') return `📅 Опубликуется ${esc((x.pub_at || '').slice(5).replace('T', ' в ').replace('-', '.'))}`;
+    if (x.status === 'pub_wait') return (x.nets || []).length && x.nets.every(n => ['sched', 'out'].includes(n.st)) ? `🗓 Уже в расписании, выйдет ${dmv(x.pub_at)}` : `📅 Опубликуется ${dmv(x.pub_at)}`;
     if (x.status === 'paused') return '⏸ остановлен';
     return ST[x.status] || x.status;
   };
@@ -487,7 +488,7 @@ async function viewWs(id){
         </div></div>`).join('')}</div>` : ''}
     <h3>⚙️ В производстве <span class="muted">${flowF.length}</span></h3>
     ${flowF.length ? `<div class="flist">${flowF.map(x => `<div class="frow ${x.status}" onclick="openItem('${id}','${x.id}')">${cover(x, 'fcov')}
-        <div class="fmain"><b>${wideX(x) ? '🖥 ' : ''}${title(x)}</b><div class="muted">${esc(stg(x).emoji)} ${esc(stg(x).name)} · этап ${x.stage + 1}/${N}</div>${prog(x)}${fixB(x)}</div>
+        <div class="fmain"><b>${wideX(x) ? '🖥 ' : ''}${title(x)}</b><div class="muted">${esc(stg(x).emoji)} ${esc(stg(x).name)} · этап ${x.stage + 1}/${N}</div>${prog(x)}${fixB(x)}${netChips(x)}</div>
         <div class="fst">${stTxt(x)}${topB(x) ? `<br>${topB(x)}` : ''}</div></div>`).join('')}</div>`
       : `<div class="empty">${f == null ? 'Сейчас ничего не производится. Нажми «➕ Новый ролик» — или цех сам возьмёт идею по расписанию.' : 'На этом этапе сейчас пусто.'}</div>`}
     <div class="row" style="justify-content:space-between;align-items:center"><h3>✅ Готово <span class="muted">${done.length}</span></h3>${done.length ? `<button class="btn" onclick="go('ws/${id}/more')" title="Выложить готовые ролики в соцсеть, где их ещё нет, — по расписанию">📤 Допубликовать в другие соцсети</button>` : ''}</div>
@@ -506,6 +507,19 @@ function wsFilter(id, i){ WS_FILTER[id] = WS_FILTER[id] === i ? null : i; clearI
 const NETN = { tiktok: 'TikTok', youtube: 'YouTube', instagram: 'Instagram' }, MOREHINT = {}, MOREAT = {};
 const MST = { wait: ['🕒', 'выйдет'], sched: ['🗓', 'в расписании соцсети, выйдет'], busy: ['⬆️', 'выкладывается сейчас'], login: ['🔑', 'нужен вход'], check: ['❓', 'проверь сам'], failed: ['⚠️', 'не вышел'] };
 const dm = t => String(t || '').slice(5, 16).replace('T', ', ').replace(/^(\d\d)-(\d\d)/, '$2.$1');
+const dmv = t => dm(t).replace(', ', ' в ');
+// ролик ждёт выхода: что с ним в каждой соцсети — уже в расписании, загружается, не встал и почему
+const AHS = { sched: ['🗓', n => n.at ? 'в расписании на ' + dmv(n.at) : 'в расписании'], out: ['✅', () => 'вышел'], check: ['❓', () => 'проверь, встал ли в расписание'], up: ['⬆️', () => 'загружаю сейчас'], queue: ['⏳', () => 'жду, пока освободится браузер'],
+  soon: ['⏳', () => 'скоро поставлю в расписание'], retry: ['🔁', n => 'не встал, повторю ' + dmv(n.at)], later: ['🕒', n => 'встанет в расписание ' + dmv(n.at)], self: ['💻', () => 'выложу сам в это время'], login: ['🔑', () => 'нужен вход'] };
+const NCL = { sched: 'ok', out: 'ok', check: 'wt', retry: 'wt', login: 'wt' };
+const netChips = x => (x.nets || []).length ? `<div class="nch">${x.nets.map(n => `<span class="${NCL[n.st] || ''}"${n.msg ? ` title="${esc(n.msg)}"` : ''}><i>${SOC_IC[n.net]}</i> <b>${n.name}</b> <em>${AHS[n.st][1](n)}</em></span>`).join('')}</div>` : '';
+function aheadBox(ws, it){
+  const l = it.nets || []; if (!l.length) return '';
+  const can = l.some(n => n.net !== 'instagram' && ['soon', 'retry', 'self'].includes(n.st));
+  return `<div class="card" style="margin-top:14px"><b style="font-size:16px">🗓 Выйдет ${dmv(it.pub_at)}</b>${l.map(n => `<div class="soc ${NCL[n.st] === 'ok' ? 'ok' : NCL[n.st] ? 'bad' : ''}"><span class="em">${SOC_IC[n.net]}</span><div class="t"><b>${n.name}</b><span>${AHS[n.st][0]} ${AHS[n.st][1](n)}</span>${n.msg ? `<span>${esc(n.msg)}</span>` : ''}</div></div>`).join('')}
+    ${can ? `<button class="btn go" style="margin-top:10px" onclick="wsAct('${ws}','ahead_now','${it.id}')">🗓 Поставить в расписание сейчас</button>` : ''}
+    <div class="muted" style="margin-top:8px">Что уже в расписании соцсети, выйдет, даже если ПК выключен. Остальное офис выложит сам — ПК должен быть включён.</div></div>`;
+}
 // ролик уже лежит в расписании самой соцсети, но ещё не вышел
 const inSched = v => !!(v && v.sched && v.slot > new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16));
 function netBadges(x){
@@ -925,7 +939,7 @@ async function openItem(ws, id){
       <button class="btn ghost" onclick="closeItem()" title="Закрыть">✕ Закрыть</button></div>
     <h2 style="margin-right:30px">${esc(it.title || 'Новый ролик')}</h2>
     <div><span class="pill ${st}">${ST[st] || st}</span> этап ${it.stage + 1}/${w.stages.length}: <b>${esc(s.emoji)} ${esc(s.name)}</b> · ${esc(s.who)}
-      ${it.pub_at && st === 'pub_wait' ? ` · публикация ${esc(it.pub_at.replace('T', ' '))}` : ''}</div>
+      ${it.pub_at && st === 'pub_wait' ? ` · публикация ${dmv(it.pub_at)}` : ''}</div>
     ${!['done', 'ready', 'pub_wait'].includes(st) ? `<div style="margin:8px 0"><button class="btn ${it.top ? 'go' : ''}" onclick="wsAct('${ws}','${it.top ? 'first_off' : 'first'}','${id}')">${it.top ? '⚡ Вне очереди — вернуть в общую' : '⚡ Сделать первым в очереди'}</button></div>` : ''}
     ${it.error ? `<p style="color:var(--warn);margin-bottom:4px">${esc(friendlyErr(it.error))}</p>${friendlyErr(it.error).slice(2).trim() !== it.error.trim() ? `<details><summary class="muted" style="cursor:pointer">Технические подробности</summary><pre style="white-space:pre-wrap;font-size:11.5px;color:var(--muted);max-height:200px;overflow:auto">${esc(it.error)}</pre></details>` : ''}` : ''}
     ${it.brief ? `<p class="muted">Задание: ${esc(it.brief)}</p>` : ''}
@@ -979,14 +993,14 @@ async function openItem(ws, id){
     </div>
     ${vids.length && st !== 'working' && ((w.banners || []).length || it.ad) ? `<div class="row" style="margin-top:12px;gap:8px;align-items:center"><span class="muted">🪧 ${it.ad_off ? 'Баннеры из этого ролика убраны' : it.ad && it.ad.err ? 'Баннер не вставился: ' + esc(it.ad.err) : it.ad && it.ad.n ? 'Баннеры на месте: ' + esc((it.ad.names || []).join(', ')) : 'Баннеров в этом ролике нет'}</span>
       <button class="btn" onclick="banItem('${ws}','${id}','on')">${it.ad && it.ad.n ? '🔁 Поставить заново' : '🪧 Поставить баннеры'}</button>${it.ad && it.ad.n ? `<button class="btn ghost" onclick="banItem('${ws}','${id}','off')">Убрать из ролика</button>` : ''}</div>` : ''}
-    ${itemNets(ws, it)}
+    ${itemNets(ws, it)}${aheadBox(ws, it)}
     ${isPub ? `<div class="card" style="margin-top:14px;border-color:var(--accent)">
       <b style="font-size:16px">📤 Публикация</b>
       <div class="row" style="margin-top:10px;gap:8px;align-items:center">🕒 Время:
         <input type="time" id="pubTime" value="${esc((it.pub_at || '').slice(11, 16) || '12:00')}" style="width:auto">
         <input type="date" id="pubDate" value="${esc((it.pub_at || '').slice(0, 10))}" style="width:auto">
         <button class="btn" onclick="pubTime('${ws}','${id}')">Поставить</button>
-        <span class="muted">${it.pub_at && st === 'pub_wait' ? 'сейчас: ' + esc(it.pub_at.replace('T', ' в ').slice(5).replace('-', '.')) : ''}</span></div>
+        <span class="muted">${it.pub_at && st === 'pub_wait' ? 'сейчас: ' + dmv(it.pub_at) : ''}</span></div>
       <div class="row" style="margin-top:12px;gap:14px;align-items:flex-start">
         <div style="text-align:center"><img id="pubCover" src="${url('cover.jpg')}&t=${Date.now()}" onerror="this.style.display='none'" style="height:180px;border-radius:10px;background:#000"><br>
           <label class="btn" style="display:inline-block;margin-top:6px;cursor:pointer">🖼 Своя обложка<input type="file" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="coverUp('${ws}','${id}',this)"></label>

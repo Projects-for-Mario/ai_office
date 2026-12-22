@@ -286,7 +286,7 @@ const PAGE = {
   item(f, d) { ITEM = d; itemPage(f, d); }
 };
 let SHOP, ITEM, FILES = [];
-const inQ = (a, b) => (b.status === "working") - (a.status === "working") || (b.top || 0) - (a.top || 0) || (b.prio || 0) - (a.prio || 0) || String(a.updated || "").localeCompare(String(b.updated || ""));
+const inQ = (a, b) => (b.status === "working") - (a.status === "working") || (b.top || 0) - (a.top || 0) || b.stage - a.stage || (b.prio || 0) - (a.prio || 0) || String(a.updated || "").localeCompare(String(b.updated || ""));
 const TAB = {
   items(d) {
     const g = (n, st, by) => { const l = d.items.filter(x => st.includes(x.status)); if (by) l.sort(by); return l.length ? `<h2>${n} · ${l.length}</h2>` + l.map(x => ["review", "owner", "failed", "needs_login"].includes(x.status) ? waitCard(x) : ["done", "ready", "pub_wait"].includes(x.status) ? doneRow(x) : progress(d.shop, x)).join("") : ""; };

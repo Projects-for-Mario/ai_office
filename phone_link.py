@@ -64,7 +64,7 @@ SEEN: dict[str, float] = {}                     # вход → когда был
 CF_VER = "2026.12.2"
 CF = {"nt": ("cloudflared-windows-amd64.exe", "6957105acaf646bd45a85f651057bde93738a7124dc41d6324f8abfe530a7264"),
       "posix": ("cloudflared-linux-amd64", "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2")}
-ALPH = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"        # без похожих 0/O и 1/I
+ALPH = "0123456789"                            # только цифры: M и N, B и 8 на экране путали. 20 ошибок — и код сгорает, подбор невозможен
 
 
 def log(m: str):
@@ -616,7 +616,8 @@ class H(BaseHTTPRequestHandler):
             tok = pair(b.get("code", ""), b.get("name", ""), b, self._host())
             if not tok:
                 time.sleep(1)
-                return self._json({"msg": "Код не подошёл или устарел — возьми новый на ПК: Настройки → Телефон"}, 403)
+                live = any(v["kind"] == "qr" and v["till"] > time.time() for v in list(CODES.values()))
+                return self._json({"msg": "Код не совпал — сверь цифры с экраном ПК" if live else "Код устарел — на ПК нажми «По QR-коду» и введи новый"}, 403)
             return self._json({"token": tok})
         if u.path == "/api/new_link":            # не у ПК и без кода: ссылка уходит только в Telegram владельца, сюда её не отдаём
             return self._drop({"msg": send_link()}, 200)
@@ -638,7 +639,8 @@ class H(BaseHTTPRequestHandler):
             revoke(d["id"], one=True)
             return self._json({"msg": "Телефон отвязан"})
         if op == "app_code":                     # значок на экране «Домой» у iPhone хранит вход отдельно от Safari
-            return self._json({"code": new_code("app", d["id"])})
+            code = new_code("app", d["id"])
+            return self._json({"code": code, "link": f"{ST['stable'] or 'https://' + self._host()}/#{code}"})
         try:
             r = call(op, b)
         except Exception as e:
@@ -873,8 +875,10 @@ LINK = {"at": 0.0, "day": "", "n": 0}
 
 
 def _link_text(head: str) -> dict:
-    url = ST["stable"] or ST["url"]
-    return {"text": f"📱 <b>{head}</b>\n{url}/#{new_link()}\n\nСсылка многоразовая, работает, пока у офиса этот адрес. Никому её не пересылай: по ней входят в твой офис."}
+    url = f'{ST["stable"] or ST["url"]}/#{new_link()}'
+    return {"text": f"📱 <b>{head}</b>\n\n👉 <a href=\"{url}\"><b>Открыть ИИ-офис</b></a>\n\nНажми — вход выполнится сам, код не нужен. В офисе будет кнопка «На экран „Домой“»: "
+                    "с ней он открывается как обычное приложение.\n\nСсылка многоразовая. Никому её не пересылай: по ней входят в твой офис.",
+            "open": {"text": "📱 Открыть ИИ-офис", "url": url}}
 
 
 def send_link() -> str:
@@ -894,6 +898,55 @@ def send_link() -> str:
         log("отправил в Telegram новую ссылку для входа с телефона")
         return "✅ Отправил ссылку в Telegram — открой её в этом браузере"
     return "Не получилось: Telegram не подключён к офису или нет связи с сервером"
+
+
+# ---------- подключение через Telegram: на ПК QR ведёт в бота, владелец жмёт «Запустить» — и бот сам присылает ссылку со входом
+TG = {"step": "", "url": "", "till": 0.0, "msg": "", "n": 0}      # step: scan — ждём «Запустить» в боте, send — ждём связь и шлём, sent, fail
+
+
+def tg_begin(other: bool = False) -> dict:
+    """«Подключить через Telegram» на ПК. Если Telegram уже привязан к офису — ссылка уходит сразу."""
+    c = conf()
+    if not c["on"]:
+        c["on"] = True
+        save(c)
+        WAKE.set()
+    call_ = O["notify_call"]
+    TG["n"] += 1
+    if other:
+        call_("/api/notify/unlink")
+    r = {} if other else call_("/api/notify/status")
+    if r.get("linked"):
+        TG.update(step="send", url="", till=time.time() + 300, msg="")
+    else:
+        r = call_("/api/notify/link")
+        if not re.fullmatch(r"https://t\.me/\w+\?start=n_[a-z0-9]+", r.get("url", "")):
+            TG.update(step="fail", url="", msg="Не получилось: " + (r.get("msg") or "нет связи с сервером") + ". Подключи телефон по QR-коду ниже")
+            return dict(state())
+        TG.update(step="scan", url=r["url"], till=time.time() + 1700, msg="")
+    threading.Thread(target=_tg_wait, args=(TG["n"],), daemon=True, name="phone_tg").start()
+    return dict(state())
+
+
+def _tg_wait(n: int):
+    while TG["n"] == n and TG["step"] in ("scan", "send"):
+        if time.time() > TG["till"]:
+            TG.update(step="fail", url="", msg="Время вышло — нажми «Подключить через Telegram» ещё раз" if TG["step"] == "scan" else
+                      "Связь с интернетом ещё не готова — попробуй через минуту")
+            return
+        try:
+            if TG["step"] == "scan" and O["notify_call"]("/api/notify/status").get("linked"):
+                TG.update(step="send", url="", till=time.time() + 300)
+            if TG["step"] == "send" and ST["ok_at"] and ST["url"] and TG["n"] == n:
+                r = O["notify_call"]("/api/notify/send", _link_text("ИИ-офис на телефоне"))
+                if r.get("ok"):
+                    TG.update(step="sent", till=time.time() + 600)
+                    log("отправил в Telegram ссылку для входа с телефона")
+                    return
+                TG["msg"] = r.get("msg", "")
+        except Exception as e:
+            TG["msg"] = str(e)[:120]
+        time.sleep(3)
 
 
 def stable_push(force: bool = False):
@@ -1044,10 +1097,15 @@ def state() -> dict:
     ip = lan_ip() if c["on"] and c["lan"] else ""
     return {"on": c["on"], "lan": c["lan"], "awake": c["awake"], "live": live, "msg": ST["msg"], "url": ST["url"] if live else "",
             "stable": ST["stable"] if live else "", "lan_url": f"http://{ip}:{PORT}" if ip else "",
-            "devices": phones(c["devices"])}
+            "devices": phones(c["devices"]), "tg": {k: TG[k] for k in ("step", "url", "msg")} if TG["till"] > time.time() or TG["step"] == "fail" else {"step": ""}}
 
 
 def post(op: str, b: dict) -> dict:
+    if op == "tg":                               # тут запросы в сеть — без общего замка
+        return tg_begin(bool(b.get("other")))
+    if op == "tg_stop":
+        TG.update(step="", url="", n=TG["n"] + 1)
+        return state()
     with LOCK:
         c = conf()
         if op == "on":

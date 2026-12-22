@@ -55,6 +55,7 @@
 
   *{box-sizing:border-box}
   html,body{margin:0;height:100%}
+  ::-webkit-scrollbar{width:10px;height:10px} ::-webkit-scrollbar-thumb{background:var(--line);border-radius:6px} ::-webkit-scrollbar-track{background:transparent}
   body{background:var(--bg);color:var(--txt);font:15px/1.45 "Segoe UI",system-ui,Arial,sans-serif;
        overflow:hidden;-webkit-user-select:none;user-select:none}
   button{font:inherit;color:inherit;cursor:pointer}
@@ -109,6 +110,7 @@
   .swt{position:relative;flex:none;width:46px;height:26px;cursor:pointer} .swt input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer} .swt i{position:absolute;inset:0;border-radius:99px;background:var(--line);pointer-events:none;transition:background .15s}
   .swt i::after{content:"";position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:transform .15s} .swt input:checked+i{background:var(--accent)} .swt input:checked+i::after{transform:translateX(20px)} .swt input:focus-visible+i{outline:2px solid var(--accent2);outline-offset:2px}
   .rpair{display:flex;gap:18px;align-items:center;flex-wrap:wrap;background:var(--panel2);border-radius:14px;padding:14px;margin:12px 0} .rpair>div:last-child{flex:1;min-width:240px} .rpair .qr{width:190px;height:190px;background:#fff;border-radius:10px;overflow:hidden} .rpair .qr svg{width:100%;height:100%;display:block} .rpair a{color:var(--accent2)}
+  .rnote{background:var(--panel2);border-radius:12px;padding:11px 14px;margin:12px 0;font-size:14px;line-height:1.45} .rnote.ok{color:var(--ok)} .rnote.bad{color:var(--warn)} .rnote a,.rpair a{color:var(--accent2)}
   .rcode{font:800 26px/1 ui-monospace,Consolas,monospace;letter-spacing:3px;margin:10px 0;user-select:text;-webkit-user-select:text}
   .sec{display:flex;align-items:center;gap:10px;margin:26px 0 12px;font-size:17px;font-weight:700}
   .sec .ic{color:var(--accent2)}
@@ -210,7 +212,6 @@
         <button data-go="/studio#tools"><span class="ic">📦</span>Склад</button>
         <button data-view="ai"><span class="ic">🧠</span>Подключение ИИ<span class="nbadge aiBadge" style="display:none">!</span></button>
         <button data-view="settings"><span class="ic">⚙️</span>Настройки</button>
-        <button data-go="/studio#office"><span class="ic">🔄</span>Обновления<span class="nbadge newsBadge" style="display:none"></span></button>
       </nav>
       <div class="grow"></div>
       <div class="usage">
@@ -224,6 +225,7 @@
       </div>
       <div class="sfoot">
         <button class="tbtn" id="btnTheme" title="Сменить цвета">🎨 Тема</button>
+        <button class="tbtn" data-go="/studio#office" title="Версия офиса и новости">🔄 Обновления<span class="nbadge newsBadge" style="display:none"></span></button>
         <button class="tbtn" id="btnOff" title="Выключить офис">⏻ Выключить</button>
         <span class="clock" id="clock" style="display:none">--:--</span>
       </div>
@@ -568,15 +570,21 @@ async function remLoad(){
   try{ REM = await getJSON("/api/remote"); }catch(e){ return; }
   if (remPair && Date.now() > remPair.end) remPair = null;
   remDraw();
-  if (!$("#v-settings").classList.contains("hide") && REM.on) remTimer = setTimeout(remLoad, REM.live && !remPair ? 15000 : 4000);
+  if (!$("#v-settings").classList.contains("hide") && REM.on) remTimer = setTimeout(remLoad, REM.live && !remPair && !["scan", "send"].includes((REM.tg || {}).step) ? 15000 : 4000);
 }
 function remDraw(){
-  const r = REM, box = $("#remBox"), dev = r.devices || [];
+  const r = REM, box = $("#remBox"), dev = r.devices || [], tg = r.tg || {step: ""};
   const st = !r.on ? "" : r.live ? '<span class="rst ok">● на связи</span>' : `<span class="rst">● ${esc(r.msg || "подключаюсь…")}</span>`;
   const html = `<div class="orow"><div><b>Доступ с телефона ${st}</b><span>${r.on ? "Смотри готовые ролики, одобряй, пиши правки и ставь новые ролики в работу из любого места." : "Включи — и открой офис на телефоне. Порты открывать не нужно, ничего ставить на телефон тоже."}</span></div>${swt(r.on, "remSet('on',this.checked)")}</div>
-  ${r.on ? `<div class="crow" style="margin:12px 0 4px"><button class="btn primary" onclick="remNew(false)" ${r.live ? "" : "disabled"}>➕ Добавить телефон</button>${r.lan_url ? '<button class="btn" onclick="remNew(true)">По домашнему Wi-Fi</button>' : ""}</div>
-  ${remPair ? `<div class="rpair"><div class="qr">${remPair.svg}</div><div><b>Наведи камеру телефона на код</b><span>Откроется страница офиса — телефон привяжется сам. Код действует 10 минут и только один раз.</span>
-     <span>Не сканируется? Открой на телефоне <a href="#" onclick="navigator.clipboard.writeText(remPair.link).then(()=>toastAI('Ссылка скопирована'));return false">ссылку (скопировать)</a> или введи код:</span><div class="rcode">${esc(remPair.code)}</div>
+  ${!r.on || (tg.step !== "scan" && dev.length) ? "" : '<div class="muted" style="margin:12px 0 0">Самый простой способ — через Telegram: бот пришлёт кнопку входа, код вводить не нужно.</div>'}
+  ${r.on ? `<div class="crow" style="margin:12px 0 4px"><button class="btn primary" onclick="remTg(false)">📲 Подключить через Telegram</button><button class="btn" onclick="remNew(false)" ${r.live ? "" : "disabled"}>По QR-коду</button>${r.lan_url ? '<button class="btn" onclick="remNew(true)">По домашнему Wi-Fi</button>' : ""}</div>
+  ${tg.step === "scan" ? `<div class="rpair"><div class="qr">${remQr(tg.url)}</div><div><b>Наведи камеру телефона на код</b><span>1. Откроется Telegram с ботом офиса.</span><span>2. Нажми там «Запустить» (Start).</span><span>3. Бот пришлёт кнопку «Открыть ИИ-офис» — нажми её, вход выполнится сам.</span>
+     <span style="margin-top:10px">Telegram есть на этом ПК? <a href="${esc(tg.url)}" target="_blank">Открыть бота здесь</a> — ссылка для входа придёт в тот же аккаунт и на телефон.</span><span class="rst" style="margin-top:10px">⏳ Жду, когда нажмёшь «Запустить»…</span></div></div>`
+    : tg.step === "send" ? '<div class="rnote">⏳ Telegram подключён. Отправляю ссылку для входа…</div>'
+    : tg.step === "sent" ? '<div class="rnote ok">✅ Ссылка для входа отправлена. Открой Telegram на телефоне и нажми «Открыть ИИ-офис». <a href="#" onclick="remTg(true);return false">Не тот Telegram — подключить другой</a></div>'
+    : tg.step === "fail" ? `<div class="rnote bad">⚠️ ${esc(tg.msg)}</div>` : ""}
+  ${remPair ? `<div class="rpair"><div class="qr">${remPair.svg}</div><div><b>Наведи камеру телефона на код</b><span>Откроется страница офиса — телефон привяжется сам. Код действует 10 минут, один раз.</span>
+     <span>Не сканируется? Открой на телефоне <a href="#" onclick="navigator.clipboard.writeText(remPair.link).then(()=>toastAI('Ссылка скопирована'));return false">ссылку (скопировать)</a> или введи 8 цифр:</span><div class="rcode">${esc(remPair.code)}</div>
      <span>📌 Чтобы офис был как приложение: iPhone — «Поделиться» → «На экран „Домой“», Android — меню ⋮ → «Добавить на главный экран».</span></div></div>` : ""}
   ${dev.map(d => `<div class="orow"><div><b>📱 ${esc(d.name || "Телефон")}</b><span>${esc(d.now ? "сейчас на связи" : remAgo(d.last))}${d.old ? " · по старым ссылкам: " + d.n : d.n > 1 ? " · входов с него: " + d.n : ""}</span></div><button class="btn" onclick="remDel('${esc(d.id)}')">Отключить</button></div>`).join("") || '<div class="muted" style="margin:10px 0">Телефонов пока нет.</div>'}
   ${r.live && !r.stable && dev.length ? '<div class="muted" style="margin:10px 0;font-size:13px">После перезагрузки ПК адрес для телефона меняется. Новая ссылка придёт в Telegram, если он подключён к офису: открой её, и телефон войдёт сам.</div>' : ""}
@@ -585,7 +593,14 @@ function remDraw(){
   if (box.dataset.h !== html) { box.dataset.h = html; box.innerHTML = html; }
 }
 async function remSet(k, on){ const r = await post("/api/remote/" + k, {on}); if (r.msg) toastAI(r.msg); if (k === "on" && !on) remPair = null; remLoad(); }
+const QRS = {};
+function remQr(url){ if (QRS[url]) return QRS[url]; qrLib().then(() => { const q = qrcode(0, "M"); q.addData(url); q.make(); QRS[url] = q.createSvgTag({cellSize: 4, margin: 8, scalable: true}); remDraw(); }).catch(() => {}); return ""; }
+async function remTg(other){
+  if (other && !confirm("Подключить другой Telegram? Уведомления цехов тоже будут приходить в него.")) return;
+  remPair = null; const r = await post("/api/remote/tg", {other}); if (r.devices) REM = r; remLoad();
+}
 async function remNew(lan){
+  if ((REM.tg || {}).step === "scan") await post("/api/remote/tg_stop", {});
   const r = await post("/api/remote/pair", {lan}); if (!r.link) { toastAI(r.msg || "Не получилось, повтори через полминуты"); return; }
   try{ await qrLib(); const q = qrcode(0, "M"); q.addData(r.link); q.make(); remPair = {link: r.link, code: r.code, end: Date.now() + r.sec * 1000, svg: q.createSvgTag({cellSize: 4, margin: 8, scalable: true})}; }
   catch(e){ remPair = {link: r.link, code: r.code, end: Date.now() + r.sec * 1000, svg: ""}; }
@@ -804,8 +819,8 @@ const HELP = {
 <div class="hrow">📦 <b>Склад</b> — инструменты сотрудников: монтаж, голос, субтитры, рисование…</div>
 <div class="hrow">🧠 <b>Подключение ИИ</b> — Claude, ChatGPT, Gemini, Qwen или свой API-ключ</div>
 <div class="hrow">⚙️ <b>Настройки</b> — тема, Джарвис, промпты, «что выполняется», пульт каналов, помощь</div>
-<div class="hrow">🔄 <b>Обновления</b> — версия офиса, проверка обновлений, перезапуск</div>
-<p style="margin-top:10px">Внизу слева: <b>🎨 Тема</b> и <b>⏻ Выключить</b>.</p>
+<div class="hrow">🔄 <b>Обновления</b> (внизу слева) — версия офиса, проверка обновлений, перезапуск</div>
+<div class="hrow">🎨 <b>Тема</b> — цвета офиса; ⏻ <b>Выключить</b> — полностью остановить офис</div>
 <p style="color:var(--muted)">Закрыть окно крестиком — офис продолжает работать в фоне (значок у часов Windows). Выключить — ⏻: значок останется, через него или с телефона офис можно включить снова.</p>`],
   ws: ['🏭 Цеха и ролики', `
 <p><b>Цех</b> — конвейер из этапов (идея → сценарий → озвучка → монтаж → проверка → публикация). На каждом этапе свой ИИ-сотрудник.</p>

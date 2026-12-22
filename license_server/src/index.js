@@ -248,7 +248,7 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;display:none}#w{po
 #w p{margin:0;color:#9a93b5}button{font:inherit;font-weight:700;color:#fff;background:#8b5cf6;border:0;border-radius:14px;padding:13px 22px}</style></head><body>
 <div id="w"><img src="/p/${id}/icon.png?v=2" alt="" width="72" height="72" style="border-radius:17px;justify-self:center"><b id="t">Ищу офис…</b><p id="d"></p></div><script>
 (function(){
-var ID=${JSON.stringify(id)},K="office:"+ID,F=null,O="",alive=0,code=location.hash.slice(1);
+var ID=${JSON.stringify(id)},K="office:"+ID,F=null,O="",alive=0,code=location.hash.slice(1),bip=null;
 var ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
 if(!ios){var l=document.createElement("link");l.rel="manifest";l.href="/p/"+ID+"/manifest.json";document.head.appendChild(l)}
 if(navigator.standalone===true&&/iPhone|iPod/.test(navigator.userAgent)){var fit=function(){var a=screen.width,b=screen.height,H=innerWidth<innerHeight?Math.max(a,b):Math.min(a,b),h=(H>innerHeight&&H-innerHeight<100?H:innerHeight)+"px",s=document.getElementById("fs")||document.head.appendChild(Object.assign(document.createElement("style"),{id:"fs"}));s.textContent="html,body{height:"+h+"}iframe{position:absolute;height:"+h+"}"};fit();addEventListener("resize",fit)}
@@ -259,9 +259,11 @@ function open_(u){if(F)F.remove();O=u;alive=Date.now()+25000;F=document.createEl
 function find(){fetch("/p/"+ID+"/where",{cache:"no-store"}).then(function(r){return r.json()}).then(function(r){
  if(!r.url)return say("Офис не найден","Включи доступ с телефона на ПК: Настройки → Телефон");
  if(r.url!==O||Date.now()>alive)open_(r.url)}).catch(function(){say("Нет интернета на телефоне","Подключусь сам, как только появится")})}
+addEventListener("beforeinstallprompt",function(e){e.preventDefault();bip=e;if(F&&O)F.contentWindow.postMessage({t:"bip"},O)});
 addEventListener("message",function(e){if(!F||e.source!==F.contentWindow||e.origin!==O||!e.data)return;var m=e.data;
  alive=Date.now()+45000;
- if(m.t==="hello"){document.getElementById("w").style.display="none";F.style.display="block";F.contentWindow.postMessage({t:"init",token:get(),code:code,standalone:navigator.standalone===true||matchMedia("(display-mode: standalone)").matches},O);code=""}
+ if(m.t==="hello"){document.getElementById("w").style.display="none";F.style.display="block";F.contentWindow.postMessage({t:"init",token:get(),code:code,standalone:navigator.standalone===true||matchMedia("(display-mode: standalone)").matches},O);code="";if(bip)F.contentWindow.postMessage({t:"bip"},O)}
+ if(m.t==="install"&&bip){bip.prompt();bip=null}
  if(m.t==="save"){try{m.token?localStorage.setItem(K,String(m.token).slice(0,200)):localStorage.removeItem(K)}catch(x){}history.replaceState(null,"",location.pathname)}
  if(m.t==="code"&&/^[\\w-]{8,64}$/.test(m.code||""))history.replaceState(null,"",location.pathname+"#"+m.code)});
 setInterval(function(){if(document.hidden)return;if(Date.now()>alive){say("ПК не отвечает","Проверь, что компьютер включён и в сети. Подключусь сам");find()}},8000);
@@ -342,7 +344,9 @@ export default {
         if (!link) return json({ ok: false, linked: false, msg: "Telegram не подключён — нажми «Подключить Telegram» в настройках цеха" });
         if (path === "/api/notify/send") {
           const b0 = (Array.isArray(body.buttons) ? body.buttons : [])[0];
-          const markup = b0 ? await notifButtons(env, machine, link.chat, b0.wid, b0.iid) : null;
+          const op = body.open && /^https:\/\/[a-z0-9.-]+\/[^\s"<>]*$/i.test(String(body.open.url || "")) ? body.open : null;      // «Открыть ИИ-офис»: вход с телефона одной кнопкой
+          const markup = b0 ? await notifButtons(env, machine, link.chat, b0.wid, b0.iid)
+            : op ? { inline_keyboard: [[{ text: String(op.text || "Открыть").slice(0, 40), url: String(op.url).slice(0, 500) }]] } : null;
           const r = await tg(env, "sendMessage", { chat_id: link.chat, text: String(body.text || "").slice(0, 4000), parse_mode: "HTML",
             disable_web_page_preview: true, ...(markup ? { reply_markup: markup } : {}) });
           return json({ ok: !!r.ok, message_id: r.result?.message_id, msg: r.ok ? "отправлено" : (r.description || "Telegram не принял сообщение") });

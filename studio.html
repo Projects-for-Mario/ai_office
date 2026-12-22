@@ -47,7 +47,7 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite','yb_aqu
   .sidebar .urow .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:7px; }
   .sidebar .sfoot { display:flex; flex-direction:column; gap:6px; margin-top:10px; }
   .sidebar .tbtn { display:flex; align-items:center; gap:7px; background:var(--card); border:1px solid var(--line); border-radius:11px; padding:9px 13px; color:var(--ink); cursor:pointer; width:100%; text-align:left; font-weight:600; font-size:15px; font-family:inherit; line-height:1.45; outline:none; }
-  .sidebar .tbtn:hover { border-color:var(--accent); }
+  .sidebar .tbtn:hover { border-color:var(--accent); } .sidebar .tbtn.sel { background:var(--card2); border-color:var(--accent); }
   @media (max-width:760px){ body{display:block} .sidebar{position:sticky;flex-direction:row;flex-wrap:wrap;width:auto;height:auto;border-right:0;border-bottom:1px solid var(--line)} .sidebar .brand{display:none} .sidebar .sp{display:none} .sidebar .nav{width:auto} }
   .btn { border:1px solid var(--line); border-radius:11px; padding:9px 13px; font-family:inherit; font-size:13.5px; font-weight:600; line-height:1.3; cursor:pointer; background:var(--card2); color:var(--ink); transition:filter .1s, background .1s, border-color .1s; }
   .btn:hover { border-color:var(--accent); }
@@ -167,7 +167,6 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite','yb_aqu
   <button class="nav" data-nav="tools" onclick="go('tools')"><span class="ic">📦</span>Склад</button>
   <button class="nav" data-nav="ai" onclick="location.href='/#ai'"><span class="ic">🧠</span>Подключение ИИ</button>
   <button class="nav" data-nav="settings" onclick="location.href='/#settings'"><span class="ic">⚙️</span>Настройки</button>
-  <button class="nav" data-nav="office" onclick="go('office')"><span class="ic">🔄</span>Обновления<span class="nbadge newsBadge" style="display:none"></span></button>
   </nav>
   <div class="sp" style="flex:1"></div>
   <div class="usage">
@@ -182,6 +181,7 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite','yb_aqu
   <span id="setupMsg" class="muted" style="color:var(--warn);padding:8px 6px 0;font-size:12px"></span>
   <div class="sfoot">
     <button class="tbtn" onclick="cycleTheme()" title="Сменить цвета">🎨 Тема</button>
+    <button class="tbtn" data-nav="office" onclick="go('office')" title="Версия офиса и новости">🔄 Обновления<span class="nbadge newsBadge" style="display:none"></span></button>
     <button class="tbtn" onclick="shutdownOffice()" title="Выключить офис">⏻ Выключить</button>
   </div>
 </aside>
@@ -214,7 +214,7 @@ async function route(){
   const h = location.hash.slice(1).split('/');
   // подсветка пункта бокового меню — как на главной
   const navKey = h[0] === 'tools' ? 'tools' : h[0] === 'office' ? 'office' : 'ws';   // ch/… (каналы) — тоже «Цеха»
-  document.querySelectorAll('.sidebar .nav[data-nav]').forEach(b => b.classList.toggle('sel', b.dataset.nav === navKey));
+  document.querySelectorAll('.sidebar [data-nav]').forEach(b => b.classList.toggle('sel', b.dataset.nav === navKey));
   if (!h[0] && S.first_run) return viewNew(true);
   // список цехов — один, на главной; старый список студии остаётся только для пустого офиса
   if (!h[0] && !document.body.classList.contains('embed') && (S.workshops.length || S.agents.length)) { location.replace('/'); return; }

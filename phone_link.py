@@ -157,12 +157,12 @@ def media_ok(t: str) -> bool:
 
 
 # ---------------------------------------------------------------- что может телефон
-WS_OPS = {"action", "ideas_gen", "idea_add", "idea_set", "pub_text", "pub_text_set", "pub_text_gen", "cover_upload", "cover_gen",
+WS_OPS = {"action", "ideas_gen", "idea_add", "idea_set", "pub_text", "pub_text_set", "pub_text_gen", "pub_titles", "pub_title_set", "cover_upload", "cover_gen",
           "cover_reset", "hero_set", "hero_sketch", "hero_approve", "hero_redraw", "hero_look_del", "idea_style", "hero_off", "hero_upload", "hero_pin", "voice_test", "voice_state",
           "watch_add", "watch_del", "new_item", "design", "create", "update", "style_presets"}
 ACTS = {"first", "first_off", "pause", "resume", "new", "approve", "redo", "back", "restart", "retry", "skip", "pub_time", "publish_now", "start", "stop",
         "delete", "ai", "brief"}
-SLOW = {"pub_text_gen", "cover_gen"}             # до пары минут — туннель столько не ждёт, доделываем в фоне
+SLOW = {"pub_text_gen", "pub_titles", "cover_gen"}             # до пары минут — туннель столько не ждёт, доделываем в фоне
 WAITING = ("review", "owner", "failed", "needs_login")
 UP_MAX = 95_000_000                              # через туннель больше 100 МБ за раз не проходит
 

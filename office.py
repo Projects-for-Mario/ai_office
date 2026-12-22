@@ -9071,7 +9071,11 @@ def ws_post(path: str, b: dict) -> dict:
         if path == "cover_reset":       # вернуть обложку, которую сделал агент
             return {"msg": W.cover_reset(b.get("ws", ""), b.get("id", ""))}
         if path == "pub_text":
-            return W.publish_text(b.get("ws", ""), b.get("id", ""))
+            return dict(W.publish_text(b.get("ws", ""), b.get("id", "")), titles=W.titles_of(b.get("ws", ""), b.get("id", "")))
+        if path == "pub_titles":        # пять названий на выбор (до минуты)
+            return W.titles_generate(b.get("ws", ""), b.get("id", ""), str(b.get("hint") or "")[:500])
+        if path == "pub_title_set":
+            return {"msg": W.title_set(b.get("ws", ""), b.get("id", ""), b.get("title", ""))}
         if path == "pub_text_set":
             return {"msg": W.publish_text_set(b.get("ws", ""), b.get("id", ""), b.get("data") or {})}
         if path == "pub_text_gen":      # SMM-агент пишет описание (до минуты) — отвечаем, когда готово

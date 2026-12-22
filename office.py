@@ -6099,6 +6099,8 @@ class Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/ws/item":
             w_, i_ = q.get("ws", [""])[0], q.get("id", [""])[0]
             it_ = studio_ws.item_get(w_, i_)
+            if it_:
+                it_["format"] = studio_ws.fmt(studio_ws.ws_get(w_) or {}, it_)
             self._json({"item": it_, "files": studio_ws.files_of(w_, i_) if it_ else []})
         elif u.path == "/api/ws/style":   # кадры эталона
             wid_, f_ = q.get("ws", [""])[0], q.get("f", [""])[0]
@@ -9064,7 +9066,7 @@ def ws_post(path: str, b: dict) -> dict:
             return {"msg": W.ws_watch_del(b.get("ws", ""), b.get("url", ""))}
         if path == "action":
             return {"msg": W.action(b.get("ws", ""), b.get("id", ""), b.get("action", ""), b.get("text", ""),
-                                    ai=b.get("ai") if isinstance(b.get("ai"), dict) else None, style=b.get("style"), first=bool(b.get("first")))}
+                                    ai=b.get("ai") if isinstance(b.get("ai"), dict) else None, style=b.get("style"), first=bool(b.get("first")), format=str(b.get("format") or ""))}
         if path == "voice_test":        # одна фраза всеми голосами — подбор на слух
             wid_ = b.get("ws", "")
             if not W.ws_get(wid_):
@@ -9132,7 +9134,7 @@ def ws_post(path: str, b: dict) -> dict:
         if path == "more_act":
             return {"msg": repost.act(b.get("ws", ""), b.get("id", ""), b.get("net", ""), b.get("act", ""), str(b.get("text") or ""))}
         if path == "pub_text":
-            return dict(W.publish_text(b.get("ws", ""), b.get("id", "")), titles=W.titles_of(b.get("ws", ""), b.get("id", "")))
+            return dict(W.publish_text(b.get("ws", ""), b.get("id", "")), net_texts=W.nets_view(b.get("ws", ""), b.get("id", "")), titles=W.titles_of(b.get("ws", ""), b.get("id", "")))
         if path == "pub_titles":        # пять названий на выбор (до минуты)
             return W.titles_generate(b.get("ws", ""), b.get("id", ""), str(b.get("hint") or "")[:500])
         if path == "pub_title_set":
@@ -9175,10 +9177,12 @@ def ws_post(path: str, b: dict) -> dict:
         if path == "idea_add":          # идея владельца — сразу одобрена, цех возьмёт по очереди (или сразу, start=True)
             if not W.ws_get(b.get("ws", "")) or not str(b.get("title") or "").strip():
                 return {"msg": "Напиши название ролика"}
-            x = W.idea_add(b["ws"], str(b["title"]), str(b.get("pitch") or ""), "owner", "approved", str(b.get("style") or ""))
+            x = W.idea_add(b["ws"], str(b["title"]), str(b.get("pitch") or ""), "owner", "approved", str(b.get("style") or ""), str(b.get("format") or ""))
             if b.get("start"):
                 return {"msg": W.idea_set(b["ws"], x["id"], "start")}
             return {"msg": "Идея добавлена — цех возьмёт её в работу по очереди"}
+        if path == "idea_format":
+            return {"msg": W.idea_format(b.get("ws", ""), b.get("id", ""), str(b.get("format") or ""))}
         if path == "idea_set":
             st = b.get("status", "")
             if st not in ("approved", "rejected", "delete", "start", "proposed", "first", "first_off"):

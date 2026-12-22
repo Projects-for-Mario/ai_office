@@ -138,6 +138,62 @@ def spoken(t, lang="ru"):
     return t if re.search(r"[.!?]$", t) else t + "."
 
 
+_LAT = {"ok": "окей", "okay": "окей", "tiktok": "тикток", "youtube": "ютуб", "instagram": "инстаграм", "iphone": "айфон", "wifi": "вайфай", "wi-fi": "вайфай", "google": "гугл", "chatgpt": "чат джипити", "telegram": "телеграм", "whatsapp": "вотсап",
+        "minecraft": "майнкрафт", "bluetooth": "блютус", "windows": "виндовс", "apple": "эпл", "android": "андроид", "online": "онлайн", "pizza": "пицца", "cool": "кул", "sorry": "сорри", "hello": "хеллоу", "stop": "стоп", "game": "гейм", "over": "овер"}
+_LTR = dict(zip("abcdefghijklmnopqrstuvwxyz", "эй би си ди и эф джи эйч ай джей кей эл эм эн оу пи кью ар эс ти ю ви дабл_ю икс уай зет".split()))
+_CTR = dict(zip("абвгдежзийклмнопрстуфхцчшщэюя", "а бэ вэ гэ дэ е жэ зэ и й ка эл эм эн о пэ эр эс тэ у эф ха цэ че ша ща э ю я".split()))
+_SND = (("sch", "ш"), ("sh", "ш"), ("ch", "ч"), ("th", "т"), ("ph", "ф"), ("ck", "к"), ("oo", "у"), ("ee", "и"), ("ea", "и"), ("qu", "кв"), ("x", "кс"), ("w", "в"), ("y", "и"), ("j", "дж"), ("c", "к"), ("q", "к"), ("h", "х"))
+_ABBR = {"ок": "окей", "сша": "сэ шэ а", "нло": "эн эл о", "тв": "тэ вэ", "пк": "пэ ка", "вов": "вэ о вэ", "мвд": "эм вэ дэ", "дтп": "дэ тэ пэ", "чп": "че пэ", "гта": "гэ тэ а", "фбр": "фэ бэ эр", "вуз": "вуз", "загс": "загс", "жкх": "жэ ка ха"}
+_YO = {w.replace("ё", "е"): w for w in """ещё моё твоё своё её неё нём причём зачётно идёт идём идёте пойдёт пойдём придёт придём уйдёт найдёт найдём везёт везёшь даёт даёшь даём берёт берёшь возьмёт возьмёшь живёт живёшь живём поёт поёшь пьёт пьёшь
+ льёт бьёт орёт врёт врёшь ждёт ждём ждёшь жмёт зовёт зовёшь ведёт ведёшь несёт несёшь растёт спасёт умрёт умрём пришёл ушёл нашёл пошёл зашёл вошёл подошёл дошёл прошёл шёл вёл нёс вёз испёк пёс кот-пёс мёд лёд ёж ёлка ёлки ёлку чёрт чёрный чёрная чёрное чёрные
+ жёлтый жёлтая зелёный зелёная зелёное зелёные тёмный тёмная тёплый тёплая тёща тётя тёти тётю дёшево лёгкий лёгкая лёгкие тяжёлый тяжёлая весёлый весёлая весёлые серьёзно серьёзный самолёт вертолёт полёт счёт отчёт расчёт учёный учёные ребёнок котёнок щенёнок телёнок
+ чьё твёрдый мёртвый мёртвая свёкла клён костёр ковёр шофёр актёр режиссёр партнёр монтёр боксёр манёвр подъём объём приём шёпот шёпотом трёх четырёх зовёте вдвоём втроём живьём враньё бельё жильё копьё ружьё питьё нытьё расчёска причёска
+ съёмка съёмки надёжный надёжно влёт взлёт налёт перелёт застёгнут взорвёт взорвётся придётся остаётся удаётся сдаётся кажётся разберёмся разберёшься вернётся вернёмся дождёшься смеётся смеёшься бьётся льётся найдётся начнётся начнём начнёт проснётся""".split() if "ё" in w and w not in ("кажётся", "щенёнок", "кот-пёс")}
+
+
+def _word_lat(m):
+    w = m[0]; k = w.lower()
+    if k in _LAT:
+        return _LAT[k]
+    if len(w) < 5 and w.isupper() or len(w) == 1:                # GPS → «джи пи эс»
+        return " ".join(_LTR.get(c, "") for c in k).replace("_", " ")
+    for a, b in _SND:
+        k = k.replace(a, b)
+    return k.translate(str.maketrans("abdefgiklmnoprstuvz", "абдефгиклмнопрстувз"))
+
+
+def readable(t, lang="ru"):
+    """Как написано → как звучит: ё в однозначных словах, аббревиатуры и латиница русскими буквами, эмодзи прочь, крик «АААА» короче"""
+    t = re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200d]", " ", t)
+    if lang not in ("ru", "uk"):
+        return re.sub(r"\s+", " ", t).strip()
+    t = re.sub(r"[A-Za-z]+(?:-[A-Za-z]+)?", _word_lat, t)
+    if lang == "ru":
+        t = re.sub(r"\b[А-ЯЁ]{2,5}\b", lambda m: _ABBR.get(m[0].lower()) or (" ".join(_CTR.get(c, c) for c in m[0].lower()) if not re.search(r"[АЕЁИОУЫЭЮЯ]", m[0]) else m[0]), t)
+
+        def yo(m):
+            y = _YO.get(m[0].lower())
+            return m[0] if not y else y.capitalize() if m[0][0].isupper() else y
+        t = re.sub(r"[А-Яа-я]+", yo, t)
+    t = re.sub(r"([а-яёіїєґ])\1{3,}", r"\1\1\1", t, flags=re.I)
+    t = re.sub(r"\b[А-ЯЁІЇЄҐ]{3,}\b", lambda m: m[0].lower(), t)      # КАПС модель читает по буквам или с криком не там
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def phrases(t):
+    """Делим длинную реплику на фразы: у каждой свой рисунок, между ними живая пауза. Совсем короткие кусочки остаются с соседом."""
+    out = []
+    for q in re.findall(r"[^.!?…]+[.!?…]+|[^.!?…]+$", t):
+        q = q.strip()
+        if not re.search(r"\w", q):
+            continue
+        if out and (len(out[-1]) < 16 or len(q) < 12):
+            out[-1] += " " + q
+        else:
+            out.append(q)
+    return out or [t]
+
+
 # ───────────────────────────── движки: каждый кладёт сырой звук в файл и возвращает его путь
 _ST = None
 
@@ -161,11 +217,25 @@ def say_st(text, voice, e, tmp, lang="ru", rate=1.0):
     import numpy as np
     if not st_ready():
         raise RuntimeError("студийные голоса не скачаны (Склад → Озвучка → Установить)")
-    so, t = st_engine(); g = so.GenerationConfig(); g.sid = int(voice[3:]) % len(ST); g.num_steps = 16; g.speed = (1.0 if len(text) > 14 else .92) * e[1] * rate; g.extra["lang"] = lang
-    a = t.generate((e[4] + " " if e[4] else "") + (spoken(text, lang) if lang in ("ru", "uk") else text), g); x = np.asarray(a.samples, np.float32)
-    if len(x) < 800:
-        raise RuntimeError("пустой звук")
-    x = np.concatenate([x, np.zeros(int(.12 * a.sample_rate), np.float32)]); f = tmp.with_suffix(".wav")
+    so, t = st_engine(); ps = phrases(text); parts = []; sr = 44100
+    for i, p in enumerate(ps):
+        ask, shout = p.rstrip().endswith("?"), "!" in p[-3:]; say_ = (e[4] + " " if e[4] and not i else "") + (spoken(p, lang) if lang in ("ru", "uk") else p); letters = max(3, len(re.sub(r"\W", "", say_))); best = None
+        for k in range(3):                                      # сбойный дубль (проглотил или растянул слова) заметен по темпу — переговариваем
+            g = so.GenerationConfig(); g.sid = int(voice[3:]) % len(ST); g.num_steps = 16 + 4 * k; g.speed = (1.0 if len(p) > 14 else .92) * e[1] * rate * (1.03 if shout else .98 if ask else 1) * (1, .96, 1.05)[k]; g.extra["lang"] = lang
+            a = t.generate(say_, g); x = np.asarray(a.samples, np.float32); sr = a.sample_rate; on = np.nonzero(np.abs(x) > .012)[0]
+            if len(on) < 400:
+                continue
+            x = x[max(0, on[0] - int(.03 * sr)):on[-1] + int(.06 * sr)]; tempo = letters / (len(x) / sr); off = 0 if 7 <= tempo <= 21 or letters < 8 and tempo > 2.5 else min(abs(tempo - 7), abs(tempo - 21)) + 1
+            if best is None or off < best[0]:
+                best = (off, x)
+            if not off:
+                break
+        if best is None:
+            raise RuntimeError("пустой звук")
+        x = best[1]; m = min(len(x) // 2, int(.006 * sr)); x[:m] *= np.linspace(0, 1, m); x[-m:] *= np.linspace(1, 0, m); parts.append(x)
+        if i + 1 < len(ps):
+            parts.append(np.zeros(int((.34 if p.rstrip().endswith(("…", "...")) else .24 if ask else .19) / e[1] * sr), np.float32))
+    a = type("A", (), dict(sample_rate=sr)); x = np.concatenate([*parts, np.zeros(int(.12 * sr), np.float32)]); f = tmp.with_suffix(".wav")
     with wave.open(str(f), "wb") as w:
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(a.sample_rate); w.writeframes((np.clip(x, -1, 1) * 32000).astype("<i2").tobytes())
     return f
@@ -264,7 +334,7 @@ def master(src, out, tone=0.0, gain=0.0):
     if abs(tone) > .05:                                    # персонаж «меньше/больше»: голос сдвигается вместе с тембром, темп сохраняется
         k = 2 ** (tone / 12); af += ["aresample=48000", f"asetrate={int(48000 * k)}", "aresample=48000", f"atempo={1 / k:.4f}"]
     af += ["highpass=f=70", "silenceremove=start_periods=1:start_threshold=-48dB:start_silence=0.04", "areverse", "silenceremove=start_periods=1:start_threshold=-52dB:start_silence=0.12", "areverse",
-           "equalizer=f=250:t=q:w=1:g=-1.5", "equalizer=f=3500:t=q:w=1.2:g=2", "acompressor=threshold=-20dB:ratio=2.5:attack=5:release=80:makeup=1.5"]
+           "equalizer=f=250:t=q:w=1:g=-1.5", "equalizer=f=3500:t=q:w=1.2:g=2", "deesser=i=0.25", "acompressor=threshold=-20dB:ratio=2.5:attack=5:release=80:makeup=1.5"]
     m = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(src), "-af", ",".join(af + ["apad=whole_dur=3", "ebur128"]), "-f", "null", "-"], capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=NOWIN)
     q = re.findall(r"I:\s+(-?[\d.]+) LUFS", m.stderr); v = float(q[-1]) if q else -23
     af += [f"volume={max(-20, min(30, -16 - v + gain)):.1f}dB", "alimiter=limit=0.84:level=false", "aresample=48000", "afade=t=in:d=0.008"]
@@ -281,7 +351,7 @@ def gender(voice):
 
 def say(text, voice, out, emotion="neutral", tone=0.0, ref=None, lang="ru", rate="+0%", pitch="+0Hz", stability=None, raw=False):
     """Одна фраза любым голосом. Голос не ответил — берём похожий, реплика не пропадёт. Возвращает голос, которым сказано."""
-    out = Path(out); out.parent.mkdir(parents=True, exist_ok=True); e = emo(emotion); tmp = out.with_name(out.stem + "_raw"); used = voice; name = emotion if emotion in EMO else ""
+    out = Path(out); out.parent.mkdir(parents=True, exist_ok=True); e = emo(emotion); tmp = out.with_name(out.stem + "_raw"); used = voice; name = emotion if emotion in EMO else ""; text = readable(text, lang)
     try:
         if voice.startswith("st_"):
             f = say_st(text, voice, e, tmp, lang, 1 + int(re.sub(r"[^\d+-]", "", rate) or 0) / 100)

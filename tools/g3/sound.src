@@ -4,6 +4,9 @@
   sound.py music fun 40 out.wav [--seed 3]    — музыка нужной длины с нормальным финалом (не обрывается)
   sound.py sfx door out.wav                   — звук действия
   sound.py amb street 20 out.wav              — тихий фон места (подложить под голос)
+  sound.py mix видео.mp4 final.mp4 --music "0:tense 12.5:none 14:fun" [--sfx "3.2:whoosh 7:hit"] [--amb street] [--volume 1]
+      — свести готовый ролик: музыка меняется по секундам, сама уступает голосу, замолкает на none (пауза перед шуткой, важная фраза),
+        в конце звучит финал, а не обрыв; громкость −14 LUFS. Картинка не пережимается. Музыка не нужна — --music none
 
 Инструменты берутся из банка GeneralUser GS (файл sounds/GeneralUser-GS.sf2 рядом); без него — простой синтез.
 """
@@ -315,6 +318,105 @@ def music(mood, dur, seed=1):
     return x
 
 
+def bed(plan, total, seed=1, load=None):
+    """Музыка по плану [(секунда, настроение | none | файл, громкость)]: соседние куски сшиваются мягко, у последнего — финал"""
+    n = int(total * SR); out = np.zeros((n, 2)); q = []
+    for t, m, v in sorted(plan, key=lambda z: z[0]):
+        m = str(m or "none")
+        if q and q[-1][1] == m and q[-1][2] == v:
+            continue
+        q.append((max(0.0, float(t)), m, float(v)))
+    for i, (t, m, v) in enumerate(q):
+        e = q[i + 1][0] if i + 1 < len(q) else total; d = e - t
+        if m == "none" or d < .4:
+            continue
+        tail = .7 if i + 1 < len(q) else 0; a = int(t * SR); need = min(n - a, int((d + tail) * SR))
+        if m in MOODS:
+            x = music(m, max(4.0, d + tail) + (6 if i + 1 < len(q) else 0), seed + i * 3)      # с запасом: финальный аккорд нужен только в конце
+        else:
+            x = load(m) if load else np.zeros((0, 2))
+            if not len(x):
+                continue
+            x = x if x.ndim == 2 else np.repeat(x[:, None], 2, 1); x = x / (np.sqrt((x ** 2).mean()) + 1e-9) * .13; x = np.tile(x, (need // len(x) + 1, 1)) if len(x) < need else x
+        x = x[:need].copy(); g = np.ones(len(x)); f = min(len(x), int((.5 if i else .05) * SR)); g[:f] *= np.linspace(0, 1, f) ** .7
+        last = i + 1 >= len(q); cut = not last and q[i + 1][1] == "none"; f = min(len(x), int((.18 if cut else .9 if not last else .25 if m in MOODS else 1.5) * SR)); g[-f:] *= np.linspace(1, 0, f)
+        if cut:                                                   # перед тишиной музыка обрывается, а не тает: в этом и шутка
+            k = min(len(x), int((d + .1) * SR)); x, g = x[:k], g[:k]; f = min(k, int(.16 * SR)); g[-f:] *= np.linspace(1, 0, f)
+        out[a:a + len(x)] += x * g[:, None] * v
+    return out
+
+
+def duck(voice, low=.32, ahead=.16):
+    """Насколько приглушить музыку: уходит вниз чуть раньше фразы и не прыгает на коротких паузах между словами"""
+    n, hop = len(voice), 512; env = np.array([np.sqrt(np.mean(voice[i:i + hop] ** 2)) for i in range(0, n, hop)]); on = env > max(.008, .12 * np.percentile(env, 95)) if len(env) else env > 1
+    k = int(ahead * SR / hop); h = int(.38 * SR / hop); m = np.zeros(len(on))
+    for i in np.nonzero(on)[0]:
+        m[max(0, i - k):i + h] = 1
+    q, v = np.ones(len(m)), 1.0
+    for i in range(len(m)):
+        d = low if m[i] else 1.0; v += (d - v) * (.10 if d < v else .025); q[i] = v
+    return np.interp(np.arange(n), np.arange(len(q)) * hop, q)[:, None] if n else np.ones((0, 1))
+
+
+def under(a, voice):
+    """Музыка под голос: окно под разборчивость речи и приглушение"""
+    n = len(voice); a = a[:n] if len(a) >= n else np.pad(a, ((0, n - len(a)), (0, 0)))
+    if not n or not np.abs(a).max():
+        return a
+    sp = np.fft.rfft(a, axis=0); w = np.fft.rfftfreq(n, 1 / SR); sp *= (1 - .45 * np.exp(-(np.log2(np.maximum(w, 20) / 2200) / .9) ** 2))[:, None]
+    return np.fft.irfft(sp, n, axis=0) * duck(voice)
+
+
+NOWIN = 0x08000000 if sys.platform == "win32" else 0
+
+
+def pcm(f):
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(f), "-vn", "-f", "f32le", "-ac", "2", "-ar", str(SR), "-"], capture_output=True, creationflags=NOWIN)
+    return np.frombuffer(r.stdout, np.float32).reshape(-1, 2).astype(np.float64)
+
+
+def marks(text, names, what):
+    """«0:tense 12.5:none» → [(0, 'tense'), (12.5, 'none')]"""
+    out = []
+    for q in str(text or "").replace(",", " ").split():
+        t, _, m = q.partition(":")
+        if not m:
+            t, m = "0", q
+        try:
+            t = float(t)
+        except ValueError:
+            sys.exit(f"{what}: «{q}» — нужно секунда:имя")
+        if m not in names and not Path(m).is_file():
+            sys.exit(f"{what}: «{m}» нет; есть: {', '.join(names)}")
+        out.append((t, m))
+    return out
+
+
+def mix(src, out, mus="none", fx="", place="", volume=1.0, seed=1):
+    """Готовый ролик с голосом → тот же ролик с музыкой, звуками и ровной громкостью"""
+    p = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(src)], capture_output=True, text=True, creationflags=NOWIN)
+    try:
+        total = float(p.stdout.strip())
+    except ValueError:
+        sys.exit(f"не открывается: {src}")
+    v = pcm(src); n = int(total * SR); v = v[:n] if len(v) >= n else np.pad(v, ((0, n - len(v)), (0, 0))); loud = np.abs(v).max(1) > .01
+    if loud.any():
+        v = v * min(6, .16 / (np.sqrt(np.mean(v[loud] ** 2)) + 1e-9))
+    plan = [(t, m, 1.0) for t, m in marks(mus, (*MOODS, "none"), "музыка")]; x = v + under(bed(plan, total, seed, pcm), v) * .45 * volume
+    if place:
+        x += ambience(place, total, seed)[:n] * .055
+    for t, m in marks(fx, SFX, "звуки"):
+        s = sfx(m) if m in SFX else pcm(m); i = int(t * SR)
+        if 0 <= i < n:
+            k = min(len(s), n - i); x[i:i + k] += s[:k] * .42
+    x = np.tanh(x * 1.1); out = Path(out); same = Path(src).resolve() == out.resolve(); tmp = out.with_name(out.stem + "_mix" + out.suffix); vid = out.suffix.lower() in (".mp4", ".mov", ".mkv", ".webm")
+    r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", "-", *(["-map", "0:v:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"] if vid else []), "-map", "1:a:0",
+                        "-af", "loudnorm=I=-14:TP=-1.2:LRA=9,aresample=48000", "-t", f"{total:.3f}", str(tmp)], input=x.astype(np.float32).tobytes(), capture_output=True, creationflags=NOWIN)
+    if r.returncode:
+        tmp.unlink(missing_ok=True); sys.exit(r.stderr.decode("utf-8", "replace")[-400:])
+    tmp.replace(out); print("ok", out, f"{total:.1f} c", "(исходник перезаписан)" if same else "")
+
+
 def _tone(f, d, dec=6.0):
     t = _k(d); return sum(np.sin(2 * np.pi * f * k * t) * np.exp(-t * dec * (.6 + .4 * k)) / k for k in (1, 2, 3)) * np.minimum(1, (d - t) / .03)
 
@@ -551,10 +653,15 @@ def main():
     except Exception:
         pass
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("cmd", choices=["list", "music", "sfx", "amb"]); p.add_argument("args", nargs="*"); p.add_argument("--seed", type=int, default=1)
+    p.add_argument("cmd", choices=["list", "music", "sfx", "amb", "mix"]); p.add_argument("args", nargs="*"); p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--music", default="none"); p.add_argument("--sfx", default=""); p.add_argument("--amb", default="", choices=["", *AMB, *AMB_OF]); p.add_argument("--volume", type=float, default=1.0)
     a = p.parse_args(); q = a.args
     if a.cmd == "list":
         print("музыка:", "; ".join(f"{k} — {v}" for k, v in MOOD_RU.items())); print("звуки:", "; ".join(f"{k} — {v[0]}" for k, v in FXS.items())); print("атмосфера:", "; ".join(f"{k} — {v}" for k, v in AMB.items())); return
+    if a.cmd == "mix":
+        if len(q) != 2:
+            sys.exit("нужно: sound.py mix видео.mp4 final.mp4 --music \"0:fun\"")
+        return mix(q[0], q[1], a.music, a.sfx, a.amb, a.volume, a.seed)
     if len(q) < (2 if a.cmd == "sfx" else 3) or q[0] not in {"music": MOODS, "sfx": SFX, "amb": tuple(AMB) + tuple(AMB_OF)}[a.cmd]:
         sys.exit("имена и порядок: sound.py list, sound.py --help")
     save(music(q[0], float(q[1]), a.seed) if a.cmd == "music" else sfx(q[0]) if a.cmd == "sfx" else ambience(q[0], float(q[1]), a.seed), q[-1])

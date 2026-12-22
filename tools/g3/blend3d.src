@@ -2321,9 +2321,12 @@ def setup(plan):
     return g, r.engine
 
 
+FRAME = {"w": 1080, "h": 1920}          # итоговый кадр: в горизонтальном камера стоит ближе, но видит шире
+
+
 def shoot_cam(c, focus):
     cam = bpy.context.scene.camera
-    fov = math.radians(30); D = 3.2 / c["z"] / math.tan(fov / 2)
+    fov = math.radians(30); D = 3.2 * FRAME["h"] / 1920 / c["z"] / math.tan(fov / 2)
     tg = Vector(((c["x"] - 540) * S, 0, (1560 - c["y"]) * S)); orb = math.radians(c.get("orbit", 0))
     pos = tg + Vector((math.sin(orb) * D, -math.cos(orb) * D, .16 * D * c.get("high", .35)))
     pos.z = max(.25, pos.z)
@@ -2338,6 +2341,7 @@ def shoot_cam(c, focus):
 def main(path):
     global FUR
     plan = json.loads(Path(path).read_text(encoding="utf-8")); out = Path(plan["out"]); out.mkdir(parents=True, exist_ok=True); VOX["on"] = plan.get("look") == "voxel"
+    FRAME.update(w=plan.get("W", 1080), h=plan.get("H", 1920))
     g, eng = setup(plan); print("GPU:", g, "ENGINE:", eng, flush=True)
     FUR = float(plan.get("fur", 1.0 if g else .6))
     try:
@@ -2410,7 +2414,7 @@ def main(path):
             focus = min((chars[n].head_world() for n in seen), key=lambda v: v.y)
         cam = shoot_cam(f["cam"], focus); bpy.context.view_layer.update()
         for n in seen:
-            p = w2c(sc, cam, chars[n].head_world() + Vector((0, 0, 0))); heads[n] = [round(p.x * 1080, 1), round((1 - p.y) * 1920, 1)]
+            p = w2c(sc, cam, chars[n].head_world() + Vector((0, 0, 0))); heads[n] = [round(p.x * FRAME["w"], 1), round((1 - p.y) * FRAME["h"], 1)]
         fp = out / f"{f['n']:05d}"
         sc.render.filepath = str(fp) + "_tmp.png"
         bpy.ops.render.render(write_still=True)

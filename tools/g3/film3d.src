@@ -25,8 +25,9 @@ import skia
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import toon  # noqa: E402
+toon.ORBIT = 1.0
 
-W, H = toon.W, toon.H
+W, H = toon.W, toon.H      # уточняется после чтения movie.json: ролик бывает и горизонтальным
 NOWIN = 0x08000000 if os.name == "nt" else 0
 HOLD = ("phone", "cup", "money", "book", "box", "sword", "flower", "gift", "pizza", "ball")
 PROPS = (*HOLD, "table", "chair", "plant", "lamp", "tree")
@@ -48,7 +49,7 @@ def blender():
     sys.exit("ОШИБКА: Blender не установлен. Владельцу: Склад → Blender → «Установить»")
 
 
-def card(film, name, root, tmp):
+def card(film, name, root, tmp, spec=None):
     """Предмет нарисован для 2D (ext.py)? Берём его картинкой — встанет в сцену, как картонный"""
     fn = toon.EXT.get("prop_" + name)
     img = None if fn else toon._image(name)
@@ -56,7 +57,11 @@ def card(film, name, root, tmp):
         return None
     s = skia.Surface(900, 900); c = s.getCanvas(); c.clear(skia.ColorTRANSPARENT); c.translate(450, 700)
     if fn:
-        c.scale(1.6, 1.6); toon.draw_prop(toon.Brush(c, "soft"), name, 0.0)
+        c.scale(1.6, 1.6)
+        try:
+            toon.draw_prop(toon.Brush(c, "soft"), name, 0.0)
+        except Exception as x:                                   # предмет написан под особые условия — без него лучше, чем без ролика
+            print(f"СОВЕТ: предмет «{name}» из ext.py в 3D не нарисовался ({type(x).__name__}) — опиши его в ext3d.py")
     else:
         k = 420 / max(img.width(), img.height()); c.drawImageRect(img, skia.Rect.MakeXYWH(-img.width() * k / 2, -img.height() * k, img.width() * k, img.height() * k))
     f = tmp / f"card_{abs(hash(name)) % 10 ** 8}.png"; s.makeImageSnapshot().save(str(f), skia.kPNG)
@@ -120,10 +125,16 @@ def plan(film, root, times, tmp, w, h, **kw):
         orb = sh.get("orbit")
         if orb is None:
             orb = {"close": 13, "medium": 9}.get(kind, 0) * (st[who]["face"] if who in st else (1 if sc["i"] % 2 else -1) * .5)
+        else:
+            orb = float(orb) * (1 if not kind == "wide" else .8)
+        if kind == "over" and who in st:                       # из-за плеча собеседника: обходим говорящего со стороны того, кто слушает
+            o = min((st[n]["x"] - st[who]["x"] for n in st if n != who and not st[n]["hidden"]), key=abs, default=0)
+            orb = toon.clamp(o / 300, -1, 1) * 27
+        if not kind == "still":
             orb += (toon.ease(toon.clamp((t - sh["t"]) / max(.3, sh["end"] - sh["t"]))) - .5) * 5 * (1 if sc["i"] % 2 else -1)     # камера плавно «дышит»
         frames.append(dict(n=n, T=T, s=si, t=t, actors=acts, cam=dict(x=x, y=y, z=z, rot=rot, kind=kind, who=who, orbit=orb, high=sh.get("high", .35 if kind == "wide" else .22))))
     font = next((str(p) for p in (Path(r"C:\Windows\Fonts\ariblk.ttf"), Path(r"C:\Windows\Fonts\arialbd.ttf"), Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")) if p.exists()), "")
-    return dict(w=w, h=h, fps=fps, root=str(root), chars=chars, scenes=scenes, frames=frames, font=font, look="voxel" if film.get("style") == "voxel" else "", **kw)
+    return dict(w=w, h=h, W=toon.W, H=toon.H, fps=fps, root=str(root), chars=chars, scenes=scenes, frames=frames, font=font, look="voxel" if film.get("style") == "voxel" else "", **kw)
 
 
 def run(pl, tmp, out, quiet=False):
@@ -163,7 +174,7 @@ class Post(toon.Painter):
                 hx, hy = heads[g["who"]]; k = z * st[g["who"]]["scale"]
                 c.save(); c.translate(hx, hy); c.scale(k, k); toon.draw_fx(c, b, g, u, d, 0, 0); c.restore()
             elif g.get("who") not in st:
-                toon.draw_fx(c, b, g, u, d)
+                toon.screen_fx(c, b, g, u, d)
         c.drawRect(full, toon.rgrad(W / 2, H * .46, H * .74, ["#0a0614"] * 3, [0, 0, .36]))
         tr = sc.get("transition", "cut")
         if sc["i"] > 0 and t < .22 and tr == "wipe":
@@ -177,10 +188,12 @@ def key(movie, root):
     import hashlib
     e = "".join((root / n).read_text(encoding="utf-8", errors="replace") for n in ("ext.py", "ext3d.py") if (root / n).exists())
     m = {k: v for k, v in movie.items() if k not in ("music", "music_volume", "subs", "hook")}
-    return hashlib.sha1((json.dumps(m, sort_keys=True, ensure_ascii=False) + e + (HERE / "blend3d.py").read_text(encoding="utf-8")).encode()).hexdigest()[:10]
+    m["scenes"] = [{k: v for k, v in s.items() if not k.startswith("music") and k not in ("sfx", "ambience", "ambience_volume")} for s in movie.get("scenes") or []]
+    return hashlib.sha1((json.dumps(m, sort_keys=True, ensure_ascii=False) + ("" if toon.H == 1920 else f"{toon.W}x{toon.H}") + e + (HERE / "blend3d.py").read_text(encoding="utf-8") + (HERE / "toon.py").read_text(encoding="utf-8")).encode()).hexdigest()[:10]
 
 
-def grid(film, root, ts, out, cols, labels, cell=(360, 640), samples=24, size=(360, 640)):
+def grid(film, root, ts, out, cols, labels, samples=24):
+    cell = size = (560, 316) if W > H else (400, 400) if W == H else (360, 640); cols = min(cols, 4) if W > H else cols
     tmp = Path(tempfile.mkdtemp(prefix="f3d_"))
     try:
         run(plan(film, root, list(enumerate(ts)), tmp, *size, samples=samples, engine="film", fur=.5), tmp, tmp / "fr")
@@ -235,20 +248,21 @@ def alive(pid):
 
 def work(path, out, budget, quality):
     """Рендер в фоне: проба скорости → подбор качества под бюджет времени → кадры → монтаж"""
-    movie, root = toon.load(path); movie = dict(movie, fps=int(movie.get("fps3d", 24))); film = toon.build(movie, root); d = folder(json.loads(Path(path).read_text(encoding="utf-8-sig")), root, out); d.mkdir(exist_ok=True); fr = d / "frames"
+    global W, H
+    movie, root = toon.load(path); W, H = toon.W, toon.H; movie = dict(movie, fps=int(movie.get("fps3d", 24))); film = toon.build(movie, root); d = folder(json.loads(Path(path).read_text(encoding="utf-8-sig")), root, out); d.mkdir(exist_ok=True); fr = d / "frames"
     try:
         n = max(1, int(film["total"] * film["fps"])); stage(d, pid=os.getpid(), state="работаю", total=n, started=time.time(), error="", out=str(out))
         cfg = status(d).get("cfg")
         if not cfg:
-            w, h, sm = 1080, 1920, 64; tst = d / "test"; shutil.rmtree(tst, ignore_errors=True)
-            log = run(plan(film, root, [(i, film["total"] * (i + .5) / 3) for i in range(3)], d, 540, 960, samples=32, engine="film"), d, tst)
+            half = (W // 2, H // 2); tst = d / "test"; shutil.rmtree(tst, ignore_errors=True)
+            log = run(plan(film, root, [(i, film["total"] * (i + .5) / 3) for i in range(3)], d, *half, samples=32, engine="film"), d, tst)
             gp = "GPU: None" not in log; tt = min(float(x.split()[2]) for x in log.splitlines() if x.startswith("FRAME "))
-            cand = [("film", 1080, 1920, 64, 1), ("film", 810, 1440, 56, 1), ("film", 720, 1280, 40, 1), ("film", 720, 1280, 32, 2), ("film", 540, 960, 28, 2)]
+            cand = [("film", W, H, 64, 1), ("film", W * 3 // 4, H * 3 // 4, 56, 1), ("film", W * 2 // 3, H * 2 // 3, 40, 1), ("film", W * 2 // 3, H * 2 // 3, 32, 2), ("film", *half, 28, 2)]
             if quality == "fast" and gp:
-                cand = [("fast", 1080, 1920, 48, 1)]
+                cand = [("fast", W, H, 48, 1)]
             est = 0
             for eng, w, h, sm, st in cand:
-                est = (.35 * tt + .65 * tt * (w * h * sm) / (540 * 960 * 32)) * n / st
+                est = (.35 * tt + .65 * tt * (w * h * sm) / (half[0] * half[1] * 32)) * n / st
                 if eng == "fast" or est < budget * 60 or quality == "max":
                     break
             cfg = dict(engine=eng, w=w, h=h, samples=sm, step=st); stage(d, cfg=cfg, est=est, gpu=gp)
@@ -307,6 +321,7 @@ DOCS = """# 3D-мультик: тот же movie.json, что у toon.py (пол
 
 
 def main():
+    global W, H
     try:
         sys.stdout.reconfigure(encoding="utf-8"); sys.stderr.reconfigure(encoding="utf-8")
     except Exception:
@@ -321,7 +336,7 @@ def main():
     if a.cmd == "_work":
         return work(a.movie, Path(a.out), a.budget, a.quality)
     try:
-        movie, root = toon.load(a.movie)
+        movie, root = toon.load(a.movie); W, H = toon.W, toon.H
     except (OSError, ValueError) as e:
         sys.exit(f"не читается {a.movie}: {e}")
     raw = json.loads(Path(a.movie).read_text(encoding="utf-8-sig")); ex = ext3d(root)

@@ -374,6 +374,7 @@ async function clipStart(id){
   const g = f => (document.getElementById('cl-' + id + '-' + f) || {}).value || '';
   const url = g('url').trim();
   if (/youtube\.com\/(@|channel\/|c\/|user\/)/.test(url)) return clipMsg(id, 'Это ссылка на канал, а не на видео. Канал вставляй ниже, в «Слежу за каналами». Сюда — ссылку на одно видео: youtube.com/watch?v=… или youtu.be/…', true);
+  if (/twitch\.tv\//i.test(url)) return clipMsg(id, 'Трансляции Twitch режет цех «Нарезки длинных видео» — создай его кнопкой «Новый цех»', true);
   if (!/^https?:\/\/(www\.|m\.)?(youtube\.com\/(watch\?|shorts\/|live\/)|youtu\.be\/)/.test(url)) return clipMsg(id, 'Вставь ссылку на видео: youtube.com/watch?v=… или youtu.be/…', true);
   clipMsg(id, '⏳ отправляю…');
   try {
@@ -384,6 +385,7 @@ async function clipStart(id){
 }
 async function clipWatch(id){
   const url = (document.getElementById('cl-' + id + '-wurl').value || '').trim();
+  if (/twitch\.tv\//i.test(url)) return clipMsg(id, 'Трансляции Twitch режет цех «Нарезки длинных видео» — создай его кнопкой «Новый цех»', true);
   if (!/^https?:\/\/(www\.|m\.)?youtube\.com\/(@|channel\/|c\/|user\/)/.test(url)) return clipMsg(id, 'Нужна ссылка на канал вида youtube.com/@имя. Ссылка на видео сюда не подходит.', true);
   clipMsg(id, '⏳ проверяю канал на YouTube…');
   try {
@@ -465,13 +467,15 @@ async function viewWs(id){
       <div class="kpi"><b>${flow.filter(x => x.status !== 'working').length}</b><span>в очереди</span></div>
       <div class="kpi ok"><b>${done.length}</b><span>готово</span></div>
     </div>
+    ${firstSteps(w, done.length, attn.length + flow.length)}${payCard(w)}
     <div id="socWarn"></div><div id="moreHint">${MOREHINT[id] || ''}</div><div id="newBox"></div>
     <div id="ideasBox">${hasIdeas(w) ? IDEAS_HTML[id] || '' : ''}</div><div id="heroBox">${HERO_HTML[id] || ''}</div>
     ${(inp.watch || (w.watch && w.watch.length)) ? `<details class="card" style="margin:8px 0" ${(w.watch && w.watch.length) ? 'open' : ''}>
-      <summary style="cursor:pointer"><b>👀 Отслеживаемые каналы YouTube</b> — новый выпуск цех сам нарежет и опубликует</summary>
+      <summary style="cursor:pointer"><b>👀 Слежу за каналами Twitch и YouTube</b> — закончилась трансляция или вышел выпуск, и цех сам его нарежет</summary>
       <div style="margin-top:8px">
-        ${((w.watch) || []).map(c => `<div class="row" style="justify-content:space-between;margin-bottom:4px"><span class="muted">${esc(c.url)}${c.checked ? ' · проверено ' + esc(c.checked) : ''}</span><button class="btn ghost" onclick="wsWatchDel('${id}','${encodeURIComponent(c.url)}')">✕</button></div>`).join('') || '<span class="muted">Пока ни одного канала. Можно также добавлять отдельные ролики по ссылке — кнопка «➕ Новый ролик».</span>'}
-        <div class="row" style="margin-top:8px;gap:6px"><input id="wch" placeholder="Ссылка на канал YouTube (youtube.com/@…)" style="flex:1"><button class="btn" onclick="wsWatchAdd('${id}')">＋ Следить</button></div>
+        ${((w.watch) || []).map(c => `<div class="row" style="justify-content:space-between;margin-bottom:6px;gap:8px"><span style="flex:1;min-width:200px;overflow-wrap:anywhere"><b>${esc(c.url.replace(/^https?:\/\/(www\.)?/, ''))}</b>${c.live ? ' <span class="pill working">🔴 сейчас эфир — нарежу, когда закончится</span>' : ''}<br><span class="muted" style="font-size:13px">${c.err ? '⚠️ ' + esc(c.err) : c.checked ? 'проверено ' + esc(dm(c.checked)) : '⏳ сейчас проверю'}</span></span>
+          <button class="btn" onclick="wsWatchLast('${id}','${encodeURIComponent(c.url)}',this)" title="Не ждать новой: взять последнюю законченную запись">✂ Нарезать последнюю</button><button class="btn ghost" title="Больше не следить" onclick="wsWatchDel('${id}','${encodeURIComponent(c.url)}')">✕</button></div>`).join('') || '<span class="muted">Пока ни одного канала. Можно также добавлять отдельные записи по ссылке — кнопка «➕ Новый ролик».</span>'}
+        <div class="row" style="margin-top:8px;gap:6px"><input type="text" id="wch" placeholder="Ссылка на канал: twitch.tv/имя или youtube.com/@имя" style="flex:1;min-width:220px"><button class="btn" onclick="wsWatchAdd('${id}')">＋ Следить</button></div>
         <p class="muted" id="wchMsg"></p>
       </div></details>` : ''}
     <div class="pipe">
@@ -490,7 +494,7 @@ async function viewWs(id){
     ${flowF.length ? `<div class="flist">${flowF.map(x => `<div class="frow ${x.status}" onclick="openItem('${id}','${x.id}')">${cover(x, 'fcov')}
         <div class="fmain"><b>${wideX(x) ? '🖥 ' : ''}${title(x)}</b><div class="muted">${esc(stg(x).emoji)} ${esc(stg(x).name)} · этап ${x.stage + 1}/${N}</div>${prog(x)}${fixB(x)}${netChips(x)}</div>
         <div class="fst">${stTxt(x)}${topB(x) ? `<br>${topB(x)}` : ''}</div></div>`).join('')}</div>`
-      : `<div class="empty">${f == null ? 'Сейчас ничего не производится. Нажми «➕ Новый ролик» — или цех сам возьмёт идею по расписанию.' : 'На этом этапе сейчас пусто.'}</div>`}
+      : `<div class="empty">${f == null ? 'Сейчас ничего не производится. Нажми «➕ Новый ролик» — или цех сам возьмёт идею по расписанию.'.replace(...((w.watch || []).length ? ['цех сам возьмёт идею по расписанию', 'дождись новой записи канала: цех возьмёт её сам'] : ['', ''])) : 'На этом этапе сейчас пусто.'}</div>`}
     <div class="row" style="justify-content:space-between;align-items:center"><h3>✅ Готово <span class="muted">${done.length}</span></h3>${done.length ? `<button class="btn" onclick="go('ws/${id}/more')" title="Выложить готовые ролики в соцсеть, где их ещё нет, — по расписанию">📤 Допубликовать в другие соцсети</button>` : ''}</div>
     ${done.length ? `${[done.filter(x => !wideX(x)), done.filter(wideX)].map((l, i) => l.length ? `${done.some(wideX) ? `<div class="muted" style="margin:10px 0 8px">${i ? '🖥 Горизонтальные' : '📱 Вертикальные'} · ${l.length}</div>` : ''}<div class="dgrid${i ? ' wide' : ''}">${l.slice(0, WS_FILTER['all_' + id] ? 300 : 12).map(x => `<div class="dcard" onclick="openItem('${id}','${x.id}')">${cover(x, 'dcov')}
         <b>${title(x)}</b><div class="muted">${x.status === 'ready' ? '📦 готов, без публикации' : '✅ ' + esc(dm(x.done_at || x.updated))}</div>${netBadges(x)}${x.pub_note ? `<div style="color:#e67e22;font-size:12px;margin-top:3px">🔑 ${esc(x.pub_note)}</div>` : ''}</div>`).join('')}</div>` : '').join('')}
@@ -498,10 +502,75 @@ async function viewWs(id){
       : '<div class="empty">Готовых роликов пока нет.</div>'}`;
   const V = $('#view');                     // ничего не поменялось — не перерисовываем страницу (раньше всё мигало раз в 10 с)
   if (V.dataset.v !== 'ws/' + id || V._html !== VH) { V.innerHTML = VH; V._html = VH; V.dataset.v = 'ws/' + id; }
-  socWarn(w); moreHint(w, done.length);
+  if (!V.querySelector('.fsteps')) socWarn(w); moreHint(w, done.length);
   ideasBox(id);
   clearInterval(timer); timer = setInterval(() => { if (location.hash === '#ws/' + id && !document.querySelector('.modal.open') && !$('#newBox').innerHTML && !ideasBusy()) viewWs(id); }, 10000);
 }
+// ---------- что ещё ставится со склада, первые шаги нового цеха, выплаты за просмотры
+const instLines = l => { l = l || []; const a = l.filter(x => x.auto), m = l.filter(x => !x.auto);
+  return (a.length ? `<div style="margin-top:10px"><b>📦 Поставлю со склада сразу при создании</b>${a.map(x => `<div class="muted" style="margin-top:3px">• <span>${esc(x.name)}</span>${x.size ? ` — <span>${esc(x.size)}</span>` : ''}</div>`).join('')}<div class="muted" style="margin-top:3px">Самому ничего ставить не нужно: первый ролик начнётся, как только нужное встанет.</div></div>` : '')
+    + (m.length ? `<div style="margin-top:10px"><b>🔑 Понадобится от тебя</b>${m.map(x => `<div class="muted" style="margin-top:3px">• <span>${esc(x.name)}</span> — <span>${x.id === 'stock' ? 'бесплатный ключ, вписать на Складе' : esc(x.msg || 'поставить на этот ПК самому')}</span></div>`).join('')}</div>` : ''); };
+const nsp = n => String(Math.round(n || 0)).replace(/\B(?=(\d{3})+$)/g, '\u00a0');
+const payTiers = p => p.tiers.map(t => `${nsp(t.views)} — ${esc(t.pay)}`).join(' · ');
+const planLines = d => ((d.sources || []).length ? `<div style="margin-top:10px"><b>👀 Слежу за каналами</b>${d.sources.map(u => `<div class="muted" style="margin-top:3px">• ${esc(u.replace(/^https?:\/\/(www\.)?/, ''))}</div>`).join('')}</div>` : '')
+  + ((d.publish || {}).must ? `<div style="margin-top:10px"><b>📝 В каждом описании</b><div class="muted" style="margin-top:3px" data-raw>«${esc(d.publish.must)}»</div></div>` : '')
+  + (d.payout && (d.payout.tiers || []).length ? `<div style="margin-top:10px"><b>💰 Слежу за выплатами</b><div class="muted" style="margin-top:3px" data-raw>${payTiers(d.payout)}</div><div class="muted" style="margin-top:3px">${d.payout.days ? `Считаю просмотры ${d.payout.days} дн. после публикации и напомню забрать.` : 'Напомню, когда ролик наберёт нужное.'}</div></div>` : '');
+function firstSteps(w, done, going){
+  const id = w.id, L = (w.lack || []).filter(x => x.auto), run = L.filter(x => ['queue', 'work'].includes(x.state)), bad = L.filter(x => x.state === 'bad'), now = run.find(x => x.state === 'work');
+  const p = w.publish || {}, on = ((w.chan || {}).nets || []).map(n => n.net), need = ['tiktok', 'youtube', 'instagram'].filter(k => p[k] && !on.includes(k) && !(k === 'instagram' && p.instagram_agent && p.instagram_agent !== 'self'));
+  const pack = run.length ? `<span>${now ? esc(now.name) : esc(run[0].name)}</span>: <span>${esc((now || run[0]).msg || 'в очереди')}</span>${run.length > 1 ? ` <span>· ещё ${run.length - 1}</span>` : ''}` : '';
+  const fix = bad.map(x => `<div class="soc bad" style="margin:0 0 12px"><span class="em">📦</span><div class="t"><b>«${esc(x.name)}» не поставился</b><span>${esc(x.msg || '')}</span></div><button class="btn go" onclick="toolAct('tool_install','${esc(x.id)}').then(() => viewWs('${id}'))">Починить</button></div>`).join('');
+  if (done || localStorage.getItem('aio_steps_' + id)) return fix + (run.length ? `<div class="soc busy" style="margin:0 0 12px"><span class="em">📦</span><div class="t"><b>Ставлю со склада то, что нужно цеху</b><span>${pack}</span></div></div>` : '');
+  const st = [[true, 'Цех создан', '', '']];
+  st.push([!run.length, run.length ? 'Ставлю инструменты со склада' : 'Инструменты на месте', pack, '', run.length]);
+  if (['tiktok', 'youtube', 'instagram'].some(k => p[k])) st.push([!need.length, need.length ? `Войди в соцсети: ${need.map(k => NETN[k]).join(', ')}` : 'Соцсети подключены', need.length ? 'Без входа готовые ролики будут ждать. Пароль офис не видит.' : '', need.length ? `<button class="btn" onclick="go('ws/${id}/settings')">Подключить</button>` : '']);
+  if (hasVoice(w)) st.push([Object.keys(w.voices || {}).length > 0, 'Выбери голоса на слух', 'Не выберешь — цех возьмёт подходящие сам.', `<button class="btn" onclick="go('ws/${id}/voices')">🎧 Голоса</button>`]);
+  st.push([going > 0, going ? 'Первый ролик в работе' : 'Запусти первый ролик', going ? 'Его этапы видно ниже. Когда понадобится твоё решение, он появится в «Нужно твоё внимание».' : (w.watch || []).length ? 'Нарежь последнюю запись канала или дождись новой — цех возьмёт её сам.' : inputsOf(w).links ? 'Вставь ссылку на запись или видео — цех сделает остальное.' : 'Напиши идею в двух словах или оставь поле пустым — цех придумает сам.',
+    going ? '' : (w.watch || []).length ? `<button class="btn go" onclick="wsWatchLast('${id}','${encodeURIComponent(w.watch[0].url)}',this)">✂ Нарезать последнюю</button>` : `<button class="btn go" onclick="newItem('${id}')">➕ Новый ролик</button>`]);
+  return fix + `<div class="card fsteps" style="margin:0 0 12px;border-color:var(--accent)"><div class="row" style="justify-content:space-between"><b style="font-size:16px">🚀 Первые шаги</b><button class="btn ghost" title="Скрыть подсказки" onclick="localStorage.setItem('aio_steps_${id}',1);viewWs('${id}')">✕</button></div>
+    ${st.map((x, i) => `<div class="row" style="gap:10px;margin-top:8px;align-items:center"><span style="width:26px;text-align:center;flex:none">${x[0] ? '✅' : x[4] ? '⏳' : i + 1}</span><div style="flex:1;min-width:200px"><b${x[0] ? ' style="font-weight:600;color:var(--muted)"' : ''}>${x[1]}</b>${x[2] ? `<div class="muted" style="font-size:13px">${x[2]}</div>` : ''}</div>${x[3]}</div>`).join('')}</div>`;
+}
+function payCard(w){
+  const p = w.pay; if (!p || !p.tiers) return '';
+  const R = p.rows || [], rd = R.filter(x => x.state === 'ready').length;
+  return `<details class="card" style="margin:0 0 12px;${rd ? 'border-color:var(--ok)' : ''}" ${rd || !R.length ? 'open' : ''}><summary style="cursor:pointer"><b>💰 Выплаты за просмотры</b> ${rd ? `<span class="pill working">можно забрать: ${rd}</span>` : ''}</summary>
+    <div class="muted" style="margin-top:6px"><span data-raw>${payTiers(p)}</span>${p.days ? ` <span>· считаются первые ${p.days} дн.</span>` : ''}</div>
+    ${R.map(x => `<div class="soc ${x.state === 'ready' ? 'ok' : ''}"><span class="em">${SOC_IC[x.net] || '🎬'}</span><div class="t"><b data-raw>${esc(x.title)}</b>
+      <span>${x.views == null ? 'просмотров пока не видно — соцсеть показывает их не сразу' : `${nsp(x.views)} просмотров`}${x.state === 'late' ? ' · срок вышел' : x.state !== 'got' && p.days ? ` · осталось дней: ${Math.max(0, Math.ceil(x.left))}` : ''}</span>
+      ${x.next && ['wait', 'ready'].includes(x.state) ? `<span>${`До ${esc(x.next.pay)} не хватает ${nsp(x.next.views - (x.views || 0))}`}</span>` : ''}${x.how ? `<span style="color:var(--ink)">${esc(x.how)}</span>` : ''}</div>
+      ${x.state === 'ready' ? `<b style="color:var(--ok);white-space:nowrap" data-raw>${esc(x.pay)}</b><button class="btn ok" onclick="payAct('${w.id}','${x.k}','got')">✓ Забрал</button>` : x.state === 'got' ? `<span class="muted" style="white-space:nowrap">✅ получено</span><button class="btn ghost" title="Вернуть в список" onclick="payAct('${w.id}','${x.k}','back')">↩</button>` : ''}</div>`).join('') || '<div class="muted" style="margin-top:6px">Выйдет первый ролик — здесь появятся его просмотры и сумма.</div>'}
+    <button class="btn ghost" style="margin-top:8px" onclick="if(confirm('Больше не следить за выплатами в этом цехе?'))payAct('${w.id}','','off')">Не следить за выплатами</button></details>`;
+}
+async function payAct(ws, k, act){ const r = await post('/api/ws/payout', { ws, k, act }); toast(r.msg); await load(); viewWs(ws); }
+// ---------- пример «хочу похоже»: скриншоты или ролик для архитектора
+let EX = { id: '', fr: [], busy: 0 };
+function exBox(){
+  EX = { id: Math.random().toString(36).slice(2, 9) + Date.now().toString(36), fr: [], busy: 0 }; setTimeout(exBind, 0);
+  return `<label>📸 Есть пример, на который ролики должны быть похожи? (необязательно)</label>
+    <div class="drop" id="exDrop" style="padding:14px">Скриншот чужого ролика или сам ролик: перетащи сюда, вставь через Ctrl+V или нажми, чтобы выбрать<input type="file" id="exFile" multiple accept="image/*,video/*" style="display:none"></div>
+    <div id="exList"></div><div class="muted" style="margin-top:6px">Возьму раскладку кадра, субтитры, заголовки и темп. Чужие ник, логотип, лицо и слова не копирую.</div>`;
+}
+function exBind(){
+  const d = $('#exDrop'), f = $('#exFile'); if (!d) return;
+  d.onclick = e => { if (e.target === d) f.click(); };
+  d.ondragover = e => { e.preventDefault(); d.classList.add('on'); }; d.ondragleave = () => d.classList.remove('on');
+  d.ondrop = e => { e.preventDefault(); d.classList.remove('on'); exAdd(e.dataTransfer.files); };
+  f.onchange = () => { exAdd([...f.files]); f.value = ''; };
+}
+document.addEventListener('paste', e => { const f = [...((e.clipboardData || {}).files || [])]; if ($('#exDrop') && f.length) { e.preventDefault(); exAdd(f); } });
+async function exAdd(files){
+  const id = EX.id; EX.busy++; exDraw();
+  for (const f of files) {
+    let r; try { r = await (await fetch(`/api/ws/ex_upload?ex=${id}&name=${encodeURIComponent(f.name || 'image.png')}`, { method: 'POST', body: f })).json(); } catch (e) { r = { msg: 'Загрузка не удалась' }; }
+    if (EX.id !== id) return;
+    if (r.frames) EX.fr = r.frames; if (!r.ok) toast(r.msg); exDraw();
+  }
+  EX.busy--; exDraw();
+}
+function exDraw(){ const b = $('#exList'); if (b) b.innerHTML = (EX.fr.length || EX.busy) ? `<div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap">${EX.fr.map(f => `<div style="position:relative"><img src="/api/ws/ex?ex=${EX.id}&f=${f}" style="height:120px;border-radius:8px;display:block"><button class="btn" title="Убрать этот пример" style="position:absolute;top:4px;right:4px;padding:2px 8px" onclick="exDel('${f}')">✕</button></div>`).join('')}${EX.busy ? '<span class="muted">⏳ загружаю…</span>' : ''}</div>` : ''; }
+async function exDel(name){ const r = await post('/api/ws/ex_drop', { ex: EX.id, name }); EX.fr = r.frames || []; exDraw(); }
+const exId = () => EX.fr.length ? EX.id : '';
+
 function wsFilter(id, i){ WS_FILTER[id] = WS_FILTER[id] === i ? null : i; clearInterval(timer); viewWs(id); }
 // ---------- допубликация: готовые ролики — в соцсети, где их ещё нет
 const NETN = { tiktok: 'TikTok', youtube: 'YouTube', instagram: 'Instagram' }, MOREHINT = {}, MOREAT = {};
@@ -612,7 +681,7 @@ function itemNets(ws, it){                       // карточка ролик�
 }
 // ---------- баннеры и вставки
 let BAN = { ws: '', list: [], test: {} };
-const BPOS = { top: 'Сверху', bottom: 'Снизу', center: 'По центру', tl: 'Слева сверху', tr: 'Справа сверху', bl: 'Слева снизу', br: 'Справа снизу' };
+const BPOS = { top: 'Сверху', bottom: 'Снизу', center: 'По центру', tl: 'Слева сверху', tr: 'Справа сверху', bl: 'Слева снизу', br: 'Справа снизу', seam: 'На стыке вебки и игры' };
 const BAT = { middle: 'Между фрагментами, поровну', every: 'Каждые N секунд', start: 'В начале', end: 'В конце', time: 'На точной секунде' };
 async function banLoad(ws){ const d = await post('/api/ws/banners', { ws }); BAN = { ws, list: d.list || [], test: d.test || {} }; banDraw(); if (BAN.test.busy) setTimeout(() => $('#banBox') && banTestWait(ws), 3000); }
 async function banTestWait(ws){ const d = await post('/api/ws/banners', { ws }); BAN.test = d.test || {}; const e = $('#banTest'); if (e) e.innerHTML = banTestHtml(); if (BAN.test.busy) setTimeout(() => $('#banBox') && banTestWait(ws), 3000); }
@@ -720,16 +789,18 @@ function tuneBox(ws, where){
   box.innerHTML = `<div ${where ? 'style="padding-top:4px"' : 'class="card" style="margin-bottom:12px;border-color:var(--accent)"'}><b>✨ Доработать «${esc(w.name)}»</b>
     <div class="muted">Напиши своими словами, что добавить, убрать или поменять. Архитектор изменит только это — остальное останется как есть. Перед применением покажу, что именно поменяется.</div>
     <textarea id="tuText" style="min-height:100px;margin-top:8px" placeholder="Например: «добавь этап с субтитрами крупным жёлтым шрифтом», «перед публикацией показывай мне обложку», «делай ролики короче — до 30 секунд», «добавь озвучку мужским голосом», «публикуй ещё и в 21:00»"></textarea>
-    <div class="row" style="margin-top:6px">${['добавь субтитры', 'ролики короче, до 30 сек', 'показывай мне сценарий перед монтажом', 'добавь музыку на фон', 'делай 2 ролика в день', 'вставляй мой рекламный баннер между фрагментами', 'публикуй только в Instagram'].map(t => `<button class="btn ghost" style="font-size:12px;padding:5px 9px" onclick="$('#tuText').value += ($('#tuText').value ? ', ' : '') + '${t}'">+ ${t}</button>`).join('')}</div>
+    <div class="row" style="margin-top:6px">${['добавь субтитры', 'ролики короче, до 30 сек', 'показывай мне сценарий перед монтажом', 'добавь музыку на фон', 'делай 2 ролика в день', 'вставляй мой рекламный баннер между фрагментами', 'публикуй только в Instagram', 'следи за каналом twitch.tv/имя и нарезай каждую трансляцию'].map(t => `<button class="btn ghost" style="font-size:12px;padding:5px 9px" onclick="$('#tuText').value += ($('#tuText').value ? ', ' : '') + '${t}'">+ ${t}</button>`).join('')}</div>
+    ${exBox()}
     <div class="row" style="margin-top:10px"><button class="btn go" id="tuGo" onclick="tuneGo('${ws}')">🧠 Перестроить цех</button><button class="btn ghost" onclick="$(TUNEBOX).innerHTML=''">Отмена</button><span class="muted" id="tuMsg"></span></div>
     <div id="tuRes"></div></div>`;
   box.scrollIntoView({ block: 'start' }); $('#tuText').focus();
 }
 async function tuneGo(ws){
   const text = $('#tuText').value.trim();
-  if (text.length < 5) { toast('Напиши, что поменять'); return; }
+  if (EX.busy) { toast('Пример ещё загружается'); return; }
+  if (text.length < 5 && !exId()) { toast('Напиши, что поменять'); return; }
   $('#tuGo').disabled = true; $('#tuMsg').textContent = '🧠 Архитектор перестраивает цех… (1–3 минуты)';
-  const { job } = await post('/api/ws/design', { text, ws });
+  const { job } = await post('/api/ws/design', { text: text || 'Сделай ролики похожими на приложенный пример, остальное не меняй.', ws, ex: exId() });
   const t0 = Date.now();
   const tick = async () => {
     if (!$('#tuMsg')) return;
@@ -755,6 +826,7 @@ function showTune(ws){
     <div class="steps" style="align-items:center">${stages}</div>
     ${gone.length ? `<div class="muted" style="color:var(--warn)">Убираются этапы: ${gone.map(s => esc(s.name)).join(', ')}</div>` : ''}
     ${banLines(d.banners)}
+    ${planLines(d)}${instLines(d.install)}${d.look ? '<div style="margin-top:8px">📸 Пример разобран — монтаж пойдёт по нему.</div>' : ''}
     ${(d.missing || []).length ? `<div class="muted">Не хватает на складе: ${d.missing.map(m => esc(m.name)).join(', ')} — цех будет работать без них.</div>` : ''}
     <div class="row" style="margin-top:10px"><button class="btn ok" onclick="tuneApply('${ws}')">✅ Применить</button>
       <button class="btn" onclick="tuneGo('${ws}')">↻ Предложить по-другому</button><button class="btn ghost" onclick="$(TUNEBOX).innerHTML=''">Не менять</button></div>
@@ -762,7 +834,7 @@ function showTune(ws){
 }
 async function tuneApply(ws){
   const d = TUNE, patch = {};
-  for (const k of ['name', 'emoji', 'goal', 'style', 'format', 'duration', 'duration_wide', 'lang', 'auto_per_day', 'auto_wide', 'ideas_mode', 'stages', 'publish', 'inputs', 'banners']) if (d[k] !== undefined && d[k] !== null) patch[k] = d[k];
+  for (const k of ['name', 'emoji', 'goal', 'style', 'format', 'duration', 'duration_wide', 'lang', 'auto_per_day', 'auto_wide', 'ideas_mode', 'stages', 'publish', 'inputs', 'banners', 'payout', 'tools', 'sources', 'ex', 'look']) if (d[k] !== undefined && d[k] !== null) patch[k] = d[k];
   if (d.bible) patch.bible = d.bible;
   const r = await post('/api/ws/update', { ws, patch });
   toast(r.msg === 'Сохранено' ? '✅ Цех доработан' : r.msg); if ($(TUNEBOX)) $(TUNEBOX).innerHTML = ''; TUNE = null;
@@ -790,8 +862,8 @@ function newItem(ws){
   $('#newBox').innerHTML = `<div class="card" style="margin-bottom:12px"><b>Новый ролик в «${esc(w.name)}»</b>
     <label>Что сделать (своими словами)</label>
     <textarea id="nbBrief" placeholder="${inp.links ? 'Например: «Нарежь это видео на 3 клипа с субтитрами» или «Серия про кота-механика, который чинит ракету соседу»' : 'Например: «Выбери самые интересные моменты из моих видео и собери ролик, добавь подходящие фото»'}"></textarea>
-    ${inp.links ? `<label>🔗 Ссылки на видео (необязательно, для нарезок — по одной в строке, YouTube и др.)</label>
-    <textarea id="nbLinks" style="min-height:70px" placeholder="https://www.youtube.com/watch?v=…&#10;https://www.youtube.com/watch?v=…"></textarea>` : ''}
+    ${inp.links ? `<label>🔗 Ссылки на видео (для нарезок — по одной в строке: YouTube, запись трансляции Twitch)</label>
+    <textarea id="nbLinks" style="min-height:70px" placeholder="https://www.youtube.com/watch?v=…&#10;https://www.twitch.tv/videos/…"></textarea>` : ''}
     <label>${inp.links ? 'Файлы (необязательно): видео, фото, музыка, образец голоса' : '📁 Твои видео и фото (можно ещё музыку, образец голоса)'}</label>
     <div class="drop" id="drop">Перетащи файлы сюда или нажми, чтобы выбрать — загрузка начнётся сразу<input type="file" id="nbFiles" multiple style="display:none"></div>
     <div id="uplSum" class="muted" style="margin-top:8px"></div>
@@ -1128,7 +1200,13 @@ let HERO_IMG = '';
 const IMODES = [['auto', '🤖 Цех сам придумывает идеи и делает ролики'], ['approve', '✋ Агенты предлагают идеи — я одобряю'], ['mine', '✍️ Только мои идеи'], ['off', '🚫 Идеи не нужны — цех работает с готовыми видео']];
 // какие блоки нужны цеху: нарезки по ссылкам и слежке — без идей; без озвучки — без «Голосов»
 function hasIdeas(w){ const i = (w && w.inputs) || {}; if (w && w.ideas_mode === 'off') return false; return !(i.links || i.watch) || ((w && w.ideas_mode) || 'auto') !== 'auto'; }
-function hasVoice(w){ return !!(w && w.voices && Object.keys(w.voices).length) || /озвуч|голос|диктор|voice|tts/i.test(((w && w.stages) || []).map(s => s.name + ' ' + (s.do || '') + ' ' + (s.who || '')).join(' ')); }
+function hasVoice(w){
+  const st = (w && w.stages) || [];
+  if (w && w.voices && Object.keys(w.voices).length || st.some(x => /озвуч|диктор|voice/i.test(x.name + ' ' + (x.who || '')) || /tts\.py/i.test(x.do || ''))) return true;
+  const stream = ((w || {}).tools || []).includes('stream') || ((w || {}).watch || []).some(c => /twitch/.test(c.url));      // «голос стримера», «озвучку не добавляй» — это не озвучка
+  const t = st.map(x => x.do || '').join('\n').split(/[.!?;\n]+/).filter(x => !/(^|[\s,(«])(без|не (добав|нужн|клад|наклад|став|встав|дел|использ|просил))/i.test(x) && !/голос\S*\s+(стример|стрімер|автор|ведущ|зрител|из записи)/i.test(x)).join('\n');
+  return (stream ? /озвуч|диктор|закадров/i : /озвуч|голос|диктор/i).test(t);
+}
 // мультяшный ли цех (как _is_cartoon на сервере): только таким нужны стиль рисовки и главный персонаж
 function isCartoon(w){
   const t = [w.name, w.goal, ...((w.stages || []).map(s => s.name))].join(' ');
@@ -1262,15 +1340,15 @@ async function viewStyle(id){
   if (!d.ws) { $('#view').innerHTML = 'Нет цеха'; return; }
   let st = {}; try { st = await post('/api/ws/style_state', { ws: id }); } catch (e) {}
   const fr = st.frames || [];
-  $('#view').innerHTML = `<div class="row" style="justify-content:space-between"><h2>🎯 Эталон качества · ${esc(d.ws.emoji)} ${esc(d.ws.name)}</h2><button class="btn" onclick="go('ws/${id}')">← К роликам</button></div>
+  $('#view').innerHTML = `<div class="row" style="justify-content:space-between"><h2>${d.cartoon ? '🎯 Эталон качества' : '📸 Образец'} · ${esc(d.ws.emoji)} ${esc(d.ws.name)}</h2><button class="btn" onclick="go('ws/${id}')">← К роликам</button></div>
     ${st.frames === undefined ? '<div class="card" style="border-color:#ffb86b">⏳ Офис ещё не перезапустился на новой версии — эталон заработает через несколько минут.</div>' : ''}
     <div class="card" style="margin-top:10px"><b style="font-size:16px">Покажи цеху, как должно выглядеть</b>
-      <div class="muted" style="margin-top:4px">Загрузи чужой или свой ролик (или картинку), который нравится по отрисовке и подаче. Тему цех не копирует: арт-директор разберёт стиль — персонажей, контуры, цвета, фоны, камеру, анимацию, эффекты — и все художники и аниматоры цеха будут сравнивать свою работу с ним. Сам ролик не хранится, только 12 кадров.</div>
-      <label class="btn go" style="display:inline-block;margin-top:10px;cursor:pointer">📤 Загрузить эталон<input type="file" accept="video/*,image/*" style="display:none" onchange="styleUp('${id}',this)"></label>
+      <div class="muted" style="margin-top:4px">${d.cartoon ? '' : 'Загрузи ролик или скриншот, на который должны быть похожи твои. Цех возьмёт раскладку кадра, субтитры, заголовки, цвета и темп, а тему, чужие ник, логотип и лицо копировать не будет. Сам ролик не хранится, только 12 кадров и разбор.</div><div class="muted" style="display:none">'}Загрузи чужой или свой ролик (или картинку), который нравится по отрисовке и подаче. Тему цех не копирует: арт-директор разберёт стиль — персонажей, контуры, цвета, фоны, камеру, анимацию, эффекты — и все художники и аниматоры цеха будут сравнивать свою работу с ним. Сам ролик не хранится, только 12 кадров.</div>
+      <label class="btn go" style="display:inline-block;margin-top:10px;cursor:pointer">📤 Загрузить ролик или скриншот<input type="file" accept="video/*,image/*" style="display:none" onchange="styleUp('${id}',this)"></label>
       <span class="muted" id="stMsg" style="margin-left:8px">${esc(st.msg || '')}</span></div>
-    ${fr.length ? `<div class="card" style="margin-top:12px"><b>Кадры эталона</b><div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">${fr.map(f => `<a href="/api/ws/style?ws=${id}&f=${f}" target="_blank"><img src="/api/ws/style?ws=${id}&f=${f}" style="height:170px;border-radius:8px" loading="lazy"></a>`).join('')}</div>
-      <button class="btn ghost" style="margin-top:8px" onclick="styleDel('${id}')">Убрать эталон</button></div>` : ''}
-    ${st.guide ? `<div class="card" style="margin-top:12px"><details><summary style="cursor:pointer"><b>📐 Руководство по стилю от арт-директора</b> <span class="muted">— по нему работают художник и аниматор</span></summary><div style="white-space:pre-wrap;margin-top:8px">${esc(st.guide)}</div></details></div>` : ''}`;
+    ${fr.length ? `<div class="card" style="margin-top:12px"><b>Кадры образца</b><div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">${fr.map(f => `<a href="/api/ws/style?ws=${id}&f=${f}" target="_blank"><img src="/api/ws/style?ws=${id}&f=${f}" style="height:170px;border-radius:8px" loading="lazy"></a>`).join('')}</div>
+      <button class="btn ghost" style="margin-top:8px" onclick="styleDel('${id}')">Убрать образец</button></div>` : ''}
+    ${st.guide ? `<div class="card" style="margin-top:12px"><details><summary style="cursor:pointer"><b>📐 Разбор образца</b> <span class="muted">— по нему работает цех</span></summary><div style="white-space:pre-wrap;margin-top:8px">${esc(st.guide)}</div></details></div>` : ''}`;
   if (st.busy) { clearInterval(timer); timer = setInterval(() => { if (location.hash === '#ws/' + id + '/style') viewStyle(id); }, 5000); }
 }
 function styleUp(id, inp){
@@ -1282,7 +1360,7 @@ function styleUp(id, inp){
   x.onerror = () => toast('Загрузка не удалась');
   x.send(f);
 }
-async function styleDel(id){ if (!confirm('Убрать эталон качества?')) return; const r = await post('/api/ws/style_del', { ws: id }); toast(r.msg); viewStyle(id); }
+async function styleDel(id){ if (!confirm('Убрать образец?')) return; const r = await post('/api/ws/style_del', { ws: id }); toast(r.msg); viewStyle(id); }
 async function viewVoices(id){
   const d = await api('/api/ws/workshop?ws=' + id);
   if (!d.ws) { $('#view').innerHTML = 'Нет цеха'; return; }
@@ -1494,14 +1572,15 @@ function wsForm(w, bible){
       <div class="muted" style="align-self:end">«Свой аккаунт цеха» подключается в карточке «Куда публиковать». Или выбери аккаунт канала, где вход уже выполнен.</div></div>
     <div class="two"><div><label>Время публикаций (через запятую)</label><input type="text" id="f_times" value="${esc((p.times || ['12:00', '19:00']).join(', '))}"></div>
       <div><label>Хэштеги всегда</label><input type="text" id="f_tags" value="${esc(p.hashtags || '')}"></div></div>
+    <label>Обязательная строка в описании каждого ролика (необязательно)</label><input type="text" id="f_must" maxlength="200" value="${esc(p.must || '')}" placeholder="Например: Twitch: имя">
     <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" id="f_ahead"${p.ahead === false ? '' : ' checked'}> 🗓 Ставить ролики в расписание соцсети заранее</label>
     <div class="muted">TikTok и YouTube — всегда: ролик выйдет, даже если ПК выключен. Instagram — если разрешит: офис проверяет это раз в день, а пока нельзя — выкладывает сам, когда включён.</div>
     ${(isCartoon(w)) ? styleForm(w) : ''}
     ${heroForm(w)}
     <h3>Поля в «Новый ролик»</h3>
     <div class="muted">Видео и фото с ПК можно загружать всегда. Включи, если цеху нужно ещё:</div>
-    <div class="row" style="margin-top:6px"><label style="margin:0"><input type="checkbox" id="f_in_links"${inputsOf(w).links ? ' checked' : ''}> 🔗 Ссылки на видео (YouTube и др.) — для нарезок</label>
-      <label style="margin:0"><input type="checkbox" id="f_in_watch"${inputsOf(w).watch ? ' checked' : ''}> 👀 Слежка за YouTube-каналами</label></div>
+    <div class="row" style="margin-top:6px"><label style="margin:0"><input type="checkbox" id="f_in_links"${inputsOf(w).links ? ' checked' : ''}> 🔗 Ссылки на видео и трансляции (YouTube, Twitch) — для нарезок</label>
+      <label style="margin:0"><input type="checkbox" id="f_in_watch"${inputsOf(w).watch ? ' checked' : ''}> 👀 Слежка за каналами Twitch и YouTube</label></div>
     <h3>Этапы конвейера</h3><div id="stagesBox">${stageEditor(w.stages || [])}</div>
     <h3>Библия цеха</h3><p class="muted">Персонажи, мир, голоса, стиль — то, что должно быть одинаковым во всех роликах. Сотрудники дополняют её сами.</p>
     <textarea id="f_bible" style="min-height:140px">${esc(bible || '')}</textarea>`;
@@ -1510,7 +1589,7 @@ function fmtForm(){ $('#fmtWide').style.display = $('#f_format').value === 'both
 function readForm(){
   return { name: $('#f_name').value, emoji: $('#f_emoji').value, format: $('#f_format').value, goal: $('#f_goal').value, style: $('#f_style').value,
     duration: $('#f_duration').value, lang: $('#f_lang').value, auto_wide: +$('#f_auto_wide').value || 0, duration_wide: $('#f_duration_wide').value, auto_per_day: +$('#f_auto').value || 0, backlog: +$('#f_backlog').value || 2,
-    publish: { tiktok: $('#f_tt').checked, youtube: $('#f_yt').checked, instagram: $('#f_ig').checked, instagram_agent: $('#f_ig_agent').value, times: $('#f_times').value, hashtags: $('#f_tags').value, ahead: $('#f_ahead').checked, only: { tiktok: $('#f_only_tt').value, youtube: $('#f_only_yt').value, instagram: $('#f_only_ig').value } },
+    publish: { tiktok: $('#f_tt').checked, youtube: $('#f_yt').checked, instagram: $('#f_ig').checked, instagram_agent: $('#f_ig_agent').value, times: $('#f_times').value, hashtags: $('#f_tags').value, must: $('#f_must').value, ahead: $('#f_ahead').checked, only: { tiktok: $('#f_only_tt').value, youtube: $('#f_only_yt').value, instagram: $('#f_only_ig').value } },
     inputs: { links: $('#f_in_links').checked, watch: $('#f_in_watch').checked },
     style_preset: ($('#f_style_preset') || {}).value || undefined,
     ideas_mode: (document.querySelector('input[name=f_imode]:checked') || {}).value || undefined,
@@ -1558,7 +1637,7 @@ async function viewSettings(id){
     <div class="card" style="margin-bottom:12px"><b>🎬 Как цех делает ролики</b>
       <div class="muted">Настрой, как выглядят и звучат ролики этого цеха.</div>
       <div class="row" style="margin-top:8px">
-        <button class="btn" onclick="go('ws/${id}/style')" title="Загрузи видео или картинку — цех будет держать этот уровень качества">🎯 Эталон качества</button>
+        <button class="btn" onclick="go('ws/${id}/style')" title="Загрузи ролик или скриншот — цех будет делать похоже">${d.cartoon ? '🎯 Эталон качества' : '📸 Образец: сделать похоже'}</button>
         <button class="btn" onclick="go('ws/${id}/voices')" title="Послушать и выбрать голос каждому персонажу; подключить ElevenLabs или OpenAI">🎧 Голоса и озвучка</button>
         ${isCartoon(d.ws) ? `<button class="btn" onclick="go('ws/${id}/look')" title="Выбрать стиль рисовки мультиков">🎨 Стиль рисовки</button><button class="btn" onclick="go('ws/${id}/hero')" title="Постоянный герой цеха и его версии под разные стили">🦸 Главный персонаж</button>` : ''}
         <button class="btn" onclick="const e=$('#f_ai_eng');if(e){e.scrollIntoView({block:'center'});e.focus();}" title="Какой ИИ (Claude, ChatGPT, Gemini, Qwen) и какая модель делают этапы этого цеха">🧠 ИИ цеха: ${esc(aiLabel(d.ws.ai) || 'как в офисе')}</button>
@@ -1609,24 +1688,41 @@ async function saveWs(id){
   else viewSettings(id);
 }
 async function archiveWs(id){ if (!confirm('Убрать цех в архив? Файлы останутся в папке workshops/_archive.')) return; const r = await post('/api/ws/delete', { ws: id }); toast(r.msg); go(''); }
-async function wsWatchAdd(id){ const u = (($('#wch') || {}).value || '').trim(); if (!u) { toast('Вставь ссылку на канал'); return; } if ($('#wchMsg')) $('#wchMsg').textContent = '⏳ проверяю канал на YouTube…'; const r = await post('/api/ws/watch_add', { ws: id, url: u }); toast(r.msg); if ($('#wchMsg')) $('#wchMsg').textContent = r.msg; if (location.hash === '#ws/' + id) viewWs(id); }
+async function wsWatchAdd(id){ const u = (($('#wch') || {}).value || '').trim(); if (!u) { toast('Вставь ссылку на канал'); return; } if ($('#wchMsg')) $('#wchMsg').textContent = '⏳ проверяю канал…'; const r = await post('/api/ws/watch_add', { ws: id, url: u }); toast(r.msg); if ($('#wchMsg')) $('#wchMsg').textContent = r.msg; if (location.hash === '#ws/' + id) viewWs(id); }
+async function wsWatchLast(id, u, b){ b.disabled = true; b.textContent = '⏳ Ищу запись…'; const r = await post('/api/ws/watch_last', { ws: id, url: decodeURIComponent(u) }); toast(r.msg); b.disabled = false; b.textContent = '✂ Нарезать последнюю'; if (location.hash === '#ws/' + id) viewWs(id); }
 async function wsWatchDel(id, u){ const r = await post('/api/ws/watch_del', { ws: id, url: decodeURIComponent(u) }); toast(r.msg); if (location.hash === '#ws/' + id) viewWs(id); }
 
 // ---------------- мастер нового цеха
 let TPL = '';
+// примеры описаний: нажал — текст в поле, дальше правишь под себя
+const WZX = [
+  ['🎮 Нарезки стримов', 'Нарезки из трансляций Twitch-канала twitch.tv/ИМЯ_КАНАЛА. Вертикальные, 20–45 секунд: сверху вебка стримера, снизу игра, крупные субтитры. В кадре и в описании всегда «Twitch: ИМЯ_КАНАЛА». Готовые ролики сначала показывай мне, потом публикуй в TikTok и YouTube Shorts в 14:00 и 20:00.'],
+  ['🐱 Мультики', 'Рисованные мультики про кота-механика и его друзей из гаража. 40–60 секунд, смешные, у каждого героя свой голос. Одна серия в день. Сначала показывай мне сценарий, потом готовое видео. Публиковать в TikTok и YouTube в 19:00.'],
+  ['🎙 Факты с голосом', 'Короткие ролики с удивительными фактами о космосе и природе: мужской голос за кадром, красивые кадры, крупные субтитры, спокойная музыка. 30–40 секунд, два ролика в день, в 12:00 и 19:00, только в TikTok. Темы придумывай сам, публикуй без моей проверки.'],
+  ['🛍 Реклама товара', 'Рекламные ролики для моей кофейни. Фото и видео загружаю сам, ты собираешь ролик 15–20 секунд с титрами и бодрой музыкой, в конце адрес и часы работы. Публиковать в Instagram после моей проверки.'],
+  ['🎞 Монтаж моих видео', 'Монтаж моих видео из поездок: загружаю съёмку с телефона, ты выбираешь лучшие кадры и собираешь вертикальный ролик до минуты под музыку, с короткими подписями мест. Публиковать в Instagram и YouTube Shorts после моей проверки.']];
+const WZC = [['о чём ролики', /\S{3,}\s+\S{3,}\s+\S{3,}/], ['длина', /сек|\bмин|хвил|\bхв\b/i], ['куда публиковать', /тик|тік|tik|youtube|ютуб|shorts|шортс|инст|інст|insta|reels|рилс|не публик/i], ['когда и сколько', /\d{1,2}[:.]\d\d|в день|на день|кажд|щодня|щотижня|ежедневно|недел|тиждень|трансляц|стрим|стрім/i],
+  ['показывать ли тебе до публикации', /показ|провер|перевір|одобр|схвал|без мо/i]];
+function wzCheck(){ const t = $('#wzText').value, b = $('#wzHint'); if (b) b.innerHTML = t.trim().length < 12 ? '' : WZC.map(([n, rx]) => rx.test(t) ? `<span class="step-chip" style="border-color:var(--ok)">✅ <span>${n}</span></span>` : `<span class="step-chip" style="opacity:.75">＋ <span>${n}</span></span>`).join('') + (WZC.every(x => x[1].test(t)) ? '' : '<span class="muted" style="align-self:center">— не обязательно всё: чего не напишешь, поправишь на следующем шаге</span>'); }
+function wzEx(i){ const e = $('#wzText'), old = e.value.trim(), all = WZX.map(x => window.T ? T(x[1]) : x[1]); if (old && !all.includes(old) && !confirm('Заменить твой текст примером?')) return;
+  e.value = all[i]; wzCheck(); e.focus(); const m = /ИМЯ_КАНАЛА|ІМʼЯ_КАНАЛУ/.exec(e.value); if (m) e.setSelectionRange(m.index, m.index + m[0].length); }
 function viewNew(first){
   DRAFT = null; HERO_IMG = ''; if (!STYLES) loadStyles('');
-  $('#view').innerHTML = `${first ? `<div class="card" style="margin-bottom:12px;background:#1e1e2a;color:#fff"><h2 style="margin-top:0">👋 Добро пожаловать в ИИ-студию</h2>
-      Соберём твой первый цех. Опиши, какие видео хочешь делать — ИИ-архитектор предложит этапы и сотрудников, ты поправишь и запустишь.
-      Потом можно добавлять сколько угодно цехов.</div>` : '<div class="h1"><b>Новый цех</b></div><p class="sub">Опиши словами, какие ролики нужны, — ИИ-архитектор соберёт этапы и сотрудников.</p>'}
+  const noAi = AIST && AIST.ready === false;
+  $('#view').innerHTML = `${first ? `<div class="card" style="margin-bottom:12px;border-color:var(--accent)"><h2 style="margin-top:0">👋 Соберём твой первый цех</h2>
+      <div>Цех — это команда ИИ-сотрудников, которая сама делает ролики одного вида: от идеи до публикации. Для другой темы потом создашь ещё один.</div>
+      <div class="grid" style="margin-top:12px">${[['✍️', '1. Опиши', 'Своими словами, какие ролики хочешь. Не знаешь, с чего начать, — нажми готовый пример.'], ['🧠', '2. Проверь', 'Через 1–3 минуты ИИ покажет этапы, площадки и время выхода. Всё можно поправить.'], ['🚀', '3. Запусти', 'Нажми «Создать цех». Недостающие программы офис поставит сам, а дальше подскажет, что нажать.']].map(x => `<div class="card" style="background:var(--card2)"><b>${x[0]} <span>${x[1]}</span></b><div class="muted" style="margin-top:4px">${x[2]}</div></div>`).join('')}</div></div>` : '<div class="h1"><b>Новый цех</b></div><p class="sub">Опиши словами, какие ролики нужны, — ИИ-архитектор соберёт этапы и сотрудников.</p>'}
+    ${noAi ? `<div class="soc bad" style="margin:0 0 12px"><span class="em">🧠</span><div class="t"><b>Сначала подключи ИИ</b><span>Без него цех не собрать: все этапы делает твой Claude, ChatGPT или другой ИИ. Это один раз и пара минут.</span></div><button class="btn go" onclick="openAIWizard()">Подключить ИИ</button></div>` : ''}
     <div class="card"><label style="margin-top:0">1. Что хочешь делать? Опиши как видишь — подробно</label>
-      <textarea id="wzText" style="min-height:120px" placeholder="Например: «Мультики про кота-механика и его друзей из гаража. 40–60 секунд, смешные, для детей и взрослых. Каждый день по одной серии, постоянные персонажи и голоса. Сначала показывай мне сценарий, потом готовое видео. Публиковать в TikTok и YouTube в 12:00 и 19:00»"></textarea>
-      <div class="muted" style="margin-top:6px">Цех соберётся ровно по описанию: назовёшь только Instagram — будет только Instagram, попросишь только нарезки — лишних этапов не будет.</div>
-      <label>2. С чего начать (необязательно)</label>
-      <div class="grid">${Object.entries(S.templates).map(([k, t]) => `<div class="card click tpl" data-k="${k}" onclick="pickTpl('${k}')"><b>${esc(t.emoji)} ${esc(t.name)}</b><div class="muted">${esc(t.about)}</div></div>`).join('')}
-        </div>
-      <div class="row" style="margin-top:12px"><button class="btn go" id="wzGo" onclick="designIt()">🧠 Собрать цех по описанию</button>
-        <button class="btn" onclick="useTpl()">Взять шаблон без описания</button><span class="muted" id="wzMsg"></span></div></div>
+      <div class="row" style="margin:0 0 8px;gap:6px"><span class="muted">Примеры:</span>${WZX.map((x, i) => `<button class="btn" style="padding:6px 11px" onclick="wzEx(${i})">${x[0]}</button>`).join('')}</div>
+      <textarea id="wzText" style="min-height:140px" oninput="wzCheck()" placeholder="О чём ролики, какой длины, что должно быть в кадре, куда и когда публиковать, показывать ли тебе перед выходом"></textarea>
+      <div id="wzHint" class="row" style="gap:6px;margin-top:8px"></div>
+      <div class="muted" style="margin-top:6px">Цех соберётся ровно по описанию: назовёшь только Instagram — будет только Instagram, попросишь только нарезки — лишних этапов не будет. Есть задание от заказчика — вставь его целиком, вместе с условиями и выплатами.</div>
+      ${exBox()}
+      <details style="margin-top:12px"><summary style="cursor:pointer"><b>2. Взять за основу готовый шаблон (необязательно)</b></summary>
+      <div class="grid" style="margin-top:8px">${Object.entries(S.templates).map(([k, t]) => `<div class="card click tpl" data-k="${k}" onclick="pickTpl('${k}')"><b>${esc(t.emoji)} ${esc(t.name)}</b><div class="muted">${esc(t.about)}</div></div>`).join('')}
+        </div><button class="btn" style="margin-top:10px" onclick="useTpl()">Взять шаблон без описания</button></details>
+      <div class="row" style="margin-top:12px"><button class="btn go" id="wzGo" onclick="designIt()">🧠 Собрать цех по описанию</button><span class="muted" id="wzMsg"></span></div></div>
     <div id="wzEdit"></div>`;
   TPL = '';
 }
@@ -1635,8 +1731,10 @@ async function useTpl(){ if (!TPL) { toast('Выбери шаблон'); return;
 async function designIt(){
   const text = $('#wzText').value.trim();
   if (text.length < 15) { toast('Опиши подробнее — хотя бы пару предложений'); return; }
+  if (/ИМЯ_КАНАЛА|ІМʼЯ_КАНАЛУ/.test(text)) { toast('Впиши имя канала вместо «ИМЯ_КАНАЛА»'); $('#wzText').focus(); return; }
+  if (EX.busy) { toast('Пример ещё загружается'); return; }
   $('#wzGo').disabled = true; $('#wzMsg').textContent = '🧠 Архитектор продумывает цех… (1–3 минуты)';
-  const { job } = await post('/api/ws/design', { text, base: TPL });
+  const { job } = await post('/api/ws/design', { text, base: TPL, ex: exId() });
   const t0 = Date.now();
   const tick = async () => {
     const r = await api('/api/ws/design?job=' + job);
@@ -1653,9 +1751,9 @@ function showDraft(d, missing){
   d.stages = (d.stages || []).map(s => Object.assign({ type: 'ai', approve: false, emoji: '⚙' }, s));
   $('#wzEdit').innerHTML = `<div class="card" style="margin-top:12px"><h2 style="margin-top:0">3. Проверь и поправь</h2>
     ${missing.length ? `<div class="card" style="background:var(--card2);margin-bottom:10px"><b>Не хватает на складе:</b>${missing.map(m => `<div class="muted">• ${esc(m.name)} — ${esc(m.why || '')}</div>`).join('')}<div class="muted">Цех будет работать без них; их можно поставить на <a href="#tools" target="_blank">🧰 Складе</a> — после установки сотрудники начнут ими пользоваться сами.</div></div>` : ''}
-    ${(d.does || []).length || (d.skips || []).length || (d.banners || []).length ? `<div class="card" style="margin-bottom:12px;background:var(--card2)">
+    ${[d.does, d.skips, d.banners, d.install, d.sources].some(x => (x || []).length) || d.payout && d.payout.tiers || d.look ? `<div class="card" style="margin-bottom:12px;background:var(--card2)">
       ${(d.does || []).length ? `<b>✅ Что будет делать цех</b>${d.does.map(x => `<div style="margin-top:3px">• ${esc(x)}</div>`).join('')}` : ''}
-      ${(d.skips || []).length ? `<div style="margin-top:10px"><b>🚫 Чего в нём нет</b>${d.skips.map(x => `<div class="muted" style="margin-top:3px">• ${esc(x)}</div>`).join('')}</div>` : ''}${banLines(d.banners)}
+      ${(d.skips || []).length ? `<div style="margin-top:10px"><b>🚫 Чего в нём нет</b>${d.skips.map(x => `<div class="muted" style="margin-top:3px">• ${esc(x)}</div>`).join('')}</div>` : ''}${planLines(d)}${banLines(d.banners)}${d.look ? '<div style="margin-top:8px">📸 Пример разобран — монтаж пойдёт по нему.</div>' : ''}${instLines(d.install)}
       <div class="muted" style="margin-top:8px">Что-то не так — допиши описание выше и собери ещё раз.</div></div>` : ''}
     ${wsForm(Object.assign({ publish: {} }, d), d.bible || '')}
     <div class="row" style="margin-top:14px"><button class="btn go" onclick="createWs()">🏭 Создать цех</button></div></div>`;
@@ -1664,6 +1762,7 @@ function showDraft(d, missing){
 async function createWs(){
   const f = readForm(); if (DRAFT && (DRAFT.banners || []).length) f.banners = DRAFT.banners;
   if (DRAFT && DRAFT.ideas_mode && !f.ideas_mode) f.ideas_mode = DRAFT.ideas_mode;
+  for (const k of ['payout', 'tools', 'sources', 'ex', 'look']) if (DRAFT && DRAFT[k]) f[k] = DRAFT[k];
   const r = await post('/api/ws/create', f); toast(r.msg);
   if (!r.id) return;
   if ((f.banners || []).some(b => b.need)) { BANSHOW = true; return go('ws/' + r.id + '/settings'); }

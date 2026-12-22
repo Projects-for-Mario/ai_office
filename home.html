@@ -544,7 +544,10 @@ function renderShops(ws, agents){
   SHOPS_SIG = sig;
   const items = [].concat((ws||[]).map(w => ({id: w.id, kind: "ws", data: w})),
                           (agents||[]).map(a => ({id: a.id, kind: "ag", data: a})));
-  if (!items.length){ box.innerHTML = '<div class="empty">Пока нет цехов. Создай первый кнопкой «Новый цех».</div>'; return; }
+  if (!items.length){ box.innerHTML = `<div class="empty" style="grid-column:1/-1;text-align:left;padding:22px"><b style="font-size:18px;color:var(--ink)">👋 Начни с первого цеха</b>
+    <div style="margin-top:6px">Цех — это команда ИИ-сотрудников, которая сама делает ролики одного вида: мультики, нарезки стримов, факты с голосом, рекламу.</div>
+    <div style="margin-top:12px;display:grid;gap:8px">${["Опиши своими словами, какие ролики хочешь. Есть готовые примеры — нажал и поправил.", "Посмотри, какие этапы предложит ИИ, и нажми «Создать цех».", "Войди в соцсети и запусти первый ролик — офис подскажет, что нажать."].map((x, i) => `<div style="display:flex;gap:10px"><b style="color:var(--ink)">${i + 1}</b><span>${x}</span></div>`).join("")}</div>
+    <button class="btn primary" style="margin-top:16px" onclick="location.href='/studio#new'">➕ Создать первый цех</button></div>`; return; }
   box.innerHTML = "";
   orderApply(items).forEach(it => box.appendChild(it.kind === "ws" ? wsCard(it.data, box) : agCard(it.data, box)));
 }

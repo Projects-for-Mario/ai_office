@@ -585,6 +585,10 @@ def builtin_tools() -> list[dict]:
         {"id": "download", "emoji": "⬇", "name": "Скачивание видео (yt-dlp)", "ok": any((TOOLS / "venv").rglob("yt_dlp/__init__.py")),
          "what": "скачать видео по ссылке (YouTube и др.) для нарезки/разбора — только то, что можно использовать",
          "how": f'"{sp}" -m yt_dlp -f "bv*[height<=1080]+ba/b" -o src.mp4 <ссылка>'},
+        {"id": "stream", "emoji": "🎮", "name": "Нарезка трансляций (Twitch, YouTube)", "ok": (TOOLS / "stream.py").exists() and any((TOOLS / "venv").rglob("yt_dlp/__init__.py")),
+         "what": "яркие моменты многочасовой записи стрима по крику, смеху, речи и клипам зрителей — без скачивания всей записи; скачать только нужные куски; найти вебку и собрать "
+                 "вертикальный ролик: лицо стримера сверху, игра снизу, крупные субтитры по словам",
+         "how": f'"{sp}" "{TOOLS / "stream.py"}" list | find | get | look | vert — по шагам, подробно: "{sp}" "{TOOLS / "stream.py"}" --help'},
         {"id": "web", "emoji": "🌐", "name": "Поиск в интернете", "ok": True,
          "what": "тренды, факты, референсы, проверка идей", "how": "инструменты WebSearch и WebFetch."},
         {"id": "skills", "emoji": "🧠", "name": "Навыки Claude Code на этом ПК", "ok": bool(_skills()),
@@ -730,7 +734,7 @@ ROUTE = {
     "toon": ("script art voice anim", "ЛЮБОЙ рисованный мультик — всегда вместо рисования кадров кодом"), "real3d": ("script art voice anim", "объёмный, реалистичный мультик"),
     "voice": ("voice anim cut", "вся речь в роликах"), "sound": ("voice anim cut", "музыка и звуки в ЛЮБОМ ролике вместо поиска чужих треков"), "voice_clone": ("voice", "нужен голос по образцу владельца или сильные эмоции"),
     "subs": ("anim cut pick", "субтитры и поиск моментов по речи"), "remotion": ("art anim cut", "титры, графика, субтитры со стилем, заставки"), "sculta": ("art", "3D-предмет или превью без видеокарты"),
-    "stock": ("art anim cut", "ролики о реальном мире, закадровый рассказ"), "download": ("idea pick cut", "в задании есть ссылка на видео"), "web": ("idea script pick", "факты, тренды, проверка"),
+    "stock": ("art anim cut", "ролики о реальном мире, закадровый рассказ"), "download": ("idea pick cut", "в задании есть ссылка на видео"), "stream": ("anim cut pick", "в задании запись трансляции или канал Twitch, видео длиннее часа"), "web": ("idea script pick", "факты, тренды, проверка"),
     "skills": ("idea script art voice anim cut pick", "нужна готовая методика"), "agency": ("idea script", "этап работает в роли специалиста"), "contentskills": ("anim cut", "шортс «говорящая голова» или нарезка с темой, эффектами и субтитрами"),
     "p5brush": ("art anim", "акварель, карандаш, «рисуется на глазах», живые фоны"), "hyperframes": ("anim cut", "ролик из текста: титры, инфографика, моушн-дизайн на HTML"), "remotion_skills": ("anim cut", "перед любой работой в Remotion — прочитай правила"),
     "video_effects": ("anim cut", "человек говорит в камеру: графика за спиной, виджеты вокруг головы"), "ffmpeg_skill": ("cut anim", "нарезка, кадрирование 9:16, громкость, экспорт под площадки"), "blender": ("art anim", "своя 3D-сцена, которой нет в film3d.py"),
@@ -894,7 +898,7 @@ def tool_test(tid: str) -> str:
 def copy_engines():
     """Движки студии (мультики, 3D, голоса, музыка) — из поставки в рабочую папку склада; Blender прописываем движку 3D."""
     TOOLS.mkdir(parents=True, exist_ok=True)
-    for n in ("toon", "film3d", "blend3d", "sound", "tts"):
+    for n in ("toon", "film3d", "blend3d", "sound", "tts", "stream"):
         try:
             src, dst = (BASE / "tools" / "g3" / f"{n}.src").read_text(encoding="utf-8"), TOOLS / f"{n}.py"
             if not dst.exists() or dst.read_text(encoding="utf-8") != src:
@@ -1025,7 +1029,7 @@ TEMPLATES = {
             dict(PUBLISH),
         ]},
     "clips": {
-        "name": "Нарезки длинных видео", "emoji": "✂", "icon": "✂", "about": "ССЫЛКА на длинное видео или слежка за каналом → лучшие моменты → вертикальные клипы с субтитрами",
+        "name": "Нарезки длинных видео", "emoji": "✂", "icon": "✂", "about": "Трансляции Twitch, подкасты, выпуски YouTube: ссылка или слежка за каналом → лучшие моменты → вертикальные клипы с субтитрами",
         "goal": "Вертикальные клипы с субтитрами из длинных видео (подкасты, интервью, стримы), на которые есть права.",
         "format": "9:16", "duration": "20–60 секунд", "auto_per_day": 0, "ideas_mode": "off", "inputs": {"links": True, "watch": True},
         "stages": [
@@ -1139,13 +1143,15 @@ def ws_create(data: dict) -> dict:
     w = ws_get(wid)
     if data.get("bible"):
         (ws_dir(wid) / "bible.md").write_text(str(data["bible"])[:20000], encoding="utf-8")
-    ws_update(wid, {k: data[k] for k in ("ideas_mode", "hero", "style_preset", "ai", "banners", "auto_wide", "duration_wide") if data.get(k) is not None})
+    ws_update(wid, {k: data[k] for k in ("ideas_mode", "hero", "style_preset", "ai", "banners", "auto_wide", "duration_wide", "payout", "tools", "sources", "ex", "look") if data.get(k) is not None})
     if (data.get("hero") or {}).get("img"):              # картинка героя от владельца — образец для эскиза
         hero_upload(wid, data["hero"]["img"])
     w = ws_get(wid)
     if hero_of(w)["on"]:
         threading.Thread(target=hero_sketch, args=(wid,), daemon=True).start()
     log(f"создан цех «{w['name']}» ({wid}), этапов {len(clean)}")
+    import sklad
+    sklad.for_shop(w)                                    # чего не хватает цеху — ставится сразу, пока владелец настраивает
     return w
 
 
@@ -1215,6 +1221,8 @@ def ws_update(wid: str, patch: dict) -> str:
             p["instagram_agent"] = re.sub(r"[^\w\-]", "", str(patch["publish"]["instagram_agent"]))[:40]   # "self" — свой аккаунт цеха
         if "hashtags" in patch["publish"]:
             p["hashtags"] = str(patch["publish"]["hashtags"])[:500]
+        if "must" in patch["publish"]:                # строка, которая обязана быть в каждом описании
+            p["must"] = re.sub(r"[ \t]+", " ", str(patch["publish"]["must"] or "")).strip()[:200]
         if "times" in patch["publish"]:
             t = patch["publish"]["times"]
             t = t if isinstance(t, list) else re.split(r"[,\s]+", str(t))
@@ -1259,7 +1267,21 @@ def ws_update(wid: str, patch: dict) -> str:
         banners.drop_unused(w)
     if "bible" in patch:
         (ws_dir(wid) / "bible.md").write_text(str(patch["bible"])[:20000], encoding="utf-8")
+    if "payout" in patch:                             # условия выплат за просмотры — офис следит за ними сам
+        import payouts
+        w["payout"] = payouts.clean(patch["payout"])
+    if isinstance(patch.get("tools"), list):
+        w["tools"] = [str(t) for t in patch["tools"] if re.fullmatch(r"\w{2,30}", str(t))][:20]
+    if isinstance(patch.get("sources"), list):        # каналы, названные в описании: следим сразу, проверка — в фоне
+        import streams
+        streams.put(w, patch["sources"])
     ws_save(w)
+    if patch.get("ex"):                               # образец владельца: кадры и разбор остаются в цехе
+        import examples
+        examples.attach(w, str(patch["ex"]), str(patch.get("look") or ""))
+    if "stages" in patch or patch.get("style_preset"):
+        import sklad
+        sklad.for_shop(w)
     return "Сохранено"
 
 
@@ -1673,7 +1695,7 @@ def style_del(wid: str) -> str:
     d = style_dir(wid)
     if d.exists():
         shutil.rmtree(d, ignore_errors=True)
-    return "Эталон убран — цех рисует в своём стиле"
+    return "Образец убран — цех работает в своём стиле"
 
 
 def style_ref_process(wid: str, src: Path):
@@ -1699,13 +1721,38 @@ def style_ref_process(wid: str, src: Path):
                 t = max(0.2, dur * (i + 0.5) / n) if dur else i * 2
                 subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{t:.2f}", "-i", str(src), "-frames:v", "1",
                                 "-vf", "scale=720:-2", "-q:v", "3", str(d / f"ref_{i + 1:02d}.jpg")], capture_output=True, creationflags=NOWIN)
+        try:
+            src.unlink()                      # исходник не храним — кадров и руководства достаточно
+        except OSError:
+            pass
+        style_ref_read(wid)
+    except Exception as e:
+        wj(d / "state.json", {"busy": False, "msg": f"⚠️ {str(e)[:200]}"})
+
+
+def style_ref_read(wid: str):
+    """Кадры образца → style.md: для мультиков — отрисовка и анимация, для остальных цехов — монтаж и подача."""
+    d = style_dir(wid)
+    try:
         frames = sorted(d.glob("ref_*.jpg"))
         if not frames:
             wj(d / "state.json", {"busy": False, "msg": "⚠️ не получилось взять кадры из файла"})
             return
         w = ws_get(wid)
         lst = "\n".join(f"- {f}" for f in frames)
-        prompt = f"""Ты — арт-директор анимационной студии. Владелец цеха «{w['name']}» прислал ЭТАЛОН качества:
+        import examples
+        prompt = f"""Ты — режиссёр монтажа. Владелец цеха «{w['name']}» прислал ОБРАЗЕЦ: так должны выглядеть ролики цеха. Открой и внимательно рассмотри все кадры:
+{lst}
+Цель цеха: {w.get('goal') or '—'}
+Напиши в {d / 'style.md'} {i18n.answer()} руководство для монтажёра — конкретно и измеримо, в долях кадра, без общих слов:
+1. Раскладка: что где стоит (лицо, действие, фон), какую долю высоты занимает, рамки, размытый фон.
+2. Заголовок и подписи: есть ли, где, размер, цвет букв и подложки HEX, регистр.
+3. Субтитры: место по высоте, сколько слов сразу, размер, цвет обычных и выделенных слов, обводка, регистр.
+4. Крупность, темп и смена планов, наезды, эффекты — если это видно по кадрам.
+5. Если цех режет трансляции через stream.py — готовые ключи команды vert, повторяющие образец: --cam-at top|bottom, --cam-h 0.36, --title "…" --title-bg FF3B30 --title-color FFFFFF, --sub-y 0.67, --sub-size 78, --sub-color FFE500, --sub-words 3, --sub-case upper|asis.
+6. Чек-лист из 6–8 пунктов, по которому монтажёр сравнит свой кадр с образцом.
+Чего на кадрах не видно — не придумывай. {examples.COPY}
+Ответь одной строкой: подача в двух словах.""" if not _is_cartoon(w) else f"""Ты — арт-директор анимационной студии. Владелец цеха «{w['name']}» прислал ЭТАЛОН качества:
 так должны выглядеть мультики цеха (тема роликов не важна — важны отрисовка, анимация и подача). Открой и внимательно
 рассмотри все кадры:
 {lst}
@@ -1724,13 +1771,9 @@ Blender 2.5D) смогут повторить ЭТОТ уровень. Конк�
 Ответь одной строкой: стиль в двух словах."""
         O["_claude"](prompt, ["Read", "Write"], d, 900, light=False)
         ok = (d / "style.md").exists()
-        wj(d / "state.json", {"busy": False, "msg": "✅ эталон разобран — цех рисует по нему" if ok else "⚠️ разбор не получился — загрузи ещё раз"})
+        wj(d / "state.json", {"busy": False, "msg": "✅ образец разобран — цех работает по нему" if ok else "⚠️ разбор не получился — загрузи ещё раз"})
         if ok:
-            log(f"{w['name']}: эталон качества разобран — {len(frames)} кадров, руководство style.md")
-        try:
-            src.unlink()                      # исходник не храним — кадров и руководства достаточно
-        except Exception:
-            pass
+            log(f"{w['name']}: образец разобран — {len(frames)} кадров, руководство style.md")
     except Exception as e:
         wj(d / "state.json", {"busy": False, "msg": f"⚠️ {str(e)[:200]}"})
 
@@ -1741,6 +1784,14 @@ def style_prompt(w: dict) -> str:
     if not g.exists():
         return ""
     frames = sorted(d.glob("ref_*.jpg"))
+    if not _is_cartoon(w):
+        import examples
+        return f"""
+# ОБРАЗЕЦ ВЛАДЕЛЬЦА — ролики должны быть похожи на него раскладкой, субтитрами, заголовками и темпом
+Перед монтажом открой кадры образца, после — поставь рядом свой кадр и сравни: {', '.join(str(f) for f in frames[:8])}
+{examples.COPY}
+{g.read_text(encoding='utf-8')[:6000]}
+"""
     return f"""
 # ЭТАЛОН КАЧЕСТВА ВЛАДЕЛЬЦА — рисуй и анимируй на этом уровне (тема роликов своя, стиль — как у эталона)
 Перед работой открой 3–4 кадра эталона и сравни с ними свой результат: {', '.join(str(f) for f in frames[:12])}
@@ -2245,6 +2296,8 @@ think love tired disgust shy dead — у соседних реплик одно�
 
 def build_prompt(w: dict, it: dict, si: int) -> str:
     import adbanner as banners
+    import payouts
+    import streams
     s = w["stages"][si]
     d = item_dir(w["id"], it["id"])
     try:
@@ -2264,7 +2317,7 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 
 # Цех
 Цель: {w.get('goal') or '—'}
-Стиль и правила: {w.get('style') or '—'}
+Стиль и правила: {w.get('style') or '—'}{payouts.prompt(w)}
 Формат: {fmt(w)}, длительность: {w.get('duration') or 'на твоё усмотрение'}, язык роликов: {lang_code(w)}
 {lang_prompt(w)}
 # Библия цеха (персонажи, стиль, постоянные правила)
@@ -2294,7 +2347,7 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 {('# ПРОШЛАЯ ПОПЫТКА ЭТОГО ЭТАПА НЕ ПРИНЯТА — причина (исправь именно это, готовые файлы не переделывай зря):' + chr(10) + str(it.get('last_fail'))[-1500:] + chr(10)) if it.get('last_fail') else ''}
 # Твоя задача на этом этапе
 {fit_size(s['do'] or s['name'], fmt(w))}
-{nets_prompt(w, si)}{banners.prompt(w, si)}Следующий этап: «{nxt}» — оставь ему всё нужное в файлах.
+{streams.prompt(w, it, si)}{nets_prompt(w, si)}{banners.prompt(w, si)}Следующий этап: «{nxt}» — оставь ему всё нужное в файлах.
 
 # Склад инструментов на этом ПК (Windows) — подобрано под твой этап, всё проверено и работает. Бери готовое, а не пиши своё с нуля
 {fit_size(tools_text(stage_kind(s) or ('cut' if stage_needs_video(w, si) else '')), fmt(w)).replace(fmt(w) + "/1:1", "9:16/16:9/1:1")}
@@ -3050,7 +3103,7 @@ NET_TAGS = {"tiktok": 5, "instagram": 5, "youtube": 8}          # TikTok и Inst
 NET_LEN = {"tiktok": 1900, "instagram": 2000, "youtube": 4500}
 
 
-def net_text(plat: str, pj: dict, title: str, own_tags: str = "", wide: bool = False) -> tuple[str, str]:
+def net_text(plat: str, pj: dict, title: str, own_tags: str = "", wide: bool = False, must: str = "") -> tuple[str, str]:
     """(текст, хэштеги) для одной соцсети. Есть текст, написанный под неё, — берём его; нет — собираем из общего описания.
     В обоих случаях убираем хэштеги из текста, повтор названия и слова про чужие соцсети."""
     mine = (pj.get("nets") or {}).get(plat) if isinstance(pj.get("nets"), dict) else None
@@ -3080,7 +3133,10 @@ def net_text(plat: str, pj: dict, title: str, own_tags: str = "", wide: bool = F
     own, topic = ok(own_tags), ok(line(mine.get("hashtags")), "" if mine.get("hashtags") else line(pj.get("hashtags")))
     lim = NET_TAGS[plat]
     tags = topic[:lim] if mine and pj.get("_owner") else clean_tags(" ".join(own[:lim // 2 + 1]), " ".join(topic), " ".join(own), limit=lim)
-    return text[:NET_LEN[plat]].strip(), " ".join(tags)
+    text = text[:NET_LEN[plat]].strip()
+    if must and key(must) not in key(text) and not (mine and pj.get("_owner")):      # обязательная строка цеха; текст, который владелец правил сам, не трогаем
+        text = f"{text[:NET_LEN[plat] - len(must) - 2].strip()}\n\n{must}".strip()
+    return text, " ".join(tags)
 
 
 def publish_meta(w: dict, it: dict, n: int) -> dict:
@@ -3091,7 +3147,7 @@ def publish_meta(w: dict, it: dict, n: int) -> dict:
     pj = dict(pj if isinstance(pj, dict) else {}, _owner=bool(it.get("desc_owner")))
     title = re.sub(r"\s*#\w+", "", str(pj.get("title") or it.get("title") or w["name"])).replace("<", "‹").replace(">", "›").strip()[:95]
     own = (w.get("publish") or {}).get("hashtags") or ""
-    nets = {k: net_text(k, pj, title, own, fmt(w, it) == "16:9") for k in NET_NAME}
+    nets = {k: net_text(k, pj, title, own, fmt(w, it) == "16:9", (w.get("publish") or {}).get("must") or "") for k in NET_NAME}
     both = {k: f"{t}\n\n{h}".strip() for k, (t, h) in nets.items()}
     return {"title": title, "description": both["youtube"], "tags": [t.lstrip("#") for t in nets["youtube"][1].split()],
             "caption": both["instagram"], "tiktok": both["tiktok"], "nets": nets,
@@ -3478,6 +3534,7 @@ def tick():
                 threading.Thread(target=ideas_generate, args=(w["id"],), daemon=True).start()
                 break
     queue.sort(key=lambda x: (*(-v for v in x[0]), x[1]))
+    import sklad
     slots = max(0, par - working)
     free = free_mem_mb()
     if free and free < 900 and working > 0:        # мало свободной памяти и что-то уже делается — новое не начинаем
@@ -3493,6 +3550,8 @@ def tick():
         heavy = style_engine(wi) in ("blender", "real") and bool(
             re.search(r"анимац|монтаж|сцен|рисуй|render|blender|рендер", (s.get("name", "") + " " + s.get("do", "")).lower()))
         if is_real(wi) and stage_kind(s) in ("art", "anim") and not blender_exe() and wait_blender(w):
+            continue
+        if sklad.wait(wi, s):                           # нужный инструмент ещё ставится — начнём сразу после установки
             continue
         if heavy and free and free < 1200:          # объёмный 3D-рендер требует памяти — иначе процесс убьёт нехватка ОЗУ
             it["mem_waits"] = it.get("mem_waits", 0) + 1
@@ -3529,29 +3588,8 @@ def wait_blender(w: dict) -> bool:
 
 
 def ws_watch_add(wid: str, url: str) -> str:
-    url = (url or "").strip()
-    if not url.startswith("http"):
-        return "Вставь ссылку на канал YouTube (youtube.com/@…)"
-    yl = O.get("_yt_list")
-    if not yl:
-        return "Отслеживание недоступно"
-    try:
-        vids = yl(url)
-    except Exception as e:
-        return f"Не получилось открыть канал: {str(e)[:120]}"
-    if not vids:
-        return "Не получилось открыть канал на YouTube — проверь ссылку"
-    with LOCK:
-        w = ws_get(wid)
-        if not w:
-            return "Нет такого цеха"
-        w.setdefault("watch", [])
-        if any(x.get("url") == url for x in w["watch"]):
-            return "Этот канал уже отслеживается"
-        w["watch"].append({"url": url, "seen": [v["id"] for v in vids], "added": now(), "checked": now()})
-        ws_save(w)
-    log(f"цех {wid}: слежу за каналом {url} — новые выпуски пойдут в нарезки")
-    return "Слежу за каналом: каждый новый выпуск цех сам нарежет и опубликует"
+    import streams
+    return streams.add(wid, url)
 
 
 def ws_watch_del(wid: str, url: str) -> str:
@@ -3564,41 +3602,13 @@ def ws_watch_del(wid: str, url: str) -> str:
     return "Канал убран из отслеживания"
 
 
-_WATCH_LAST: dict[str, float] = {}
-
-
 def watch_tick():
-    """Раз в ~3 часа проверяет отслеживаемые каналы цехов: новый выпуск → новый ролик в цехе (по ссылке)."""
-    yl = O.get("_yt_list")
-    if not yl:
-        return
-    now_t = time.time()
+    """Отслеживаемые каналы цехов: новый выпуск или законченная трансляция → новый ролик в цехе (по ссылке)."""
+    import streams
     with LOCK:
-        jobs = [(w["id"], list(w.get("watch") or [])) for w in ws_list() if w.get("watch")]
+        jobs = [(w["id"], list(w.get("watch") or [])) for w in ws_list() if w.get("watch") and w.get("active", True)]
     for wid, watch in jobs:
-        if now_t - _WATCH_LAST.get(wid, 0) < 3 * 3600:
-            continue
-        _WATCH_LAST[wid] = now_t
-        for ch in watch:
-            try:
-                vids = yl(ch["url"])              # подпроцесс yt-dlp — вне LOCK
-            except Exception as e:
-                log(f"цех {wid}: канал {ch.get('url')}: {str(e)[:100]}")
-                continue
-            seen = set(ch.get("seen") or [])
-            new = [v for v in vids if v["id"] not in seen]
-            with LOCK:
-                for v in reversed(new[:2]):       # не больше двух выпусков за раз
-                    vurl = f"https://www.youtube.com/watch?v={v['id']}"
-                    action(wid, "", "new", f"Сделай нарезки из нового выпуска. Ссылка на видео:\n{vurl}")
-                    log(f"цех {wid}: новый выпуск «{(v.get('title') or '')[:60]}» → в нарезки")
-                w2 = ws_get(wid)
-                if w2:
-                    for c2 in w2.get("watch", []):
-                        if c2.get("url") == ch["url"]:
-                            c2["seen"] = (list(seen | {v["id"] for v in vids}))[-200:]
-                            c2["checked"] = now()
-                    ws_save(w2)
+        streams.check(wid, watch)
 
 
 def loop():
@@ -3624,6 +3634,11 @@ def loop():
             sklad.auto()
         except Exception:
             pass
+        try:
+            import payouts
+            payouts.tick()
+        except Exception as e:
+            log(f"выплаты: {str(e)[:150]}")
         if time.time() - STATE.get("clean_at", 0) > 1200:
             STATE["clean_at"] = time.time()
             try:
@@ -3906,11 +3921,11 @@ def file_path(wid: str, iid: str, rel: str) -> Path | None:
 
 # ======================================================================= ИИ-архитектор (мастер)
 
-def design(text: str, base: str = "", ws: str = "") -> str:
+def design(text: str, base: str = "", ws: str = "", ex: str = "") -> str:
     jid = uuid.uuid4().hex[:8]
     STATE["designs"][jid] = {"state": "working", "started": time.time()}
     w = ws_get(ws) if ws else None
-    threading.Thread(target=_redesign if w else _design, args=(jid, text, w if w else base), daemon=True).start()
+    threading.Thread(target=_redesign if w else _design, args=(jid, text, w if w else base, ex), daemon=True).start()
     return jid
 
 
@@ -3947,16 +3962,30 @@ _BANNER_DOC = """"banners" — баннеры и рекламные вставк
 в "do" о них не пиши. Правило: {"name":"коротко","kind":"insert"|"overlay","on":true, …}.
  insert — картинка или клип на весь экран МЕЖДУ фрагментами основного видео: "at":"middle" (в середине; "count": сколько раз, равномерно) | "every" ("every": каждые N секунд) |
  "start" | "end" | "time" ("sec": секунда); "dur": сколько секунд показывать (картинка — обычно 3–5; 0 — клип целиком); "sound": звук клипа.
- overlay — баннер ПОВЕРХ видео: "pos":"top"|"bottom"|"center"|"tl"|"tr"|"bl"|"br", "size": ширина в % кадра, "from": с какой секунды, "show": сколько секунд (0 — до конца).
+ overlay — баннер ПОВЕРХ видео: "pos":"top"|"bottom"|"center"|"tl"|"tr"|"bl"|"br"|"seam", "size": ширина в % кадра, "from": с какой секунды, "show": сколько секунд (0 — до конца).
  "text": если владелец назвал слова баннера, но не говорил про свою картинку или видео — офис сам нарисует табличку с этим текстом; иначе "" — файл владелец загрузит в настройках цеха.
- Числа, которых владелец не назвал, выбирай умеренно: одна вставка в середине, 4 секунды."""
+ Числа, которых владелец не назвал, выбирай умеренно: одна вставка в середине, 4 секунды.
+ Обязательная надпись в кадре (ник, ссылка на канал, «в видео должно быть указано …») — тоже overlay на весь ролик с этим текстом в "text": так она точно будет в каждом ролике.
+ В вертикальных нарезках стримов (вебка сверху, игра снизу) ставь её "pos":"seam", "size":50 — аккуратная подпись на стыке вебки и игры."""
+_TASK_DOC = """"publish.must" — строка, которая по словам владельца ОБЯЗАНА быть в описании каждого ролика («в описании указать „Twitch: ник“»), дословно; офис сам следит, чтобы она там была. Не требует — "".
+"publish.hashtags" — обязательные хэштеги владельца, все, как он их написал.
+"sources" — каналы Twitch или YouTube, которые владелец назвал как источник записей: полные ссылки (https://www.twitch.tv/ник, https://www.youtube.com/@имя). Офис сам следит за ними:
+ закончилась трансляция или вышел выпуск — цех сразу берёт запись в работу. Назван источник — "inputs.watch" и "inputs.links" true. Каналов не называл — [].
+"payout" — если владелец прислал задание с оплатой за просмотры: {"days": за сколько дней после публикации считают (нет срока — 0), "tiers":[{"views":50000,"pay":"1 800 UC"}, …] все пороги,
+ "to":"кому писать за выплатой, @ник","send":["что прислать", …]}. Офис сам следит за просмотрами и напомнит забрать выплату, ЭТАП ДЛЯ ЭТОГО НЕ НУЖЕН. Нет оплаты — null.
+"tools" — id инструментов склада, без которых этот цех не сможет работать (в том числе из списка «поставлю сам»); только нужные, обычно 2–6.
+ Запреты и условия задания (накрутка, перезаливы, чужие клипы, срок годности записи, что должно быть в кадре) запиши в "style" — их увидит каждый сотрудник."""
 
 
 def _strict(text: str, data: dict, cur: dict | None = None) -> dict:
     """ИИ-архитектор любит добавить от себя — оставляем ровно то, о чём сказал владелец."""
+    import payouts
+    import streams
     said, p = nets_said(text), data.get("publish") if isinstance(data.get("publish"), dict) else {}
     old = (cur or {}).get("publish") or {}
-    want, p = p, {k: v for k, v in p.items() if k in ("times", "hashtags", "only") and v}
+    want, p = p, {k: v for k, v in p.items() if k in ("times", "hashtags", "only", "must") and v}
+    if cur is None and p.get("must") and not all(x in text.lower() for x in re.findall(r"[\w@.]{4,}", str(p["must"]).lower())):      # строку владелец не диктовал
+        p.pop("must")
     for k in NET_RX:                               # площадку не назвали — она не появится и не пропадёт
         p[k] = bool(old.get(k)) if cur is not None and k not in said else bool(want.get(k)) and (cur is not None or said.get(k, False))
     if p["instagram"] and not old.get("instagram_agent"):
@@ -3970,26 +3999,59 @@ def _strict(text: str, data: dict, cur: dict | None = None) -> dict:
     data["banners"] = data["banners"] if isinstance(data.get("banners"), list) else [] if cur is None else None
     if data["banners"] is None:
         data.pop("banners")
+    src = [n["url"] for u in (data.get("sources") if isinstance(data.get("sources"), list) else []) if (n := streams.norm(str(u)))["kind"] in ("twitch", "youtube")
+           and n["name"].lstrip("@").lower() in text.lower()]                  # канал, которого в описании нет, архитектор выдумал
+    if not src and cur is None and (data.get("inputs") or {}).get("watch"):
+        src = streams.said(text)
+    data["sources"] = list(dict.fromkeys(src))[:5]
+    if data["sources"]:
+        data["inputs"] = {"links": True, "watch": True}
+    data["payout"] = payouts.clean(data.get("payout")) if re.search(r"\d", text) else {}
+    if cur is not None and not data["payout"]:
+        data.pop("payout")                                                     # не просили — условия выплат остаются как были
+    data["tools"] = [str(t) for t in data.get("tools") or [] if re.fullmatch(r"\w{2,30}", str(t))][:20] if isinstance(data.get("tools"), list) else []
+    if cur is not None and not data["tools"]:
+        data.pop("tools")
     for k in ("does", "skips", "changes", "missing"):
         data[k] = [x for x in data.get(k) or [] if x] if isinstance(data.get(k), list) else []
     return data
 
 
-def _redesign(jid: str, text: str, w: dict):
+def _with_plan(w: dict) -> dict:
+    """К ответу архитектора: что офис поставит со склада сразу после «Создать цех»"""
+    import sklad
+    w["install"] = [x for x in sklad.lack(w) if x["state"] != "ok"]
+    ids = {x["id"] for x in w["install"]}
+    w["missing"] = [m for m in w.get("missing") or [] if not (isinstance(m, dict) and str(m.get("name") or "").lower() in {i.lower() for i in ids})]
+    return w
+
+
+def _more_tools() -> str:
+    import sklad
+    t = sklad.more_text()
+    return f"""
+Этого на складе ещё нет, но офис поставит сам сразу при создании цеха — смело закладывай, если цеху нужно (id впиши в "tools", в "missing" не пиши):
+{t}
+""" if t else ""
+
+
+def _redesign(jid: str, text: str, w: dict, ex: str = ""):
     """Доработка уже существующего цеха по описанию владельца: меняем только то, о чём просят."""
     import adbanner as banners
-    keys = ("name", "emoji", "goal", "style", "format", "duration", "duration_wide", "lang", "auto_per_day", "auto_wide", "ideas_mode", "stages", "publish", "inputs", "banners")
+    import examples
+    keys = ("name", "emoji", "goal", "style", "format", "duration", "duration_wide", "lang", "auto_per_day", "auto_wide", "ideas_mode", "stages", "publish", "inputs", "banners", "payout", "tools")
     cur = {k: w.get(k) for k in keys}
     cur["format"] = "both" if w.get("both") else fmt(w)
     cur["publish"] = {k: v for k, v in (w.get("publish") or {}).items() if k != "instagram_agent"}
     cur["banners"] = [{k: v for k, v in b.items() if k not in ("where", "file", "video")} for b in banners.view(w)]
+    cur["sources"] = [c.get("url") for c in w.get("watch") or []]
     prompt = f"""Ты — архитектор ИИ-студии. У владельца уже работает цех (конвейер видео). Он хочет его доработать.
 Внеси ТОЛЬКО те изменения, о которых он просит (и то, что из них неизбежно следует) — остальное оставь как было,
 слово в слово. Ничего не «улучшай» заодно: лишний этап, площадка или правило — ошибка. У существующих этапов сохраняй поле "key",
 у существующих баннеров — "id". Новым этапам придумай новый key латиницей.
 Этапы выполняет ИИ (Claude Code) на ПК владельца, пользуясь ТОЛЬКО этим складом инструментов:
 {tools_text()}
-Нельзя: платные сервисы, которых нет на складе; чужой контент без прав; нейросетевое видео — анимацию делаем кодом.
+{_more_tools()}Нельзя: платные сервисы, которых нет на складе; чужой контент без прав; нейросетевое видео — анимацию делаем кодом.
 Если нужен инструмент, которого нет, — укажи его в "missing" (название и зачем). Последний этап — публикация (type "publish").
 
 Текущий цех (JSON):
@@ -3999,13 +4061,14 @@ def _redesign(jid: str, text: str, w: dict):
 {bible(w["id"])[:3000]}
 
 "inputs" — какие поля нужны владельцу в форме «Новый ролик»: {{"links": bool, "watch": bool}}. links — поле для ссылок
-на чужие видео (YouTube и др.), только если цех режет/обрабатывает видео по ссылкам; watch — слежка за YouTube-каналами
-(новый выпуск цех сам берёт в работу). Если цех работает с СОБСТВЕННЫМИ видео/фото владельца (он загружает файлы) или
+на чужие видео (YouTube и др.), только если цех режет/обрабатывает видео по ссылкам; watch — слежка за каналами Twitch и YouTube
+(закончилась трансляция или вышел выпуск — цех сам берёт в работу). Если цех работает с СОБСТВЕННЫМИ видео/фото владельца (он загружает файлы) или
 придумывает ролики сам — оба false. Файлы владелец может загрузить всегда.
 "ideas_mode": "auto" цех придумывает и делает сам, "approve" предлагает владельцу, "mine" только идеи владельца, "off" идеи не нужны (нарезки, обработка).
 {_FORMAT_DOC}
 {_BANNER_DOC}
-
+{_TASK_DOC}
+{examples.design_prompt(ex)}
 Что хочет владелец:
 {text[:4000]}
 
@@ -4013,21 +4076,26 @@ def _redesign(jid: str, text: str, w: dict):
 "bible" (полная, если меняешь; иначе не указывай), "missing":[{{"name","why"}}] и
 "changes": ["коротко {i18n.answer()}, что именно поменял — 1 строка на изменение"]."""
     try:
-        out = O["_claude"](prompt, ["WebSearch"], BASE, 600, light=False)
+        out = O["_claude"](prompt, ["WebSearch"] + (["Read"] if examples.frames(ex) else []), BASE, 600, light=False)
         data = O["_json_from"](out)
         if not isinstance(data, dict) or not data.get("stages"):
             raise ValueError("архитектор вернул пустой ответ — попробуй описать по‑другому")
-        data = {k: v for k, v in _strict(text, data, w).items() if k in keys + ("bible", "missing", "changes")}      # героя и стиль рисовки меняют отдельно
+        look = str(data.get("look") or "")[:6000] if examples.frames(ex) else ""
+        data = {k: v for k, v in _strict(text, data, w).items() if k in keys + ("bible", "missing", "changes", "sources")}      # героя и стиль рисовки меняют отдельно
         if "banners" in data:                      # показываем владельцу, что и куда встанет, и чего не хватает
             bs = banners.clean(data["banners"], w.get("banners"))
             data["banners"] = [dict(b, where=banners.where(b), need=not (b["file"] or b["text"])) for b in bs]
+        if look:
+            data.update(ex=ex, look=look)
+        data["install"] = _with_plan({**w, **data})["install"]
         STATE["designs"][jid] = {"state": "ok", "data": data}
     except Exception as e:
         STATE["designs"][jid] = {"state": "error", "msg": str(e)[:300]}
 
 
-def _design(jid: str, text: str, base: str):
+def _design(jid: str, text: str, base: str, ex: str = ""):
     import adbanner as banners
+    import examples
     tpl = TEMPLATES.get(base)
     toon = base == "cartoon" or bool(re.search(r"мульт(?!и-?(?:язы|медиа|форм))|анимац|анімац|аниме|аніме|cartoon|anime|pixar|пиксар|стикман|3d|3д", text.lower()))
     if tpl:
@@ -4053,6 +4121,7 @@ def _design(jid: str, text: str, base: str):
 - Этапов столько, сколько нужно работе, не больше: просит только нарезки — значит скачать/взять видео, выбрать моменты, нарезать; без идей, сценария, озвучки, персонажей.
   Просит обработать свои видео — без поиска тем. Не просит озвучку, субтитры, музыку, обложку «в стиле» — не обещай их в инструкциях.
 - Площадки — только названные. «Только в Инстаграм» — только instagram, и в целях, инструкциях, описаниях роликов ни слова про другие. Не названы — все false.
+- Владелец может прислать чужое задание целиком (объявление, конкурс, условия выплат). Тогда цех делает то, что нужно исполнителю этого задания: каждое требование должно найти своё место в цехе.
 - Не придумывай за владельца нишу, героев, частоту, время, хэштеги, стиль. Чего он не сказал и без чего можно работать — оставь пустым; коротко отметь в "skips".
 - Инструкции "do" пиши под ЭТОТ цех: его тема, длина, язык, тон, площадка, — а не общими словами.
 
@@ -4062,7 +4131,7 @@ def _design(jid: str, text: str, base: str):
 Этапы идут по порядку, у каждого — сотрудник (имя-должность), эмодзи и подробная инструкция «do» (что сделать, из каких файлов прошлых этапов,
 какие файлы оставить следующему; финальный этап монтажа делает final.mp4, cover.jpg и publish.json). Этапы выполняет ИИ (Claude Code) на ПК владельца, пользуясь ТОЛЬКО этим складом инструментов:
 {tools_text()}
-
+{_more_tools()}
 Нельзя: платные сервисы, которых нет на складе; чужой контент без прав; нейросетевое видео (нет такой видеокарты) — мультики делают движки со склада, графику и титры — Remotion.
 Если владельцу явно нужен инструмент, которого нет, — укажи его в "missing" (название и зачем), но цех спроектируй из того, что есть.
 "approve": true — после этапа ждать владельца. Сказал, где хочет проверять, — ровно там; просил публиковать без него — нигде; не говорил — один раз, на готовом видео.
@@ -4072,8 +4141,8 @@ def _design(jid: str, text: str, base: str):
 "auto_per_day" — сколько роликов в день цех начинает сам: число от владельца; не говорил о частоте — 0.
 "publish.times" — время выхода, если владелец назвал; иначе не указывай.
 "inputs" — какие поля нужны владельцу в форме «Новый ролик»: {{"links": bool, "watch": bool}}. links — поле для ссылок
-на чужие видео (YouTube и др.), только если цех режет/обрабатывает видео по ссылкам; watch — слежка за YouTube-каналами
-(новый выпуск цех сам берёт в работу), только если владелец этого хочет. Работает с СОБСТВЕННЫМИ видео/фото или придумывает ролики сам — оба false. Файлы владелец может загрузить всегда.
+на чужие видео (YouTube и др.), только если цех режет/обрабатывает видео по ссылкам; watch — слежка за каналами Twitch и YouTube
+(закончилась трансляция или вышел выпуск — цех сам берёт в работу), если владелец этого хочет или назвал канал, из которого делать нарезки. Работает с СОБСТВЕННЫМИ видео/фото или придумывает ролики сам — оба false. Файлы владелец может загрузить всегда.
 "ideas_mode" — откуда берутся идеи: "auto" (цех придумывает и делает сам), "approve" (агенты предлагают, владелец одобряет — если хочет контролировать темы),
 "mine" (только идеи владельца), "off" (идеи не нужны: нарезки, обработка готовых видео).
 "style" — постоянные правила стиля, "bible" — стартовая библия (персонажи, мир, тон) — только из того, что описал владелец.{cartoon}
@@ -4082,19 +4151,22 @@ def _design(jid: str, text: str, base: str):
 Речи нет или она уже есть в исходном видео — этапа озвучки быть не должно.
 {_FORMAT_DOC}
 {_BANNER_DOC}
+{_TASK_DOC}
 
 "lang" — язык роликов кодом: ru, uk (украинский), en… Владелец назвал язык — его; не назвал — "{i18n.ui_lang()}".
 Поля name, goal, style, bible, does, skips, названия этапов и сотрудников и "do" пиши {i18n.answer()}.
 
+{examples.design_prompt(ex)}
 # Описание владельца
 {text[:6000]}
 
 Перед ответом перечитай описание и проверь: всё ли из него есть в цехе и нет ли в цехе того, о чём владелец не говорил. Лишнее убери.
 Ответь ТОЛЬКО JSON: {{"name","emoji","goal","style","format","duration","duration_wide","lang","auto_per_day","auto_wide","inputs","ideas_mode","hero","stages":[…],
-"style_preset","bible","banners":[…],"missing":[{{"name","why"}}],"publish":{{"tiktok":bool,"youtube":bool,"instagram":bool,"only":{{}},"times":["HH:MM"],"hashtags"}},
+"style_preset","bible","banners":[…],"missing":[{{"name","why"}}],"publish":{{"tiktok":bool,"youtube":bool,"instagram":bool,"only":{{}},"times":["HH:MM"],"hashtags","must"}},
+"sources":[…],"payout":{{…}}|null,"tools":["id"],
 "does":["что цех будет делать — короткими строками, словами владельца"],"skips":["чего в цехе нет, потому что об этом не просили, или что осталось уточнить — до 4 строк"]}}"""
     try:
-        out = O["_claude"](prompt, ["WebSearch"], BASE, 600, light=False)
+        out = O["_claude"](prompt, ["WebSearch"] + (["Read"] if examples.frames(ex) else []), BASE, 600, light=False)
         data = O["_json_from"](out)
         if not isinstance(data, dict) or not data.get("stages"):
             raise ValueError("архитектор вернул пустой ответ — попробуй описать по‑другому")
@@ -4103,7 +4175,9 @@ def _design(jid: str, text: str, base: str):
             data.pop("style_preset", None)
             data["hero"] = {"on": False}
         data["banners"] = [dict(b, where=banners.where(b), need=not b["text"]) for b in banners.clean(data["banners"])]
-        STATE["designs"][jid] = {"state": "ok", "data": data}
+        data["look"] = str(data.get("look") or "")[:6000] if examples.frames(ex) else ""
+        data["ex"] = ex if data["look"] or examples.frames(ex) else ""
+        STATE["designs"][jid] = {"state": "ok", "data": _with_plan(data)}
     except Exception as e:
         STATE["designs"][jid] = {"state": "error", "msg": str(e)[:300]}
 
@@ -4135,7 +4209,9 @@ def tool_add_github(url: str, note: str = "") -> str:
 # ======================================================================= сводка для страниц
 
 def summary() -> dict:
-    out = []
+    import payouts
+    import sklad
+    out, tools = [], tools_all()
     for w in ws_list():
         its = items(w["id"])
         per_stage = [0] * len(w["stages"])
@@ -4150,14 +4226,14 @@ def summary() -> dict:
             "working": len(cur), "per_stage": per_stage},
             working=[{"id": i["id"], "stage": i["stage"], "title": i.get("title", "")} for i in cur],
             bible_size=len(bible(w["id"])), style_now=style_preset_of(w)["id"] if _is_cartoon(w) else "",
-            chan=O["chan_of"](w)))
+            chan=O["chan_of"](w), lack=sklad.lack(w, tools), pay=payouts.view(w)))
     agents = []
     for a in _agents():
         agents.append({"id": a["id"], "name": a["name"], "type": a.get("type"), "instagram": a.get("instagram", "")})
     return {"workshops": out, "agents": agents, "owner": (O["BASE"] / "license_private.key").exists(),
             "personas": [{"id": a["id"], "name": a["name"], "emoji": a["emoji"]} for a in agency_index()], "templates": {k: {x: v[x] for x in ("name", "emoji", "about")}
                                                               for k, v in TEMPLATES.items()},
-            "setup": STATE["setup"], "msg": STATE["msg"], "tools": tools_all(),
+            "setup": STATE["setup"], "msg": STATE["msg"], "tools": tools,
             "install": STATE.get("install", ""), "tooltest": STATE.get("tooltest", ""),
             "first_run": not out and not agents}
 

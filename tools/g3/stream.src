@@ -10,6 +10,8 @@
     stream.py vert clip_1.mp4 --cam A|x,y,w,h|none [--game x,y,w,h] [--gx 0.5] [--subs auto|subs.json] [--label "twitch.tv/имя"]
                    [--cut 2.5-41] [--lang ru] --out final.mp4 [--cover cover.jpg] [--at 12]
         вертикальный ролик 1080x1920: вебка сверху, игра снизу; без вебки — весь кадр на размытом фоне
+        под образец владельца: --cam-at top|bottom, --cam-h 0.36 (доля высоты под вебку), --title "заголовок сверху" --title-bg FFFFFF --title-color 0F0F14 (цвет плашки и букв),
+        --sub-y 0.67 (где субтитры, доля высоты), --sub-size 78, --sub-color FFE500 (цвет звучащего слова), --sub-words 3, --sub-case upper|asis
 
 moments.json — [{"start": 5025, "end": 5070, "title": "…"}, …], время — секунды от начала записи или «1:23:45».
 Последняя строка вывода — JSON."""
@@ -414,13 +416,15 @@ def words_of(src: str, clip: Path, lang) -> list[tuple[float, float, str]]:
     return [(w["s"], w["e"], w["w"]) for s in (d.get("segments") if isinstance(d, dict) else d) or [] for w in s.get("words") or [] if w["w"]]
 
 
-def ass(words, f: Path, y: int, off: float, dur: float):
-    """Слова крупно, по 1–3 на экране, звучащее — жёлтым"""
+def ass(words, f: Path, y: int, off: float, dur: float, size_=78, color="FFE500", per=3, upper=True):
+    """Слова крупно, по нескольку на экране, звучащее — цветом"""
+    hot = r"{\c&H00" + color[4:6] + color[2:4] + color[0:2] + "&}"
+    up = (lambda x: x.upper()) if upper else (lambda x: x)      # noqa: E731
     t = lambda x: f"{int(x // 3600)}:{int(x % 3600 // 60):02d}:{x % 60:05.2f}"      # noqa: E731
     ws = [(max(0, s - off), min(dur, e - off), re.sub(r"[{}\\]", "", w)) for s, e, w in words if e - off > 0.05 and s - off < dur]
     grp, cur = [], []
     for w in ws:
-        if cur and (len(cur) >= 3 or w[0] - cur[-1][1] > 0.6 or sum(len(z[2]) for z in cur) + len(w[2]) > 18 or re.search(r"[.!?…]$", cur[-1][2])):
+        if cur and (len(cur) >= per or w[0] - cur[-1][1] > 0.6 or sum(len(z[2]) for z in cur) + len(w[2]) > 6 * max(3, per) or re.search(r"[.!?…]$", cur[-1][2])):
             grp.append(cur)
             cur = []
         cur.append(w)
@@ -431,25 +435,28 @@ def ass(words, f: Path, y: int, off: float, dur: float):
         for i, w in enumerate(g):
             a, b = w[0], g[i + 1][0] if i + 1 < len(g) else stop
             if b - a > 0.02:
-                ln.append(f"Dialogue: 0,{t(a)},{t(b)},S,,0,0,0,," + " ".join((r"{\c&H00E5FF&}" + z[2].upper() + r"{\c&HFFFFFF&}") if j == i else z[2].upper() for j, z in enumerate(g)))
+                ln.append(f"Dialogue: 0,{t(a)},{t(b)},S,,0,0,0,," + " ".join((hot + up(z[2]) + r"{\c&HFFFFFF&}") if j == i else up(z[2]) for j, z in enumerate(g)))
     f.write_text("[Script Info]\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 0\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, Outline, Shadow, Alignment, MarginL, MarginR, MarginV\n"
-                 f"Style: S,Arial Black,78,&H00FFFFFF,&H00101010,&H80000000,-1,7,2,8,70,150,{y}\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n" + "\n".join(ln) + "\n", encoding="utf-8")
+                 f"Style: S,Arial Black,{size_},&H00FFFFFF,&H00101010,&H80000000,-1,7,2,8,70,150,{y}\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n" + "\n".join(ln) + "\n", encoding="utf-8")
     return len(ln)
 
 
-def plate(text: str, out: Path):
+def plate(text: str, out: Path, n=46, dark=True, bg="FFFFFF", fg="0F0F14"):
     from PIL import Image, ImageDraw, ImageFont
     p = next((x for x in FONTS if Path(x).exists()), None)
-    n = 46
+    if len(text) > 26 and n > 46:                  # заголовок в две строки, ровно посередине
+        k = min((i for i, x in enumerate(text) if x == " "), key=lambda i: abs(i - len(text) / 2), default=0)
+        text = text[:k] + "\n" + text[k + 1:] if k else text
     while True:
         ft = ImageFont.truetype(p, n) if p else ImageFont.load_default(n)
-        x0, y0, x1, y1 = ft.getbbox(text)
-        if x1 - x0 < 820 or n < 22:
+        x0, y0, x1, y1 = ImageDraw.Draw(Image.new("L", (8, 8))).multiline_textbbox((0, 0), text, font=ft, align="center", spacing=10)
+        x0, y0, x1, y1 = math.floor(x0), math.floor(y0), math.ceil(x1), math.ceil(y1)
+        if x1 - x0 < 860 or n < 22:
             break
         n -= 3
     im = Image.new("RGBA", (x1 - x0 + 64, y1 - y0 + 40), (0, 0, 0, 0))
-    ImageDraw.Draw(im).rounded_rectangle([0, 0, im.width - 1, im.height - 1], radius=im.height // 2, fill=(18, 18, 24, 235), outline=(255, 255, 255, 230), width=3)
-    ImageDraw.Draw(im).text((32 - x0, 20 - y0), text, font=ft, fill=(255, 255, 255, 255))
+    ImageDraw.Draw(im).rounded_rectangle([0, 0, im.width - 1, im.height - 1], radius=min(im.height // 2, 44), fill=(18, 18, 24, 235) if dark else (*bytes.fromhex(bg), 248), outline=(255, 255, 255, 230) if dark else None, width=3)
+    ImageDraw.Draw(im).multiline_text((32 - x0, 20 - y0), text, font=ft, align="center", spacing=10, fill=(255, 255, 255, 255) if dark else (*bytes.fromhex(fg), 255))
     im.save(out)
 
 
@@ -461,7 +468,10 @@ def box(v: str, clip: Path, w: int, h: int):
             done(ok=False, msg=f"рамки {v} нет — сначала stream.py look {clip.name}")
     else:
         try:
-            v = [int(float(x)) for x in v.split(",")]
+            v = [float(x) for x in v.split(",")]
+            if len(v) == 4 and max(v) <= 1:              # рамка долями кадра
+                v = [v[0] * w, v[1] * h, v[2] * w, v[3] * h]
+            v = [int(x) for x in v]
         except ValueError:
             v = []
     if len(v) != 4 or v[2] < 40 or v[3] < 40 or v[0] < 0 or v[1] < 0 or v[0] + v[2] > w + 8 or v[1] + v[3] > h + 8:
@@ -484,33 +494,44 @@ def vert(a):
     if e - s < 2:
         done(ok=False, msg="кусок короче двух секунд")
     fl, extra = [], []
+    cam_h = round(1920 * min(0.6, max(0.2, a.cam_h)) / 2) * 2
+    seam = 0.0
     if a.cam != "none":
         cam = box(a.cam, f, w, h)
         if a.game:
             gm = box(a.game, f, w, h)
         else:
-            gw = min(w, round(h * 1080 / (1920 - CAM_H)))
+            gw = min(w, round(h * 1080 / (1920 - cam_h)))
             gm = (max(0, min(w - gw, round(w * a.gx - gw / 2))), 0, gw, h)
-        fl.append(f"[0:v]split[a][b];[a]{fill(*cam, 1080, CAM_H)}[c];[b]{fill(*gm, 1080, 1920 - CAM_H)}[g];[c][g]vstack[v0]")
-        y = 1290
+        fl.append(f"[0:v]split[a][b];[a]{fill(*cam, 1080, cam_h)}[c];[b]{fill(*gm, 1080, 1920 - cam_h)}[g];{'[c][g]' if a.cam_at == 'top' else '[g][c]'}vstack[v0]")
+        seam = (cam_h if a.cam_at == "top" else 1920 - cam_h) / 1920
+        y = 1290 if a.cam_at == "top" else 1920 - cam_h - 260
     else:
         gm = box(a.game, f, w, h) if a.game else (0, 0, w, h)
         ph = round(1080 * gm[3] / gm[2] / 2) * 2
         fl.append(f"[0:v]split[a][b];[a]{fill(*gm, 1080, 1920)},boxblur=24:3,eq=brightness=-0.12[bg];[b]crop={gm[2] // 2 * 2}:{gm[3] // 2 * 2}:{gm[0]}:{gm[1]},scale=1080:{min(ph, 1920)}:flags=lanczos,setsar=1[g];[bg][g]overlay=0:(H-h)*0.42[v0]")
         y = 1330
+    if a.sub_y:
+        y = round(1920 * min(0.9, max(0.05, a.sub_y)))
     v = "v0"
     if a.subs != "none":
         ws = words_of(a.subs, f, a.lang)
-        if ass(ws, Path("stream_subs.ass"), y, s, e - s):
+        if ass(ws, Path("stream_subs.ass"), y, s, e - s, max(40, min(130, a.sub_size)), a.sub_color if re.fullmatch(r"[0-9A-Fa-f]{6}", a.sub_color) else "FFE500", max(1, min(6, a.sub_words)), a.sub_case != "asis"):
             fl.append(f"[{v}]ass=stream_subs.ass[v1]")
             v = "v1"
         else:
             say("речи в куске нет — без субтитров")
     if a.label:
         plate(a.label, Path("stream_label.png"))
-        extra = ["-i", "stream_label.png"]
-        fl.append(f"[{v}][1:v]overlay=(W-w)/2:{CAM_H}-h/2[v2]" if a.cam != "none" else f"[{v}][1:v]overlay=(W-w)/2:H*0.10[v2]")
+        extra += ["-i", "stream_label.png"]
+        fl.append(f"[{v}][1:v]overlay=(W-w)/2:H*{seam or 0.13}-h/2[v2]")
         v = "v2"
+    if a.title:
+        hx = lambda v, d: v.lstrip("#") if re.fullmatch(r"#?[0-9A-Fa-f]{6}", v) else d      # noqa: E731
+        plate(a.title, Path("stream_title.png"), 64, False, hx(a.title_bg, "FFFFFF"), hx(a.title_color, "0F0F14"))
+        extra += ["-i", "stream_title.png"]
+        fl.append(f"[{v}][{len(extra) // 2}:v]overlay=(W-w)/2:H*{0.055 if seam else 0.17}[v3]")
+        v = "v3"
     fl.append(f"[{v}]fps={60 if fps > 45 else 30},format=yuv420p[out]")
     o = Path(a.out)
     r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{s:.3f}", "-t", f"{e - s:.3f}", "-i", str(f), *extra, "-filter_complex", ";".join(fl), "-map", "[out]", "-map", "0:a:0?", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
@@ -518,6 +539,11 @@ def vert(a):
     W, H, D, _ = size(o)
     if r.returncode or (W, H) != (1080, 1920):
         done(ok=False, msg="ролик не собрался: " + (r.stderr or "")[-300:])
+    try:                                             # где стык вебки и игры — туда офис ставит надпись с ником («Баннеры»)
+        sm = json.loads(Path("seam.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        sm = {}
+    Path("seam.json").write_text(json.dumps(dict(sm, **{o.name: round(seam or 0.13, 4)})), encoding="utf-8")
     if a.cover:
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(min(max(0, (a.at if a.at is not None else D / 2)), max(0, D - 0.2))), "-i", str(o), "-frames:v", "1", "-q:v", "2", a.cover], creationflags=NW)
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(o), "-vf", f"fps={8 / max(D, 1):.4f},scale=270:-2,tile=4x2", "-frames:v", "1", f"check_{o.stem}.jpg"], creationflags=NW)
@@ -529,6 +555,7 @@ c = p.add_subparsers(dest="cmd", required=True)
 q = c.add_parser("list")
 q.add_argument("url")
 q.add_argument("--n", type=int, default=5)
+q.add_argument("--seen", help="уже известные записи через запятую: у новых проверяем, не идёт ли эфир")
 q = c.add_parser("find")
 q.add_argument("url")
 q.add_argument("--n", type=int, default=14)
@@ -555,9 +582,22 @@ q.add_argument("--lang")
 q.add_argument("--out", default="final.mp4")
 q.add_argument("--cover")
 q.add_argument("--at", type=float)
+q.add_argument("--cam-h", type=float, default=CAM_H / 1920)
+q.add_argument("--cam-at", choices=("top", "bottom"), default="top")
+q.add_argument("--title", default="")
+q.add_argument("--title-bg", default="FFFFFF")
+q.add_argument("--title-color", default="0F0F14")
+q.add_argument("--sub-y", type=float)
+q.add_argument("--sub-size", type=int, default=78)
+q.add_argument("--sub-color", default="FFE500")
+q.add_argument("--sub-words", type=int, default=3)
+q.add_argument("--sub-case", choices=("upper", "asis"), default="upper")
 if __name__ == "__main__":
     a = p.parse_args()
     if a.cmd == "list":
         ch = channel(a.url) or done(ok=False, msg="нужна ссылка на канал twitch.tv/имя")
-        done(ok=True, videos=listing(ch, a.n))
+        vs = listing(ch, a.n)
+        if a.seen is not None and vs and vs[0]["id"] not in a.seen.split(","):      # эфир бывает только у самой новой записи
+            vs[0]["live"] = bool(info(vs[0]["url"], "--no-playlist").get("is_live"))
+        done(ok=True, videos=vs)
     {"find": find, "get": get, "look": look, "vert": vert}[a.cmd](a)

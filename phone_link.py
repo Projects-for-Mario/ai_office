@@ -264,10 +264,11 @@ def media_ok(t: str) -> bool:
 # ---------------------------------------------------------------- что может телефон
 WS_OPS = {"action", "ideas_gen", "idea_add", "idea_set", "pub_text", "pub_text_set", "pub_text_gen", "pub_titles", "pub_title_set", "cover_upload", "cover_gen",
           "cover_reset", "hero_set", "hero_sketch", "hero_approve", "hero_redraw", "hero_look_del", "idea_style", "idea_format", "hero_off", "hero_upload", "hero_pin", "voice_test", "voice_state",
-          "watch_add", "watch_del", "new_item", "more", "more_plan", "more_act", "banners", "banners_set", "banner_del", "banner_item", "design", "create", "update", "style_presets"}
+          "watch_add", "watch_del", "new_item", "more", "more_plan", "more_act", "banners", "banners_set", "banner_del", "banner_item", "design", "create", "update", "style_presets",
+          "watch_last", "payout", "ex_drop"}
 ACTS = {"first", "first_off", "pause", "resume", "new", "approve", "redo", "back", "restart", "retry", "skip", "pub_time", "publish_now", "ahead_now", "start", "stop",
         "delete", "ai", "brief", "format"}
-SLOW = {"pub_text_gen", "pub_titles", "cover_gen"}             # до пары минут — туннель столько не ждёт, доделываем в фоне
+SLOW = {"pub_text_gen", "pub_titles", "cover_gen", "watch_add", "watch_last"}             # до пары минут — туннель столько не ждёт, доделываем в фоне
 WAITING = ("review", "owner", "failed", "needs_login")
 UP_MAX = 95_000_000                              # через туннель больше 100 МБ за раз не проходит
 
@@ -424,12 +425,14 @@ def view_shop(ws: str) -> dict:
     keep = {k: w.get(k) for k in ("id", "name", "emoji", "goal", "style", "format", "duration", "both", "auto_per_day", "auto_wide", "duration_wide", "backlog", "active",
                                   "tg_notify", "publish", "inputs", "voices", "ai", "watch")}
     import adbanner
+    import payouts
     import repost
+    import sklad
     keep["banners"] = adbanner.view(w)
     keep.update(ideas_mode=w.get("ideas_mode") or "auto", style_preset=W.style_preset_of(w)["id"],
                 stages=w["stages"], cartoon=W._is_cartoon(w))
     return {"shop": _shop(w, W.items(ws)), "ws": keep, "items": _items(w), "more": repost.brief(ws), "ideas": W.ideas(ws)[-80:],
-            "hero": W.hero_state(w),
+            "hero": W.hero_state(w), "pay": payouts.view(w), "lack": [x for x in sklad.lack(w) if x["auto"]],
             "presets": [{k: p[k] for k in ("id", "emoji", "name", "desc", "engine")} for p in W.STYLE_PRESETS] if keep["cartoon"] else []}
 
 
@@ -661,13 +664,7 @@ class H(BaseHTTPRequestHandler):
         except ValueError:
             return {}
 
-    def _upload(self, u, n: int):
-        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
-        import adbanner
-        ban = q.get("banner", "")
-        dst = adbanner.upload_path(q.get("ws", ""), ban, q.get("name", "")) if ban else O["studio_ws"].item_upload_path(q.get("ws", ""), q.get("id", ""), q.get("name", "file.bin"))
-        if not dst or not 0 < n <= UP_MAX or not MEDIA.search(dst.name):
-            return self._drop({"ok": False, "msg": "Нужны фото, видео или звук до 95 МБ — файлы больше загрузи на ПК"}, 400)
+    def _save(self, dst: Path, n: int) -> bool:
         left = n
         try:
             with open(dst, "wb") as fh:
@@ -680,7 +677,24 @@ class H(BaseHTTPRequestHandler):
         finally:
             if left:
                 dst.unlink(missing_ok=True)
-        if left:
+        return not left
+
+    def _upload(self, u, n: int):
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        import adbanner
+        import examples
+        ban = q.get("banner", "")
+        if q.get("ex"):                          # пример «хочу похоже» для нового цеха
+            dst = examples.dst(q["ex"], q.get("name", ""))
+            if not dst or not 0 < n <= UP_MAX:
+                return self._drop({"ok": False, "msg": "Нужен скриншот или видео до 95 МБ"}, 400)
+            if not self._save(dst, n):
+                return self._drop({"ok": False, "msg": "Загрузка оборвалась"}, 400)
+            return self._json(examples.uploaded(q["ex"], dst))
+        dst = adbanner.upload_path(q.get("ws", ""), ban, q.get("name", "")) if ban else O["studio_ws"].item_upload_path(q.get("ws", ""), q.get("id", ""), q.get("name", "file.bin"))
+        if not dst or not 0 < n <= UP_MAX or not MEDIA.search(dst.name):
+            return self._drop({"ok": False, "msg": "Нужны фото, видео или звук до 95 МБ — файлы больше загрузи на ПК"}, 400)
+        if not self._save(dst, n):
             return self._drop({"ok": False, "msg": "Загрузка оборвалась"}, 400)
         self._json({"ok": True, "msg": adbanner.uploaded(q.get("ws", ""), ban, dst)} if ban else {"ok": True, "name": dst.name})
 

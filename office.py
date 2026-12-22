@@ -6143,6 +6143,11 @@ class Handler(BaseHTTPRequestHandler):
             if studio_ws.ws_get(wid_) and re.fullmatch(r"[\w\-. ]+", f_) and f_ in studio_ws.hero_files(wid_, st_):
                 return self._send_file(studio_ws.hero_dir(wid_, st_) / f_)
             self.send_error(404)
+        elif u.path == "/api/ws/ex":      # кадр примера до создания цеха
+            f_ = next((f for f in examples.frames(q.get("ex", [""])[0]) if f.name == q.get("f", [""])[0]), None)
+            if f_:
+                return self._send_file(f_)
+            self.send_error(404)
         elif u.path == "/api/ws/banner":
             f_ = banners.file(q.get("ws", [""])[0], q.get("f", [""])[0])
             if f_:
@@ -6177,6 +6182,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ws": w_, "bible": studio_ws.bible(w_["id"]) if w_ else "", "lessons": studio_ws.lessons(w_["id"]) if w_ else "",
                         "hero": studio_ws.hero_state(w_) if w_ else {}, "cartoon": studio_ws._is_cartoon(w_) if w_ else False,
                         "style": studio_ws.style_preset_of(w_)["id"] if w_ else "",
+                        "lack": sklad.lack(w_) if w_ else [], "payout": payouts.view(w_) if w_ else {},
                         "ideas": studio_ws.ideas(w_["id"]) if w_ else [],
                         "tt": login_status("tiktok", w_["id"])[1] if w_ else "",
                         "tt_ok": login_status("tiktok", w_["id"])[0] if w_ else False,
@@ -6396,6 +6402,26 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": False, "msg": "Загрузка оборвалась"}, 400)
             threading.Thread(target=studio_ws.style_ref_process, args=(wid_, dst), daemon=True).start()
             return self._json({"ok": True, "msg": "Эталон загружен — арт-директор разбирает стиль (пара минут)"})
+        if u.path == "/api/ws/ex_upload":       # пример «хочу похоже»: скриншот или ролик — потоком
+            q = urllib.parse.parse_qs(u.query)
+            n = int(self.headers.get("Content-Length") or 0)
+            dst = examples.dst(q.get("ex", [""])[0], q.get("name", [""])[0]) if 0 < n <= 500_000_000 else None
+            if not dst:
+                self.close_connection = True
+                return self._json({"ok": False, "msg": "Нужен скриншот (png, jpg, webp) или видео (mp4, mov) до 500 МБ"}, 400)
+            left = n
+            with open(dst, "wb") as fh:
+                while left > 0:
+                    chunk = self.rfile.read(min(1048576, left))
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+                    left -= len(chunk)
+            if left:
+                dst.unlink(missing_ok=True)
+                self.close_connection = True
+                return self._json({"ok": False, "msg": "Загрузка оборвалась"}, 400)
+            return self._json(examples.uploaded(q.get("ex", [""])[0], dst))
         if u.path == "/api/ws/banner_upload":   # картинка или видео баннера — потоком
             q = urllib.parse.parse_qs(u.query)
             n = int(self.headers.get("Content-Length") or 0)
@@ -8701,6 +8727,10 @@ import winicon  # noqa: E402
 import ahead  # noqa: E402
 import repost  # noqa: E402
 import adbanner as banners  # noqa: E402
+import examples  # noqa: E402
+import payouts  # noqa: E402
+import sklad  # noqa: E402
+import streams  # noqa: E402
 
 LICENSE = {"ok": None}
 
@@ -9247,10 +9277,16 @@ def ws_post(path: str, b: dict) -> dict:
             W.item_save(wid_, it)
             return {"id": it["id"]}
         if path == "design":
-            return {"job": W.design(b.get("text", ""), b.get("base", ""), b.get("ws", ""))}
+            return {"job": W.design(b.get("text", ""), b.get("base", ""), b.get("ws", ""), str(b.get("ex") or ""))}
+        if path == "ex_drop":           # убрать кадр примера, пока цех ещё не создан
+            return examples.drop(str(b.get("ex") or ""), str(b.get("name") or ""))
+        if path == "watch_last":        # «Нарезать последнюю»: не ждать новой трансляции
+            return {"msg": streams.last(b.get("ws", ""), b.get("url", ""))}
+        if path == "payout":            # выплаты за просмотры: забрал / вернуть / не следить
+            return {"msg": payouts.act(b.get("ws", ""), str(b.get("k") or ""), b.get("act", ""))}
         if path == "template":
             t = W.TEMPLATES.get(b.get("key", ""))
-            return {"data": t} if t else {"msg": "Нет такого шаблона"}
+            return {"data": W._with_plan(dict(t))} if t else {"msg": "Нет такого шаблона"}
         if path == "dist_build":
             bg(office_dist.dist_build, b.get("notes", ""))
             return {"msg": "Собираю чистую версию офиса (без паролей и личных данных)… статус — ниже через минуту"}

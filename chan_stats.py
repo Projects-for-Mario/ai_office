@@ -16,6 +16,7 @@ from pathlib import Path
 
 O: dict = {}
 EVERY = {"youtube": 4, "yt_studio": 12, "tiktok": 12, "instagram": 12}          # часов между обновлениями
+PAID = 4                                                       # цеху платят за просмотры — смотрим все площадки чаще
 AGAIN = 2                                                      # через сколько часов повторить, если не получилось
 NAMES = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram"}
 BUSY: set[str] = set()
@@ -260,10 +261,10 @@ def refresh(xid: str, net: str, kind: str = "ws"):
         BUSY.discard(key)
 
 
-def due(xid: str, net: str, kind: str = "ws") -> bool:
+def due(xid: str, net: str, kind: str = "ws", every: int = 0) -> bool:
     n = (load(kind, xid).get("nets") or {}).get(net) or {}
     try:
-        return dt.datetime.now() - dt.datetime.fromisoformat(n["tried"]) > dt.timedelta(hours=AGAIN if n.get("err") else EVERY[net])
+        return dt.datetime.now() - dt.datetime.fromisoformat(n["tried"]) > dt.timedelta(hours=AGAIN if n.get("err") else every or EVERY[net])
     except (KeyError, ValueError):
         return True
 
@@ -277,7 +278,7 @@ def loop(lane: tuple):
                 for w in O["studio_ws"].ws_list():
                     on = connected(w)
                     for net in on + (["yt_studio"] if "youtube" in on else []):
-                        if net in lane and due(w["id"], net):
+                        if net in lane and due(w["id"], net, every=PAID if (w.get("payout") or {}).get("on") else 0):
                             refresh(w["id"], net)
                 if "yt_studio" in lane:
                     for a in O["load_agents"]():

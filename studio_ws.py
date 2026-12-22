@@ -2880,8 +2880,9 @@ OFFLINE = False          # нет интернета — новые этапы �
 
 
 def rank(it: dict) -> tuple:
-    """Место в очереди, больше — раньше: сперва те, кого владелец поставил первыми (последний нажатый — самый первый)."""
-    return float(it.get("top") or 0), int(it.get("prio") or 0)
+    """Место в очереди, больше — раньше: сперва те, кого владелец поставил первыми (последний нажатый — самый первый),
+    затем начатые — чем ближе к концу, тем раньше: ролик доделывается, а не ждёт, пока начнутся все остальные."""
+    return float(it.get("top") or 0), int(it.get("stage") or 0), int(it.get("prio") or 0)
 
 
 def idea_rank(x: dict) -> tuple:
@@ -2914,7 +2915,8 @@ def tick():
                     finish_stage(w, it, {"ok": False, "text": "этап завис — остановил"})
                 else:
                     working += 1
-            elif stt == "failed" and not it.get("limit_requeued") and _limit_reset(it.get("error") or ""):
+                stt = it.get("status")                 # этап только что закончился: ролик сразу снова в очереди, иначе его место займёт другой
+            if stt == "failed" and not it.get("limit_requeued") and _limit_reset(it.get("error") or ""):
                 lim = _limit_reset(it.get("error") or "")   # упал из‑за лимита ИИ — это не ошибка, вернём в очередь
                 if lim - dt.datetime.now() > dt.timedelta(hours=6):   # старая ошибка — лимит давно сбросился
                     lim = dt.datetime.now()
@@ -2925,7 +2927,8 @@ def tick():
                 # ИИ упал молча (раньше так терялось сообщение о лимите ChatGPT) — один раз пробуем снова сами
                 it.update(status="queued", tries=1, empty_requeued=1, error="ИИ ничего не ответил — пробую этап ещё раз")
                 item_save(w["id"], it)
-            elif stt == "queued" and w.get("active", True):
+            stt = it.get("status")
+            if stt == "queued" and w.get("active", True):
                 if it.get("retry_at") and it["retry_at"] > dt.datetime.now().isoformat(timespec="minutes"):
                     continue                           # ждём сброса лимита ИИ
                 if w["stages"][it["stage"]].get("type") == "publish":
@@ -2964,7 +2967,7 @@ def tick():
             elif mode == "approve" and sum(1 for x in ideas(w["id"]) if x["status"] == "proposed") < 3 \
                     and (w.get("ideas_gen_at") or "") < (dt.datetime.now() - dt.timedelta(hours=6)).isoformat(timespec="minutes"):
                 threading.Thread(target=ideas_generate, args=(w["id"],), daemon=True).start()
-    queue.sort(key=lambda x: (-x[0][0], -x[0][1], x[1]))
+    queue.sort(key=lambda x: (*(-v for v in x[0]), x[1]))
     slots = max(0, par - working)
     free = free_mem_mb()
     if free and free < 900 and working > 0:        # мало свободной памяти и что-то уже делается — новое не начинаем

@@ -430,7 +430,7 @@ async function viewWs(id){
   const attn = its.filter(x => ['review', 'owner', 'failed', 'needs_login'].includes(x.status));
   const ord = x => ({ working: 0, queued: 1, paused: 2 })[x.status] ?? 3;      // «в очереди» — в том порядке, в каком цех их возьмёт
   const flow = its.filter(x => ['working', 'queued', 'pub_wait', 'paused'].includes(x.status))
-                  .sort((a, b) => ord(a) - ord(b) || (a.status === 'queued' ? (b.top || 0) - (a.top || 0) || (b.prio || 0) - (a.prio || 0) || String(a.updated || '').localeCompare(String(b.updated || '')) : b.stage - a.stage));
+                  .sort((a, b) => ord(a) - ord(b) || (a.status === 'queued' ? (b.top || 0) - (a.top || 0) || b.stage - a.stage || (b.prio || 0) - (a.prio || 0) || String(a.updated || '').localeCompare(String(b.updated || '')) : b.stage - a.stage));
   const topB = x => !['working', 'queued', 'paused'].includes(x.status) ? '' : `<button class="btn ${x.top ? 'go' : 'ghost'}" style="margin-top:6px;padding:4px 10px;font-size:12.5px" onclick="event.stopPropagation();wsAct('${id}','${x.top ? 'first_off' : 'first'}','${x.id}')" title="${x.top ? 'Вернуть в общую очередь' : 'Этот ролик пойдёт раньше остальных во всех цехах'}">${x.top ? '⚡ Вне очереди ✕' : '⚡ Сделать первым'}</button>`;
   const done = its.filter(x => ['done', 'ready'].includes(x.status)).sort((a, b) => String(b.done_at || b.updated || '').localeCompare(String(a.done_at || a.updated || '')));
   const f = WS_FILTER[id];

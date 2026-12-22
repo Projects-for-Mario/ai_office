@@ -18,7 +18,8 @@ import studio_ws as W
 IMG, VID = (".png", ".jpg", ".jpeg", ".webp"), (".mp4", ".mov", ".webm", ".mkv", ".m4v", ".gif")
 AT = ("middle", "every", "start", "end", "time")
 POS = {"top": ("(W-w)/2", "H*0.07"), "bottom": ("(W-w)/2", "H*0.80-h"), "center": ("(W-w)/2", "(H-h)/2"), "tl": ("W*0.04", "H*0.07"),
-       "tr": ("W*0.96-w", "H*0.07"), "bl": ("W*0.04", "H*0.80-h"), "br": ("W*0.96-w", "H*0.80-h")}     # нижние 18% кадра закрыты кнопками соцсетей
+       "tr": ("W*0.96-w", "H*0.07"), "bl": ("W*0.04", "H*0.80-h"), "br": ("W*0.96-w", "H*0.80-h"),
+       "seam": ("(W-w)/2", "H*{seam}-h/2")}     # seam — подпись на стыке вебки и игры (где стык, пишет stream.py); нижние 18% кадра закрыты кнопками соцсетей
 MAX = 8
 BUSY: set[str] = set()
 
@@ -32,6 +33,10 @@ def _num(v, lo, hi, df):
         return max(lo, min(hi, float(v)))
     except (TypeError, ValueError):
         return df
+
+
+def _seam(v) -> float:
+    return _num(v, 0.05, 0.95, 0.3594)
 
 
 def clean(lst, old=()) -> list[dict]:
@@ -58,8 +63,9 @@ def src(w: dict, r: dict) -> Path | None:
     if r.get("file") and (d / r["file"]).is_file():
         return d / r["file"]
     if r.get("text"):
-        p = d / f"text_{r['id']}_{abs(hash_(r['text'])):x}.png"
-        if p.is_file() or _plate(r["text"], p):
+        dark = r.get("kind") == "overlay" and r.get("pos") == "seam"
+        p = d / f"text_{r['id']}_{'d' if dark else ''}{abs(hash_(r['text'])):x}.png"
+        if p.is_file() or _plate(r["text"], p, dark):
             return p
     return None
 
@@ -84,20 +90,22 @@ for word in text.split():
 lines.append(cur)
 w = int(max(f.getlength(x) for x in lines)) + 120; h = 84 * len(lines) + 76
 im = Image.new("RGBA", (w, h), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
-d.rounded_rectangle((0, 0, w - 1, h - 1), 40, fill=(255, 214, 10, 255), outline=(20, 18, 30, 255), width=8)
-for i, x in enumerate(lines): d.text((w / 2, 38 + 84 * i + 42), x, font=f, fill=(20, 18, 30, 255), anchor="mm")
+dark = len(sys.argv) > 3 and sys.argv[3] == "dark"          # подпись с ником: тёмная плашка с тонкой белой рамкой
+a, b = ((18, 18, 24, 235), (255, 255, 255, 235)) if dark else ((255, 214, 10, 255), (20, 18, 30, 255))
+d.rounded_rectangle((0, 0, w - 1, h - 1), h // 2 if dark and len(lines) == 1 else 40, fill=a, outline=b, width=5 if dark else 8)
+for i, x in enumerate(lines): d.text((w / 2, 38 + 84 * i + 42), x, font=f, fill=b, anchor="mm")
 im.save(out)
 '''
 
 
-def _plate(text: str, out: Path) -> bool:
+def _plate(text: str, out: Path, dark: bool = False) -> bool:
     out.parent.mkdir(parents=True, exist_ok=True)
     tf, sf = out.with_suffix(".txt"), W.TOOLS / "plate.py"
     try:
         tf.write_text(text, encoding="utf-8")
         W.TOOLS.mkdir(parents=True, exist_ok=True)
         sf.write_text(PLATE, encoding="utf-8")
-        subprocess.run([str(W.studio_py()), str(sf), str(tf), str(out)], capture_output=True, timeout=60, creationflags=W.NOWIN)
+        subprocess.run([str(W.studio_py()), str(sf), str(tf), str(out), "dark" if dark else ""], capture_output=True, timeout=60, creationflags=W.NOWIN)
     except Exception as e:
         W.log(f"табличка баннера не нарисовалась: {e}")
     finally:
@@ -112,7 +120,8 @@ def active(w: dict) -> list[dict]:
 def where(r: dict) -> str:
     """Правило человеческими словами — для карточек и ответа архитектора."""
     if r["kind"] == "overlay":
-        p = {"top": "сверху", "bottom": "снизу", "center": "по центру", "tl": "слева сверху", "tr": "справа сверху", "bl": "слева снизу", "br": "справа снизу"}[r["pos"]]
+        p = {"top": "сверху", "bottom": "снизу", "center": "по центру", "tl": "слева сверху", "tr": "справа сверху", "bl": "слева снизу", "br": "справа снизу",
+             "seam": "на стыке вебки и игры"}[r["pos"]]
         t = "весь ролик" if not r["from"] and not r["show"] else f"с {r['from']:g}-й секунды" + (f" на {r['show']:g} с" if r["show"] else " и до конца")
         return f"поверх видео {p}, {t}"
     t = {"middle": "между фрагментами" if r["count"] == 1 else f"между фрагментами, вставок: {r['count']}", "every": f"между фрагментами примерно каждые {r['every']} с",
@@ -196,7 +205,7 @@ def points(r: dict, dur: float, marks, info, used: list[float]) -> list[float]:
     return out
 
 
-def render(w: dict, f: Path, out: Path, rules: list[dict], marks: list[float]) -> int:
+def render(w: dict, f: Path, out: Path, rules: list[dict], marks: list[float], seam: float = 0.3594) -> int:
     """Собирает ролик с баннерами. Возвращает, сколько баннеров получилось поставить (0 — ставить нечего, файл не создан)."""
     m = probe(f)
     dur, W_, H_, fps = m["dur"], m["w"], m["h"], f"{m['fps']:.4f}"
@@ -238,6 +247,7 @@ def render(w: dict, f: Path, out: Path, rules: list[dict], marks: list[float]) -
                     continue
                 loop = ["-loop", "1", "-framerate", fps] if p.suffix.lower() in IMG else ["-ignore_loop", "0"] if p.suffix.lower() == ".gif" else ["-stream_loop", "-1"]
                 o, (x, y) = add(*loop, "-t", f"{L:.3f}", "-i", str(p)), POS[r["pos"]]
+                y = y.replace("{seam}", f"{seam:.4f}")
                 bw = int(W_ * r["size"] / 100) // 2 * 2
                 flt.append(f"[{o}:v]format=rgba,scale=w={bw}:h={int(H_ * .7)}:force_original_aspect_ratio=decrease,setsar=1[o{i}_{j}]")
                 flt.append(f"[{last}][o{i}_{j}]overlay=x='{x}':y='{y}':eof_action=repeat:enable='between(t,{t0 - a:.3f},{t1 - a:.3f})'[m{i}_{j + 1}]")
@@ -305,11 +315,16 @@ def apply(w: dict, it: dict) -> str:
         pts = json.loads((d / "ad_points.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         pts = {}
+    try:
+        seams = json.loads((d / "seam.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        seams = {}
     n, tmp, done = 0, d / "banner_tmp.mp4", []
     try:
         for f in W.finals(w["id"], it["id"]):
             m = pts.get(f.name) if isinstance(pts, dict) else pts if f.name == "final.mp4" else []
-            k = render(w, f, tmp, rules, [float(x) for x in m or [] if isinstance(x, (int, float))])
+            k = render(w, f, tmp, rules, [float(x) for x in m or [] if isinstance(x, (int, float))],
+                       _seam(seams.get(f.name) if isinstance(seams, dict) else None))
             if k:
                 (d / "orig").mkdir(exist_ok=True)
                 os.replace(f, d / "orig" / f.name)

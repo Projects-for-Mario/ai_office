@@ -971,7 +971,8 @@ def cmd_stats(ch: str):
                         items[str(it.get("id"))] = {"id": str(it.get("id")), "desc": it.get("desc", ""),
                                                     "views": int(st.get("playCount") or 0),
                                                     "likes": int(st.get("diggCount") or 0),
-                                                    "created": int(it.get("createTime") or 0)}
+                                                    "created": int(it.get("createTime") or 0),
+                                                    "hidden": bool(it.get("privateItem") or it.get("secret"))}      # закрытый или отложенный: видит только владелец
                 except Exception:
                     pass
             page.on("response", on_resp)

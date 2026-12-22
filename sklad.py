@@ -459,6 +459,22 @@ def ck_download():
     return "yt-dlp " + r.stdout.strip()
 
 
+def in_stream(j):
+    W.copy_engines(); need_ffmpeg(j); j.pip("yt-dlp", "numpy", "pillow")
+
+
+def ck_stream():
+    """Настоящий короткий прогон: вертикальный ролик из трёх секунд тестовой картинки"""
+    W.copy_engines(); d = t_dir() / "stream"; d.mkdir(parents=True, exist_ok=True); o = d / "out.mp4"; o.unlink(missing_ok=True)
+    must(subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=3", "-f", "lavfi", "-i", "sine=440:d=3", "-shortest", "-pix_fmt", "yuv420p", "clip_1.mp4"],
+                        cwd=str(d), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, creationflags=NOWIN), "FFmpeg")
+    must(subprocess.run([str(W.studio_py()), str(TOOLS / "stream.py"), "vert", "clip_1.mp4", "--cam", "940,30,300,180", "--subs", "none", "--label", "test", "--out", "out.mp4"], cwd=str(d),
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, env=dict(os.environ, PYTHONIOENCODING="utf-8"), creationflags=NOWIN), "Нарезка")
+    if not o.exists():
+        raise Fail("тестовый ролик не собрался")
+    return ck_download() + ", тестовый ролик собран"
+
+
 def in_p5(j):
     need_node(j, (18, 0)); j.say("ставлю кисти…"); j.sh(["npm", "install", "--no-audit", "--no-fund"], W.P5B, ok=True)
 
@@ -651,11 +667,11 @@ def ck_content():
 RECIPES = {
     "ffmpeg": (in_ffmpeg, ck_ffmpeg, "~100 МБ"), "python_media": (in_python, ck_python, "~300 МБ"), "toon": (in_toon, ck_toon, "~20 МБ"), "real3d": (in_blender, ck_blender, "~400 МБ"),
     "voice": (in_voice, ck_voice, "~150 МБ"), "sound": (in_sound, ck_sound, "~35 МБ"), "voice_clone": (in_clone, ck_clone, "~6 ГБ, видеокарта NVIDIA"), "subs": (in_subs, ck_subs, "~500 МБ"),
-    "remotion": (in_remotion, ck_remotion, "~400 МБ"), "sculta": (in_sculta, ck_sculta, "~60 МБ"), "stock": (None, ck_stock, "нужен бесплатный ключ"), "download": (in_download, ck_download, "~5 МБ"),
+    "remotion": (in_remotion, ck_remotion, "~400 МБ"), "sculta": (in_sculta, ck_sculta, "~60 МБ"), "stock": (None, ck_stock, "нужен бесплатный ключ"), "download": (in_download, ck_download, "~5 МБ"), "stream": (in_stream, ck_stream, "~5 МБ"),
     "p5brush": (in_p5, ck_p5, "~50 МБ"), "hyperframes": (in_hyper, ck_skill("hyperframes"), "~100 МБ"), "remotion_skills": (in_rskills, ck_skill("remotion"), "~5 МБ"), "video_effects": (in_effects, ck_effects, "~700 МБ"),
     "ffmpeg_skill": (in_ffskill, ck_ffskill, "~5 МБ"), "skills": (in_find, ck_skill("find-skills"), "мгновенно"), "contentskills": (in_content, ck_content, "~1.5 ГБ, 10–30 минут"), "blender": (in_blender, ck_blender, "~400 МБ"),
 }
-BASIC = ("ffmpeg", "python_media", "toon", "voice", "sound", "download", "skills")          # без них цеха не работают — офис ставит сам
+BASIC = ("ffmpeg", "python_media", "toon", "voice", "sound", "download", "stream", "skills")          # без них цеха не работают — офис ставит сам
 GOOD = (*BASIC, "subs", "sculta", "remotion", "remotion_skills", "p5brush", "ffmpeg_skill", "blender")      # кнопка «Установить всё нужное»
 
 
@@ -682,6 +698,7 @@ def work():
             W.log(f"склад: {name_of(tid)} — {m}")
         except Exception as e:
             m = str(e)[:300] if isinstance(e, Fail) else f"{type(e).__name__}: {str(e)[:240]}"
+            tell(tid, m)
             db_set(tid, ok=False, msg=m, at=W.now()); j.say(m, "bad"); W.STATE["install"] = f"⚠️ {name_of(tid)}: {m}"; W.log(f"склад: ⚠️ {name_of(tid)} — {m}")
         finally:
             j.done()
@@ -735,13 +752,100 @@ def decorate(t: dict, d: dict):
         t["state"], t["msg"] = "none", "нужна видеокарта NVIDIA; живые голоса есть и без неё — карточка «Озвучка»" if lack else ""
 
 
+# ─────────────────────────────────────────── что нужно конкретному цеху
+# инструмент → слова в этапах цеха, по которым видно, что он понадобится
+NEED_RX = {
+    "voice": r"tts\.py|озвуч|диктор|закадров", "sound": r"sound\.py|музык|звуков\w+ эффект|\bзвуки\b", "subs": r"transcribe|whisper|субтитр|распозна\w* реч|расшифр", "download": r"yt.?dlp|скача\w+ видео|завантаж",
+    "remotion": r"remotion", "remotion_skills": r"remotion", "p5brush": r"p5\.?brush|акварел", "hyperframes": r"hyperframes", "sculta": r"sculta", "video_effects": r"video.?effects",
+    "contentskills": r"contentskills", "ffmpeg_skill": r"ffmpeg.?skill", "voice_clone": r"chatterbox|клон\w* голос", "stock": r"pixabay|\bсток", "blender": r"\bblender\b",
+}
+
+
+def needs(w: dict) -> list[str]:
+    """Что со склада понадобится этому цеху: названное архитектором, движок стиля и то, о чём говорят этапы"""
+    import streams
+    ai = [s for s in w.get("stages") or [] if s.get("type", "ai") == "ai"]
+    t = " ".join([w.get("style") or ""] + [f"{s.get('name')} {s.get('do')}" for s in ai])
+    out = {"ffmpeg", "python_media"} | {x for x in w.get("tools") or [] if x in RECIPES} | {k for k, rx in NEED_RX.items() if re.search(rx, t, re.I)}
+    inp = w.get("inputs") or {}
+    if inp.get("links") or inp.get("watch") or w.get("watch") or w.get("sources"):
+        out |= {"download", "subs"}
+    if streams.is_stream(w):
+        out |= {"stream", "download", "subs"}
+    eng = W.style_engine(w)
+    if eng in ("toon", "real"):
+        out |= {"toon", "sound"}
+    if eng in ("real", "blender"):
+        out.add("blender")
+    out.discard("real3d")                                             # ставится вместе с Blender
+    order = list(dict.fromkeys((*BASIC, *GOOD, *RECIPES)))
+    return [t for t in order if t in out]
+
+
+def lack(w: dict, tools: list[dict] | None = None) -> list[dict]:
+    """Чего из нужного ещё нет: {id, name, emoji, size, state, msg, auto}. auto — офис поставит сам, без участия владельца"""
+    T, out = {t["id"]: t for t in tools or W.tools_all()}, []
+    for tid in needs(w):
+        t = T.get(tid)
+        if not t:
+            continue
+        if t["state"] == "ok":
+            continue
+        out.append({"id": tid, "name": t["name"].split(" (")[0], "emoji": t["emoji"], "size": t["size"], "state": t["state"], "msg": t["msg"], "auto": bool(t["install"])})
+    return out
+
+
+def for_shop(w: dict) -> list[str]:
+    """Цех создан или изменён: недостающее — в начало очереди установки, не дожидаясь первого ролика"""
+    d = db()                                                          # сломанное чиним не чаще раза в час: настройки цеха сохраняют часто
+    todo = [x["id"] for x in lack(w) if x["auto"] and (x["state"] == "none" or x["state"] == "bad" and (d.get(x["id"]) or {}).get("try", 0) < time.time() - 3600)]
+    if todo:
+        for t in todo:
+            db_set(t, **{"try": time.time()})
+        W.log(f"склад: цеху «{w.get('name')}» ставлю — " + ", ".join(name_of(t) for t in todo))
+        put(todo)
+        with LOCK:                                                    # сначала то, чего ждёт цех, потом остальное из очереди
+            QUEUE.sort(key=lambda q: todo.index(q[0]) if q[0] in todo else 99)
+    return todo
+
+
+def wait(w: dict, s: dict) -> bool:
+    """Этапу нужен инструмент, который прямо сейчас ставится. Не поставился — цех не держим, работаем без него."""
+    going = {t for t, j in list(JOBS.items()) if j.get("state") in ("queue", "work") and any(q == (t, False) for q in QUEUE) or j.get("state") == "work"}
+    if not going or s.get("type", "ai") != "ai":
+        return False
+    T = {t["id"]: t["ok"] for t in W.builtin_tools() if t["id"] in going}
+    kind, need = W.stage_kind(s), [t for t in needs(w) if t in going and not T.get(t)]      # переустановка рабочего инструмента цех не держит
+    return any(not kind or not W.ROUTE.get(t, ("",))[0] or kind in W.ROUTE[t][0].split() for t in need)
+
+
+def tell(tid: str, why: str):
+    """Инструмент, которого ждал цех, не поставился — говорим владельцу один раз в сутки"""
+    if (db().get(tid) or {}).get("told", 0) > time.time() - 86400:
+        return
+    ws = [w["name"] for w in W.ws_list() if w.get("active", True) and tid in needs(w)]
+    if ws:
+        db_set(tid, told=time.time())
+        W._notify(f"📦 «{name_of(tid)}» не поставился: {why[:160]}. Цех «{ws[0]}» пока работает без него. Склад → «Починить».")
+
+
+def more_text() -> str:
+    """Архитектору: чего на складе ещё нет, но офис поставит сам при создании цеха"""
+    d, out = db(), []
+    for t in W.builtin_tools():
+        decorate(t, d)
+        if t["state"] != "ok" and t["install"] and t["id"] != "real3d":
+            out.append(f'- "{t["id"]}" {t["name"]} ({t["size"]}): {t["what"][:170]}')
+    return "\n".join(out)
+
+
 def auto():
     """Раз в сутки сами доставляем то, без чего цеха не работают, и то, что нужно созданным цехам"""
     if RUN["on"] or W.STATE["setup"].startswith("⏳") or not W.studio_py().exists() or RUN.get("auto_at", 0) > time.time() - 600:
         return
     RUN["auto_at"] = time.time(); d = db(); fresh = time.time() - 86400; T = {t["id"]: t for t in W.builtin_tools()}; need = [t for t in BASIC if not T[t]["ok"]]
-    if not T["blender"]["ok"] and any(w.get("active", True) and (W.style_engine(w) in ("blender", "real") or W._blender_stages(w)) for w in W.ws_list()):
-        need.append("blender")
+    for w in W.ws_list():
+        need += [t for t in needs(w) if t not in need and t in T and not T[t]["ok"] and RECIPES[t][0] and not (t == "voice_clone" and not W.gpu_info().get("nvidia"))] if w.get("active", True) else []
     need = [t for t in need if (d.get(t) or {}).get("try", 0) < fresh]
     for t in need:
         db_set(t, **{"try": time.time()})

@@ -64,7 +64,7 @@ SEEN: dict[str, float] = {}                     # вход → когда был
 CF_VER = "2026.12.2"
 CF = {"nt": ("cloudflared-windows-amd64.exe", "6957105acaf646bd45a85f651057bde93738a7124dc41d6324f8abfe530a7264"),
       "posix": ("cloudflared-linux-amd64", "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2")}
-ALPH = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"        # без похожих 0/O и 1/I
+ALPH = "0123456789"                            # только цифры: M и N, B и 8 на экране путали. 20 ошибок — и код сгорает, подбор невозможен
 
 
 def log(m: str):
@@ -264,10 +264,11 @@ def media_ok(t: str) -> bool:
 # ---------------------------------------------------------------- что может телефон
 WS_OPS = {"action", "ideas_gen", "idea_add", "idea_set", "pub_text", "pub_text_set", "pub_text_gen", "pub_titles", "pub_title_set", "cover_upload", "cover_gen",
           "cover_reset", "hero_set", "hero_sketch", "hero_approve", "hero_redraw", "hero_look_del", "idea_style", "idea_format", "hero_off", "hero_upload", "hero_pin", "voice_test", "voice_state",
-          "watch_add", "watch_del", "new_item", "more", "more_plan", "more_act", "banners", "banners_set", "banner_del", "banner_item", "design", "create", "update", "style_presets"}
+          "watch_add", "watch_del", "new_item", "more", "more_plan", "more_act", "banners", "banners_set", "banner_del", "banner_item", "design", "create", "update", "style_presets",
+          "watch_last", "payout", "ex_drop"}
 ACTS = {"first", "first_off", "pause", "resume", "new", "approve", "redo", "back", "restart", "retry", "skip", "pub_time", "publish_now", "ahead_now", "start", "stop",
         "delete", "ai", "brief", "format"}
-SLOW = {"pub_text_gen", "pub_titles", "cover_gen"}             # до пары минут — туннель столько не ждёт, доделываем в фоне
+SLOW = {"pub_text_gen", "pub_titles", "cover_gen", "watch_add", "watch_last"}             # до пары минут — туннель столько не ждёт, доделываем в фоне
 WAITING = ("review", "owner", "failed", "needs_login")
 UP_MAX = 95_000_000                              # через туннель больше 100 МБ за раз не проходит
 
@@ -424,12 +425,14 @@ def view_shop(ws: str) -> dict:
     keep = {k: w.get(k) for k in ("id", "name", "emoji", "goal", "style", "format", "duration", "both", "auto_per_day", "auto_wide", "duration_wide", "backlog", "active",
                                   "tg_notify", "publish", "inputs", "voices", "ai", "watch")}
     import adbanner
+    import payouts
     import repost
+    import sklad
     keep["banners"] = adbanner.view(w)
     keep.update(ideas_mode=w.get("ideas_mode") or "auto", style_preset=W.style_preset_of(w)["id"],
                 stages=w["stages"], cartoon=W._is_cartoon(w))
     return {"shop": _shop(w, W.items(ws)), "ws": keep, "items": _items(w), "more": repost.brief(ws), "ideas": W.ideas(ws)[-80:],
-            "hero": W.hero_state(w),
+            "hero": W.hero_state(w), "pay": payouts.view(w), "lack": [x for x in sklad.lack(w) if x["auto"]],
             "presets": [{k: p[k] for k in ("id", "emoji", "name", "desc", "engine")} for p in W.STYLE_PRESETS] if keep["cartoon"] else []}
 
 
@@ -616,7 +619,8 @@ class H(BaseHTTPRequestHandler):
             tok = pair(b.get("code", ""), b.get("name", ""), b, self._host())
             if not tok:
                 time.sleep(1)
-                return self._json({"msg": "Код не подошёл или устарел — возьми новый на ПК: Настройки → Телефон"}, 403)
+                live = any(v["kind"] == "qr" and v["till"] > time.time() for v in list(CODES.values()))
+                return self._json({"msg": "Код не совпал — сверь цифры с экраном ПК" if live else "Код устарел — на ПК нажми «По QR-коду» и введи новый"}, 403)
             return self._json({"token": tok})
         if u.path == "/api/new_link":            # не у ПК и без кода: ссылка уходит только в Telegram владельца, сюда её не отдаём
             return self._drop({"msg": send_link()}, 200)
@@ -638,7 +642,8 @@ class H(BaseHTTPRequestHandler):
             revoke(d["id"], one=True)
             return self._json({"msg": "Телефон отвязан"})
         if op == "app_code":                     # значок на экране «Домой» у iPhone хранит вход отдельно от Safari
-            return self._json({"code": new_code("app", d["id"])})
+            code = new_code("app", d["id"])
+            return self._json({"code": code, "link": f"{ST['stable'] or 'https://' + self._host()}/#{code}"})
         try:
             r = call(op, b)
         except Exception as e:
@@ -659,13 +664,7 @@ class H(BaseHTTPRequestHandler):
         except ValueError:
             return {}
 
-    def _upload(self, u, n: int):
-        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
-        import adbanner
-        ban = q.get("banner", "")
-        dst = adbanner.upload_path(q.get("ws", ""), ban, q.get("name", "")) if ban else O["studio_ws"].item_upload_path(q.get("ws", ""), q.get("id", ""), q.get("name", "file.bin"))
-        if not dst or not 0 < n <= UP_MAX or not MEDIA.search(dst.name):
-            return self._drop({"ok": False, "msg": "Нужны фото, видео или звук до 95 МБ — файлы больше загрузи на ПК"}, 400)
+    def _save(self, dst: Path, n: int) -> bool:
         left = n
         try:
             with open(dst, "wb") as fh:
@@ -678,7 +677,24 @@ class H(BaseHTTPRequestHandler):
         finally:
             if left:
                 dst.unlink(missing_ok=True)
-        if left:
+        return not left
+
+    def _upload(self, u, n: int):
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        import adbanner
+        import examples
+        ban = q.get("banner", "")
+        if q.get("ex"):                          # пример «хочу похоже» для нового цеха
+            dst = examples.dst(q["ex"], q.get("name", ""))
+            if not dst or not 0 < n <= UP_MAX:
+                return self._drop({"ok": False, "msg": "Нужен скриншот или видео до 95 МБ"}, 400)
+            if not self._save(dst, n):
+                return self._drop({"ok": False, "msg": "Загрузка оборвалась"}, 400)
+            return self._json(examples.uploaded(q["ex"], dst))
+        dst = adbanner.upload_path(q.get("ws", ""), ban, q.get("name", "")) if ban else O["studio_ws"].item_upload_path(q.get("ws", ""), q.get("id", ""), q.get("name", "file.bin"))
+        if not dst or not 0 < n <= UP_MAX or not MEDIA.search(dst.name):
+            return self._drop({"ok": False, "msg": "Нужны фото, видео или звук до 95 МБ — файлы больше загрузи на ПК"}, 400)
+        if not self._save(dst, n):
             return self._drop({"ok": False, "msg": "Загрузка оборвалась"}, 400)
         self._json({"ok": True, "msg": adbanner.uploaded(q.get("ws", ""), ban, dst)} if ban else {"ok": True, "name": dst.name})
 
@@ -873,8 +889,10 @@ LINK = {"at": 0.0, "day": "", "n": 0}
 
 
 def _link_text(head: str) -> dict:
-    url = ST["stable"] or ST["url"]
-    return {"text": f"📱 <b>{head}</b>\n{url}/#{new_link()}\n\nСсылка многоразовая, работает, пока у офиса этот адрес. Никому её не пересылай: по ней входят в твой офис."}
+    url = f'{ST["stable"] or ST["url"]}/#{new_link()}'
+    return {"text": f"📱 <b>{head}</b>\n\n👉 <a href=\"{url}\"><b>Открыть ИИ-офис</b></a>\n\nНажми — вход выполнится сам, код не нужен. В офисе будет кнопка «На экран „Домой“»: "
+                    "с ней он открывается как обычное приложение.\n\nСсылка многоразовая. Никому её не пересылай: по ней входят в твой офис.",
+            "open": {"text": "📱 Открыть ИИ-офис", "url": url}}
 
 
 def send_link() -> str:
@@ -894,6 +912,55 @@ def send_link() -> str:
         log("отправил в Telegram новую ссылку для входа с телефона")
         return "✅ Отправил ссылку в Telegram — открой её в этом браузере"
     return "Не получилось: Telegram не подключён к офису или нет связи с сервером"
+
+
+# ---------- подключение через Telegram: на ПК QR ведёт в бота, владелец жмёт «Запустить» — и бот сам присылает ссылку со входом
+TG = {"step": "", "url": "", "till": 0.0, "msg": "", "n": 0}      # step: scan — ждём «Запустить» в боте, send — ждём связь и шлём, sent, fail
+
+
+def tg_begin(other: bool = False) -> dict:
+    """«Подключить через Telegram» на ПК. Если Telegram уже привязан к офису — ссылка уходит сразу."""
+    c = conf()
+    if not c["on"]:
+        c["on"] = True
+        save(c)
+        WAKE.set()
+    call_ = O["notify_call"]
+    TG["n"] += 1
+    if other:
+        call_("/api/notify/unlink")
+    r = {} if other else call_("/api/notify/status")
+    if r.get("linked"):
+        TG.update(step="send", url="", till=time.time() + 300, msg="")
+    else:
+        r = call_("/api/notify/link")
+        if not re.fullmatch(r"https://t\.me/\w+\?start=n_[a-z0-9]+", r.get("url", "")):
+            TG.update(step="fail", url="", msg="Не получилось: " + (r.get("msg") or "нет связи с сервером") + ". Подключи телефон по QR-коду ниже")
+            return dict(state())
+        TG.update(step="scan", url=r["url"], till=time.time() + 1700, msg="")
+    threading.Thread(target=_tg_wait, args=(TG["n"],), daemon=True, name="phone_tg").start()
+    return dict(state())
+
+
+def _tg_wait(n: int):
+    while TG["n"] == n and TG["step"] in ("scan", "send"):
+        if time.time() > TG["till"]:
+            TG.update(step="fail", url="", msg="Время вышло — нажми «Подключить через Telegram» ещё раз" if TG["step"] == "scan" else
+                      "Связь с интернетом ещё не готова — попробуй через минуту")
+            return
+        try:
+            if TG["step"] == "scan" and O["notify_call"]("/api/notify/status").get("linked"):
+                TG.update(step="send", url="", till=time.time() + 300)
+            if TG["step"] == "send" and ST["ok_at"] and ST["url"] and TG["n"] == n:
+                r = O["notify_call"]("/api/notify/send", _link_text("ИИ-офис на телефоне"))
+                if r.get("ok"):
+                    TG.update(step="sent", till=time.time() + 600)
+                    log("отправил в Telegram ссылку для входа с телефона")
+                    return
+                TG["msg"] = r.get("msg", "")
+        except Exception as e:
+            TG["msg"] = str(e)[:120]
+        time.sleep(3)
 
 
 def stable_push(force: bool = False):
@@ -1044,10 +1111,15 @@ def state() -> dict:
     ip = lan_ip() if c["on"] and c["lan"] else ""
     return {"on": c["on"], "lan": c["lan"], "awake": c["awake"], "live": live, "msg": ST["msg"], "url": ST["url"] if live else "",
             "stable": ST["stable"] if live else "", "lan_url": f"http://{ip}:{PORT}" if ip else "",
-            "devices": phones(c["devices"])}
+            "devices": phones(c["devices"]), "tg": {k: TG[k] for k in ("step", "url", "msg")} if TG["till"] > time.time() or TG["step"] == "fail" else {"step": ""}}
 
 
 def post(op: str, b: dict) -> dict:
+    if op == "tg":                               # тут запросы в сеть — без общего замка
+        return tg_begin(bool(b.get("other")))
+    if op == "tg_stop":
+        TG.update(step="", url="", n=TG["n"] + 1)
+        return state()
     with LOCK:
         c = conf()
         if op == "on":

@@ -1,0 +1,603 @@
+"""Нарезка стримов Twitch и очень длинных видео — без скачивания всей записи.
+
+    stream.py list <канал> [--n 5]                       последние записи канала
+    stream.py find <запись или канал> [--n 14] [--lang ru]
+        слушает только звук записи и находит яркие места: крик, смех, всплески; плюс клипы зрителей Twitch и «чаще всего
+        пересматривают» YouTube. Итог — moments_raw.json: время, оценка, что говорят. Запись канала берётся последняя законченная
+    stream.py get <запись> --moments moments.json        скачивает только выбранные куски в 1080p: clip_1.mp4, clip_2.mp4, …
+    stream.py get <запись> --from 1:23:45 --to 1:24:30 --out clip_1.mp4
+    stream.py look clip_1.mp4 [--out look_1.jpg]         кадр с сеткой координат и рамками A, B, C — где вебка стримера
+    stream.py vert clip_1.mp4 --cam A|x,y,w,h|none [--game x,y,w,h] [--gx 0.5] [--subs auto|subs.json] [--label "twitch.tv/имя"]
+                   [--cut 2.5-41] [--lang ru] --out final.mp4 [--cover cover.jpg] [--at 12]
+        вертикальный ролик 1080x1920: вебка сверху, игра снизу; без вебки — весь кадр на размытом фоне
+        под образец владельца: --cam-at top|bottom, --cam-h 0.36 (доля высоты под вебку), --title "заголовок сверху" --title-bg FFFFFF --title-color 0F0F14 (цвет плашки и букв),
+        --sub-y 0.67 (где субтитры, доля высоты), --sub-size 78, --sub-color FFE500 (цвет звучащего слова), --sub-words 3, --sub-case upper|asis
+
+moments.json — [{"start": 5025, "end": 5070, "title": "…"}, …], время — секунды от начала записи или «1:23:45».
+Последняя строка вывода — JSON."""
+import argparse
+import datetime as dt
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+NW = 0x08000000 if os.name == "nt" else 0
+CAM_H = 690                                  # высота окна вебки в вертикальном кадре; стык с игрой — 36% высоты, туда же встаёт надпись
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
+
+def done(**k):
+    print(json.dumps(k, ensure_ascii=False), flush=True)
+    sys.exit(0 if k.get("ok") else 1)
+
+
+def say(m: str):
+    print(m, flush=True)
+
+
+def sec(v) -> float:
+    if isinstance(v, (int, float)):
+        return float(v)
+    p = [float(x.replace(",", ".")) for x in str(v).strip().split(":")]
+    return sum(x * 60 ** i for i, x in enumerate(reversed(p)))
+
+
+def hms(t: float) -> str:
+    t = int(t)
+    return f"{t // 3600}:{t % 3600 // 60:02d}:{t % 60:02d}"
+
+
+WHY = (("subscriber-only|logged into an account that has", "запись только для платных подписчиков канала"),
+       ("does not exist|HTTP Error 404|Unable to find|no longer available", "такой записи уже нет: Twitch хранит их 7–60 дней"),
+       ("offline|not currently live", "канал сейчас не в эфире"), ("getaddrinfo|resolve|timed out|Connection|Tunnel", "нет связи с сайтом"))
+
+
+def human(err: str) -> str:
+    for rx, t in WHY:
+        if re.search(rx, err or "", re.I):
+            return t
+    ln = [x for x in (err or "").splitlines() if "ERROR" in x] or (err or "нет ответа").strip().splitlines()
+    return ln[-1][:220]
+
+
+def ytdlp(args: list, timeout: int = 300) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, "-m", "yt_dlp", "--no-warnings", *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          timeout=timeout, creationflags=NW, env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+
+
+def info(url: str, *extra) -> dict:
+    r = ytdlp(["-J", *extra, url])
+    try:
+        d = json.loads(r.stdout or "null")
+    except ValueError:
+        d = None
+    if not d:
+        done(ok=False, msg=human(r.stderr))
+    return d
+
+
+def channel(url: str) -> str:
+    """Имя канала Twitch, если ссылка ведёт на канал, а не на запись"""
+    if re.fullmatch(r"@?\w{3,25}", url.strip()):
+        return url.strip().lstrip("@").lower()
+    m = re.fullmatch(r"(?:https?://)?(?:www\.|m\.|go\.)?twitch\.tv/(\w{2,30})(?:/(?:videos|clips|about|schedule|home))?/?(?:\?.*)?", url.strip())
+    return m[1].lower() if m and m[1].lower() not in ("videos", "directory", "settings", "p") else ""
+
+
+def listing(ch: str, n: int) -> list[dict]:
+    for flt in ("archives", "all"):                # у части каналов список трансляций пуст, а в общем списке записи есть
+        d = info(f"https://www.twitch.tv/{ch}/videos?filter={flt}&sort=time", "--flat-playlist", "--playlist-items", f"1:{n}")
+        out = [{"id": e["id"], "url": e.get("url") or "https://www.twitch.tv/videos/" + str(e["id"]).lstrip("v"), "title": e.get("title") or "", "dur": e.get("duration") or 0}
+               for e in d.get("entries") or [] if e and e.get("id")]
+        if out:
+            return out
+    return []
+
+
+def resolve(url: str) -> dict:
+    """Канал → последняя законченная запись; ссылка на запись → она сама"""
+    ch = channel(url)
+    if not ch:
+        d = info(url, "--no-playlist")
+        if d.get("is_live"):
+            done(ok=False, live=True, msg="трансляция ещё идёт — запись можно резать, когда она закончится")
+        return d
+    vs = listing(ch, 4)
+    if not vs:
+        done(ok=False, msg=f"у канала {ch} нет сохранённых записей: стример не включил их сохранение или они уже удалены")
+    for v in vs:
+        d = info(v["url"], "--no-playlist")
+        if not d.get("is_live"):
+            return d
+    done(ok=False, live=True, msg="трансляция ещё идёт, а законченных записей нет")
+    return {}
+
+
+# ───────────────────────────────────────────── поиск ярких мест
+
+def loudness(f: Path):
+    """Громкость и доля «крика» (1–3.5 кГц) по полсекунды: читаем потоком, память не растёт с длиной записи"""
+    import numpy as np
+    sr, blk = 8000, 4000
+    p = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(f), "-vn", "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"], stdout=subprocess.PIPE, creationflags=NW)
+    vol, hi, win = [], [], np.hanning(blk)
+    k0, k1 = int(1000 * blk / sr), int(3500 * blk / sr)
+    while True:
+        b = p.stdout.read(blk * 2 * 240)
+        if not b:
+            break
+        a = np.frombuffer(b[:len(b) // 2 * 2], np.int16).astype(np.float32) / 32768
+        a = np.pad(a, (0, -len(a) % blk)).reshape(-1, blk)
+        vol.append(np.sqrt((a * a).mean(1) + 1e-9))
+        s = np.abs(np.fft.rfft(a * win, axis=1)) ** 2
+        hi.append(s[:, k0:k1].sum(1) / (s.sum(1) + 1e-6))
+    p.wait()
+    if not vol:
+        done(ok=False, msg="не удалось прочитать звук записи")
+    return 20 * np.log10(np.concatenate(vol)), np.concatenate(hi)
+
+
+def score(db, hi):
+    """Насколько место громче и «кричащее» обычного для этой части стрима (фон меняется: игра, музыка, разговор)"""
+    import numpy as np
+    step = 20                                                      # фон считаем раз в 10 секунд по окну в 8 минут
+    pad = 480
+    ref = np.pad(db, (pad, pad), mode="reflect" if len(db) > pad else "edge")
+    base = np.array([np.median(ref[i:i + 2 * pad]) for i in range(0, len(db), step)])
+    base = np.interp(np.arange(len(db)), np.arange(len(base)) * step, base)
+    ex = np.clip(db - base - 2, 0, 18) * (0.6 + 0.8 * np.clip((hi - np.median(hi)) * 3, 0, 1))
+    k = np.hanning(18)
+    s = np.convolve(ex, k / k.sum(), "same")
+    top = np.percentile(s, 99.7) or 1
+    return np.clip(s / max(top, 1e-6), 0, 1.5)
+
+
+def viewers(d: dict) -> list[dict]:
+    """Клипы, которые зрители сделали прямо во время этого стрима: подсказка, где было интересно (сами клипы не берём)"""
+    ch, t0, dur = (d.get("uploader_id") or "").lower(), d.get("timestamp"), d.get("duration") or 0
+    if "twitch" not in str(d.get("extractor_key") or d.get("extractor") or "").lower() or not ch or not t0:
+        return []
+    age = (dt.datetime.now().timestamp() - t0) / 86400
+    r = ytdlp(["-J", "--flat-playlist", "--playlist-items", "1:80", f"https://www.twitch.tv/{ch}/clips?filter=clips&range={'24hr' if age < 1 else '7d' if age < 7 else '30d'}"], 120)
+    try:
+        es = json.loads(r.stdout or "{}").get("entries") or []
+    except ValueError:
+        return []
+    out = []
+    for e in es:
+        t = (e.get("timestamp") or 0) - t0
+        if 0 < t < dur + 120:
+            out.append({"t": max(0, t - (e.get("duration") or 30) / 2 - 5), "views": e.get("view_count") or 0, "title": e.get("title") or ""})
+    return out
+
+
+def find(a):
+    import numpy as np
+    d = resolve(a.url)
+    dur, url = d.get("duration") or 0, d.get("webpage_url") or a.url
+    say(f"запись: {d.get('title') or ''} · {hms(dur)} · {url}")
+    f = next(iter(Path(".").glob("stream_audio.*")), None)
+    if not f:
+        say("скачиваю только звук…")
+        r = ytdlp(["-f", "ba/worst[acodec!=none]/worst", "-N", "8", "--no-playlist", "-o", "stream_audio.%(ext)s", url], 3 * 3600)
+        f = next((x for x in Path(".").glob("stream_audio.*") if x.suffix not in (".part", ".ytdl")), None)
+        if not f:
+            done(ok=False, msg="звук записи не скачался: " + human(r.stderr))
+    db, hi = loudness(f)
+    s = score(db, hi)
+    n = len(s)
+    x = np.arange(n) / 2
+    cl = viewers(d)
+    mx = max([math.log1p(c["views"]) for c in cl] or [1]) or 1
+    for c in cl:                                                   # чем больше просмотров у клипа зрителя, тем сильнее подсказка
+        s = s + (0.35 + 0.65 * math.log1p(c["views"]) / mx) * np.exp(-((x - c["t"]) / 18) ** 2)
+    for h in d.get("heatmap") or []:
+        s[int(h["start_time"] * 2):int(h["end_time"] * 2)] += 0.8 * max(0, h["value"] - 0.4)
+    picks, q = [], s.copy()
+    while len(picks) < a.n and q.max() > 0.25:
+        i = int(q.argmax())
+        t = i / 2
+        picks.append({"peak": round(t, 1), "score": round(float(s[i]), 2), "start": round(max(0, t - 38), 1), "end": round(min(n / 2, t + 24), 1)})
+        q[max(0, i - 130):i + 130] = 0
+    for p in picks:
+        c = [c for c in cl if p["start"] - 5 <= c["t"] <= p["end"] + 5]
+        if c:
+            p["viewers_clips"] = [{"title": z["title"], "views": z["views"]} for z in sorted(c, key=lambda z: -z["views"])[:3]]
+    ch = d.get("chapters") or []
+    for p in picks:
+        g = next((c.get("title") for c in ch if (c.get("start_time") or 0) <= p["peak"] < (c.get("end_time") or 1e9)), None)
+        if g:
+            p["game"] = g
+    say(f"ярких мест: {len(picks)}, клипов зрителей: {len(cl)}; распознаю речь вокруг них…")
+    m = whisper()
+    for i, p in enumerate(picks):
+        if m:
+            w = Path("stream_part.wav")
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(p["start"]), "-t", str(p["end"] - p["start"]), "-i", str(f), "-vn", "-ac", "1", "-ar", "16000", str(w)], creationflags=NW)
+            try:
+                p["text"] = [[round(p["start"] + g.start, 1), round(p["start"] + g.end, 1), g.text.strip()] for g in m.transcribe(str(w), language=a.lang, vad_filter=True)[0]]
+            except Exception as e:
+                p["text"], p["text_err"] = [], str(e)[:120]
+            w.unlink(missing_ok=True)
+        say(f"{i + 1:2}. {hms(p['peak'])}  оценка {p['score']}" + (f"  клипы зрителей: {len(p['viewers_clips'])}" if p.get("viewers_clips") else "") + "  " + " ".join(z[2] for z in p.get("text") or [])[:160])
+    Path("moments_raw.json").write_text(json.dumps({"url": url, "title": d.get("title"), "channel": d.get("uploader"), "duration": dur, "moments": picks}, ensure_ascii=False, indent=1), encoding="utf-8")
+    if not a.keep:
+        f.unlink(missing_ok=True)
+    done(ok=bool(picks), url=url, title=d.get("title"), duration=dur, found=len(picks), file="moments_raw.json", msg="" if picks else "ярких мест не нашлось")
+
+
+def whisper():
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError:
+        say("распознавание речи не установлено — моменты будут без текста")
+        return None
+    try:
+        return WhisperModel("small", device="cuda", compute_type="int8_float16")
+    except Exception:
+        return WhisperModel("small", device="cpu", compute_type="int8")
+
+
+# ───────────────────────────────────────────── скачивание кусков
+
+def size(f) -> tuple[int, int, float, float]:
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,avg_frame_rate:format=duration", "-of", "json", str(f)],
+                       capture_output=True, text=True, creationflags=NW)
+    try:
+        d = json.loads(r.stdout or "{}")
+        v = d["streams"][0]
+        n, m = (v.get("avg_frame_rate") or "30/1").split("/")
+        return v["width"], v["height"], float(d["format"]["duration"]), float(n) / (float(m) or 1)
+    except (ValueError, KeyError, IndexError):
+        return 0, 0, 0.0, 30.0
+
+
+def get(a):
+    ms = json.loads(Path(a.moments).read_text(encoding="utf-8")) if a.moments else [{"start": a.a, "end": a.b}]
+    ms = ms.get("moments") if isinstance(ms, dict) else ms
+    if not ms or ms[0].get("start") is None:
+        done(ok=False, msg="нужен --moments moments.json или --from и --to")
+    out, bad = [], []
+    for i, m in enumerate(ms, 1):
+        s, e = sec(m["start"]), sec(m["end"])
+        f = Path(a.out if a.out and len(ms) == 1 else f"clip_{i}.mp4")
+        if not 2 < e - s < 900:
+            bad.append(f"{f.name}: длина {e - s:.0f} с")
+            continue
+        if size(f)[2] < e - s - 1.5:                               # уже скачан целиком — второй раз не качаем
+            say(f"{f.name}: {hms(s)}–{hms(e)}…")
+            f.unlink(missing_ok=True)
+            r = ytdlp(["-f", "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b", "-S", "vcodec:h264,res:1080,fps", "--no-playlist", "--download-sections", f"*{s}-{e}", "--force-keyframes-at-cuts",
+                       "--merge-output-format", "mp4", "-o", f"{f.stem}.%(ext)s", m.get("url") or a.url], 1800)
+            got = next((x for x in Path(".").glob(f"{f.stem}.*") if x.suffix in (".mp4", ".mkv", ".ts", ".webm") and x != f), None)
+            if got and not f.exists():
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(got), "-c", "copy", str(f)], creationflags=NW)
+                got.unlink(missing_ok=True)
+        w, h, d, fps = size(f)
+        if d > 1:
+            out.append({"file": f.name, "start": s, "end": e, "dur": round(d, 1), "size": f"{w}x{h}", "fps": round(fps)})
+        else:
+            bad.append(f"{f.name}: " + human(r.stderr))
+    done(ok=bool(out) and not bad, clips=out, errors=bad)
+
+
+# ───────────────────────────────────────────── где вебка
+
+def frames(f, n: int, w: int, pix: str = "rgb24"):
+    import numpy as np
+    sw, sh, d, _ = size(f)
+    h = round(sh * w / sw / 2) * 2
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(f), "-vf", f"fps={n / max(d, 1):.5f},scale={w}:{h}", "-f", "rawvideo", "-pix_fmt", pix, "-"], capture_output=True, creationflags=NW)
+    c = 3 if pix == "rgb24" else 1
+    a = np.frombuffer(r.stdout, np.uint8)
+    k = len(a) // (w * h * c)
+    return a[:k * w * h * c].reshape(k, h, w, c), sw / w
+
+
+def webcams(f) -> list[dict]:
+    """Рамка вебки стоит на месте весь ролик: ищем прямоугольники из неподвижных прямых линий, внутри которых что-то живое"""
+    import numpy as np
+    a, k = frames(f, 40, 480)
+    if len(a) < 4:
+        return []
+    rgb, g = a.astype(np.float32), a.astype(np.float32).mean(3)
+    H, W = g.shape[1:]
+    ev = np.percentile(np.abs(np.diff(g, axis=2)), 25, axis=0)     # линия есть почти в каждом кадре — значит, неподвижна
+    eh = np.percentile(np.abs(np.diff(g, axis=1)), 25, axis=0)
+    ev, eh = np.clip(ev / 9, 0, 1), np.clip(eh / 9, 0, 1)
+    mv = g.std(0)
+    r_, g_, b_ = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    skin = ((r_ > 70) & (r_ > g_ + 10) & (g_ > b_ - 5) & (r_ - b_ > 18) & (r_ - g_ < 90)).mean(0)
+    I = lambda m: np.pad(m.cumsum(0).cumsum(1), ((1, 0), (1, 0)))      # noqa: E731,E741
+    cv, ch = np.pad(ev.cumsum(0), ((1, 0), (0, 0))), np.pad(eh.cumsum(1), ((0, 0), (1, 0)))
+    imv, isk = I(mv), I(skin)
+
+    def lines(e, axis, size_, run):
+        box = np.apply_along_axis(lambda v: np.convolve(v, np.ones(run) / run, "valid").max(), axis, e)
+        got = []
+        for i in np.argsort(-box):
+            if box[i] < 0.35 or len(got) >= 22:
+                break
+            if all(abs(i - j) > 2 for j in got):
+                got.append(int(i))
+        return sorted({0, size_, *[i + 1 for i in got]})
+    xs, ys = lines(ev, 0, W, 34), lines(eh, 1, H, 50)
+    vs = lambda x, y0, y1: 0.42 if x in (0, W) else (cv[y1, x - 1] - cv[y0, x - 1]) / (y1 - y0)      # noqa: E731
+    hs = lambda y, x0, x1: 0.42 if y in (0, H) else (ch[y - 1, x1] - ch[y - 1, x0]) / (x1 - x0)      # noqa: E731
+    area = lambda m, x0, y0, x1, y1: (m[y1, x1] - m[y0, x1] - m[y1, x0] + m[y0, x0]) / ((x1 - x0) * (y1 - y0))      # noqa: E731
+    out = []
+    for i, x0 in enumerate(xs):
+        for x1 in xs[i + 1:]:
+            if not 48 <= x1 - x0 <= 260:
+                continue
+            for j, y0 in enumerate(ys):
+                for y1 in ys[j + 1:]:
+                    asp = (x1 - x0) / (y1 - y0)
+                    if y1 - y0 < 36 or not 0.7 <= asp <= 2.1:
+                        continue
+                    side = [vs(x0, y0, y1), vs(x1, y0, y1), hs(y0, x0, x1), hs(y1, x0, x1)]
+                    mo = area(imv, x0, y0, x1, y1)
+                    if min(side) < 0.4 or mo < 0.2:            # совсем неподвижное — картинка оформления, а не человек
+                        continue
+                    sk = area(isk, x0, y0, x1, y1)
+                    out.append((sum(side) / 4 + min(0.5, sk * 1.6) + min(0.15, mo / 40) + (0.12 if 1.15 <= asp <= 1.9 else 0), x0, y0, x1, y1, sk))
+    out.sort(reverse=True)
+    keep = []
+    for c in out:
+        def over(q):
+            ix = max(0, min(c[3], q[3]) - max(c[1], q[1])) * max(0, min(c[4], q[4]) - max(c[2], q[2]))
+            return ix / ((c[3] - c[1]) * (c[4] - c[2]) + (q[3] - q[1]) * (q[4] - q[2]) - ix)
+        if all(over(q) < 0.45 for q in keep):
+            keep.append(c)
+        if len(keep) == 3:
+            break
+
+    def snug(c):
+        """Подвинуть каждую сторону на самую чёткую линию рядом"""
+        _, x0, y0, x1, y1, sk = c
+        near = lambda f, v, top: v if v in (0, top) else max(range(max(1, v - 4), min(top, v + 5)), key=f)      # noqa: E731
+        return (c[0], near(lambda x: vs(x, y0 + 2, y1 - 2), x0, W), near(lambda y: hs(y, x0 + 2, x1 - 2), y0, H),
+                near(lambda x: vs(x, y0 + 2, y1 - 2), x1, W), near(lambda y: hs(y, x0 + 2, x1 - 2), y1, H), sk)
+    keep = [snug(c) for c in keep]
+    return [{"id": "ABC"[n], "box": [round(c[1] * k), round(c[2] * k), round((c[3] - c[1]) * k), round((c[4] - c[2]) * k)], "sure": round(float(c[0]), 2), "face": round(float(c[5]), 2)} for n, c in enumerate(keep)]
+
+
+def look(a):
+    from PIL import Image, ImageDraw, ImageFont
+    f = Path(a.clip)
+    w, h, d, _ = size(f)
+    if not w:
+        done(ok=False, msg=f"{f.name} не читается")
+    cams = webcams(f)
+    fr, _ = frames(f, 3, 1280)
+    im = Image.fromarray(fr[len(fr) // 2])
+    dr, k = ImageDraw.Draw(im), 1280 / w
+    try:
+        ft, big = ImageFont.load_default(17), ImageFont.load_default(34)
+    except TypeError:
+        ft = big = ImageFont.load_default()
+    for i in range(0, w + 1, max(1, w // 16)):
+        dr.line([(i * k, 0), (i * k, im.height)], fill=(255, 255, 255) if i % (w // 4) == 0 else (120, 120, 120))
+        dr.text((i * k + 3, 2), str(i), fill=(255, 255, 0), font=ft, stroke_width=2, stroke_fill=(0, 0, 0))
+    for i in range(0, h + 1, max(1, h // 9)):
+        dr.line([(0, i * k), (1280, i * k)], fill=(120, 120, 120))
+        dr.text((3, i * k + 2), str(i), fill=(255, 255, 0), font=ft, stroke_width=2, stroke_fill=(0, 0, 0))
+    for c, col in zip(cams, ((60, 255, 90), (80, 170, 255), (255, 90, 200)), strict=False):
+        x, y, cw, ch = [v * k for v in c["box"]]
+        dr.rectangle([x, y, x + cw, y + ch], outline=col, width=4)
+        dr.text((x + 8, y + ch - 44), c["id"], fill=col, font=big, stroke_width=3, stroke_fill=(0, 0, 0))
+    o = Path(a.out or f"look_{f.stem}.jpg")
+    im.save(o, quality=88)
+    f.with_suffix(".cams.json").write_text(json.dumps(cams), encoding="utf-8")
+    done(ok=True, image=str(o), size=f"{w}x{h}", dur=round(d, 1), webcam=cams, msg="открой картинку: в какой рамке лицо стримера? Ни одна не подходит — впиши координаты по сетке: --cam x,y,ширина,высота" if cams else
+         "рамок вебки не видно: посмотри картинку и впиши координаты по сетке (--cam x,y,ширина,высота); вебки нет — --cam none")
+
+
+# ───────────────────────────────────────────── вертикальный ролик
+
+FONTS = ("C:/Windows/Fonts/ariblk.ttf", "C:/Windows/Fonts/arialbd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/System/Library/Fonts/Supplemental/Arial Black.ttf")
+
+
+def words_of(src: str, clip: Path, lang) -> list[tuple[float, float, str]]:
+    if src == "auto":
+        m = whisper()
+        if not m:
+            return []
+        segs, _ = m.transcribe(str(clip), language=lang, word_timestamps=True, vad_filter=True)
+        return [(w.start, w.end, w.word.strip()) for s in segs for w in (s.words or []) if w.word.strip()]
+    d = json.loads(Path(src).read_text(encoding="utf-8"))
+    return [(w["s"], w["e"], w["w"]) for s in (d.get("segments") if isinstance(d, dict) else d) or [] for w in s.get("words") or [] if w["w"]]
+
+
+def ass(words, f: Path, y: int, off: float, dur: float, size_=78, color="FFE500", per=3, upper=True):
+    """Слова крупно, по нескольку на экране, звучащее — цветом"""
+    hot = r"{\c&H00" + color[4:6] + color[2:4] + color[0:2] + "&}"
+    up = (lambda x: x.upper()) if upper else (lambda x: x)      # noqa: E731
+    t = lambda x: f"{int(x // 3600)}:{int(x % 3600 // 60):02d}:{x % 60:05.2f}"      # noqa: E731
+    ws = [(max(0, s - off), min(dur, e - off), re.sub(r"[{}\\]", "", w)) for s, e, w in words if e - off > 0.05 and s - off < dur]
+    grp, cur = [], []
+    for w in ws:
+        if cur and (len(cur) >= per or w[0] - cur[-1][1] > 0.6 or sum(len(z[2]) for z in cur) + len(w[2]) > 6 * max(3, per) or re.search(r"[.!?…]$", cur[-1][2])):
+            grp.append(cur)
+            cur = []
+        cur.append(w)
+    grp += [cur] if cur else []
+    ln = []
+    for n, g in enumerate(grp):
+        stop = min(g[-1][1] + 0.25, grp[n + 1][0][0] if n + 1 < len(grp) else dur)
+        for i, w in enumerate(g):
+            a, b = w[0], g[i + 1][0] if i + 1 < len(g) else stop
+            if b - a > 0.02:
+                ln.append(f"Dialogue: 0,{t(a)},{t(b)},S,,0,0,0,," + " ".join((hot + up(z[2]) + r"{\c&HFFFFFF&}") if j == i else up(z[2]) for j, z in enumerate(g)))
+    f.write_text("[Script Info]\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 0\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, Outline, Shadow, Alignment, MarginL, MarginR, MarginV\n"
+                 f"Style: S,Arial Black,{size_},&H00FFFFFF,&H00101010,&H80000000,-1,7,2,8,70,150,{y}\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n" + "\n".join(ln) + "\n", encoding="utf-8")
+    return len(ln)
+
+
+def plate(text: str, out: Path, n=46, dark=True, bg="FFFFFF", fg="0F0F14"):
+    from PIL import Image, ImageDraw, ImageFont
+    p = next((x for x in FONTS if Path(x).exists()), None)
+    if len(text) > 26 and n > 46:                  # заголовок в две строки, ровно посередине
+        k = min((i for i, x in enumerate(text) if x == " "), key=lambda i: abs(i - len(text) / 2), default=0)
+        text = text[:k] + "\n" + text[k + 1:] if k else text
+    while True:
+        ft = ImageFont.truetype(p, n) if p else ImageFont.load_default(n)
+        x0, y0, x1, y1 = ImageDraw.Draw(Image.new("L", (8, 8))).multiline_textbbox((0, 0), text, font=ft, align="center", spacing=10)
+        x0, y0, x1, y1 = math.floor(x0), math.floor(y0), math.ceil(x1), math.ceil(y1)
+        if x1 - x0 < 860 or n < 22:
+            break
+        n -= 3
+    im = Image.new("RGBA", (x1 - x0 + 64, y1 - y0 + 40), (0, 0, 0, 0))
+    ImageDraw.Draw(im).rounded_rectangle([0, 0, im.width - 1, im.height - 1], radius=min(im.height // 2, 44), fill=(18, 18, 24, 235) if dark else (*bytes.fromhex(bg), 248), outline=(255, 255, 255, 230) if dark else None, width=3)
+    ImageDraw.Draw(im).multiline_text((32 - x0, 20 - y0), text, font=ft, align="center", spacing=10, fill=(255, 255, 255, 255) if dark else (*bytes.fromhex(fg), 255))
+    im.save(out)
+
+
+def box(v: str, clip: Path, w: int, h: int):
+    if v in "ABC" and len(v) == 1:
+        try:
+            v = next(c["box"] for c in json.loads(clip.with_suffix(".cams.json").read_text(encoding="utf-8")) if c["id"] == v)
+        except (OSError, StopIteration):
+            done(ok=False, msg=f"рамки {v} нет — сначала stream.py look {clip.name}")
+    else:
+        try:
+            v = [float(x) for x in v.split(",")]
+            if len(v) == 4 and max(v) <= 1:              # рамка долями кадра
+                v = [v[0] * w, v[1] * h, v[2] * w, v[3] * h]
+            v = [int(x) for x in v]
+        except ValueError:
+            v = []
+    if len(v) != 4 or v[2] < 40 or v[3] < 40 or v[0] < 0 or v[1] < 0 or v[0] + v[2] > w + 8 or v[1] + v[3] > h + 8:
+        done(ok=False, msg=f"рамка x,y,ширина,высота не помещается в кадр {w}x{h}")
+    return v[0], v[1], min(v[2], w - v[0]), min(v[3], h - v[1])
+
+
+def fill(x, y, w, h, tw, th) -> str:
+    """Вырезать прямоугольник и заполнить им окно tw×th без искажений"""
+    return f"crop={w // 2 * 2}:{h // 2 * 2}:{x}:{y},scale={tw}:{th}:force_original_aspect_ratio=increase:flags=lanczos,crop={tw}:{th},setsar=1"
+
+
+def vert(a):
+    f = Path(a.clip)
+    w, h, d, fps = size(f)
+    if not w:
+        done(ok=False, msg=f"{f.name} не читается")
+    s, e = [sec(x) for x in a.cut.split("-")] if a.cut else (0.0, d)
+    e = min(e, d)
+    if e - s < 2:
+        done(ok=False, msg="кусок короче двух секунд")
+    fl, extra = [], []
+    cam_h = round(1920 * min(0.6, max(0.2, a.cam_h)) / 2) * 2
+    seam = 0.0
+    if a.cam != "none":
+        cam = box(a.cam, f, w, h)
+        if a.game:
+            gm = box(a.game, f, w, h)
+        else:
+            gw = min(w, round(h * 1080 / (1920 - cam_h)))
+            gm = (max(0, min(w - gw, round(w * a.gx - gw / 2))), 0, gw, h)
+        fl.append(f"[0:v]split[a][b];[a]{fill(*cam, 1080, cam_h)}[c];[b]{fill(*gm, 1080, 1920 - cam_h)}[g];{'[c][g]' if a.cam_at == 'top' else '[g][c]'}vstack[v0]")
+        seam = (cam_h if a.cam_at == "top" else 1920 - cam_h) / 1920
+        y = 1290 if a.cam_at == "top" else 1920 - cam_h - 260
+    else:
+        gm = box(a.game, f, w, h) if a.game else (0, 0, w, h)
+        ph = round(1080 * gm[3] / gm[2] / 2) * 2
+        fl.append(f"[0:v]split[a][b];[a]{fill(*gm, 1080, 1920)},boxblur=24:3,eq=brightness=-0.12[bg];[b]crop={gm[2] // 2 * 2}:{gm[3] // 2 * 2}:{gm[0]}:{gm[1]},scale=1080:{min(ph, 1920)}:flags=lanczos,setsar=1[g];[bg][g]overlay=0:(H-h)*0.42[v0]")
+        y = 1330
+    if a.sub_y:
+        y = round(1920 * min(0.9, max(0.05, a.sub_y)))
+    v = "v0"
+    if a.subs != "none":
+        ws = words_of(a.subs, f, a.lang)
+        if ass(ws, Path("stream_subs.ass"), y, s, e - s, max(40, min(130, a.sub_size)), a.sub_color if re.fullmatch(r"[0-9A-Fa-f]{6}", a.sub_color) else "FFE500", max(1, min(6, a.sub_words)), a.sub_case != "asis"):
+            fl.append(f"[{v}]ass=stream_subs.ass[v1]")
+            v = "v1"
+        else:
+            say("речи в куске нет — без субтитров")
+    if a.label:
+        plate(a.label, Path("stream_label.png"))
+        extra += ["-i", "stream_label.png"]
+        fl.append(f"[{v}][1:v]overlay=(W-w)/2:H*{seam or 0.13}-h/2[v2]")
+        v = "v2"
+    if a.title:
+        hx = lambda v, d: v.lstrip("#") if re.fullmatch(r"#?[0-9A-Fa-f]{6}", v) else d      # noqa: E731
+        plate(a.title, Path("stream_title.png"), 64, False, hx(a.title_bg, "FFFFFF"), hx(a.title_color, "0F0F14"))
+        extra += ["-i", "stream_title.png"]
+        fl.append(f"[{v}][{len(extra) // 2}:v]overlay=(W-w)/2:H*{0.055 if seam else 0.17}[v3]")
+        v = "v3"
+    fl.append(f"[{v}]fps={60 if fps > 45 else 30},format=yuv420p[out]")
+    o = Path(a.out)
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{s:.3f}", "-t", f"{e - s:.3f}", "-i", str(f), *extra, "-filter_complex", ";".join(fl), "-map", "[out]", "-map", "0:a:0?", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
+                        "-ar", "48000", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(o)], capture_output=True, text=True, errors="replace", creationflags=NW)
+    W, H, D, _ = size(o)
+    if r.returncode or (W, H) != (1080, 1920):
+        done(ok=False, msg="ролик не собрался: " + (r.stderr or "")[-300:])
+    try:                                             # где стык вебки и игры — туда офис ставит надпись с ником («Баннеры»)
+        sm = json.loads(Path("seam.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        sm = {}
+    Path("seam.json").write_text(json.dumps(dict(sm, **{o.name: round(seam or 0.13, 4)})), encoding="utf-8")
+    if a.cover:
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(min(max(0, (a.at if a.at is not None else D / 2)), max(0, D - 0.2))), "-i", str(o), "-frames:v", "1", "-q:v", "2", a.cover], creationflags=NW)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(o), "-vf", f"fps={8 / max(D, 1):.4f},scale=270:-2,tile=4x2", "-frames:v", "1", f"check_{o.stem}.jpg"], creationflags=NW)
+    done(ok=True, file=str(o), dur=round(D, 1), size=f"{W}x{H}", check=f"check_{o.stem}.jpg", msg=f"открой check_{o.stem}.jpg и проверь: лицо не обрезано, игра видна, надписи читаются")
+
+
+p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+c = p.add_subparsers(dest="cmd", required=True)
+q = c.add_parser("list")
+q.add_argument("url")
+q.add_argument("--n", type=int, default=5)
+q.add_argument("--seen", help="уже известные записи через запятую: у новых проверяем, не идёт ли эфир")
+q = c.add_parser("find")
+q.add_argument("url")
+q.add_argument("--n", type=int, default=14)
+q.add_argument("--lang")
+q.add_argument("--keep", action="store_true")
+q = c.add_parser("get")
+q.add_argument("url")
+q.add_argument("--moments")
+q.add_argument("--from", dest="a")
+q.add_argument("--to", dest="b")
+q.add_argument("--out")
+q = c.add_parser("look")
+q.add_argument("clip")
+q.add_argument("--out")
+q = c.add_parser("vert")
+q.add_argument("clip")
+q.add_argument("--cam", required=True)
+q.add_argument("--game")
+q.add_argument("--gx", type=float, default=0.5)
+q.add_argument("--subs", default="none")
+q.add_argument("--label", default="")
+q.add_argument("--cut")
+q.add_argument("--lang")
+q.add_argument("--out", default="final.mp4")
+q.add_argument("--cover")
+q.add_argument("--at", type=float)
+q.add_argument("--cam-h", type=float, default=CAM_H / 1920)
+q.add_argument("--cam-at", choices=("top", "bottom"), default="top")
+q.add_argument("--title", default="")
+q.add_argument("--title-bg", default="FFFFFF")
+q.add_argument("--title-color", default="0F0F14")
+q.add_argument("--sub-y", type=float)
+q.add_argument("--sub-size", type=int, default=78)
+q.add_argument("--sub-color", default="FFE500")
+q.add_argument("--sub-words", type=int, default=3)
+q.add_argument("--sub-case", choices=("upper", "asis"), default="upper")
+if __name__ == "__main__":
+    a = p.parse_args()
+    if a.cmd == "list":
+        ch = channel(a.url) or done(ok=False, msg="нужна ссылка на канал twitch.tv/имя")
+        vs = listing(ch, a.n)
+        if a.seen is not None and vs and vs[0]["id"] not in a.seen.split(","):      # эфир бывает только у самой новой записи
+            vs[0]["live"] = bool(info(vs[0]["url"], "--no-playlist").get("is_live"))
+        done(ok=True, videos=vs)
+    {"find": find, "get": get, "look": look, "vert": vert}[a.cmd](a)

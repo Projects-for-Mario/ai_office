@@ -323,8 +323,18 @@ def my_schedule(page, schedule):
             days = [d for d in page.get_by_text(str(t.day), exact=True).all() if d.is_visible()]
             if not days:
                 raise RuntimeError(f"в календаре нет дня {t.day}")
-            days[0].click()
-            time.sleep(1)
+            for i in range(len(days)):          # «30» бывает и хвостом прошлого месяца — жмём, пока дата не станет нужной
+                try:
+                    if i and not days[i].is_visible():
+                        date_cb.click(timeout=3000)
+                        time.sleep(1)
+                        days = [d for d in page.get_by_text(str(t.day), exact=True).all() if d.is_visible()] or days
+                    days[min(i, len(days) - 1)].click(timeout=3000)
+                    time.sleep(1)
+                except Exception:
+                    continue
+                if val(date_cb) == want_d:
+                    break
         if val(date_cb) != want_d:
             raise RuntimeError(f"дата не выставилась: «{val(date_cb)}» вместо «{want_d}»")
         if val(time_cb) != want_t:

@@ -120,7 +120,8 @@ def view(wid: str) -> dict:
     w = W.ws_get(wid)
     if not w:
         return {"nets": []}
-    its = [i for i in W.items(wid) if can(i)]
+    import ahead
+    its, how = [i for i in W.items(wid) if can(i)], ahead.info(w)
     nets = []
     for plat, name in NETS.items():
         rows, have = [], 0
@@ -129,13 +130,16 @@ def view(wid: str) -> dict:
             if not fs:
                 continue
             if not missing(w, it, plat):
-                have += 1
-                continue
+                v = next((x for k, x in (it.get("pub") or {}).items() if k.startswith(plat + ":") and ahead.future(x)), None)
+                if not v:
+                    have += 1
+                    continue
+                m = {"at": v["slot"], "state": "sched", "msg": v["msg"] if v.get("check") else ""}
             rows.append({"id": it["id"], "title": it.get("title") or (it.get("brief") or "")[:60] or "Ролик", "at": (m or {}).get("at", ""), "state": (m or {}).get("state", ""),
                          "msg": (m or {}).get("msg", ""), "day": _order(it)[:10], "cover": (W.item_dir(wid, it["id"]) / "cover.jpg").exists(),
-                         "f": fs[0].name, "in": sorted({NETS[k.split(":")[0]] for k, v in (it.get("pub") or {}).items() if v.get("ok") and k.split(":")[0] in NETS})})
+                         "f": fs[0].name, "in": sorted({NETS[k.split(":")[0]] for k, v in (it.get("pub") or {}).items() if v.get("ok") and not ahead.future(v) and k.split(":")[0] in NETS})})
         nets.append(dict(conf(w, plat), id=plat, name=name, login=ready(w, plat), on=bool((w.get("publish") or {}).get(plat)), have=have, rows=rows,
-                         free=sum(1 for r in rows if not r["state"]), wait=sum(1 for r in rows if r["state"] in ("wait", "busy")),
+                         free=sum(1 for r in rows if not r["state"]), wait=sum(1 for r in rows if r["state"] in ("wait", "busy", "sched")), how=how[plat],
                          bad=sum(1 for r in rows if r["state"] in ("login", "check", "failed"))))
     return {"nets": nets, "active": w.get("active", True), "good": GOOD}
 

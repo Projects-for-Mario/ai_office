@@ -98,7 +98,7 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite','yb_aqu
   .it { background:var(--card2); border-radius:11px; padding:10px 12px; margin-bottom:9px; cursor:pointer; border:1px solid transparent; transition:border-color .12s; }
   .it:hover { border-color:var(--accent2); } .it b { display:block; font-size:13px; margin-bottom:3px; }
   .it img { width:100%; border-radius:9px; margin-top:7px; max-height:160px; object-fit:cover; }
-  textarea, input[type=text], input[type=number], input[type=password], input[type=date], input[type=datetime-local], select { color-scheme:dark; width:100%; border:1px solid var(--line); border-radius:10px; padding:9px 11px; font:inherit; background:var(--bg); color:var(--ink); }
+  textarea, input[type=text], input[type=number], input[type=password], input[type=date], input[type=datetime-local],input[type=time], select { color-scheme:dark; width:100%; border:1px solid var(--line); border-radius:10px; padding:9px 11px; font:inherit; background:var(--bg); color:var(--ink); }
   textarea:focus, input:focus, select:focus { outline:none; border-color:var(--accent2); }
   textarea { min-height:80px; resize:vertical; }
   select option { background:var(--card); }
@@ -502,11 +502,13 @@ async function viewWs(id){
 function wsFilter(id, i){ WS_FILTER[id] = WS_FILTER[id] === i ? null : i; clearInterval(timer); viewWs(id); }
 // ---------- допубликация: готовые ролики — в соцсети, где их ещё нет
 const NETN = { tiktok: 'TikTok', youtube: 'YouTube', instagram: 'Instagram' }, MOREHINT = {}, MOREAT = {};
-const MST = { wait: ['🕒', 'выйдет'], busy: ['⬆️', 'выкладывается сейчас'], login: ['🔑', 'нужен вход'], check: ['❓', 'проверь сам'], failed: ['⚠️', 'не вышел'] };
+const MST = { wait: ['🕒', 'выйдет'], sched: ['🗓', 'в расписании соцсети, выйдет'], busy: ['⬆️', 'выкладывается сейчас'], login: ['🔑', 'нужен вход'], check: ['❓', 'проверь сам'], failed: ['⚠️', 'не вышел'] };
 const dm = t => String(t || '').slice(5, 16).replace('T', ', ').replace(/^(\d\d)-(\d\d)/, '$2.$1');
+// ролик уже лежит в расписании самой соцсети, но ещё не вышел
+const inSched = v => !!(v && v.sched && v.slot > new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16));
 function netBadges(x){
   const on = Object.keys(NETN).filter(k => Object.entries(x.pub || {}).some(([p, v]) => p.startsWith(k + ':') && v.ok)), m = Object.entries(x.more || {});
-  return on.length || m.length ? `<div class="muted" style="margin-top:3px">${on.map(k => `<span title="Уже в ${NETN[k]}">${SOC_IC[k]}</span>`).join(' ')}${m.map(([k, v]) => ` <span title="${NETN[k]}: ${MST[v.state] ? MST[v.state][1] : ''} ${v.state === 'wait' ? dm(v.at) : ''}">${on.length ? '· ' : ''}${SOC_IC[k]}${(MST[v.state] || ['🕒'])[0]}</span>`).join('')}</div>` : '';
+  return on.length || m.length ? `<div class="muted" style="margin-top:3px">${on.map(k => { const s = Object.entries(x.pub).find(([p, v]) => p.startsWith(k + ':') && inSched(v)); return s ? `<span title="${NETN[k]}: в расписании соцсети, выйдет ${dm(s[1].slot)}">${SOC_IC[k]}🗓</span>` : `<span title="Уже в ${NETN[k]}">${SOC_IC[k]}</span>`; }).join(' ')}${m.map(([k, v]) => ` <span title="${NETN[k]}: ${MST[v.state] ? MST[v.state][1] : ''} ${v.state === 'wait' ? dm(v.at) : ''}">${on.length ? '· ' : ''}${SOC_IC[k]}${(MST[v.state] || ['🕒'])[0]}</span>`).join('')}</div>` : '';
 }
 async function moreHint(w, done){                 // подключили новую соцсеть — предлагаем выложить туда вышедшие ролики
   const id = w.id, put = h => { MOREHINT[id] = h; const b = $('#moreHint'); if (b && CURWS === id && b.innerHTML !== h) b.innerHTML = h; };
@@ -539,10 +541,11 @@ async function viewMore(id, net){
     <div class="pipe">${d.nets.map(x => `<button class="pst ${x.id === cur ? 'sel' : ''} ${x.bad ? 'wt' : ''}" onclick="go('ws/${id}/more/${x.id}')"><span class="em">${SOC_IC[x.id]}</span><span class="nm">${x.name}</span><span class="ct">${x.rows.length || ''}</span></button>`).join('')}</div>
     <div class="kpis" style="margin-top:14px"><div class="kpi"><b>${free.length}</b><span>ещё нет в ${n.name}</span></div><div class="kpi"><b>${n.wait}</b><span>в расписании</span></div><div class="kpi ${n.bad ? 'hot' : ''}"><b>${n.bad}</b><span>нужно решение</span></div><div class="kpi ok"><b>${n.have}</b><span>уже в ${n.name}</span></div></div>
     ${n.login ? '' : `<div class="soc bad" style="margin:0 0 12px"><span class="em">🔑</span><div class="t"><b>${n.name}: нужно войти</b><span>Расписание можно составить уже сейчас — ролики начнут выходить после входа.</span></div><button class="btn go" onclick="go('ws/${id}/settings')">Подключить</button></div>`}
+    <p class="muted" style="margin:0 0 12px">🗓 <b>${n.name}</b>: <span>${esc(n.how || '')}</span></p>
     ${d.active ? '' : '<div class="soc bad" style="margin:0 0 12px"><span class="em">⏸</span><div class="t"><b>Цех на паузе</b><span>Ролики выйдут, когда включишь цех.</span></div></div>'}
     ${q.length ? `<div class="row" style="justify-content:space-between;align-items:center"><h3>🕒 Расписание <span class="muted">${q.length}</span></h3><button class="btn ghost" onclick="if(confirm('Снять с очереди все ролики для ${n.name}?'))moreAct('','cancel_all')">Снять всё с очереди</button></div>
       <div class="flist">${q.map(r => { const m = MST[r.state] || MST.wait; return `<div class="frow ${r.state === 'busy' ? 'working' : ''}" style="cursor:default">${cov(r)}<div class="fmain"><b>${esc(r.title)}</b><div class="muted">${inn(r)}</div>${r.msg && r.state !== 'busy' ? `<div style="color:var(--warn);font-size:12.5px;margin-top:3px">${esc(r.msg)}</div>` : ''}</div>
-        <div class="fst wide">${m[0]} ${m[1]}${r.state === 'wait' ? ' ' + dm(r.at) : ''}<div class="row" style="margin-top:6px;gap:6px;justify-content:flex-end">${r.state === 'busy' ? '' : (r.state === 'wait' ? '' : b(r, 'plan', '🔁 Выложить снова', 'go', 'Поставить на ближайшее свободное время')) + (r.state === 'check' ? b(r, 'have', '✅ Уже там', '', 'Ролик на самом деле вышел') : b(r, 'now', '⚡ Сейчас')) + `<input type="datetime-local" value="${esc(r.at)}" onclick="event.stopPropagation()" onchange="moreAct('${r.id}','time',this.value)" title="Своё время" style="width:auto;padding:5px 8px;font-size:12.5px">` + b(r, 'cancel', '✕', 'ghost', 'Не публиковать в ' + n.name)}</div></div></div>`; }).join('')}</div>` : ''}
+        <div class="fst wide">${m[0]} ${m[1]}${['wait', 'sched'].includes(r.state) ? ' ' + dm(r.at) : ''}<div class="row" style="margin-top:6px;gap:6px;justify-content:flex-end">${['busy', 'sched'].includes(r.state) ? '' : (r.state === 'wait' ? '' : b(r, 'plan', '🔁 Выложить снова', 'go', 'Поставить на ближайшее свободное время')) + (r.state === 'check' ? b(r, 'have', '✅ Уже там', '', 'Ролик на самом деле вышел') : b(r, 'now', '⚡ Сейчас')) + `<input type="datetime-local" value="${esc(r.at)}" onclick="event.stopPropagation()" onchange="moreAct('${r.id}','time',this.value)" title="Своё время" style="width:auto;padding:5px 8px;font-size:12.5px">` + b(r, 'cancel', '✕', 'ghost', 'Не публиковать в ' + n.name)}</div></div></div>`; }).join('')}</div>` : ''}
     ${free.length ? `<h3>🎬 Каких роликов ещё нет в ${n.name} <span class="muted">${free.length}</span></h3>
       <div class="card" style="margin-bottom:10px"><div class="row" style="gap:14px;align-items:flex-end;flex-wrap:wrap">
         <div><label style="margin-top:0">Роликов в день</label><select id="mrDay" style="width:auto" onchange="moreTimes(+this.value)">${[1, 2, 3, 4, 5, 6].map(k => `<option${k === n.per_day ? ' selected' : ''}>${k}</option>`).join('')}</select></div>
@@ -567,7 +570,7 @@ function moreSum(){
   const e = $('#mrSum'); if (!e) return;
   const n = morePicked().length, t = moreTT().length, days = Math.ceil(n / Math.max(1, t));
   $('#mrGo').disabled = !n || !t; $('#mrGo').textContent = `🕒 Запланировать${n ? ' · ' + n : ''}`;
-  e.textContent = !t ? 'Впиши время через запятую, например 12:00, 18:00' : !n ? 'Отметь ролики ниже' : `Роликов: ${n}, по ${t} в день — примерно ${days} дн. В это время ПК должен быть включён; если он был выключен, пропущенные ролики сами встанут на следующее время.`;
+  e.textContent = !t ? 'Впиши время через запятую, например 12:00, 18:00' : !n ? 'Отметь ролики ниже' : `Роликов: ${n}, по ${t} в день — примерно ${days} дн. Если ПК был выключен, пропущенные ролики сами встанут на следующее время.`;
 }
 async function morePlan(){
   $('#mrGo').disabled = true;
@@ -588,7 +591,7 @@ function itemNets(ws, it){                       // карточка ролик�
   return `<div class="card" style="margin-top:14px"><b style="font-size:16px">🌐 Где вышел ролик</b>${Object.keys(NETN).map(k => {
     const p = Object.entries(it.pub || {}).filter(([x]) => x.startsWith(k + ':')).map(x => x[1]), okk = p.length && p.every(x => x.ok), m = (it.more || {})[k], ms = m && (MST[m.state] || MST.wait);
     const link = okk ? (p[0].url || (/instagram\.com\/reel\/[\w-]+/.exec(p[0].msg || '') || [''])[0].replace(/^i/, 'https://www.i')) : '';
-    return `<div class="soc ${okk ? 'ok' : m && !['wait', 'busy'].includes(m.state) ? 'bad' : ''}"><span class="em">${SOC_IC[k]}</span><div class="t"><b>${NETN[k]}</b><span>${okk ? 'вышел ' + dm(p[0].at) + (link ? ` · <a href="${esc(link)}" target="_blank">открыть</a>` : '') : m ? `${ms[0]} ${ms[1]}${m.state === 'wait' ? ' ' + dm(m.at) : ''}${m.msg && m.state !== 'busy' ? ' — ' + esc(m.msg) : ''}` : 'здесь его ещё нет'}</span></div>
+    return `<div class="soc ${okk ? 'ok' : m && !['wait', 'busy'].includes(m.state) ? 'bad' : ''}"><span class="em">${SOC_IC[k]}</span><div class="t"><b>${NETN[k]}</b><span>${okk && p.some(inSched) ? '🗓 в расписании соцсети, выйдет ' + dm(p.find(inSched).slot) + (p.find(inSched).check ? ' — проверь там сам: подтверждения не было' : '') : okk ? 'вышел ' + dm(p[0].at) + (link ? ` · <a href="${esc(link)}" target="_blank">открыть</a>` : '') : m ? `${ms[0]} ${ms[1]}${m.state === 'wait' ? ' ' + dm(m.at) : ''}${m.msg && m.state !== 'busy' ? ' — ' + esc(m.msg) : ''}` : 'здесь его ещё нет'}</span></div>
       ${okk || (m && m.state === 'busy') ? '' : `<div class="row" style="gap:6px">${m && m.state === 'wait' ? '' : `<button class="btn go" onclick="itemMore('${ws}','${it.id}','${k}','plan')" title="Ближайшее свободное хорошее время">🕒 На хорошее время</button>`}<button class="btn" onclick="itemMore('${ws}','${it.id}','${k}','now')">⚡ Сейчас</button>${m ? `<button class="btn ghost" title="Не публиковать сюда" onclick="itemMore('${ws}','${it.id}','${k}','cancel')">✕</button>` : `<button class="btn ghost" title="Ты уже выложил его сам" onclick="itemMore('${ws}','${it.id}','${k}','have')">Уже там</button>`}</div>`}</div>`; }).join('')}</div>`;
 }
 // ---------- баннеры и вставки
@@ -985,7 +988,7 @@ async function openItem(ws, id){
     ${(imgs.length || auds.length) ? `<details style="margin-top:14px"><summary style="cursor:pointer;color:var(--muted);font-size:13px">🎛 Черновые материалы этапа (кадры, звуки) — ${imgs.length + auds.length}</summary>
       ${imgs.length ? `<div class="row" style="margin-top:8px">${imgs.map(f => `<a href="${url(f.f)}" target="_blank"><img src="${url(f.f)}" style="height:90px;border-radius:8px" loading="lazy"></a>`).join('')}</div>` : ''}
       ${auds.length ? `<div style="margin-top:8px">${auds.map(f => `<div class="row"><span class="muted" style="width:170px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${esc(f.f)}</span><audio controls preload="none" src="${url(f.f)}" style="height:30px"></audio></div>`).join('')}</div>` : ''}</details>` : ''}
-    ${!['done', 'ready'].includes(st) && Object.keys(it.pub || {}).length ? `<h3>Публикация</h3>${Object.entries(it.pub).map(([k, v]) => `<div class="muted">${v.ok ? '✅' : '⚠️'} ${esc(k)} — ${esc(v.msg)} ${esc((v.at || '').replace('T', ' '))}</div>`).join('')}` : ''}
+    ${!['done', 'ready'].includes(st) && Object.keys(it.pub || {}).length ? `<h3>Публикация</h3>${Object.entries(it.pub).map(([k, v]) => `<div class="muted">${inSched(v) ? '🗓' : v.ok ? '✅' : '⚠️'} ${esc(k)} — ${esc(v.msg)} ${esc((v.at || '').replace('T', ' '))}</div>`).join('')}` : ''}
     <h3>Ход работы</h3>
     ${(it.history || []).slice().reverse().map(h => `<div class="hist ${h.ok ? '' : 'bad'}"><b>${esc(h.stage_name)}</b> · ${esc(h.who)} · <span class="muted">${esc((h.at || '').replace('T', ' '))}${h.sec ? ' · ' + Math.round(h.sec / 60) + ' мин' : ''}</span>\n${esc(h.text)}</div>`).join('') || '<p class="muted">Ещё не начинали.</p>'}
     ${(it.comments || []).length ? `<h3>Твои замечания</h3>${it.comments.slice().reverse().map(fixRow).join('')}` : ''}
@@ -1451,6 +1454,8 @@ function wsForm(w, bible){
       <div class="muted" style="align-self:end">«Свой аккаунт цеха» подключается в карточке «Куда публиковать». Или выбери аккаунт канала, где вход уже выполнен.</div></div>
     <div class="two"><div><label>Время публикаций (через запятую)</label><input type="text" id="f_times" value="${esc((p.times || ['12:00', '19:00']).join(', '))}"></div>
       <div><label>Хэштеги всегда</label><input type="text" id="f_tags" value="${esc(p.hashtags || '')}"></div></div>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" id="f_ahead"${p.ahead === false ? '' : ' checked'}> 🗓 Ставить ролики в расписание соцсети заранее</label>
+    <div class="muted">TikTok и YouTube — всегда: ролик выйдет, даже если ПК выключен. Instagram — если разрешит: офис проверяет это раз в день, а пока нельзя — выкладывает сам, когда включён.</div>
     ${(isCartoon(w)) ? styleForm(w) : ''}
     ${heroForm(w)}
     <h3>Поля в «Новый ролик»</h3>
@@ -1464,7 +1469,7 @@ function wsForm(w, bible){
 function readForm(){
   return { name: $('#f_name').value, emoji: $('#f_emoji').value, format: $('#f_format').value, goal: $('#f_goal').value, style: $('#f_style').value,
     duration: $('#f_duration').value, lang: $('#f_lang').value, auto_per_day: +$('#f_auto').value || 0, backlog: +$('#f_backlog').value || 2,
-    publish: { tiktok: $('#f_tt').checked, youtube: $('#f_yt').checked, instagram: $('#f_ig').checked, instagram_agent: $('#f_ig_agent').value, times: $('#f_times').value, hashtags: $('#f_tags').value },
+    publish: { tiktok: $('#f_tt').checked, youtube: $('#f_yt').checked, instagram: $('#f_ig').checked, instagram_agent: $('#f_ig_agent').value, times: $('#f_times').value, hashtags: $('#f_tags').value, ahead: $('#f_ahead').checked },
     inputs: { links: $('#f_in_links').checked, watch: $('#f_in_watch').checked },
     style_preset: ($('#f_style_preset') || {}).value || undefined,
     ideas_mode: (document.querySelector('input[name=f_imode]:checked') || {}).value || undefined,

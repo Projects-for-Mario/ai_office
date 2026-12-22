@@ -89,7 +89,7 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite','yb_aqu
   .flist { display:flex; flex-direction:column; gap:8px; }
   .frow { display:flex; align-items:center; gap:12px; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:8px 12px; cursor:pointer; } .frow:hover { border-color:var(--accent2); }
   .frow.working { border-left:4px solid #4aa3ff; } .fcov { width:44px; height:64px; object-fit:cover; border-radius:7px; flex:none; background:var(--card2); font-size:18px; }
-  .fmain { flex:1; min-width:0; } .fmain b { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; } .fst { flex:0 1 300px; text-align:right; font-size:12.5px; color:var(--muted); }
+  .fmain { flex:1; min-width:0; } .fmain b { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; } .fst { flex:0 1 300px; } .fst.wide { flex-basis:440px; } .fst { text-align:right; font-size:12.5px; color:var(--muted); }
   @media (max-width:700px){ .frow{flex-wrap:wrap} .fst{text-align:left; flex-basis:100%} }
   .dgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; }
   .dcard { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:8px; cursor:pointer; } .dcard:hover { border-color:var(--ok); }
@@ -98,7 +98,7 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite','yb_aqu
   .it { background:var(--card2); border-radius:11px; padding:10px 12px; margin-bottom:9px; cursor:pointer; border:1px solid transparent; transition:border-color .12s; }
   .it:hover { border-color:var(--accent2); } .it b { display:block; font-size:13px; margin-bottom:3px; }
   .it img { width:100%; border-radius:9px; margin-top:7px; max-height:160px; object-fit:cover; }
-  textarea, input[type=text], input[type=number], input[type=password], input[type=date], select { width:100%; border:1px solid var(--line); border-radius:10px; padding:9px 11px; font:inherit; background:var(--bg); color:var(--ink); }
+  textarea, input[type=text], input[type=number], input[type=password], input[type=date], input[type=datetime-local], select { color-scheme:dark; width:100%; border:1px solid var(--line); border-radius:10px; padding:9px 11px; font:inherit; background:var(--bg); color:var(--ink); }
   textarea:focus, input:focus, select:focus { outline:none; border-color:var(--accent2); }
   textarea { min-height:80px; resize:vertical; }
   select option { background:var(--card); }
@@ -215,7 +215,7 @@ async function route(){
   if (!h[0] && S.first_run) return viewNew(true);
   // список цехов — один, на главной; старый список студии остаётся только для пустого офиса
   if (!h[0] && !document.body.classList.contains('embed') && (S.workshops.length || S.agents.length)) { location.replace('/'); return; }
-  if (h[0] === 'ws' && h[1]) { CURWS = h[1]; if (h[2] === 'settings') return viewSettings(h[1]); if (h[2] === 'hero') return viewHero(h[1]); if (h[2] === 'voices') return viewVoices(h[1]); if (h[2] === 'style') return viewStyle(h[1]); if (h[2] === 'look') return viewLook(h[1]); if (h[2] === 'tune') { await viewWs(h[1]); history.replaceState(null, '', '#ws/' + h[1]); return tuneBox(h[1]); } return viewWs(h[1]); }
+  if (h[0] === 'ws' && h[1]) { CURWS = h[1]; if (h[2] === 'settings') return viewSettings(h[1]); if (h[2] === 'hero') return viewHero(h[1]); if (h[2] === 'voices') return viewVoices(h[1]); if (h[2] === 'style') return viewStyle(h[1]); if (h[2] === 'look') return viewLook(h[1]); if (h[2] === 'more') return viewMore(h[1], h[3]); if (h[2] === 'tune') { await viewWs(h[1]); history.replaceState(null, '', '#ws/' + h[1]); return tuneBox(h[1]); } return viewWs(h[1]); }
   if (h[0] === 'ch') return viewChannel(location.hash.slice(4));
   if (h[0] === 'new') return viewNew(false);
   if (h[0] === 'tools') return viewTools();
@@ -462,7 +462,7 @@ async function viewWs(id){
       <div class="kpi"><b>${flow.filter(x => x.status !== 'working').length}</b><span>в очереди</span></div>
       <div class="kpi ok"><b>${done.length}</b><span>готово</span></div>
     </div>
-    <div id="socWarn"></div><div id="newBox"></div>
+    <div id="socWarn"></div><div id="moreHint">${MOREHINT[id] || ''}</div><div id="newBox"></div>
     <div id="ideasBox">${hasIdeas(w) ? IDEAS_HTML[id] || '' : ''}</div><div id="heroBox">${HERO_HTML[id] || ''}</div>
     ${(inp.watch || (w.watch && w.watch.length)) ? `<details class="card" style="margin:8px 0" ${(w.watch && w.watch.length) ? 'open' : ''}>
       <summary style="cursor:pointer"><b>👀 Отслеживаемые каналы YouTube</b> — новый выпуск цех сам нарежет и опубликует</summary>
@@ -488,18 +488,148 @@ async function viewWs(id){
         <div class="fmain"><b>${title(x)}</b><div class="muted">${esc(stg(x).emoji)} ${esc(stg(x).name)} · этап ${x.stage + 1}/${N}</div>${prog(x)}${fixB(x)}</div>
         <div class="fst">${stTxt(x)}${topB(x) ? `<br>${topB(x)}` : ''}</div></div>`).join('')}</div>`
       : `<div class="empty">${f == null ? 'Сейчас ничего не производится. Нажми «➕ Новый ролик» — или цех сам возьмёт идею по расписанию.' : 'На этом этапе сейчас пусто.'}</div>`}
-    <h3>✅ Готово <span class="muted">${done.length}</span></h3>
+    <div class="row" style="justify-content:space-between;align-items:center"><h3>✅ Готово <span class="muted">${done.length}</span></h3>${done.length ? `<button class="btn" onclick="go('ws/${id}/more')" title="Выложить готовые ролики в соцсеть, где их ещё нет, — по расписанию">📤 Допубликовать в другие соцсети</button>` : ''}</div>
     ${done.length ? `<div class="dgrid">${done.slice(0, WS_FILTER['all_' + id] ? 300 : 12).map(x => `<div class="dcard" onclick="openItem('${id}','${x.id}')">${cover(x, 'dcov')}
-        <b>${title(x)}</b><div class="muted">${x.status === 'ready' ? '📦 готов, без публикации' : '✅ ' + esc(String(x.done_at || x.updated || '').slice(5, 16).replace('T', ' ').replace('-', '.'))}</div>${x.pub_note ? `<div style="color:#e67e22;font-size:12px;margin-top:3px">🔑 ${esc(x.pub_note)}</div>` : ''}</div>`).join('')}</div>
+        <b>${title(x)}</b><div class="muted">${x.status === 'ready' ? '📦 готов, без публикации' : '✅ ' + esc(dm(x.done_at || x.updated))}</div>${netBadges(x)}${x.pub_note ? `<div style="color:#e67e22;font-size:12px;margin-top:3px">🔑 ${esc(x.pub_note)}</div>` : ''}</div>`).join('')}</div>
       ${done.length > 12 && !WS_FILTER['all_' + id] ? `<button class="btn ghost" style="margin-top:10px" onclick="WS_FILTER['all_${id}']=1;viewWs('${id}')">Показать все ${done.length}</button>` : ''}`
       : '<div class="empty">Готовых роликов пока нет.</div>'}`;
   const V = $('#view');                     // ничего не поменялось — не перерисовываем страницу (раньше всё мигало раз в 10 с)
   if (V.dataset.v !== 'ws/' + id || V._html !== VH) { V.innerHTML = VH; V._html = VH; V.dataset.v = 'ws/' + id; }
-  socWarn(w);
+  socWarn(w); moreHint(w, done.length);
   ideasBox(id);
   clearInterval(timer); timer = setInterval(() => { if (location.hash === '#ws/' + id && !document.querySelector('.modal.open') && !$('#newBox').innerHTML && !ideasBusy()) viewWs(id); }, 10000);
 }
 function wsFilter(id, i){ WS_FILTER[id] = WS_FILTER[id] === i ? null : i; clearInterval(timer); viewWs(id); }
+// ---------- допубликация: готовые ролики — в соцсети, где их ещё нет
+const NETN = { tiktok: 'TikTok', youtube: 'YouTube', instagram: 'Instagram' }, MOREHINT = {}, MOREAT = {};
+const MST = { wait: ['🕒', 'выйдет'], busy: ['⬆️', 'выкладывается сейчас'], login: ['🔑', 'нужен вход'], check: ['❓', 'проверь сам'], failed: ['⚠️', 'не вышел'] };
+const dm = t => String(t || '').slice(5, 16).replace('T', ', ').replace(/^(\d\d)-(\d\d)/, '$2.$1');
+function netBadges(x){
+  const on = Object.keys(NETN).filter(k => Object.entries(x.pub || {}).some(([p, v]) => p.startsWith(k + ':') && v.ok)), m = Object.entries(x.more || {});
+  return on.length || m.length ? `<div class="muted" style="margin-top:3px">${on.map(k => `<span title="Уже в ${NETN[k]}">${SOC_IC[k]}</span>`).join(' ')}${m.map(([k, v]) => ` <span title="${NETN[k]}: ${MST[v.state] ? MST[v.state][1] : ''} ${v.state === 'wait' ? dm(v.at) : ''}">${on.length ? '· ' : ''}${SOC_IC[k]}${(MST[v.state] || ['🕒'])[0]}</span>`).join('')}</div>` : '';
+}
+async function moreHint(w, done){                 // подключили новую соцсеть — предлагаем выложить туда вышедшие ролики
+  const id = w.id, put = h => { MOREHINT[id] = h; const b = $('#moreHint'); if (b && CURWS === id && b.innerHTML !== h) b.innerHTML = h; };
+  if (!done) return put('');
+  if (MOREAT[id] && Date.now() - MOREAT[id] < 20000) return;
+  MOREAT[id] = Date.now();
+  let d; try { d = await post('/api/ws/more', { ws: id }); } catch (e) { return; }
+  const off = JSON.parse(localStorage.getItem('aio_more_off') || '{}');
+  const bad = (d.nets || []).filter(n => n.bad), fr = (d.nets || []).filter(n => (n.login || n.on) && n.free && !n.wait && !(off[id + n.id] >= n.free));
+  const wt = (d.nets || []).filter(n => n.wait);
+  put(bad.length ? `<div class="soc bad" style="margin:0 0 12px"><span class="em">📤</span><div class="t"><b>Допубликация: ${bad.map(n => `${n.name} — ${n.bad}`).join(', ')}</b><span>Эти ролики ждут твоего решения или входа в соцсеть.</span></div><button class="btn go" onclick="go('ws/${id}/more/${bad[0].id}')">Посмотреть</button></div>`
+    : fr.length ? fr.slice(0, 1).map(n => `<div class="soc" style="margin:0 0 12px;border-color:var(--accent)"><span class="em">${SOC_IC[n.id]}</span><div class="t"><b>В ${n.name} ещё нет готовых роликов: ${n.free}</b><span>Могу выложить их туда по расписанию, в удобное зрителям время. Уже вышедшие публикации не трону.</span></div>
+      <button class="btn go" onclick="go('ws/${id}/more/${n.id}')">Запланировать</button><button class="btn ghost" title="Больше не предлагать" onclick="moreNo('${id}','${n.id}',${n.free})">✕</button></div>`).join('')
+    : wt.length ? `<div class="soc" style="margin:0 0 12px"><span class="em">🕒</span><div class="t"><b>Допубликация идёт: ${wt.map(n => `${n.name} — в очереди ${n.wait}`).join(', ')}</b></div><button class="btn" onclick="go('ws/${id}/more/${wt[0].id}')">Расписание</button></div>` : '');
+}
+function moreNo(ws, net, n){ const o = JSON.parse(localStorage.getItem('aio_more_off') || '{}'); o[ws + net] = n; localStorage.setItem('aio_more_off', JSON.stringify(o)); MOREAT[ws] = 0; MOREHINT[ws] = ''; $('#moreHint').innerHTML = ''; }
+let MORE = null;
+async function viewMore(id, net){
+  const w = S.workshops.find(x => x.id === id); if (!w) { go(''); return; }
+  const d = await post('/api/ws/more', { ws: id });
+  if (!location.hash.startsWith('#ws/' + id + '/more')) return;
+  const same = MORE && MORE.ws === id, cur = net || (same && MORE.net) || (d.nets.find(n => (n.login || n.on) && n.free) || d.nets.find(n => n.wait) || d.nets.find(n => n.free) || d.nets[0]).id;
+  MORE = { ws: id, net: cur, d, good: d.good, off: same && MORE.net === cur ? MORE.off : new Set() };
+  const n = d.nets.find(x => x.id === cur), free = n.rows.filter(r => !r.state), q = n.rows.filter(r => r.state).sort((a, b) => (a.state === 'wait') - (b.state === 'wait') || a.at.localeCompare(b.at));
+  const cov = r => r.cover ? `<img class="fcov" src="/api/ws/file?ws=${id}&id=${r.id}&f=cover.jpg" loading="lazy">` : '<div class="fcov nocov">🎬</div>';
+  const inn = r => r.in.length ? 'есть в ' + r.in.join(', ') : 'нигде не публиковался';
+  const b = (r, a, t, c = '', tip = '') => `<button class="btn ${c}" style="padding:6px 10px;font-size:12.5px" title="${tip}" onclick="event.stopPropagation();moreAct('${r.id}','${a}')">${t}</button>`;
+  const VH = `<div class="row" style="justify-content:space-between"><h2>📤 Допубликация · ${esc(w.emoji)} ${esc(w.name)}</h2><button class="btn" onclick="go('ws/${id}')">← К роликам</button></div>
+    <p class="muted" style="margin:0 0 12px">Готовые ролики выйдут в соцсети, где их ещё нет. Уже опубликованное не повторяется, новые ролики цеха идут своим чередом.</p>
+    <div class="pipe">${d.nets.map(x => `<button class="pst ${x.id === cur ? 'sel' : ''} ${x.bad ? 'wt' : ''}" onclick="go('ws/${id}/more/${x.id}')"><span class="em">${SOC_IC[x.id]}</span><span class="nm">${x.name}</span><span class="ct">${x.rows.length || ''}</span></button>`).join('')}</div>
+    <div class="kpis" style="margin-top:14px"><div class="kpi"><b>${free.length}</b><span>ещё нет в ${n.name}</span></div><div class="kpi"><b>${n.wait}</b><span>в расписании</span></div><div class="kpi ${n.bad ? 'hot' : ''}"><b>${n.bad}</b><span>нужно решение</span></div><div class="kpi ok"><b>${n.have}</b><span>уже в ${n.name}</span></div></div>
+    ${n.login ? '' : `<div class="soc bad" style="margin:0 0 12px"><span class="em">🔑</span><div class="t"><b>${n.name}: нужно войти</b><span>Расписание можно составить уже сейчас — ролики начнут выходить после входа.</span></div><button class="btn go" onclick="go('ws/${id}/settings')">Подключить</button></div>`}
+    ${d.active ? '' : '<div class="soc bad" style="margin:0 0 12px"><span class="em">⏸</span><div class="t"><b>Цех на паузе</b><span>Ролики выйдут, когда включишь цех.</span></div></div>'}
+    ${q.length ? `<div class="row" style="justify-content:space-between;align-items:center"><h3>🕒 Расписание <span class="muted">${q.length}</span></h3><button class="btn ghost" onclick="if(confirm('Снять с очереди все ролики для ${n.name}?'))moreAct('','cancel_all')">Снять всё с очереди</button></div>
+      <div class="flist">${q.map(r => { const m = MST[r.state] || MST.wait; return `<div class="frow ${r.state === 'busy' ? 'working' : ''}" style="cursor:default">${cov(r)}<div class="fmain"><b>${esc(r.title)}</b><div class="muted">${inn(r)}</div>${r.msg && r.state !== 'busy' ? `<div style="color:var(--warn);font-size:12.5px;margin-top:3px">${esc(r.msg)}</div>` : ''}</div>
+        <div class="fst wide">${m[0]} ${m[1]}${r.state === 'wait' ? ' ' + dm(r.at) : ''}<div class="row" style="margin-top:6px;gap:6px;justify-content:flex-end">${r.state === 'busy' ? '' : (r.state === 'wait' ? '' : b(r, 'plan', '🔁 Выложить снова', 'go', 'Поставить на ближайшее свободное время')) + (r.state === 'check' ? b(r, 'have', '✅ Уже там', '', 'Ролик на самом деле вышел') : b(r, 'now', '⚡ Сейчас')) + `<input type="datetime-local" value="${esc(r.at)}" onclick="event.stopPropagation()" onchange="moreAct('${r.id}','time',this.value)" title="Своё время" style="width:auto;padding:5px 8px;font-size:12.5px">` + b(r, 'cancel', '✕', 'ghost', 'Не публиковать в ' + n.name)}</div></div></div>`; }).join('')}</div>` : ''}
+    ${free.length ? `<h3>🎬 Каких роликов ещё нет в ${n.name} <span class="muted">${free.length}</span></h3>
+      <div class="card" style="margin-bottom:10px"><div class="row" style="gap:14px;align-items:flex-end;flex-wrap:wrap">
+        <div><label style="margin-top:0">Роликов в день</label><select id="mrDay" style="width:auto" onchange="moreTimes(+this.value)">${[1, 2, 3, 4, 5, 6].map(k => `<option${k === n.per_day ? ' selected' : ''}>${k}</option>`).join('')}</select></div>
+        <div style="flex:1;min-width:190px"><label style="margin-top:0">Время выхода</label><input type="text" id="mrTimes" value="${esc(n.times.join(', '))}" oninput="moreSum()"></div>
+        <div><label style="margin-top:0">Порядок</label><select id="mrOrd" style="width:auto"><option value="old">Сначала старые</option><option value="new">Сначала новые</option></select></div>
+        <button class="btn go" id="mrGo" onclick="morePlan()">🕒 Запланировать</button></div>
+        <div class="muted" id="mrSum" style="margin-top:8px"></div></div>
+      <div class="row" style="margin-bottom:8px;gap:6px"><button class="btn ghost" onclick="moreAll(true)">Выбрать все</button><button class="btn ghost" onclick="moreAll(false)">Снять выбор</button></div>
+      <div class="flist">${free.map(r => `<label class="frow" style="margin:0"><input type="checkbox" class="mrC" value="${r.id}" ${MORE.off.has(r.id) ? '' : 'checked'} onchange="this.checked?MORE.off.delete(this.value):MORE.off.add(this.value);moreSum()" style="width:20px;height:20px;flex:none">${cov(r)}<div class="fmain"><b>${esc(r.title)}</b><div class="muted">${r.day ? dm(r.day + 'T').slice(0, 5) + ' · ' : ''}${inn(r)}</div></div>
+        <div class="fst"><div class="row" style="gap:6px;justify-content:flex-end">${b(r, 'now', '⚡ Сейчас')}${b(r, 'have', 'Уже там есть', 'ghost', 'Этот ролик ты уже выложил сам — больше не предлагать')}</div></div></label>`).join('')}</div>`
+      : `<div class="empty" style="margin-top:12px">${n.rows.length ? `Все остальные ролики уже есть в ${n.name}.` : n.have ? `Все готовые ролики уже есть в ${n.name}.` : 'Готовых роликов с видео пока нет.'}</div>`}`;
+  const V = $('#view');
+  if (V.dataset.v !== 'more/' + id + cur || V._html !== VH) { V.innerHTML = VH; V._html = VH; V.dataset.v = 'more/' + id + cur; }
+  moreSum();
+  clearInterval(timer); timer = setInterval(() => { const a = document.activeElement; if (location.hash.startsWith('#ws/' + id + '/more') && !(a && /INPUT|SELECT/.test(a.tagName) && a.type !== 'checkbox')) viewMore(id, cur); }, 10000);
+}
+const morePicked = () => [...document.querySelectorAll('.mrC')].filter(x => x.checked).map(x => x.value);
+const moreTT = () => [...new Set((($('#mrTimes') || {}).value || '').match(/\b([01]?\d|2[0-3]):[0-5]\d\b/g) || [])];
+function moreTimes(n){ $('#mrTimes').value = MORE.good[MORE.net].slice(0, n).sort().join(', '); moreSum(); }
+function moreAll(on){ document.querySelectorAll('.mrC').forEach(x => { x.checked = on; on ? MORE.off.delete(x.value) : MORE.off.add(x.value); }); moreSum(); }
+function moreSum(){
+  const e = $('#mrSum'); if (!e) return;
+  const n = morePicked().length, t = moreTT().length, days = Math.ceil(n / Math.max(1, t));
+  $('#mrGo').disabled = !n || !t; $('#mrGo').textContent = `🕒 Запланировать${n ? ' · ' + n : ''}`;
+  e.textContent = !t ? 'Впиши время через запятую, например 12:00, 18:00' : !n ? 'Отметь ролики ниже' : `Роликов: ${n}, по ${t} в день — примерно ${days} дн. В это время ПК должен быть включён; если он был выключен, пропущенные ролики сами встанут на следующее время.`;
+}
+async function morePlan(){
+  $('#mrGo').disabled = true;
+  const r = await post('/api/ws/more_plan', { ws: MORE.ws, net: MORE.net, ids: morePicked(), times: moreTT(), per_day: moreTT().length, order: $('#mrOrd').value });
+  toast(r.msg); MOREAT[MORE.ws] = 0; MORE.off.clear(); viewMore(MORE.ws, MORE.net);
+}
+async function moreAct(iid, act, text){
+  if (act === 'now' && !confirm(`Выложить этот ролик в ${NETN[MORE.net]} прямо сейчас?`)) return;
+  document.activeElement && document.activeElement.blur();
+  const r = await post('/api/ws/more_act', { ws: MORE.ws, id: iid, net: MORE.net, act, text }); toast(r.msg); MOREAT[MORE.ws] = 0; viewMore(MORE.ws, MORE.net);
+}
+async function itemMore(ws, id, net, act, text){
+  if (act === 'now' && !confirm(`Выложить этот ролик в ${NETN[net]} прямо сейчас?`)) return;
+  const r = await post('/api/ws/more_act', { ws, id, net, act, text }); toast(r.msg); openItem(ws, id);
+}
+function itemNets(ws, it){                       // карточка ролика: где он уже есть и куда ещё можно
+  if (!['done', 'ready'].includes(it.status)) return '';
+  return `<div class="card" style="margin-top:14px"><b style="font-size:16px">🌐 Где вышел ролик</b>${Object.keys(NETN).map(k => {
+    const p = Object.entries(it.pub || {}).filter(([x]) => x.startsWith(k + ':')).map(x => x[1]), okk = p.length && p.every(x => x.ok), m = (it.more || {})[k], ms = m && (MST[m.state] || MST.wait);
+    const link = okk ? (p[0].url || (/instagram\.com\/reel\/[\w-]+/.exec(p[0].msg || '') || [''])[0].replace(/^i/, 'https://www.i')) : '';
+    return `<div class="soc ${okk ? 'ok' : m && !['wait', 'busy'].includes(m.state) ? 'bad' : ''}"><span class="em">${SOC_IC[k]}</span><div class="t"><b>${NETN[k]}</b><span>${okk ? 'вышел ' + dm(p[0].at) + (link ? ` · <a href="${esc(link)}" target="_blank">открыть</a>` : '') : m ? `${ms[0]} ${ms[1]}${m.state === 'wait' ? ' ' + dm(m.at) : ''}${m.msg && m.state !== 'busy' ? ' — ' + esc(m.msg) : ''}` : 'здесь его ещё нет'}</span></div>
+      ${okk || (m && m.state === 'busy') ? '' : `<div class="row" style="gap:6px">${m && m.state === 'wait' ? '' : `<button class="btn go" onclick="itemMore('${ws}','${it.id}','${k}','plan')" title="Ближайшее свободное хорошее время">🕒 На хорошее время</button>`}<button class="btn" onclick="itemMore('${ws}','${it.id}','${k}','now')">⚡ Сейчас</button>${m ? `<button class="btn ghost" title="Не публиковать сюда" onclick="itemMore('${ws}','${it.id}','${k}','cancel')">✕</button>` : `<button class="btn ghost" title="Ты уже выложил его сам" onclick="itemMore('${ws}','${it.id}','${k}','have')">Уже там</button>`}</div>`}</div>`; }).join('')}</div>`;
+}
+// ---------- баннеры и вставки
+let BAN = { ws: '', list: [], test: {} };
+const BPOS = { top: 'Сверху', bottom: 'Снизу', center: 'По центру', tl: 'Слева сверху', tr: 'Справа сверху', bl: 'Слева снизу', br: 'Справа снизу' };
+const BAT = { middle: 'Между фрагментами, поровну', every: 'Каждые N секунд', start: 'В начале', end: 'В конце', time: 'На точной секунде' };
+async function banLoad(ws){ const d = await post('/api/ws/banners', { ws }); BAN = { ws, list: d.list || [], test: d.test || {} }; banDraw(); if (BAN.test.busy) setTimeout(() => $('#banBox') && banTestWait(ws), 3000); }
+async function banTestWait(ws){ const d = await post('/api/ws/banners', { ws }); BAN.test = d.test || {}; const e = $('#banTest'); if (e) e.innerHTML = banTestHtml(); if (BAN.test.busy) setTimeout(() => $('#banBox') && banTestWait(ws), 3000); }
+const banTestHtml = () => !BAN.test.msg ? '' : `<div class="muted" style="margin-top:8px">${BAN.test.busy ? '⏳ ' : ''}${esc(BAN.test.msg)}</div>${BAN.test.ok ? `<video controls preload="metadata" src="/api/ws/banner?ws=${BAN.ws}&f=test.mp4&t=${BAN.test.at}" style="max-height:420px;border-radius:12px;margin-top:8px;max-width:100%"></video>` : ''}`;
+function banDraw(){
+  const box = $('#banBox'); if (!box) return;
+  const num = (r, k, l, tip = '') => `<div><label style="margin-top:0" title="${tip}">${l}</label><input type="number" min="0" step="any" value="${r[k]}" style="width:92px" onchange="banSet('${r.id}','${k}',+this.value)"></div>`;
+  const sel = (r, k, o, l) => `<div><label style="margin-top:0">${l}</label><select style="width:auto" onchange="banSet('${r.id}','${k}',this.value)">${Object.entries(o).map(([v, t]) => `<option value="${v}"${r[k] === v ? ' selected' : ''}>${t}</option>`).join('')}</select></div>`;
+  box.innerHTML = BAN.list.map(r => { const u = `/api/ws/banner?ws=${BAN.ws}&f=${encodeURIComponent(r.file)}`, miss = !r.has && !r.text; return `<div class="card" style="margin-top:10px;background:var(--card2);${miss ? 'border-color:var(--rev)' : ''}">
+    <div class="row" style="gap:12px;align-items:flex-start"><div style="width:92px;flex:none">${r.has ? (r.video ? `<video src="${u}" muted loop autoplay playsinline style="width:92px;border-radius:9px;background:#000"></video>` : `<img src="${u}" style="width:92px;border-radius:9px">`) : `<div class="nocov" style="height:92px;border-radius:9px;background:var(--card)">${r.text ? '🔤' : '🖼'}</div>`}</div>
+      <div style="flex:1;min-width:220px"><div class="row" style="justify-content:space-between;gap:8px"><b style="font-size:15px">${esc(r.name)}</b><label style="margin:0;display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" ${r.on ? 'checked' : ''} onchange="banSet('${r.id}','on',this.checked)" style="width:18px;height:18px"> включён</label></div>
+        <div class="muted">${esc(r.where)}${r.text && !r.has ? ` · табличка «${esc(r.text)}»` : ''}</div>
+        ${miss ? '<div style="color:var(--rev);margin-top:4px">Загрузи картинку или видео — без файла этот баннер не ставится.</div>' : ''}
+        <div class="row" style="margin-top:8px;gap:6px"><label class="btn ${miss ? 'go' : ''}" style="margin:0;cursor:pointer;color:${miss ? 'inherit' : ''}">📁 ${r.has ? 'Заменить файл' : 'Загрузить картинку или видео'}<input type="file" accept="image/png,image/jpeg,image/webp,image/gif,video/*" style="display:none" onchange="banUp('${r.id}',this)"></label>
+          <button class="btn ghost" onclick="if(confirm('Убрать этот баннер из цеха?'))banDel('${r.id}')">🗑 Убрать</button><span class="muted" id="bu_${r.id}"></span></div></div></div>
+    <details style="margin-top:10px"><summary class="muted" style="cursor:pointer">Где, когда и сколько</summary><div class="row" style="gap:12px;margin-top:8px;align-items:flex-end;flex-wrap:wrap">
+      ${sel(r, 'kind', { insert: 'Вставка на весь экран', overlay: 'Поверх видео' }, 'Вид')}
+      ${r.kind === 'insert' ? sel(r, 'at', BAT, 'Куда вставлять') + (r.at === 'middle' ? num(r, 'count', 'Сколько раз') : r.at === 'every' ? num(r, 'every', 'Каждые, с') : r.at === 'time' ? num(r, 'sec', 'Секунда') : '') + num(r, 'dur', 'Длина, с', '0 — картинка 4 секунды, видео целиком') + (r.video ? sel(r, 'sound', { true: 'Со звуком', false: 'Без звука' }, 'Звук вставки') : '')
+        : sel(r, 'pos', BPOS, 'Место') + num(r, 'size', 'Ширина, %') + num(r, 'from', 'С секунды') + num(r, 'show', 'Сколько секунд', '0 — до конца ролика')}
+      <div style="flex:1;min-width:200px"><label style="margin-top:0">Текст таблички (если нет картинки)</label><input type="text" maxlength="120" value="${esc(r.text)}" onchange="banSet('${r.id}','text',this.value)"></div></div></details></div>`; }).join('')
+    + `<div class="row" style="margin-top:10px;gap:6px"><button class="btn ${BAN.list.length ? '' : 'go'}" onclick="banAdd('insert')">＋ Вставка между фрагментами</button><button class="btn" onclick="banAdd('overlay')">＋ Баннер поверх видео</button>
+      ${BAN.list.some(r => r.on && (r.has || r.text)) ? '<button class="btn" onclick="banTry()">👁 Показать на последнем ролике</button>' : ''}</div><div id="banTest">${banTestHtml()}</div>`;
+}
+async function banSave(){ const r = await post('/api/ws/banners_set', { ws: BAN.ws, list: BAN.list }); if (r.msg !== 'Сохранено') toast(r.msg); await banLoad(BAN.ws); }
+function banSet(id, k, v){ const r = BAN.list.find(x => x.id === id); if (!r) return; r[k] = k === 'sound' ? v === 'true' : v; banSave(); }
+function banAdd(kind){ BAN.list.push({ kind, name: kind === 'insert' ? 'Рекламная вставка' : 'Баннер', on: true, dur: 0, at: 'middle', count: 1, pos: 'bottom', size: 70 }); banSave(); }
+async function banDel(id){ const r = await post('/api/ws/banner_del', { ws: BAN.ws, id }); toast(r.msg); banLoad(BAN.ws); }
+function banUp(id, inp){
+  const f = inp.files[0]; if (!f) return; const x = new XMLHttpRequest(), ws = BAN.ws, m = t => { const e = $('#bu_' + id); if (e) e.textContent = t; };
+  x.open('POST', `/api/ws/banner_upload?ws=${ws}&id=${id}&name=${encodeURIComponent(f.name)}`);
+  x.upload.onprogress = e => m(`⏳ ${Math.round(e.loaded / e.total * 100)}%`);
+  x.onloadend = () => { let r = {}; try { r = JSON.parse(x.responseText); } catch (e) {} toast(r.msg || 'Не получилось загрузить'); banLoad(ws); };
+  x.send(f);
+}
+async function banTry(){ const r = await post('/api/ws/banner_test', { ws: BAN.ws }); BAN.test = r; $('#banTest').innerHTML = banTestHtml(); if (r.busy) setTimeout(() => $('#banBox') && banTestWait(BAN.ws), 3000); }
+async function banItem(ws, id, act){ const r = await post('/api/ws/banner_item', { ws, id, act }); toast(r.msg); if (act === 'off') openItem(ws, id); }
 async function wsAct(ws, action, id, text){
   const r = await post('/api/ws/action', { ws, id: id || '', action, text: text || '' }); toast(r.msg); await load();
   if (id && ['approve', 'redo', 'back', 'skip', 'retry', 'restart', 'publish_now', 'delete'].includes(action)) { closeItem(); return; }  // замечание отправлено — возвращаемся к доске
@@ -571,7 +701,7 @@ function tuneBox(ws, where){
   box.innerHTML = `<div ${where ? 'style="padding-top:4px"' : 'class="card" style="margin-bottom:12px;border-color:var(--accent)"'}><b>✨ Доработать «${esc(w.name)}»</b>
     <div class="muted">Напиши своими словами, что добавить, убрать или поменять. Архитектор изменит только это — остальное останется как есть. Перед применением покажу, что именно поменяется.</div>
     <textarea id="tuText" style="min-height:100px;margin-top:8px" placeholder="Например: «добавь этап с субтитрами крупным жёлтым шрифтом», «перед публикацией показывай мне обложку», «делай ролики короче — до 30 секунд», «добавь озвучку мужским голосом», «публикуй ещё и в 21:00»"></textarea>
-    <div class="row" style="margin-top:6px">${['добавь субтитры', 'ролики короче, до 30 сек', 'показывай мне сценарий перед монтажом', 'добавь музыку на фон', 'делай 2 ролика в день'].map(t => `<button class="btn ghost" style="font-size:12px;padding:5px 9px" onclick="$('#tuText').value += ($('#tuText').value ? ', ' : '') + '${t}'">+ ${t}</button>`).join('')}</div>
+    <div class="row" style="margin-top:6px">${['добавь субтитры', 'ролики короче, до 30 сек', 'показывай мне сценарий перед монтажом', 'добавь музыку на фон', 'делай 2 ролика в день', 'вставляй мой рекламный баннер между фрагментами', 'публикуй только в Instagram'].map(t => `<button class="btn ghost" style="font-size:12px;padding:5px 9px" onclick="$('#tuText').value += ($('#tuText').value ? ', ' : '') + '${t}'">+ ${t}</button>`).join('')}</div>
     <div class="row" style="margin-top:10px"><button class="btn go" id="tuGo" onclick="tuneGo('${ws}')">🧠 Перестроить цех</button><button class="btn ghost" onclick="$(TUNEBOX).innerHTML=''">Отмена</button><span class="muted" id="tuMsg"></span></div>
     <div id="tuRes"></div></div>`;
   box.scrollIntoView({ block: 'start' }); $('#tuText').focus();
@@ -605,6 +735,7 @@ function showTune(ws){
     ${(d.changes || []).length ? d.changes.map(c => `<div style="margin-top:4px">• ${esc(c)}</div>`).join('') : '<div class="muted">Архитектор не перечислил изменения — сверь этапы ниже.</div>'}
     <div class="steps" style="align-items:center">${stages}</div>
     ${gone.length ? `<div class="muted" style="color:var(--warn)">Убираются этапы: ${gone.map(s => esc(s.name)).join(', ')}</div>` : ''}
+    ${banLines(d.banners)}
     ${(d.missing || []).length ? `<div class="muted">Не хватает на складе: ${d.missing.map(m => esc(m.name)).join(', ')} — цех будет работать без них.</div>` : ''}
     <div class="row" style="margin-top:10px"><button class="btn ok" onclick="tuneApply('${ws}')">✅ Применить</button>
       <button class="btn" onclick="tuneGo('${ws}')">↻ Предложить по-другому</button><button class="btn ghost" onclick="$(TUNEBOX).innerHTML=''">Не менять</button></div>
@@ -612,11 +743,15 @@ function showTune(ws){
 }
 async function tuneApply(ws){
   const d = TUNE, patch = {};
-  for (const k of ['name', 'emoji', 'goal', 'style', 'format', 'duration', 'lang', 'auto_per_day', 'stages', 'publish', 'inputs']) if (d[k] !== undefined && d[k] !== null) patch[k] = d[k];
+  for (const k of ['name', 'emoji', 'goal', 'style', 'format', 'duration', 'lang', 'auto_per_day', 'ideas_mode', 'stages', 'publish', 'inputs', 'banners']) if (d[k] !== undefined && d[k] !== null) patch[k] = d[k];
   if (d.bible) patch.bible = d.bible;
   const r = await post('/api/ws/update', { ws, patch });
-  toast(r.msg === 'Сохранено' ? '✅ Цех доработан' : r.msg); if ($(TUNEBOX)) $(TUNEBOX).innerHTML = ''; TUNE = null; route();
+  toast(r.msg === 'Сохранено' ? '✅ Цех доработан' : r.msg); if ($(TUNEBOX)) $(TUNEBOX).innerHTML = ''; TUNE = null;
+  if ((d.banners || []).some(b => b.need)) { toast('🪧 Осталось загрузить картинку или видео баннера'); BANSHOW = true; if (location.hash === '#ws/' + ws + '/settings') return route(); return go('ws/' + ws + '/settings'); }
+  route();
 }
+let BANSHOW = false;
+const banLines = l => (l || []).length ? `<div style="margin-top:8px"><b>🪧 Баннеры и вставки</b>${l.map(b => `<div class="muted">• ${esc(b.name)} — ${esc(b.where || '')}${b.text ? ` · табличка «${esc(b.text)}»` : ''}${b.need ? ' · <span style="color:var(--rev)">картинку или видео загрузишь на следующем шаге</span>' : ''}</div>`).join('')}</div>` : '';
 
 // какие поля нужны цеху: ссылки на чужие видео / слежка за каналами. Сохранено в цехе — берём оттуда, иначе угадываем по описанию
 function inputsOf(w){
@@ -822,6 +957,9 @@ async function openItem(ws, id){
       ${!['done'].includes(st) ? `<button class="btn ghost" onclick="wsAct('${ws}','skip','${id}')">⏭ Пропустить этап</button>` : ''}
       <button class="btn bad" onclick="if(confirm('Убрать ролик в корзину цеха?')){wsAct('${ws}','delete','${id}');closeItem();}">🗑 Убрать</button>
     </div>
+    ${vids.length && st !== 'working' && ((w.banners || []).length || it.ad) ? `<div class="row" style="margin-top:12px;gap:8px;align-items:center"><span class="muted">🪧 ${it.ad_off ? 'Баннеры из этого ролика убраны' : it.ad && it.ad.err ? 'Баннер не вставился: ' + esc(it.ad.err) : it.ad && it.ad.n ? 'Баннеры на месте: ' + esc((it.ad.names || []).join(', ')) : 'Баннеров в этом ролике нет'}</span>
+      <button class="btn" onclick="banItem('${ws}','${id}','on')">${it.ad && it.ad.n ? '🔁 Поставить заново' : '🪧 Поставить баннеры'}</button>${it.ad && it.ad.n ? `<button class="btn ghost" onclick="banItem('${ws}','${id}','off')">Убрать из ролика</button>` : ''}</div>` : ''}
+    ${itemNets(ws, it)}
     ${isPub ? `<div class="card" style="margin-top:14px;border-color:var(--accent)">
       <b style="font-size:16px">📤 Публикация</b>
       <div class="row" style="margin-top:10px;gap:8px;align-items:center">🕒 Время:
@@ -847,7 +985,7 @@ async function openItem(ws, id){
     ${(imgs.length || auds.length) ? `<details style="margin-top:14px"><summary style="cursor:pointer;color:var(--muted);font-size:13px">🎛 Черновые материалы этапа (кадры, звуки) — ${imgs.length + auds.length}</summary>
       ${imgs.length ? `<div class="row" style="margin-top:8px">${imgs.map(f => `<a href="${url(f.f)}" target="_blank"><img src="${url(f.f)}" style="height:90px;border-radius:8px" loading="lazy"></a>`).join('')}</div>` : ''}
       ${auds.length ? `<div style="margin-top:8px">${auds.map(f => `<div class="row"><span class="muted" style="width:170px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${esc(f.f)}</span><audio controls preload="none" src="${url(f.f)}" style="height:30px"></audio></div>`).join('')}</div>` : ''}</details>` : ''}
-    ${Object.keys(it.pub || {}).length ? `<h3>Публикация</h3>${Object.entries(it.pub).map(([k, v]) => `<div class="muted">${v.ok ? '✅' : '⚠️'} ${esc(k)} — ${esc(v.msg)} ${esc((v.at || '').replace('T', ' '))}</div>`).join('')}` : ''}
+    ${!['done', 'ready'].includes(st) && Object.keys(it.pub || {}).length ? `<h3>Публикация</h3>${Object.entries(it.pub).map(([k, v]) => `<div class="muted">${v.ok ? '✅' : '⚠️'} ${esc(k)} — ${esc(v.msg)} ${esc((v.at || '').replace('T', ' '))}</div>`).join('')}` : ''}
     <h3>Ход работы</h3>
     ${(it.history || []).slice().reverse().map(h => `<div class="hist ${h.ok ? '' : 'bad'}"><b>${esc(h.stage_name)}</b> · ${esc(h.who)} · <span class="muted">${esc((h.at || '').replace('T', ' '))}${h.sec ? ' · ' + Math.round(h.sec / 60) + ' мин' : ''}</span>\n${esc(h.text)}</div>`).join('') || '<p class="muted">Ещё не начинали.</p>'}
     ${(it.comments || []).length ? `<h3>Твои замечания</h3>${it.comments.slice().reverse().map(fixRow).join('')}` : ''}
@@ -950,9 +1088,9 @@ function addStage(){ const st = readStages(); const pub = st.findIndex(s => s.ty
 
 // ---------------- главный персонаж и идеи роликов
 let HERO_IMG = '';
-const IMODES = [['auto', '🤖 Цех сам придумывает идеи и делает ролики'], ['approve', '✋ Агенты предлагают идеи — я одобряю'], ['mine', '✍️ Только мои идеи']];
+const IMODES = [['auto', '🤖 Цех сам придумывает идеи и делает ролики'], ['approve', '✋ Агенты предлагают идеи — я одобряю'], ['mine', '✍️ Только мои идеи'], ['off', '🚫 Идеи не нужны — цех работает с готовыми видео']];
 // какие блоки нужны цеху: нарезки по ссылкам и слежке — без идей; без озвучки — без «Голосов»
-function hasIdeas(w){ const i = (w && w.inputs) || {}; return !(i.links || i.watch) || ((w && w.ideas_mode) || 'auto') !== 'auto'; }
+function hasIdeas(w){ const i = (w && w.inputs) || {}; if (w && w.ideas_mode === 'off') return false; return !(i.links || i.watch) || ((w && w.ideas_mode) || 'auto') !== 'auto'; }
 function hasVoice(w){ return !!(w && w.voices && Object.keys(w.voices).length) || /озвуч|голос|диктор|voice|tts/i.test(((w && w.stages) || []).map(s => s.name + ' ' + (s.do || '') + ' ' + (s.who || '')).join(' ')); }
 // мультяшный ли цех (как _is_cartoon на сервере): только таким нужны стиль рисовки и главный персонаж
 function isCartoon(w){
@@ -961,7 +1099,7 @@ function isCartoon(w){
 }
 function heroForm(w){
   const h = w.hero || {}, m = w.ideas_mode || 'auto';
-  return `${hasIdeas(w) ? `<details class="card" style="margin:14px 0" open><summary style="cursor:pointer"><b style="font-size:16px">💡 Откуда берутся идеи роликов</b></summary>
+  return `${hasIdeas(w) || m === 'off' ? `<details class="card" style="margin:14px 0" open><summary style="cursor:pointer"><b style="font-size:16px">💡 Откуда берутся идеи роликов</b></summary>
     <div style="display:grid;gap:6px">${IMODES.map(([k, t]) => `<label style="margin:0;cursor:pointer"><input type="radio" name="f_imode" value="${k}"${m === k ? ' checked' : ''}> ${t}</label>`).join('')}</div>
     <div class="muted" style="margin-top:4px">Свою идею можно добавить в любом режиме — кнопка «💡 Идеи» на странице цеха. Одобренные идеи цех берёт первыми.</div></details>` : ''}
   ${!isCartoon(w) ? '' : `<details class="card" style="margin:14px 0;border-color:var(--accent)" open><summary style="cursor:pointer"><b style="font-size:16px">🦸 Главный персонаж мультиков</b></summary>
@@ -1247,7 +1385,7 @@ async function ideasBox(id){
   const open = IDEAS_OPEN[id] != null ? IDEAS_OPEN[id] : true;
   const html = `<details class="card" style="margin:10px 0" ${open ? 'open' : ''} ontoggle="IDEAS_OPEN['${id}']=this.open">
     <summary style="cursor:pointer"><b style="font-size:16px">💡 Идеи роликов</b> <span class="muted">${prop.length ? `· <b style="color:#ffb86b">${prop.length} ждут одобрения</b> ` : ''}· в очереди ${q.length}</span></summary>
-    <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">${IMODES.map(([k, t]) => `<button class="btn ${m === k ? 'go' : 'ghost'}" onclick="ideasMode('${id}','${k}')">${t}</button>`).join('')}</div>
+    <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">${IMODES.slice(0, 3).map(([k, t]) => `<button class="btn ${m === k ? 'go' : 'ghost'}" onclick="ideasMode('${id}','${k}')">${t}</button>`).join('')}</div>
     <div class="card" style="margin-top:10px;background:rgba(255,255,255,.03)"><b>✍️ Моя идея</b>
       <input type="text" id="idTitle" placeholder="Название ролика — например «Макс чинит летающую машину»" style="margin-top:6px">
       <textarea id="idPitch" placeholder="Коротко, о чём ролик (необязательно): завязка, что происходит, чем кончается" style="min-height:60px"></textarea>
@@ -1395,12 +1533,17 @@ async function viewSettings(id){
       <div class="muted">Не хочешь копаться в этапах — напиши, что добавить или поменять, архитектор сам перестроит цех.</div>
       <button class="btn go" style="margin-top:8px" onclick="this.style.display='none';tuneBox('${id}','#tuneHere')">✨ Описать изменения</button>
       <div id="tuneHere" style="margin-top:10px"></div></div>
+    <div class="card" id="banCard" style="margin-bottom:12px"><b>🪧 Баннеры и вставки</b>
+      <div class="muted">Реклама или заставка, которую офис сам ставит в каждый новый ролик: между фрагментами или поверх видео. Можно настроить здесь или описать словами выше.</div>
+      <div id="banBox"><p class="muted">Загружаю…</p></div></div>
     <div id="heroBox">${heroCard(id, d.hero)}</div>
     <div class="card">${wsForm(d.ws, d.bible)}
       <div class="row" style="margin-top:14px"><button class="btn go" onclick="saveWs('${id}')">💾 Сохранить</button>
         <button class="btn bad" onclick="archiveWs('${id}')">Убрать цех в архив</button></div></div>
     <h3>Уроки цеха</h3><div class="card" style="white-space:pre-wrap;font-size:13px">${esc(d.lessons || 'пока нет — появятся после первых роликов и твоих замечаний')}</div>`;
   tgStatus();
+  await banLoad(id);
+  if (BANSHOW) { BANSHOW = false; $('#banCard').scrollIntoView({ block: 'start' }); }
 }
 function tgMsg(t, bad){ const m = $('#tgMsg'); if (m) { m.textContent = t; m.style.color = bad ? '#ff8a8a' : ''; } }
 async function tgStatus(){
@@ -1432,16 +1575,17 @@ function viewNew(first){
       Потом можно добавлять сколько угодно цехов.</div>` : '<div class="h1"><b>Новый цех</b></div><p class="sub">Опиши словами, какие ролики нужны, — ИИ-архитектор соберёт этапы и сотрудников.</p>'}
     <div class="card"><label style="margin-top:0">1. Что хочешь делать? Опиши как видишь — подробно</label>
       <textarea id="wzText" style="min-height:120px" placeholder="Например: «Мультики про кота-механика и его друзей из гаража. 40–60 секунд, смешные, для детей и взрослых. Каждый день по одной серии, постоянные персонажи и голоса. Сначала показывай мне сценарий, потом готовое видео. Публиковать в TikTok и YouTube в 12:00 и 19:00»"></textarea>
+      <div class="muted" style="margin-top:6px">Цех соберётся ровно по описанию: назовёшь только Instagram — будет только Instagram, попросишь только нарезки — лишних этапов не будет.</div>
       <label>2. С чего начать (необязательно)</label>
       <div class="grid">${Object.entries(S.templates).map(([k, t]) => `<div class="card click tpl" data-k="${k}" onclick="pickTpl('${k}')"><b>${esc(t.emoji)} ${esc(t.name)}</b><div class="muted">${esc(t.about)}</div></div>`).join('')}
         </div>
       <div class="row" style="margin-top:12px"><button class="btn go" id="wzGo" onclick="designIt()">🧠 Собрать цех по описанию</button>
-        <button class="btn" onclick="useTpl()">Взять шаблон как есть</button><span class="muted" id="wzMsg"></span></div></div>
+        <button class="btn" onclick="useTpl()">Взять шаблон без описания</button><span class="muted" id="wzMsg"></span></div></div>
     <div id="wzEdit"></div>`;
   TPL = '';
 }
 function pickTpl(k){ TPL = TPL === k ? '' : k; document.querySelectorAll('.tpl').forEach(e => e.classList.toggle('sel', e.dataset.k === TPL)); }
-async function useTpl(){ if (!TPL) { toast('Выбери шаблон'); return; } const r = await post('/api/ws/template', { key: TPL }); showDraft(r.data, []); }
+async function useTpl(){ if (!TPL) { toast('Выбери шаблон'); return; } if ($('#wzText').value.trim().length >= 15) { toast('Собираю по твоему описанию на основе шаблона'); return designIt(); } const r = await post('/api/ws/template', { key: TPL }); showDraft(r.data, []); }
 async function designIt(){
   const text = $('#wzText').value.trim();
   if (text.length < 15) { toast('Опиши подробнее — хотя бы пару предложений'); return; }
@@ -1462,14 +1606,21 @@ function showDraft(d, missing){
   DRAFT = d;
   d.stages = (d.stages || []).map(s => Object.assign({ type: 'ai', approve: false, emoji: '⚙' }, s));
   $('#wzEdit').innerHTML = `<div class="card" style="margin-top:12px"><h2 style="margin-top:0">3. Проверь и поправь</h2>
-    ${missing.length ? `<div class="card" style="background:#fff8e6;margin-bottom:10px"><b>Не хватает на складе:</b>${missing.map(m => `<div class="muted">• ${esc(m.name)} — ${esc(m.why || '')}</div>`).join('')}<div class="muted">Цех будет работать без них; их можно поставить на <a href="#tools" target="_blank">🧰 Складе</a> — после установки сотрудники начнут ими пользоваться сами.</div></div>` : ''}
+    ${missing.length ? `<div class="card" style="background:var(--card2);margin-bottom:10px"><b>Не хватает на складе:</b>${missing.map(m => `<div class="muted">• ${esc(m.name)} — ${esc(m.why || '')}</div>`).join('')}<div class="muted">Цех будет работать без них; их можно поставить на <a href="#tools" target="_blank">🧰 Складе</a> — после установки сотрудники начнут ими пользоваться сами.</div></div>` : ''}
+    ${(d.does || []).length || (d.skips || []).length || (d.banners || []).length ? `<div class="card" style="margin-bottom:12px;background:var(--card2)">
+      ${(d.does || []).length ? `<b>✅ Что будет делать цех</b>${d.does.map(x => `<div style="margin-top:3px">• ${esc(x)}</div>`).join('')}` : ''}
+      ${(d.skips || []).length ? `<div style="margin-top:10px"><b>🚫 Чего в нём нет</b>${d.skips.map(x => `<div class="muted" style="margin-top:3px">• ${esc(x)}</div>`).join('')}</div>` : ''}${banLines(d.banners)}
+      <div class="muted" style="margin-top:8px">Что-то не так — допиши описание выше и собери ещё раз.</div></div>` : ''}
     ${wsForm(Object.assign({ publish: {} }, d), d.bible || '')}
     <div class="row" style="margin-top:14px"><button class="btn go" onclick="createWs()">🏭 Создать цех</button></div></div>`;
   $('#wzEdit').scrollIntoView({ behavior: 'smooth' });
 }
 async function createWs(){
-  const f = readForm(); const r = await post('/api/ws/create', f); toast(r.msg);
+  const f = readForm(); if (DRAFT && (DRAFT.banners || []).length) f.banners = DRAFT.banners;
+  if (DRAFT && DRAFT.ideas_mode && !f.ideas_mode) f.ideas_mode = DRAFT.ideas_mode;
+  const r = await post('/api/ws/create', f); toast(r.msg);
   if (!r.id) return;
+  if ((f.banners || []).some(b => b.need)) { BANSHOW = true; return go('ws/' + r.id + '/settings'); }
   if (hasVoice(f)) { go('ws/' + r.id + '/voices'); setTimeout(() => toast('🎧 В цехе есть озвучка — выбери голоса персонажам (можно подключить ElevenLabs или OpenAI)'), 600); }
   else go('ws/' + r.id);
 }

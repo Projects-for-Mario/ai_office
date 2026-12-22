@@ -1,0 +1,316 @@
+"""Допубликация: ролики, которые уже вышли в одних соцсетях, выходят и в других — по расписанию, без повторов.
+
+У ролика в item.json появляется "more": {"tiktok": {"at": "2026-12-23T18:00", "state": "wait", …}}.
+Статус самого ролика («готов», «опубликован») при этом не меняется: очередь новых роликов живёт своей жизнью.
+Состояния: wait — ждёт времени · busy — выкладывается · login — нужен вход · check — непонятно, вышел ли · failed — не вышел."""
+import datetime as dt
+import re
+import threading
+
+import studio_ws as W
+
+NETS = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram"}
+# удобное зрителю время: сначала вечер, потом обед — берём столько, сколько роликов в день
+GOOD = {"tiktok": ["18:00", "21:00", "12:00", "15:00", "09:00", "23:00"], "youtube": ["17:00", "20:00", "12:00", "14:30", "10:00", "22:00"],
+        "instagram": ["18:30", "20:30", "11:30", "14:00", "09:00", "22:30"]}
+GAP = 45                    # минут между роликами в одной соцсети
+LATE = 90                   # опоздали больше (ПК был выключен) — не выкладываем пачкой, а ставим на следующее свободное время
+MAX_DAY = 6
+
+
+def good_times(plat: str, per_day: int) -> list[str]:
+    return sorted(GOOD[plat][:max(1, min(MAX_DAY, per_day))])
+
+
+def conf(w: dict, plat: str) -> dict:
+    c = (w.get("repost") or {}).get(plat) or {}
+    n = max(1, min(MAX_DAY, int(c.get("per_day") or 2)))
+    return {"per_day": n, "times": c.get("times") or good_times(plat, n)}
+
+
+def ready(w: dict, plat: str) -> bool:
+    """Есть ли куда выкладывать: выполнен вход цеха или выбран аккаунт канала (Instagram)."""
+    try:
+        if plat in W.O["chan_stats"].connected(w):
+            return True
+    except Exception:
+        return False
+    ag = (w.get("publish") or {}).get("instagram_agent")
+    return plat == "instagram" and ag not in (None, "", "self")
+
+
+def missing(w: dict, it: dict, plat: str) -> list[int]:
+    """Номера готовых видео ролика, которых в этой соцсети ещё нет."""
+    pub = it.get("pub") or {}
+    return [n for n in range(len(W.finals(w["id"], it["id"]))) if not (pub.get(f"{plat}:{n}") or {}).get("ok")]
+
+
+def can(it: dict) -> bool:
+    return it.get("status") in ("done", "ready") and not it.get("draft")
+
+
+def edit(wid: str, iid: str, fn) -> dict | None:
+    """Правка свежей карточки под замком; «обновлён» не трогаем — порядок роликов в списках не прыгает."""
+    with W.LOCK:
+        it = W.item_get(wid, iid)
+        if it:
+            fn(it)
+            W.wj(W.item_dir(wid, iid) / "item.json", it)
+        return it
+
+
+def _put(plat: str, **kw):
+    def fn(it):
+        it.setdefault("more", {}).setdefault(plat, {}).update(kw)
+    return fn
+
+
+def _drop(plat: str):
+    def fn(it):
+        (it.get("more") or {}).pop(plat, None)
+        if not it.get("more"):
+            it.pop("more", None)
+    return fn
+
+
+def taken(w: dict, plat: str, skip: str = "") -> list[dt.datetime]:
+    out, on = [], (w.get("publish") or {}).get(plat)
+    for it in W.items(w["id"]):
+        m = (it.get("more") or {}).get(plat) or {}
+        for v in ([m.get("at")] if m.get("state") in ("wait", "busy") and it["id"] != skip else []) \
+                + ([it.get("pub_at")] if on and it.get("status") == "pub_wait" else []) \
+                + [x.get("at") for k, x in (it.get("pub") or {}).items() if k.startswith(plat + ":") and x.get("ok")]:
+            try:
+                out.append(dt.datetime.fromisoformat(str(v)[:16]))
+            except ValueError:
+                pass
+    return out
+
+
+def slots(w: dict, plat: str, times: list[str], n: int, busy: list[dt.datetime]) -> list[dt.datetime]:
+    """n ближайших свободных времён: не в прошлом и не впритык к другим роликам этой соцсети."""
+    out, soon = [], dt.datetime.now() + dt.timedelta(minutes=5)
+    tt = sorted(dt.time.fromisoformat(t) for t in times)
+    for d in range(400):
+        for t in tt:
+            s = dt.datetime.combine(dt.date.today() + dt.timedelta(days=d), t)
+            if s >= soon and all(abs((s - b).total_seconds()) >= GAP * 60 for b in busy + out):
+                out.append(s)
+                if len(out) >= n:
+                    return out
+    return out
+
+
+def clean_times(v) -> list[str]:
+    v = v if isinstance(v, list) else re.split(r"[,;\s]+", str(v or ""))
+    out = set()
+    for x in v:
+        m = re.fullmatch(r"(\d{1,2}):(\d{2})", str(x).strip())
+        if m and int(m[1]) < 24 and int(m[2]) < 60:
+            out.add(f"{int(m[1]):02d}:{m[2]}")
+    return sorted(out)[:MAX_DAY]
+
+
+def _order(it: dict) -> str:
+    return str(it.get("done_at") or it.get("created") or "")
+
+
+def view(wid: str) -> dict:
+    """Всё для окна «Допубликовать»: по каждой соцсети — каких роликов там нет, что запланировано и что мешает."""
+    w = W.ws_get(wid)
+    if not w:
+        return {"nets": []}
+    its = [i for i in W.items(wid) if can(i)]
+    nets = []
+    for plat, name in NETS.items():
+        rows, have = [], 0
+        for it in sorted(its, key=_order):
+            m, fs = (it.get("more") or {}).get(plat), W.finals(wid, it["id"])
+            if not fs:
+                continue
+            if not missing(w, it, plat):
+                have += 1
+                continue
+            rows.append({"id": it["id"], "title": it.get("title") or (it.get("brief") or "")[:60] or "Ролик", "at": (m or {}).get("at", ""), "state": (m or {}).get("state", ""),
+                         "msg": (m or {}).get("msg", ""), "day": _order(it)[:10], "cover": (W.item_dir(wid, it["id"]) / "cover.jpg").exists(),
+                         "f": fs[0].name, "in": sorted({NETS[k.split(":")[0]] for k, v in (it.get("pub") or {}).items() if v.get("ok") and k.split(":")[0] in NETS})})
+        nets.append(dict(conf(w, plat), id=plat, name=name, login=ready(w, plat), on=bool((w.get("publish") or {}).get(plat)), have=have, rows=rows,
+                         free=sum(1 for r in rows if not r["state"]), wait=sum(1 for r in rows if r["state"] in ("wait", "busy")),
+                         bad=sum(1 for r in rows if r["state"] in ("login", "check", "failed"))))
+    return {"nets": nets, "active": w.get("active", True), "good": GOOD}
+
+
+def brief(wid: str) -> dict:
+    """Коротко для карточки цеха: сколько роликов можно допубликовать и сколько уже ждут."""
+    return {n["id"]: {"free": n["free"], "wait": n["wait"], "bad": n["bad"], "login": n["login"], "on": n["on"], "have": n["have"]} for n in view(wid)["nets"]}
+
+
+def plan(wid: str, plat: str, ids=None, per_day: int = 2, times=None, order: str = "old") -> str:
+    """Ставит ролики в очередь на хорошее время. ids пусто — все, которых там ещё нет."""
+    w = W.ws_get(wid)
+    if not w or plat not in NETS:
+        return "Нет такого цеха или соцсети"
+    per_day = max(1, min(MAX_DAY, int(per_day or 2)))
+    tt = clean_times(times) or good_times(plat, per_day)
+    with W.LOCK:
+        its = [i for i in sorted(W.items(wid), key=_order, reverse=order == "new") if can(i) and missing(w, i, plat)
+               and ((i.get("more") or {}).get(plat) or {}).get("state") not in ("wait", "busy") and (not ids or i["id"] in ids)]
+        # «непонятно, вышел ли» в общую пачку не берём: можно выложить второй раз
+        its = [i for i in its if ids or ((i.get("more") or {}).get(plat) or {}).get("state") != "check"]
+        if not its:
+            return f"Все готовые ролики уже есть в {NETS[plat]} или ждут своего времени"
+        w.setdefault("repost", {})[plat] = {"per_day": len(tt), "times": tt}
+        W.ws_save(w)
+        ss = slots(w, plat, tt, len(its), taken(w, plat))
+        for it, s in zip(its, ss):
+            edit(wid, it["id"], _put(plat, at=s.isoformat(timespec="minutes"), state="wait", tries=0, msg=""))
+    W.log(f"{w['name']}: в {NETS[plat]} запланировано роликов: {len(ss)}")
+    tail = "" if ready(w, plat) else f". Теперь войди в {NETS[plat]}: «⚙ Настройки → Куда публиковать»"
+    return (f"Запланировано: {len(ss)}. Первый выйдет {ss[0]:%d.%m в %H:%M}" + (f", последний — {ss[-1]:%d.%m}" if len(ss) > 1 else "")) + tail
+
+
+def act(wid: str, iid: str, plat: str, what: str, text: str = "") -> str:
+    w, it = W.ws_get(wid), W.item_get(wid, iid)
+    if not w or plat not in NETS:
+        return "Нет такого цеха или соцсети"
+    if what == "cancel_all":
+        n = 0
+        for x in W.items(wid):
+            if ((x.get("more") or {}).get(plat) or {}).get("state") not in (None, "busy"):
+                edit(wid, x["id"], _drop(plat))
+                n += 1
+        return f"Снял с очереди в {NETS[plat]}: {n}"
+    if not it:
+        return "Нет такого ролика"
+    cur = (it.get("more") or {}).get(plat) or {}
+    if cur.get("state") == "busy" and f"{wid}/{iid}" in W.STATE["publishing"]:
+        return "Ролик прямо сейчас выкладывается — подожди пару минут"
+    if what == "cancel":
+        edit(wid, iid, _drop(plat))
+        return f"В {NETS[plat]} этот ролик не пойдёт"
+    if what == "have":                              # владелец сам выложил этот ролик раньше
+        def fn(x):
+            for n in range(len(W.finals(wid, iid))):
+                x.setdefault("pub", {}).setdefault(f"{plat}:{n}", {}).update(ok=True, msg="уже там — отметил владелец", at=W.now())
+            _drop(plat)(x)
+        edit(wid, iid, fn)
+        return f"Запомнил: в {NETS[plat]} этот ролик уже есть"
+    if not can(it):
+        return "Сначала ролик должен быть готов"
+    if not missing(w, it, plat):
+        return f"В {NETS[plat]} этот ролик уже есть"
+    if what == "now":
+        edit(wid, iid, _put(plat, at=W.now()[:16], state="wait", tries=0, msg="", now=True))
+        return f"Выкладываю в {NETS[plat]} в ближайшую минуту"
+    if what == "plan":
+        s = slots(w, plat, conf(w, plat)["times"], 1, taken(w, plat, iid))[0]
+    elif what == "time":
+        try:
+            s = dt.datetime.fromisoformat(text.strip().replace(" ", "T")[:16])
+        except ValueError:
+            return "Выбери дату и время"
+        if s < dt.datetime.now() - dt.timedelta(minutes=1):
+            return "Это время уже прошло"
+    else:
+        return "?"
+    edit(wid, iid, _put(plat, at=s.isoformat(timespec="minutes"), state="wait", tries=0, msg="", now=False))
+    return f"Выйдет в {NETS[plat]} {s:%d.%m в %H:%M}"
+
+
+def login_ok(wid: str, plat: str):
+    """Вход выполнен — всё, что ждало входа, возвращаем в очередь на свободные времена (не пачкой)."""
+    w = W.ws_get(wid)
+    if not w:
+        return
+    with W.LOCK:
+        its = [i for i in sorted(W.items(wid), key=_order) if ((i.get("more") or {}).get(plat) or {}).get("state") == "login"]
+        for it, s in zip(its, slots(w, plat, conf(w, plat)["times"], len(its), taken(w, plat))):
+            edit(wid, it["id"], _put(plat, at=s.isoformat(timespec="minutes"), state="wait", tries=0, msg=""))
+
+
+def tick(ws: list[dict]):
+    """Каждый проход цехов: что пора выложить и что застряло."""
+    import adbanner
+    t = dt.datetime.now()
+    for w in ws:
+        if not w.get("active", True):
+            continue
+        for plat in NETS:
+            due, late = [], []
+            for it in W.items(w["id"]):
+                m = (it.get("more") or {}).get(plat)
+                if not m:
+                    continue
+                key = f"{w['id']}/{it['id']}"
+                if m.get("state") == "busy" and key not in W.STATE["publishing"]:       # офис закрыли посреди загрузки
+                    edit(w["id"], it["id"], _put(plat, state="check", msg="офис закрылся во время загрузки — посмотри в соцсети, вышел ли ролик"))
+                elif m.get("state") == "wait" and str(m.get("at", "")) <= t.isoformat(timespec="minutes") and key not in W.STATE["publishing"] and key not in adbanner.BUSY:
+                    old = dt.datetime.fromisoformat(m["at"]) < t - dt.timedelta(minutes=LATE)
+                    (late if old and not m.get("now") else due).append((m["at"], it))
+            if late:
+                late.sort(key=lambda x: x[0])
+                for (_, it), s in zip(late, slots(w, plat, conf(w, plat)["times"], len(late), taken(w, plat))):
+                    edit(w["id"], it["id"], _put(plat, at=s.isoformat(timespec="minutes")))
+            lane = f"more:{w['id']}:{plat}"
+            if due and lane not in W.STATE["publishing"]:       # в одну соцсеть — по одному
+                due.sort(key=lambda x: x[0])
+                W.STATE["publishing"].add(lane)
+                threading.Thread(target=_run, args=(w["id"], due[0][1]["id"], plat, lane), daemon=True).start()
+
+
+def _run(wid: str, iid: str, plat: str, lane: str):
+    key = f"{wid}/{iid}"
+    if key in W.STATE["publishing"]:
+        W.STATE["publishing"].discard(lane)
+        return
+    W.STATE["publishing"].add(key)
+    try:
+        w, it = W.ws_get(wid), W.item_get(wid, iid)
+        if not w or not it or plat not in (it.get("more") or {}):
+            return
+        edit(wid, iid, _put(plat, state="busy", msg="выкладываю…"))
+        W.desc_auto(wid, iid)
+        it = W.item_get(wid, iid) or it
+        fs, bad = W.finals(wid, iid), None
+        for n in missing(w, it, plat):
+            try:
+                r = W.publish_one(w, it, n, fs[n], plat)
+            except Exception as e:
+                r = {"ok": False, "msg": str(e)[:200]}
+            if not r["ok"]:
+                bad = r
+                break
+
+            def ok(x, n=n, r=r):
+                x.setdefault("pub", {})[f"{plat}:{n}"] = {k: v for k, v in r.items() if k != "maybe"}
+            edit(wid, iid, ok)
+        nm, title = NETS[plat], it.get("title") or "ролик"
+        if not bad:
+            def done(x):
+                _drop(plat)(x)
+                if x.get("status") == "ready":                     # лежал готовым без площадок — теперь опубликован
+                    x.update(status="done", done_at=W.now())
+            edit(wid, iid, done)
+            left = view(wid)
+            wait = next(x["wait"] for x in left["nets"] if x["id"] == plat)
+            W.log(f"{w['name']}: «{title}» теперь и в {nm}")
+            W._notify(f"📤 {w['name']}: «{title}» теперь и в {nm}." + (f" Осталось в очереди: {wait}." if wait else ""))
+            return
+        msg = str(bad.get("msg") or "не вышел")[:300]
+        m = ((W.item_get(wid, iid) or {}).get("more") or {}).get(plat) or {}
+        tries = int(m.get("tries") or 0) + 1
+        if bad.get("maybe"):
+            edit(wid, iid, _put(plat, state="check", msg=msg))
+        elif W.login_fail(msg):
+            edit(wid, iid, _put(plat, state="login", msg=msg))
+            W._notify(f"🔑 {w['name']}: чтобы выложить «{title}» в {nm}, нужен вход — «Настройки цеха → Куда публиковать».")
+        elif tries < 3:
+            at = (dt.datetime.now() + dt.timedelta(minutes=40)).isoformat(timespec="minutes")
+            edit(wid, iid, _put(plat, state="wait", at=at, tries=tries, msg=msg))
+        else:
+            edit(wid, iid, _put(plat, state="failed", tries=tries, msg=msg))
+            W._notify(f"⚠️ {w['name']}: «{title}» не вышел в {nm}: {msg[:120]}")
+        W.log(f"{w['name']}: «{title}» в {nm} не вышел — {msg[:150]}")
+    finally:
+        W.STATE["publishing"].discard(key)
+        W.STATE["publishing"].discard(lane)

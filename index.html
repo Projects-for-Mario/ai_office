@@ -222,13 +222,47 @@ var P={purple:['#0e0c15','#15121d','#1a1626','#211c30','#2c2740','#ECEAF3','#9a9
   .obar i { display:block; height:10px; border-radius:6px; background:#6c5ce7; } .obar.best i { background:#1dd1a1; } .obar.best { color:#b6f5dd; font-weight:700; }
   .obar .v { text-align:right; color:#cfc9ee; } .obar .tr { background:var(--e-inp); border-radius:6px; }
   .oprop { background:#2c2717; border:1px solid #fdcb6e66; border-radius:14px; padding:12px 14px; margin-top:12px; }
+  /* ===== Канал — той же страницей, что и цех: шапка, показатели, конвейер, карточки ===== */
+  body.embed .drawer { transition:none; }
+  body.embed .drawer-head { background:transparent; border:0; padding:22px 26px 0; min-height:0; gap:8px; flex-wrap:wrap; }
+  body.embed .drawer-head b.pix { font-size:23px !important; font-weight:800; line-height:1.25; display:flex; align-items:center; flex-wrap:wrap; gap:0 8px; }
+  body.embed .drawer-head b.pix .nm { color:var(--lacc2,#a78bfa); }
+  body.embed #dacts { display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end; }
+  body.embed .btn { border:1px solid var(--e-line) !important; border-radius:11px; padding:9px 13px; font:600 13.5px/1.3 "Segoe UI",system-ui,sans-serif; background:var(--e-card2); }
+  body.embed .btn:hover { filter:brightness(1.15); border-color:var(--lacc2) !important; }
+  body.embed .btn.go { border-color:transparent !important; color:var(--on-accent,#fff); } body.embed .btn.ok { background:linear-gradient(90deg,#43e8b0,#1dd1a1); color:#06281f; border-color:transparent !important; }
+  body.embed .btn.ghost { background:transparent; color:var(--e-muted); }
+  body.embed .tabs { padding:14px 26px 0; } body.embed .tabs:empty { display:none; }
+  body.embed .pipe { display:flex; flex-wrap:wrap; gap:6px; align-items:center; background:var(--e-card); border:1px solid var(--e-line); border-radius:14px; padding:10px; width:100%; }
+  body.embed .pipe .arr { color:var(--e-muted); font-size:18px; }
+  body.embed .pst { display:flex; align-items:center; gap:6px; border:1px solid var(--e-line); background:var(--e-card2); color:var(--e-ink); border-radius:11px; padding:6px 10px; cursor:pointer; font:12.5px "Segoe UI",system-ui,sans-serif; }
+  body.embed .pst:hover { border-color:var(--lacc2); } body.embed .pst.sel { background:var(--lacc); border-color:var(--lacc); color:var(--on-accent,#fff); } body.embed .pst.wt { border-color:#fdcb6e; }
+  body.embed .pst .ct { background:#0003; border-radius:9px; padding:0 7px; font-weight:800; }
+  body.embed .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin:0 0 14px; } @media (max-width:700px){ body.embed .kpis { grid-template-columns:1fr 1fr; } }
+  body.embed .kpi { background:var(--e-card); border:1px solid var(--e-line); border-radius:14px; padding:10px 14px; } body.embed .kpi b { display:block; font-size:24px; line-height:1.1; } body.embed .kpi span { color:var(--e-muted); font-size:12.5px; }
+  body.embed .kpi.hot { border-color:#fdcb6e; background:color-mix(in srgb,#fdcb6e 14%,var(--e-card)); } body.embed .kpi.hot b { color:#fdcb6e; } body.embed .kpi.ok b { color:#1dd1a1; }
+  body.embed .drawer-body h3 { margin:20px 0 8px; font-size:15px; font-weight:700; } body.embed .drawer-body h3 .muted { font-weight:600; font-size:12.5px; }
+  body.embed .muted { color:var(--e-muted); font-size:12.5px; }
+  body.embed .agrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(330px,1fr)); gap:12px; }
+  body.embed .acard { background:var(--e-card); border:1px solid #fdcb6e; border-radius:14px; padding:14px; } body.embed .acard.failed { border-color:#c0392b; }
+  body.embed .acard .why { margin:4px 0 10px; font-size:13px; color:#ffeaa7; overflow-wrap:anywhere; } body.embed .acard.failed .why { color:#ff9f8a; }
+  body.embed .frow { display:flex; align-items:center; gap:12px; background:var(--e-card); border:1px solid var(--e-line); border-radius:12px; padding:12px 14px; } body.embed .frow.working { border-left:4px solid #4aa3ff; }
+  body.embed .frow .em { font-size:20px; } body.embed .frow .t { flex:1; min-width:0; } body.embed .frow .t b { display:block; }
+  body.embed .dgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; }
+  body.embed .dcard { background:var(--e-card); border:1px solid var(--e-line); border-radius:12px; padding:8px; cursor:pointer; } body.embed .dcard:hover { border-color:#1dd1a1; }
+  body.embed .dcov { display:block; width:100%; aspect-ratio:9/14; object-fit:cover; border-radius:9px; background:var(--e-card2); } body.embed .dcard b { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; font-size:12.5px; margin-top:6px; }
+  body.embed .empty { background:var(--e-card); border:1px dashed var(--e-line); border-radius:12px; padding:16px; text-align:center; font-size:13.5px; }
+  body.embed .net { border-top:1px solid var(--e-line); } body.embed .note { color:var(--e-muted); font-size:13px; }
+  body.embed .ovcard { border-radius:16px; padding:16px; } body.embed .ovcard > h4:first-child { margin-top:0; }
+  body.embed .prop { background:var(--e-card); border:1px solid var(--e-line); border-radius:14px; padding:14px; } body.embed .prop b { color:var(--e-ink); }
+  body.embed .form-row label { font-size:12.5px; color:var(--e-muted); } body.embed input, body.embed select, body.embed textarea { border-radius:10px !important; padding:9px 11px; color-scheme:dark; }
 </style>
 <div id="launch"></div>
 
 
 <aside class="drawer" id="drawer">
   <div class="drawer-head"><b id="dtitle" class="pix" style="font-size:12px"></b><div class="spacer"></div>
-    <button class="btn" onclick="closeDrawer()">✕</button></div>
+    <div id="dacts"></div></div>
   <div class="tabs" id="dtabs"></div>
   <div class="drawer-body" id="dbody"></div>
 </aside>
@@ -465,11 +499,19 @@ function pageUpdate(){
   if (!UPD_TOLD){ UPD_TOLD = true; toast('Страница офиса обновилась — перезагрузится сама, когда закроешь окно'); }
 }
 let TT_TIMER = null;
+function cardify(box){                    // раздел «заголовок + содержимое» → карточка, как в настройках цеха
+  if (!box) return; const kids = [...box.childNodes]; let c = null;
+  for (const k of kids) {
+    if (k.nodeType === 1 && k.tagName === 'H4' || !c) { if (k.nodeType === 3 && !k.textContent.trim()) continue; c = document.createElement('div'); c.className = 'ovcard'; box.insertBefore(c, k); }
+    c.appendChild(k);
+  }
+  const f = box.querySelector('.ovcard'); if (f) f.style.marginTop = 0;
+}
 async function openInsta(id){
   CUR = null; $('#drawer').classList.add('open'); $('#dtabs').innerHTML='';
   const t = await (await fetch('/api/instagram?agent=' + encodeURIComponent(id))).json();
   if (!t || !t.id){ closeDrawer(); return; }
-  $('#dtitle').textContent = `📸 INSTAGRAM · ${esc(t.name)}`;
+  chPage(id, '📸 Instagram ·');
   $('#dbody').innerHTML = `
     <p class="note">${t.logged ? '✅ вход работает' + (t.user ? ' · @' + esc(t.user) : '') : (t.state === 'fail' ? '⚠️ вход НЕ работает' + (t.user ? ' · @' + esc(t.user) : '') + (t.note ? ' — ' + esc(t.note) : '') + '. Нужно войти заново (а если ошибка про проверку/login_required — сначала подтверди вход в приложении Instagram).' : '🔑 Вход ещё не выполнялся.')}</p>
     <h4>Вход в аккаунт</h4>
@@ -482,7 +524,7 @@ async function openInsta(id){
     <details><summary class="note" style="cursor:pointer">Вход по sessionid (если не входит по паролю)</summary>
       <div class="form-row"><label>IG_SESSIONID</label><input id="igS" placeholder="скопируй из cookie Instagram" autocomplete="off"></div>
       <button class="btn go" onclick="igLogin('${id}')">🔑 Войти по sessionid</button>
-      <p class="note">Этот способ тоже сохраняется только на твоём ПК. Вставь значение cookie «sessionid» из браузера, где ты вошёл в этот аккаунт.</p></details>`;
+      <p class="note">Этот способ тоже сохраняется только на твоём ПК. Вставь значение cookie «sessionid» из браузера, где ты вошёл в этот аккаунт.</p></details>`; cardify($('#dbody'));
   clearTimeout(TT_TIMER); TT_TIMER = setTimeout(()=>{ if ($('#drawer').classList.contains('open') && $('#dtitle').textContent.startsWith('📸')) openInsta(id); }, 12000);
 }
 async function igLogin(id){
@@ -496,7 +538,7 @@ async function openTikTok(id){
   CUR = null; $('#drawer').classList.add('open'); $('#dtabs').innerHTML='';
   const m = await (await fetch('/api/tiktok')).json();
   const t = (m.agents||[]).find(x=>x.id===id); if (!t){ closeDrawer(); return; }
-  $('#dtitle').textContent = `🎵 TIKTOK · ${t.name}`;
+  chPage(id, '🎵 TikTok ·');
   const st = t.stats||{}; const fmt = s => s ? `${s.slice(8,10)}.${s.slice(5,7)} ${s.slice(11,16)}` : '';
   const icon = {scheduled:'🗓 запланирован', check:'❓ проверь в Studio', done:'✅ вышел', sent:'📱 в боте', skipped:'⏭ пропущен', failed:'⚠️ ошибка'};
   $('#dbody').innerHTML = `
@@ -518,20 +560,20 @@ async function openTikTok(id){
     <div id="campBox"></div>
     <h4>Последние</h4>
     ${t.posts.length ? `<div class="log">${t.posts.map(p=>`${icon[p.status]||p.status} ${fmt(p.slot||p.sent_at)}${p.views!=null?` · 👁 ${p.views}`:''} · ${esc(Array.from((p.caption||'').split('\n')[0]).slice(0,60).join(''))}${p.status==='failed'?'\n   '+esc(p.note||''):''}`).join('\n')}</div>` : '<p class="empty">Пока ничего.</p>'}
-    <p class="empty" style="font-size:12px">Время, хэштеги и количество: settings.txt офиса — TIKTOK_TIMES_${id.toUpperCase()} (часы через запятую) · TIKTOK_TAGS_${id.toUpperCase()} · TIKTOK_PER_DAY. Автозагрузка — неофициальный способ (как и у Instagram), TikTok может попросить проверку «я не робот» — тогда офис пришлёт ролики в бота.</p>`;
-  campLoad(id);
+    <p class="note" style="font-size:12px">Время, хэштеги и количество: settings.txt офиса — TIKTOK_TIMES_${id.toUpperCase()} (часы через запятую) · TIKTOK_TAGS_${id.toUpperCase()} · TIKTOK_PER_DAY. Автозагрузка — неофициальный способ (как и у Instagram), TikTok может попросить проверку «я не робот» — тогда офис пришлёт ролики в бота.</p>`;
+  cardify($('#dbody')); campLoad(id);
   clearTimeout(TT_TIMER); TT_TIMER = setTimeout(()=>{ if ($('#drawer').classList.contains('open') && $('#dtitle').textContent.startsWith('🎵')) openTikTok(id); }, 8000);
 }
 async function openYouTube(id){
   CUR = null; $('#drawer').classList.add('open'); $('#dtabs').innerHTML='';
   const a = (STATE.agents||[]).find(x=>x.id===id) || {name:id};
-  $('#dtitle').textContent = `▶️ YOUTUBE · ${a.name}`;
+  chPage(id, '▶️ YouTube ·');
   if (!$('#ytBox')) $('#dbody').innerHTML = '<div id="ytBox"><p class="empty">Загружаю…</p></div>';
   await ytLoad(id);
-  clearTimeout(TT_TIMER); TT_TIMER = setTimeout(()=>{ if ($('#drawer').classList.contains('open') && $('#dtitle').textContent.startsWith('▶️ YOUTUBE')) openYouTube(id); }, 8000);
+  clearTimeout(TT_TIMER); TT_TIMER = setTimeout(()=>{ if ($('#drawer').classList.contains('open') && $('#dtitle').textContent.startsWith('▶️')) openYouTube(id); }, 8000);
 }
 async function ytLoad(id, force){
-  if (id !== 'rehab') return;
+  if (id !== 'rehab') { if ($('#ytBox')) $('#ytBox').innerHTML = '<div class="empty">Загрузка на YouTube для этого канала пока не настроена.</div>'; return; }
   if (!force && document.querySelector('#ytBox details[open]')) return;   // не мешаем копировать промт / качать кадры
   const y = await (await fetch('/api/youtube?agent='+id)).json(); if(!$('#ytBox')) return;
   const fmt = s => s ? `${s.slice(8,10)}.${s.slice(5,7)} ${s.slice(11,16)}` : '';
@@ -546,8 +588,8 @@ async function ytLoad(id, force){
     ${y.login ? `<p class="note">${esc(y.login)}</p>` : ''}${y.pause?'<p class="note">⏸ Пауза после ошибок.</p>':''}
     <p class="note">Свободные времена: ${y.next.map(fmt).join(', ') || 'всё занято'} · запланировано ${st.scheduled||0} · ошибок ${st.failed||0}</p>
     ${y.posts.length ? `<div class="log">${y.posts.map(p=>`${icon[p.status]||p.status} ${fmt(p.slot||p.sent_at)} · ${esc(Array.from(p.title||'').slice(0,60).join(''))}${p.video_id?` · <a href="https://youtube.com/shorts/${esc(p.video_id)}" target="_blank">ссылка</a>`:''}${p.status==='failed'?'\n   '+esc(p.note||''):''}`).join('\n')}</div>` : ''}
-    <p class="empty" style="font-size:12px">Время: settings.txt — YT_TIMES_REHAB · хэштеги: YT_TAGS_REHAB.</p>
-    ${longHtml(id, y.long)}`;
+    <p class="note" style="font-size:12px">Время: settings.txt — YT_TIMES_REHAB · хэштеги: YT_TAGS_REHAB.</p>
+    ${longHtml(id, y.long)}`; cardify($('#ytBox'));
 }
 function longHtml(id, L){
   if (!L) return '';
@@ -689,25 +731,39 @@ async function loadJobs(){
   }
 }
 
-// ---- боковая панель
+// ---- страница канала
+const CH_EMO = { rehab: '🏥', comedy: '😂' }, chEmo = id => CH_EMO[id] || '📺';
+const chName = id => ((STATE && STATE.agents || []).find(x => x.id === id) || {}).name || id;
+function chHead(html, acts){ $('#dtitle').innerHTML = html; $('#dacts').innerHTML = acts || '<button class="btn" onclick="closeDrawer()">← К цехам</button>'; }
+const chBack = id => `<button class="btn" onclick="openDrawer('${id}','overview')">← К роликам</button>`;
+function chPage(id, title){ chHead(`${title} <span class="nm">${esc(chName(id))}</span>`, chBack(id)); }
+function chPipe(a){                       // конвейер канала: кто что делает; нажал — его страница
+  const s = a.stats || {}, qa = (a.qa || []).length, on = k => (CURTAB === 'role' ? 'role:' + CURROLE : CURTAB) === k;
+  const st = (k, em, nm, ct, wt) => `<button class="pst ${on(k) ? 'sel' : ''} ${wt ? 'wt' : ''}" onclick="openDrawer('${a.id}','${k}')"><span>${em}</span><span>${nm}</span>${ct ? `<span class="ct">${ct}</span>` : ''}</button>`;
+  const ar = '<span class="arr">›</span>', r = x => (a.roles || []).includes(x);
+  return `<div class="pipe">${st('overview', '🎯', 'Обзор')}${r('Разведчик') ? ar + st('role:Разведчик', '🔎', 'Поиск видео', s.queue) : ''}${r('Монтажёр') ? ar + st('role:Монтажёр', '✂️', 'Монтаж') : ''}${ar + st('videos', '🎞', 'Готовые', s.ready) + ar + st('qa', '🔍', 'Проверка', qa, qa)}${r('Публикатор') ? ar + st('role:Публикатор', '📤', 'Публикация') : ''}${r('Аналитик') ? ar + st('role:Аналитик', '📊', 'Аналитика') : ''}${ar}${st('opt', '📈', 'Советы', a.proposals, a.proposals)}${st('log', '📜', 'Журнал')}</div>`;
+}
 let CURROLE = null;
 function openDrawer(id, tab){ CUR=id; if (tab.startsWith('role:')){ CURROLE = tab.slice(5); tab='role'; } else CURROLE = null; CURTAB=tab; const a=STATE.agents.find(x=>x.id===id);
-  $('#dtitle').textContent = a.name.toUpperCase();
   const d = $('#drawer'); if (DEEPLINK) { d.classList.add('instant'); requestAnimationFrame(() => setTimeout(() => d.classList.remove('instant'), 60)); }
   d.classList.add('open'); drawTab(); }
 function closeDrawer(){ $('#drawer').classList.remove('open'); CUR=null; backOrClose(); }
 function drawTab(){
-  $('#dtabs').innerHTML = (CURROLE ? [['role','👤 '+CURROLE]] : []).concat([['overview','📊 Обзор'],['videos','🎞 Готовые'],['log','📜 Журнал'],['opt','📈 Оптимизатор'],['qa','🔍 Контролёр'],['settings','⚙ Настройки']])
-    .map(([k,l])=>`<div class="tab ${k===CURTAB?'on':''}" onclick="CURTAB='${k}';drawTab()">${l}</div>`).join('');
+  clearTimeout(TT_TIMER);
+  const a = (STATE.agents || []).find(x => x.id === CUR) || { id: CUR, name: CUR }, id = CUR;
+  const badge = a.status === 'off' || !a.running ? '<span class="pill paused">остановлен</span>' : a.status === 'error' ? '<span class="pill failed">нужна помощь</span>'
+    : a.status === 'busy' ? '<span class="pill working">в работе</span>' : '<span class="pill done">работает</span>';
+  if (CURTAB === 'settings') chPage(id, '⚙ Настройки ·');
+  else chHead(`${chEmo(id)} <span class="nm">${esc(a.name)}</span> ${badge}`, `<button class="btn go" onclick="openClips()">➕ Новый ролик / нарезка</button>
+    ${a.status === 'error' ? `<button class="btn" onclick="agentAct('restart')">↻ Перезапуск</button>` : ''}<button class="btn" onclick="agentAct('${a.running ? 'stop' : 'start'}')">${a.running ? '❚❚ Пауза' : '▶ Запустить'}</button>
+    <button class="btn" onclick="openDrawer('${id}','settings')">⚙ Настройки</button>`);
+  $('#dtabs').innerHTML = CURTAB === 'settings' ? '' : chPipe(a);
   ({overview:loadOverview, log:loadLog, videos:loadVideos, settings:loadSettings, qa:loadQA, opt:loadOpt, role:loadRole})[CURTAB]();
 }
 async function loadOverview(){
   const a = (STATE.agents || []).find(x => x.id === CUR) || {};
   const s = a.stats || {};
-  let rep = {}; try { const d = await (await fetch('/api/jarvis/report?days=7&agent=' + CUR, {cache:'no-store'})).json(); rep = (d.agents || [])[0] || {}; } catch {}
-  const badge = a.status === 'off' || !a.running ? '<span class="pill paused">⏸ остановлен</span>'
-    : a.status === 'error' ? '<span class="pill failed">⚠️ нужна помощь</span>'
-    : a.status === 'busy' ? '<span class="pill working">⚙️ в работе</span>' : '<span class="pill done">🟢 работает</span>';
+  const id0 = CUR; let rep = {}, vids = { items: [], total: 0, ready: 0 }; try { vids = await (await fetch('/api/prepared?limit=18&agent=' + CUR)).json(); } catch {} try { const d = await (await fetch('/api/jarvis/report?days=7&agent=' + CUR, {cache:'no-store'})).json(); rep = (d.agents || [])[0] || {}; } catch {}
   const n = v => (v === undefined || v === null || v === '') ? '—' : Number(v).toLocaleString('ru-RU');
   const d = t => t ? String(t).slice(5, 16).replace('T', ' ').replace(/^(\d\d)-(\d\d)/, '$2.$1') : '';
   const fol = rep.followers ? (rep.followers.followers ?? rep.followers.growth_followers) : null;
@@ -718,42 +774,44 @@ async function loadOverview(){
   const ytc = yt.counts || {};
   const ytNext = (yt.recent || []).filter(x => x.status === 'scheduled').map(x => x.slot).sort()[0];
   const act = a.status === 'error' ? chanText((a.errors || []).slice(-1)[0] || a.activity) : chanText(a.activity) || (a.running ? 'ждёт своего времени по расписанию' : 'остановлен — нажми «Запустить»');
+  if (CUR !== id0 || CURTAB !== 'overview') return;
+  const att = [];
+  if (a.status === 'error') att.push(`<div class="acard failed"><b>⚠️ Агент остановился на ошибке</b><div class="why">${esc(act)}</div><button class="btn go" onclick="agentAct('restart')">↻ Перезапуск</button> <button class="btn ghost" onclick="openDrawer('${CUR}','log')">Журнал</button></div>`);
+  (a.qa || []).slice(0, 4).forEach(q => att.push(`<div class="acard"><b>${esc(q.name)}</b><div class="why">🔍 Контролёр: ${esc(q.problems.join(', '))}</div><button class="btn ok" onclick="openDrawer('${CUR}','videos')">Посмотреть ролик</button></div>`));
+  if (a.proposals) att.push(`<div class="acard"><b>📈 Есть советы по каналу: ${a.proposals}</b><div class="why">Разобрал статистику и предлагает изменить настройки.</div><button class="btn ok" onclick="openDrawer('${CUR}','opt')">Посмотреть и применить</button></div>`);
+  const vcard = v => { const u = `/video?agent=${CUR}&name=${encodeURIComponent(v.name)}`; return `<div class="dcard" onclick="VGO='${esc(v.name)}';openDrawer('${CUR}','videos')"><img class="dcov" src="${u}&thumb=1" loading="lazy" alt=""><b>${esc((v.caption || '').split('\n')[0] || v.name)}</b><div class="muted">${esc(v.label)} · ${esc(v.made)}</div></div>`; };
   $('#dbody').innerHTML = `
-    <div class="ovhead">
-      <div><div style="font-size:20px;font-weight:800">${esc(a.name || CUR)} ${badge}</div>
-        <div class="muted">${a.instagram ? '@' + esc(a.instagram) + ' · ' : ''}цифры за последние 7 дней</div></div>
-      <div class="row">
-        ${a.status === 'error' ? `<button class="btn go" onclick="agentAct('restart')">↻ Перезапуск</button>` : ''}
-        <button class="btn ${a.running ? '' : 'go'}" onclick="agentAct('${a.running ? 'stop' : 'start'}')">${a.running ? '⏸ Остановить' : '▶ Запустить'}</button>
-      </div>
+    <div class="kpis">
+      <div class="kpi ${att.length ? 'hot' : ''}"><b>${att.length}</b><span>ждут тебя</span></div>
+      <div class="kpi"><b>${n(s.queue)}</b><span>ждут монтажа</span></div>
+      <div class="kpi"><b>${n(s.ready)}</b><span>готово впрок</span></div>
+      <div class="kpi ok"><b>${n(s.today)}</b><span>вышло сегодня</span></div>
     </div>
-    <div class="ovcard" style="margin-top:0;${a.status === 'error' ? 'border-color:#c0392b;background:#2a1720' : ''}"><b>${a.status === 'error' ? '⚠️ Что случилось' : '⚙️ Чем занят сейчас'}</b>
-      <div style="margin-top:6px">${esc(act)}</div>${a.activity_at ? `<div class="muted" style="margin-top:4px;font-size:12px">обновлено в ${esc(a.activity_at)}</div>` : ''}</div>
-    <div class="ovgrid" style="margin-top:12px">
-      <div class="ovt"><div class="ovn">📅 ${n(s.today)}</div><div class="ovl">вышло сегодня (все сети)</div></div>
-      <div class="ovt"><div class="ovn">🎬 ${n(s.ready)}</div><div class="ovl">готово впрок</div></div>
-      <div class="ovt"><div class="ovn">📥 ${n(s.queue)}</div><div class="ovl">ждут монтажа</div></div>
-      <div class="ovt"><div class="ovn">🗂 ${n(s.posts_total)}</div><div class="ovl">всего постов в Instagram</div></div>
-    </div>
+    ${att.length ? `<h3>✋ Нужно твоё внимание <span class="muted">${att.length}</span></h3><div class="agrid">${att.join('')}</div>` : ''}
+    <h3>⚙️ Чем занят сейчас</h3>
+    <div class="frow ${a.status === 'busy' ? 'working' : ''}"><span class="em">${a.running ? '⚙️' : '⏸'}</span><div class="t"><b>${esc(a.active_role || (a.running ? 'На смене' : 'Остановлен'))}</b><div class="muted">${esc(act)}${a.activity_at ? ' · ' + esc(a.activity_at) : ''}</div></div></div>
+    ${(a.commands || []).length ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">${a.commands.map(c => `<button class="btn ghost" style="padding:6px 11px;font-size:12.5px" onclick="cmd('${CUR}','${esc(c)}')">⚡ ${esc(c)}</button>`).join('')}</div>` : ''}
+    <h3>🌐 Соцсети <span class="muted">за 7 дней${a.instagram ? ' · @' + esc(a.instagram) : ''} · всего постов в Instagram: ${n(s.posts_total)}</span></h3>
     <div class="netgrid">
-      <div class="net" style="--nc:#e1306c"><h5>📸 Instagram <a href="https://www.instagram.com/${esc(a.instagram || '')}/" target="_blank" style="font-size:12px">открыть ↗</a></h5>
+      <div class="net" style="--nc:#e1306c"><h5>📸 Instagram <a href="https://www.instagram.com/${esc(a.instagram || '')}/" target="_blank" style="font-size:12px;margin-left:auto;margin-right:10px">открыть ↗</a><button class="btn" style="padding:4px 9px !important;font-size:12px !important" onclick="openInsta('${CUR}')">⚙ Настроить</button></h5>
         <div class="kv">${kv(n(fol), 'подписчиков')}${kv(n(ig.count), 'роликов за 7 дней')}${kv(n(ig.views), 'просмотров')}${kv(n(ig.likes), 'лайков')}</div>
         <div class="ft">${igTop ? `Лучший: <a href="${esc(igTop.url)}" target="_blank">${n(igTop.plays)} просмотров ↗</a>` : 'Статистика роликов появится после первых публикаций'}
           ${s.last_post && s.last_post.url ? ` · последний пост <a href="${esc(s.last_post.url)}" target="_blank">${esc(d(s.last_post.at))} ↗</a>` : ''}</div></div>
-      <div class="net" style="--nc:#25f4ee"><h5>🎵 TikTok <button class="btn" style="padding:4px 9px !important;font-size:12px !important" onclick="location.hash='go=tiktok:${CUR}'">открыть</button></h5>
+      <div class="net" style="--nc:#25f4ee"><h5>🎵 TikTok <button class="btn" style="padding:4px 9px !important;font-size:12px !important" onclick="openTikTok('${CUR}')">⚙ Настроить</button></h5>
         ${tt.posted !== undefined ? `<div class="kv">${tt.followers != null ? kv(n(tt.followers), 'подписчиков') : kv('—', 'подписчиков')}${kv(n(tt.posted), 'вышло за 7 дней')}${kv(n(tt.views), 'просмотров')}${kv(n(tt.likes), 'лайков')}</div>
         <div class="ft">${tt.failed_or_waiting ? `<span class="warn">⚠️ ${n(tt.failed_or_waiting)} ждут или не вышли</span> · ` : ''}${tt.stats_updated ? 'цифры от ' + esc(d(tt.stats_updated)) : ''}${ttTop && ttTop.views ? ` · лучший ${n(ttTop.views)} просм.` : ''}</div>`
           : '<div class="off">TikTok для этого канала не подключён.</div>'}</div>
-      <div class="net" style="--nc:#ff0033"><h5>▶ YouTube <button class="btn" style="padding:4px 9px !important;font-size:12px !important" onclick="location.hash='go=youtube:${CUR}'">открыть</button></h5>
+      <div class="net" style="--nc:#ff0033"><h5>▶ YouTube <button class="btn" style="padding:4px 9px !important;font-size:12px !important" onclick="openYouTube('${CUR}')">⚙ Настроить</button></h5>
         ${yt.on ? `<div class="kv">${kv(yt.subs != null ? esc(String(yt.subs)) : '—', 'подписчиков')}${kv(n(ytc.done || 0), 'вышло')}${kv(n(ytc.scheduled || 0), 'запланировано')}${kv(ytNext ? esc(d(ytNext)) : '—', 'следующий выход')}</div>
         <div class="ft">Просмотры YouTube офис пока не считает — только что и когда вышло.</div>`
           : '<div class="off">YouTube для этого канала не подключён — включается в «▶ YouTube».</div>'}</div>
     </div>
-    ${(a.qa && a.qa.length) ? `<div class="ovcard"><b>🔍 Контролёр нашёл замечания: ${a.qa.length}</b><div class="muted" style="margin-top:4px">${a.qa.slice(0, 3).map(q => esc(q.name + ' — ' + q.problems.join(', '))).join('<br>')}</div>
-      <button class="btn" style="margin-top:8px" onclick="CURTAB='qa';drawTab()">Посмотреть</button></div>` : ''}
-    ${a.proposals ? `<div class="ovcard"><b>📈 Оптимизатор предлагает изменений: ${a.proposals}</b> <button class="btn" style="margin-left:8px" onclick="CURTAB='opt';drawTab()">Посмотреть</button></div>` : ''}`;
+    <div style="display:flex;justify-content:space-between;align-items:center"><h3>✅ Готово <span class="muted">${vids.total || vids.items.length}</span></h3>${vids.items.length ? `<button class="btn" onclick="openDrawer('${CUR}','videos')">Все ролики и подписи</button>` : ''}</div>
+    ${vids.items.length ? `<div class="dgrid">${vids.items.map(vcard).join('')}</div>` : '<div class="empty">Смонтированных роликов пока нет — появятся здесь сразу после монтажа.</div>'}`;
+  TT_TIMER = setTimeout(() => { if (CUR === id0 && CURTAB === 'overview' && !document.hidden) drawTab(); }, 30000);
 }
-async function agentAct(action){ const r = await post('/api/action', { agent: CUR, action }); toast(r.msg); setTimeout(() => { if (CURTAB === 'overview') loadOverview(); }, 1500); }
+let VGO = '';
+async function agentAct(action){ const r = await post('/api/action', { agent: CUR, action }); toast(r.msg); setTimeout(async () => { await refresh(); if (CUR && CURTAB !== 'settings') drawTab(); }, 1500); }
 let LOGF = 'main';
 function parseLog(lines){
   const ev = []; let cur = null, day = '';
@@ -804,7 +862,7 @@ let VLIM = 60, VCUR = '';
 async function loadVideos(){
   if (VCUR !== CUR) { VCUR = CUR; VLIM = 60; }
   const id = CUR, r = await (await fetch('/api/prepared?agent='+id+'&limit='+VLIM)).json(); if (id !== CUR || CURTAB !== 'videos') return;
-  const card = (v,i) => { const u = `/video?agent=${id}&name=${encodeURIComponent(v.name)}`; return `<div class="vid">
+  const card = (v,i) => { const u = `/video?agent=${id}&name=${encodeURIComponent(v.name)}`; return `<div class="vid" data-n="${esc(v.name)}">
      <video src="${u}" poster="${u}&thumb=1" controls preload="${i < 6 ? 'metadata' : 'none'}"></video>
      <div><div class="meta"><b>${esc(v.label)}</b> · ${v.made}${v.dur?` · ${v.dur} сек`:''} · ${v.size_mb} МБ${v.link ? ` · <a href="${esc(v.link)}" target="_blank">открыть пост ↗</a>` : ''}</div>
        <textarea id="cap_${i}" placeholder="Подпись под постом" ${v.queue ? '' : 'readonly'}>${esc(v.caption)}</textarea>
@@ -815,10 +873,11 @@ async function loadVideos(){
          <button class="btn stop" onclick="delVid('${esc(v.name)}')">🗑 Удалить</button>` : `<a class="btn" style="text-decoration:none" href="${u}" download="${esc(v.name.replace(':','_'))}${v.name.endsWith('.mp4') ? '' : '.mp4'}">⬇ Скачать</a>`}
        </div></div></div>`; };
   const q = r.items.filter(v => v.queue).length, rest = r.items.length - q;
-  $('#dbody').innerHTML = r.items.length ? (q ? `<h4>⏳ Ждут публикации — ${r.ready}</h4><p class="empty">Не нравится — удали, агент подготовит замену.</p>` : '<p class="empty">Сейчас в очереди на публикацию пусто — ниже уже смонтированные ролики.</p>')
+  $('#dbody').innerHTML = r.items.length ? (q ? `<h4>⏳ Ждут публикации — ${r.ready}</h4><p class="note">Не нравится — удали, агент подготовит замену.</p>` : '<p class="note">Сейчас в очереди на публикацию пусто — ниже уже смонтированные ролики.</p>')
      + `<div class="vids">${r.items.map((v,i) => (i === q && q && rest ? `</div><h4>🎞 Остальные смонтированные — ${r.total - r.ready}</h4><div class="vids">` : '') + card(v,i)).join('')}</div>`
      + (r.total > r.items.length ? `<button class="btn" style="margin-top:12px" onclick="VLIM+=60;loadVideos()">Показать ещё (${r.total - r.items.length})</button>` : '')
    : '<p class="empty">Смонтированных роликов пока нет. Агент складывает их сюда сразу после монтажа.</p>';
+  if (VGO) { const e = [...document.querySelectorAll('.vid')].find(x => x.dataset.n === VGO); VGO = ''; if (e) e.scrollIntoView({ block: 'center' }); }
 }
 async function saveCap(name,i){ const r = await post('/api/prepared/caption',{agent:CUR,name,caption:$('#cap_'+i).value}); toast(r.msg); }
 async function pubNow(name,i){
@@ -836,24 +895,24 @@ async function loadSettings(){
   const r = await (await fetch('/api/settings?agent='+CUR)).json();
   const ch = await (await fetch('/api/channels?agent='+CUR)).json();
   const st = {ok:'✅', missing:'⚠️ не найден', unknown:'⏳ проверится при запуске'};
-  const chHTML = ch.ok ? `<h4>📡 Telegram-каналы, откуда беру видео</h4>
+  const chHTML = ch.ok ? `<div class="ovcard"><h4>📡 Telegram-каналы, откуда беру видео</h4>
     ${ch.items.map(c=>`<div class="form-row" style="display:flex;gap:6px;align-items:center">
       <span style="flex:1">${st[c.status]} ${c.title?`<b>${esc(c.title)}</b> · `:''}<code style="opacity:.7">${esc(c.raw)}</code></span>
       <button class="btn stop" onclick="chDel('${esc(c.raw)}')" title="Убрать канал">✕</button></div>`).join('')}
     <div style="display:flex;gap:6px;margin:6px 0 4px"><input id="ch_new" placeholder="t.me/имя, @имя или номер -100…">
       <button class="btn go" onclick="chAdd()">＋ Добавить</button></div>
-    <p class="note">Аккаунт агента в Telegram должен быть подписан на канал. Приватный канал — впиши его номер (-100…). После изменения агент перезапустится сам.</p><hr>` : `<h4>🎬 Нарезки и YouTube-каналы для слежки</h4>
+    <p class="note">Аккаунт агента в Telegram должен быть подписан на канал. Приватный канал — впиши его номер (-100…). После изменения агент перезапустится сам.</p></div>` : `<div class="ovcard"><h4>🎬 Нарезки и YouTube-каналы для слежки</h4>
     <p class="note">Добавь ссылку на видео или на YouTube-канал — офис скачает, выберет лучшие моменты, нарежет и поставит ролики в публикацию. За каналами следит сам: каждый новый выпуск пойдёт в нарезку.</p>
-    <div style="margin:6px 0 4px"><button class="btn go" onclick="openClips()">🎬 Открыть нарезки и каналы</button></div><hr>`;
-  const loginHTML = `<h4>🔑 Вход в соцсети</h4>
+    <div style="margin:6px 0 4px"><button class="btn go" onclick="openClips()">🎬 Открыть нарезки и каналы</button></div></div>`;
+  const loginHTML = `<div class="ovcard" style="margin-top:0"><h4>🔑 Вход в соцсети</h4>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 4px">
       <button class="btn go" onclick="openInsta(CUR)">📸 Instagram</button>
       <button class="btn go" onclick="openTikTok(CUR)">🎵 TikTok</button>
       <button class="btn go" onclick="openYouTube(CUR)">▶ YouTube</button></div>
-    <p class="note">Вход, повторный вход и вход по sessionid, если Instagram не пускает по паролю. Пароли и сессии хранятся только на этом ПК.</p>`;
-  $('#dbody').innerHTML = loginHTML + chHTML + `<p class="empty">Ключи и пароли здесь не показываются и не меняются. После сохранения перезапусти агента.</p>` +
+    <p class="note">Вход, повторный вход и вход по sessionid, если Instagram не пускает по паролю. Пароли и сессии хранятся только на этом ПК.</p></div>`;
+  $('#dbody').innerHTML = loginHTML + chHTML + `<div class="ovcard"><h4>🛠 Как работает канал</h4><p class="note">Ключи и пароли здесь не показываются и не меняются. После сохранения перезапусти канал: «Пауза», потом «Запустить».</p>` +
    r.items.map(s=>`<div class="form-row"><label>${esc(s.label)} <code style="opacity:.6">${s.key}</code></label>
-     <div style="display:flex;gap:6px"><input value="${esc(s.value)}" id="set_${s.key}"><button class="btn go" onclick="saveSet('${s.key}')">💾</button></div></div>`).join('');
+     <div style="display:flex;gap:6px"><input value="${esc(s.value)}" id="set_${s.key}"><button class="btn go" onclick="saveSet('${s.key}')">💾</button></div></div>`).join('') + '</div>';
 }
 async function loadRole(){
   const r = await (await fetch(`/api/role?agent=${CUR}&role=${encodeURIComponent(CURROLE)}`)).json();
@@ -896,7 +955,7 @@ async function loadOpt(){
     return `<div class="ocard"><h5>${ttl[b.title] || '📊 ' + esc(b.title)}</h5>${b.items.map(x => `<div class="obar ${x.v === mx ? 'best' : ''}"><span>${esc(x.l)}</span><span class="tr"><i style="width:${Math.round(x.v / mx * 100)}%"></i></span><span class="v">${x.v}</span></div>`).join('')}
       <div class="muted" style="font-size:11.5px;margin-top:6px">медиана просмотров. Зелёным — лучшее.</div></div>`; };
   const last = String(r.last || '');
-  $('#dbody').innerHTML = `<div class="ovhead" style="margin-bottom:4px"><div><div style="font-size:18px;font-weight:800">📈 Оптимизатор</div>
+  $('#dbody').innerHTML = `<div class="ovhead" style="margin-bottom:4px"><div><div style="font-size:16px;font-weight:700">📈 Советы по каналу</div>
       <div class="muted">Раз в 6 часов разбирает статистику Instagram и подсказывает, что работает лучше.</div></div>
       <button class="btn go" onclick="staffRun('opt')">↻ Разобрать сейчас</button></div>
     ${total ? `<div class="ovgrid" style="margin-top:10px"><div class="ovt"><div class="ovn">${total}</div><div class="ovl">роликов разобрано</div></div>
@@ -916,7 +975,7 @@ async function openStaff(key){
   CUR = null; $('#drawer').classList.add('open'); $('#dtabs').innerHTML='';
   const r = await staffGet(key);
   const [title, about, run] = STAFF_INFO[key];
-  $('#dtitle').textContent = title.toUpperCase() + `  · ур. ${r.level||1}`;
+  chHead(''); $('#dtitle').textContent = title + `  · ур. ${r.level||1}`;
   const hist = r.reports.length ? `<h4>Журнал работы (опыт: ${r.xp||0})</h4><div class="log">${esc(r.reports.join('\n'))}</div>` : '';
   const body = (r.text ? `<div class="log" id="stafftext">${esc(r.text)}</div>` : '') +
     (r.notes||[]).map(n=>`<p class="note">${esc(n)}</p>`).join('') +
@@ -948,7 +1007,7 @@ async function staffEdu(rid){
 async function eduGo(rid){ const t=$('#edu_t').value.trim(); const r = await post('/api/roles/train',{id:rid, topic:t||'self'}); toast(r.msg); }
 const WHO_COLOR = {'Директор':0,'Аналитик':3,'Сценарист':11,'Исследователь трендов':9,'Исследователь':9,'Юрист':6,'Наставник':2};
 async function openBrain(){
-  CUR = null; $('#drawer').classList.add('open'); $('#dtabs').innerHTML=''; $('#dtitle').textContent='ОТДЕЛ РАЗВИТИЯ (ИИ)';
+  CUR = null; $('#drawer').classList.add('open'); $('#dtabs').innerHTML=''; chHead(''); $('#dtitle').textContent='ОТДЕЛ РАЗВИТИЯ (ИИ)';
   const r = await (await fetch('/api/brain')).json();
   const m = r.meetings[0];
   $('#dbody').innerHTML = `<p class="note">Мозг офиса — Claude Code на твоём ПК (подписка Claude, без отдельной оплаты). Каждый день в ${esc(r.meeting_at)}
@@ -968,7 +1027,7 @@ async function openBrain(){
 }
 // ---- видеостудия
 async function openStudio(){
-  CUR = null; $('#drawer').classList.add('open'); $('#dtabs').innerHTML=''; $('#dtitle').textContent='ВИДЕОСТУДИЯ';
+  CUR = null; $('#drawer').classList.add('open'); $('#dtabs').innerHTML=''; chHead(''); $('#dtitle').textContent='ВИДЕОСТУДИЯ';
   const r = await (await fetch('/api/studio')).json();
   const keep = id => { const e=$('#'+id); return e ? e.value : ''; };
   const topic = keep('st_topic'), script = keep('st_script'), ch = keep('st_ch');

@@ -201,7 +201,7 @@ def media_ok(t: str) -> bool:
 # ---------------------------------------------------------------- что может телефон
 WS_OPS = {"action", "ideas_gen", "idea_add", "idea_set", "pub_text", "pub_text_set", "pub_text_gen", "pub_titles", "pub_title_set", "cover_upload", "cover_gen",
           "cover_reset", "hero_set", "hero_sketch", "hero_approve", "hero_redraw", "hero_look_del", "idea_style", "hero_off", "hero_upload", "hero_pin", "voice_test", "voice_state",
-          "watch_add", "watch_del", "new_item", "design", "create", "update", "style_presets"}
+          "watch_add", "watch_del", "new_item", "more", "more_plan", "more_act", "banners", "banners_set", "banner_del", "banner_item", "design", "create", "update", "style_presets"}
 ACTS = {"first", "first_off", "pause", "resume", "new", "approve", "redo", "back", "restart", "retry", "skip", "pub_time", "publish_now", "start", "stop",
         "delete", "ai", "brief"}
 SLOW = {"pub_text_gen", "pub_titles", "cover_gen"}             # до пары минут — туннель столько не ждёт, доделываем в фоне
@@ -360,9 +360,12 @@ def view_shop(ws: str) -> dict:
         return {"msg": "Цех не найден"}
     keep = {k: w.get(k) for k in ("id", "name", "emoji", "goal", "style", "format", "duration", "auto_per_day", "backlog", "active",
                                   "tg_notify", "publish", "inputs", "voices", "ai", "watch")}
+    import adbanner
+    import repost
+    keep["banners"] = adbanner.view(w)
     keep.update(ideas_mode=w.get("ideas_mode") or "auto", style_preset=W.style_preset_of(w)["id"],
                 stages=w["stages"], cartoon=W._is_cartoon(w))
-    return {"shop": _shop(w, W.items(ws)), "ws": keep, "items": _items(w), "ideas": W.ideas(ws)[-80:],
+    return {"shop": _shop(w, W.items(ws)), "ws": keep, "items": _items(w), "more": repost.brief(ws), "ideas": W.ideas(ws)[-80:],
             "hero": W.hero_state(w),
             "presets": [{k: p[k] for k in ("id", "emoji", "name", "desc", "engine")} for p in W.STYLE_PRESETS] if keep["cartoon"] else []}
 
@@ -374,7 +377,7 @@ def view_item(ws: str, iid: str) -> dict:
         return {"msg": "Ролик не найден — возможно, его убрали"}
     fl = W.files_cut([f for f in W.files_of(ws, iid) if MEDIA.search(f["f"]) or f["f"] in ("script.md", "idea.md")], 400)
     return {"item": {k: v for k, v in it.items() if k != "pid"}, "files": fl, "shop": _shop(w, W.items(ws)),
-            "needs_video": W.stage_needs_video(w, it["stage"]) if it["stage"] < len(w["stages"]) else False}
+            "banners": len(w.get("banners") or []), "needs_video": W.stage_needs_video(w, it["stage"]) if it["stage"] < len(w["stages"]) else False}
 
 
 def view_ai() -> dict:
@@ -389,6 +392,9 @@ def call(op: str, b: dict) -> dict:
         return view_home()
     if op == "shop":
         return view_shop(str(b.get("ws", "")))
+    if op == "repost":
+        w = O["studio_ws"].ws_get(str(b.get("ws", "")))
+        return dict(O["ws_post"]("more", b), shop={"id": w["id"], "name": w["name"]}) if w else {"msg": "Цех не найден"}
     if op == "item":
         return view_item(str(b.get("ws", "")), str(b.get("id", "")))
     if op == "channel":
@@ -587,7 +593,9 @@ class H(BaseHTTPRequestHandler):
 
     def _upload(self, u, n: int):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
-        dst = O["studio_ws"].item_upload_path(q.get("ws", ""), q.get("id", ""), q.get("name", "file.bin"))
+        import adbanner
+        ban = q.get("banner", "")
+        dst = adbanner.upload_path(q.get("ws", ""), ban, q.get("name", "")) if ban else O["studio_ws"].item_upload_path(q.get("ws", ""), q.get("id", ""), q.get("name", "file.bin"))
         if not dst or not 0 < n <= UP_MAX or not MEDIA.search(dst.name):
             return self._drop({"ok": False, "msg": "Нужны фото, видео или звук до 95 МБ — файлы больше загрузи на ПК"}, 400)
         left = n
@@ -604,7 +612,7 @@ class H(BaseHTTPRequestHandler):
                 dst.unlink(missing_ok=True)
         if left:
             return self._drop({"ok": False, "msg": "Загрузка оборвалась"}, 400)
-        self._json({"ok": True, "name": dst.name})
+        self._json({"ok": True, "msg": adbanner.uploaded(q.get("ws", ""), ban, dst)} if ban else {"ok": True, "name": dst.name})
 
 
 class Srv(ThreadingHTTPServer):

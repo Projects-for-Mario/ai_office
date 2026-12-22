@@ -198,14 +198,76 @@ def view_home() -> dict:
     shops, items = [], []
     for w in W.ws_list():
         its = _items(w)
-        shops.append(_shop(w, W.items(w["id"])))
+        shops.append(dict(_shop(w, W.items(w["id"])), chan=O["chan_of"](w)))
         items += its
     items.sort(key=lambda x: str(x.get("updated") or x.get("created") or ""), reverse=True)
-    return {"shops": shops, "wait": [x for x in items if x["status"] in WAITING][:30],
+    chans, clips = [], []
+    for a in _agents():
+        chans.append(_chan(a))
+        try:
+            clips += [_clip(a, x) for x in _vids(a)["items"] if x["queue"]][:12]
+        except Exception:
+            pass
+    return {"shops": shops, "chans": chans, "clips": clips, "wait": [x for x in items if x["status"] in WAITING][:30],
             "work": [x for x in items if x["status"] in ("working", "queued")][:30],
             "ready": [x for x in items if x["finals"] and x["status"] in ("done", "ready", "pub_wait")][:60],
             "version": O["office_dist"].version().get("display", ""), "net": not (O.get("NET") or {}).get("off"),
             "pc": socket.gethostname()[:40]}
+
+
+# ---- каналы-нарезчики (у них свои агенты и своя база, поэтому и карточка своя)
+VIDS: dict = {}
+
+
+def _agents() -> list[dict]:
+    return [a for a in O["load_agents"]() if Path(a["folder"]).exists()]
+
+
+def _agent(aid) -> dict | None:
+    return next((a for a in _agents() if a["id"] == str(aid)), None)
+
+
+def _vids(a: dict, fresh: bool = False) -> dict:
+    """Ролики канала; список собирается из базы и папок, поэтому помним его 20 секунд."""
+    c = VIDS.get(a["id"])
+    if fresh or not c or time.time() - c[0] > 20:
+        c = VIDS[a["id"]] = (time.time(), O["videos_all"](a, 80))
+    return c[1]
+
+
+def _chan(a: dict) -> dict:
+    try:
+        n = _vids(a)["ready"]
+    except Exception:                             # база канала занята — карточку всё равно показываем
+        n = 0
+    return {"id": a["id"], "name": a["name"], "on": bool(O["agent_pids"](a)), "ready": n, "handle": str(a.get("instagram") or "").lstrip("@"),
+            "chan": O["chan_of"](a, True)}
+
+
+def _clip(a: dict, x: dict) -> dict:
+    return {k: x.get(k) for k in ("name", "size_mb", "ts", "made", "dur", "label", "queue", "link")} | {"a": a["id"], "caption": (x.get("caption") or "")[:2200]}
+
+
+def view_channel(aid: str) -> dict:
+    a = _agent(aid)
+    if not a:
+        return {"msg": "Канал не найден"}
+    v = _vids(a)
+    return {"shop": _chan(a), "items": [_clip(a, x) for x in v["items"]], "total": v["total"]}
+
+
+def channel_do(b: dict) -> dict:
+    """Действия с каналом: включить, остановить, а с готовым роликом — подпись и публикация."""
+    a, act, name = _agent(b.get("a", "")), str(b.get("action", "")), str(b.get("name", ""))
+    if not a:
+        return {"msg": "Канал не найден"}
+    fn = {"start": lambda: O["start_agent"](a), "stop": lambda: O["stop_agent"](a),
+          "caption": lambda: O["caption_save"](a, name, str(b.get("text", ""))), "publish": lambda: O["publish_now"](a, name)}.get(act)
+    if not fn:
+        return {"msg": "С телефона это недоступно — открой офис на ПК"}
+    msg = fn()
+    VIDS.pop(a["id"], None)
+    return {"msg": str(msg)}
 
 
 def view_shop(ws: str) -> dict:
@@ -246,6 +308,10 @@ def call(op: str, b: dict) -> dict:
         return view_shop(str(b.get("ws", "")))
     if op == "item":
         return view_item(str(b.get("ws", "")), str(b.get("id", "")))
+    if op == "channel":
+        return view_channel(str(b.get("a", "")))
+    if op == "channel_do":
+        return channel_do(b)
     if op == "ai":
         return view_ai()
     if op == "design_status":
@@ -349,7 +415,7 @@ class H(BaseHTTPRequestHandler):
             return self._head_body(json.dumps(manifest("/"), ensure_ascii=False).encode(), "application/manifest+json", {"Cache-Control": "no-store"})
         if u.path == "/ping":                    # офис проверяет, что по адресу туннеля отвечает именно он
             return self._json({"ok": True, "ses": _h(ST["ses"] + str(q.get("n", ""))[:40])[:24]})
-        if u.path in ("/m", "/mh", "/mv"):       # файлы ролика, картинки героя, пробы голосов
+        if u.path in ("/m", "/mh", "/mv", "/ma"):       # файлы ролика, картинки героя, пробы голосов, ролики каналов
             if not media_ok(q.get("t", "")):
                 return self._json({"msg": "нет доступа"}, 401)
             W, ws, f = O["studio_ws"], q.get("ws", ""), q.get("f", "")
@@ -360,6 +426,8 @@ class H(BaseHTTPRequestHandler):
                 p = W.hero_dir(ws, q.get("style", "")) / f
             elif u.path == "/mv" and W.ws_get(ws) and re.fullmatch(r"[\w\-]+", f):
                 p = W.vt_dir(ws) / f"{f}.mp3"
+            elif u.path == "/ma" and (a := _agent(q.get("a", ""))):
+                p = (O["video_thumb"] if q.get("th") else O["prepared_file"])(a, f)
             if p and p.is_file():
                 return self._file(p, "text/plain; charset=utf-8" if p.suffix == ".md" else "", 3600 if q.get("v") else 0, bool(q.get("dl")))
         return self._json({"msg": "нет такой страницы"}, 404)
@@ -405,7 +473,7 @@ class H(BaseHTTPRequestHandler):
         except Exception as e:
             log(f"ошибка запроса {op}: {type(e).__name__}: {str(e)[:150]}")
             r = {"msg": "Не получилось — попробуй ещё раз"}
-        if op in ("home", "shop", "item"):
+        if op in ("home", "shop", "item", "channel"):
             r["t"] = media_token(d["id"])
         self._json(r)
 
@@ -698,7 +766,8 @@ def _loop():
 
 
 def start(ns: dict):
-    O.update({k: ns[k] for k in ("log", "studio_ws", "ws_post", "AI", "office_dist", "office_license", "license_ok", "notify_call", "net_online", "NET")})
+    O.update({k: ns[k] for k in ("log", "studio_ws", "ws_post", "AI", "office_dist", "office_license", "license_ok", "notify_call", "net_online", "NET", "load_agents", "agent_pids",
+                                 "videos_all", "prepared_file", "video_thumb", "start_agent", "stop_agent", "caption_save", "publish_now", "chan_of")})
     if ST["started"]:
         return
     ST.update(started=True, ses=secrets.token_hex(16))

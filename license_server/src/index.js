@@ -251,6 +251,7 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;display:none}#w{po
 var ID=${JSON.stringify(id)},K="office:"+ID,F=null,O="",alive=0,code=location.hash.slice(1);
 var ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
 if(!ios){var l=document.createElement("link");l.rel="manifest";l.href="/p/"+ID+"/manifest.json";document.head.appendChild(l)}
+if(navigator.standalone===true&&/iPhone|iPod/.test(navigator.userAgent)){var fit=function(){var a=screen.width,b=screen.height,H=innerWidth<innerHeight?Math.max(a,b):Math.min(a,b),h=(H>innerHeight&&H-innerHeight<100?H:innerHeight)+"px",s=document.getElementById("fs")||document.head.appendChild(Object.assign(document.createElement("style"),{id:"fs"}));s.textContent="html,body{height:"+h+"}iframe{position:absolute;height:"+h+"}"};fit();addEventListener("resize",fit)}
 var ic=document.createElement("link");ic.rel="apple-touch-icon";ic.href="/p/"+ID+"/icon.png";document.head.appendChild(ic);
 function get(){try{return localStorage.getItem(K)||""}catch(e){return""}}
 function say(t,d){document.getElementById("t").textContent=t;document.getElementById("d").textContent=d||"";document.getElementById("w").style.display="grid";if(F)F.style.display="none"}

@@ -764,7 +764,7 @@ async function openItem(ws, id){
   const imgs = files.filter(f => /\.(png|jpe?g|webp)$/i.test(f.f)).slice(0, 12);
   const chars = files.filter(f => /\.(png|webp)$/i.test(f.f) && /char|персонаж|hero/i.test(f.f)).slice(0, 16);
   const url = f => `/api/ws/file?ws=${ws}&id=${id}&f=${encodeURIComponent(f)}`;
-  const st = it.status;
+  const st = it.status, isPub = ['pub_wait', 'ready', 'done'].includes(st) || s.type === 'publish';
   $('#itemBox').innerHTML = `
     <div class="itembar"><button class="btn go" onclick="closeItem()">← Назад к роликам цеха</button>
       <button class="btn ghost" onclick="closeItem()" title="Закрыть">✕ Закрыть</button></div>
@@ -791,6 +791,10 @@ async function openItem(ws, id){
       </div>
       <div class="muted" style="margin-top:8px">💡 Напиши выше, что поправить, и нажми «Отправить на переделку» — ${esc(s.who || 'сотрудник')} переделает ролик с учётом замечания.</div>
     </div>
+    ${vids.length && !isPub ? `<div class="card" style="margin-top:12px;border-color:var(--accent)">
+      <b style="font-size:15px">🏷 Название перед публикацией</b>
+      <div class="muted" style="font-size:12.5px;margin:4px 0 9px">Выбери из пяти вариантов или впиши своё. Не выберешь — агент придумает название сам перед публикацией.</div>
+      <div class="row" style="gap:8px"><input type="text" id="pubTitle" placeholder="загружаю…" style="flex:1;min-width:220px"><button class="btn go" onclick="ttSet('${ws}','${id}',$('#pubTitle').value)">💾 Сохранить</button></div>${ttBox(ws, id)}</div>` : ''}
     ${vids.length && ['review', 'owner'].includes(st) ? `<div class="card" style="margin-top:12px;border-color:var(--accent)">
       <b style="font-size:15px">🖼 Обложка перед публикацией</b>
       <div class="muted" style="font-size:12.5px;margin:4px 0 9px">Оставь обложку, которую сделал агент, или задай свою — опиши словами, и агент нарисует новую в стиле цеха.</div>
@@ -817,7 +821,7 @@ async function openItem(ws, id){
       ${!['done'].includes(st) ? `<button class="btn ghost" onclick="wsAct('${ws}','skip','${id}')">⏭ Пропустить этап</button>` : ''}
       <button class="btn bad" onclick="if(confirm('Убрать ролик в корзину цеха?')){wsAct('${ws}','delete','${id}');closeItem();}">🗑 Убрать</button>
     </div>
-    ${['pub_wait', 'ready', 'done'].includes(st) || s.type === 'publish' ? `<div class="card" style="margin-top:14px;border-color:var(--accent)">
+    ${isPub ? `<div class="card" style="margin-top:14px;border-color:var(--accent)">
       <b style="font-size:16px">📤 Публикация</b>
       <div class="row" style="margin-top:10px;gap:8px;align-items:center">🕒 Время:
         <input type="time" id="pubTime" value="${esc((it.pub_at || '').slice(11, 16) || '12:00')}" style="width:auto">
@@ -828,7 +832,7 @@ async function openItem(ws, id){
         <div style="text-align:center"><img id="pubCover" src="${url('cover.jpg')}&t=${Date.now()}" onerror="this.style.display='none'" style="height:180px;border-radius:10px;background:#000"><br>
           <label class="btn" style="display:inline-block;margin-top:6px;cursor:pointer">🖼 Своя обложка<input type="file" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="coverUp('${ws}','${id}',this)"></label>
           ${it.cover_owner ? '<div class="muted" style="font-size:12px">✅ твоя обложка</div>' : ''}</div>
-        <div style="flex:1;min-width:260px"><label style="margin-top:0">Название</label><input type="text" id="pubTitle" placeholder="загружаю…">
+        <div style="flex:1;min-width:260px"><label style="margin-top:0">Название</label><input type="text" id="pubTitle" placeholder="загружаю…">${ttBox(ws, id)}
           <label>Описание</label><textarea id="pubDesc" style="min-height:110px" placeholder="загружаю…"></textarea>
           <label>Хэштеги</label><input type="text" id="pubTags">
           <div class="row" style="margin-top:8px;gap:6px"><button class="btn go" onclick="pubSave('${ws}','${id}')">💾 Сохранить</button>
@@ -852,11 +856,29 @@ async function openItem(ws, id){
   $('#itemModal').classList.add('open');
   if ($('#pubTitle')) pubLoad(ws, id);
 }
+// ---------- название на выбор
+function ttBox(ws, id){ return `<div class="row" style="margin-top:8px;gap:6px"><button class="btn" id="ttGen" onclick="ttGen('${ws}','${id}')">✨ Придумать 5 названий</button><input type="text" id="ttHint" placeholder="пожелание (необязательно): смешнее, короче, с вопросом" style="flex:1;min-width:180px"></div><div id="ttList" style="display:grid;gap:6px;margin-top:8px"></div>`; }
+function ttShow(ws, id, L){
+  const b = $('#ttList'); if (!b) return; const cur = $('#pubTitle').value.trim(); b.replaceChildren();
+  (L || []).forEach(t => { const x = document.createElement('button'); x.className = 'btn ' + (t === cur ? 'go' : 'ghost'); x.style.cssText = 'text-align:left;white-space:normal;justify-content:flex-start'; x.textContent = (t === cur ? '✅ ' : '') + t; x.onclick = () => ttSet(ws, id, t, L); b.appendChild(x); });
+}
+async function ttGen(ws, id){
+  const b = $('#ttGen'); b.disabled = true; b.textContent = '✨ Придумываю… (до минуты)';
+  const r = await post('/api/ws/pub_titles', { ws, id, hint: $('#ttHint').value }); toast(r.msg);
+  if (CURITEM !== id || !$('#ttGen')) return;
+  $('#ttGen').disabled = false; $('#ttGen').textContent = '✨ Придумать ещё 5'; if (r.titles) ttShow(ws, id, r.titles);
+}
+async function ttSet(ws, id, title, L){
+  const r = await post('/api/ws/pub_title_set', { ws, id, title }); toast(r.msg); if (!/сохранено/.test(r.msg || '')) return;
+  $('#pubTitle').value = title.trim(); $('#itemBox h2').textContent = title.trim(); ttShow(ws, id, L || (await post('/api/ws/pub_text', { ws, id })).titles);
+}
 async function pubLoad(ws, id){
   let d = {}; try { d = await post('/api/ws/pub_text', { ws, id }); } catch (e) {}
   if (!$('#pubTitle')) return;
-  $('#pubTitle').value = d.title || ''; $('#pubDesc').value = d.description || ''; $('#pubTags').value = d.hashtags || '';
-  $('#pubTitle').placeholder = ''; $('#pubDesc').placeholder = 'Описание ролика';
+  $('#pubTitle').value = d.title || ''; $('#pubTitle').placeholder = 'Название ролика'; ttShow(ws, id, d.titles);
+  if (!$('#pubDesc')) return;
+  $('#pubDesc').value = d.description || ''; $('#pubTags').value = d.hashtags || '';
+  $('#pubDesc').placeholder = 'Описание ролика';
 }
 async function pubSave(ws, id){
   const r = await post('/api/ws/pub_text_set', { ws, id, data: { title: $('#pubTitle').value, description: $('#pubDesc').value, hashtags: $('#pubTags').value } });

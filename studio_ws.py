@@ -2533,9 +2533,100 @@ def publish_text_set(wid: str, iid: str, data: dict) -> str:
     if it:
         it["desc_owner"] = True
         if pj["title"]:
-            it["title"] = pj["title"][:80]
+            it["title"], it["title_owner"] = pj["title"][:80], True
         item_save(wid, it)
     return "Описание сохранено"
+
+
+def _title_put(wid: str, iid: str, title: str):
+    """Меняет только название публикации: описание и хэштеги остаются, у пачки нарезок — название первой."""
+    f = item_dir(wid, iid) / "publish.json"
+    pj = rj(f, None)
+    if isinstance(pj, list) and pj:
+        pj[0] = dict(pj[0], title=title)
+    else:
+        pj = dict(pj if isinstance(pj, dict) else {}, title=title)
+    wj(f, pj)
+
+
+def title_set(wid: str, iid: str, title: str) -> str:
+    """Владелец выбрал название — дальше агент его не меняет."""
+    title = " ".join(str(title or "").split())[:100]
+    if not title:
+        return "Напиши название"
+    with LOCK:
+        it = item_get(wid, iid)
+        if not it:
+            return "Ролик не найден"
+        _title_put(wid, iid, title)
+        it.update(title=title[:80], title_owner=True)
+        item_save(wid, it)
+    return "Название сохранено"
+
+
+def _unquote(s: str) -> str:
+    """Снимает кавычки только вокруг всего названия: «Кот» → Кот, но Пароль — «мяу» остаётся как есть."""
+    s = " ".join(s.split())
+    m = re.fullmatch(r'«([^«»]+)»|"([^"]+)"', s)
+    return (m[1] or m[2]).strip() if m else s
+
+
+def titles_of(wid: str, iid: str) -> list[str]:
+    t = rj(item_dir(wid, iid) / "publish_titles.json", None)
+    return [str(x) for x in t][:5] if isinstance(t, list) else []
+
+
+def titles_generate(wid: str, iid: str, hint: str = "") -> dict:
+    """Пять разных названий на выбор — по сценарию ролика и урокам канала."""
+    w, it = ws_get(wid), item_get(wid, iid)
+    if not w or not it:
+        return {"msg": "Ролик не найден"}
+    d = item_dir(wid, iid)
+
+    def rd(name, n):
+        f = d / name
+        return f.read_text(encoding="utf-8", errors="replace")[:n] if f.exists() else ""
+    was = [publish_text(wid, iid).get("title") or it.get("title") or "", *titles_of(wid, iid)]
+    prompt = f"""Ты — редактор канала «{w['name']}» (короткие вертикальные ролики: TikTok, YouTube Shorts, Instagram Reels).
+Цель канала: {w.get('goal') or '—'}
+Язык названий: {w.get('lang') or 'ru'}
+Сценарий / текст ролика:
+{rd('script.md', 3500) or rd('plan.md', 2500) or rd('moments.md', 2500) or '—'}
+Идея / тема:
+{rd('idea.md', 1500) or rd('topic.md', 1500) or it.get('brief') or '—'}
+Уроки канала: {lessons(wid)[-1500:] or '—'}
+Уже предлагались, не повторяй: {json.dumps([x for x in was if x], ensure_ascii=False)}
+{('Пожелание владельца: ' + hint) if hint else ''}
+
+Придумай 5 РАЗНЫХ названий, каждое своим приёмом: интрига, смешной конфликт, вопрос, узнаваемая ситуация, неожиданный факт или цифра.
+Каждое до 60 знаков, живым языком, точно про этот ролик, без вранья, без раскрытия концовки, без хэштегов и кавычек по краям, не больше одного эмодзи.
+Проверь орфографию. Ответь ТОЛЬКО JSON: {{"titles": ["…", "…", "…", "…", "…"]}}"""
+    try:
+        data = O["_json_from"](O["_claude"](prompt, [], d, 300, light=True))
+        got = data.get("titles") if isinstance(data, dict) else None
+    except Exception as e:
+        return {"msg": f"Названия не получились: {str(e)[:160]}"}
+    out = list(dict.fromkeys(_unquote(x)[:100] for x in (got if isinstance(got, list) else []) if isinstance(x, str) and x.strip()))[:5]
+    if not out:
+        return {"msg": "Названия не получились — попробуй ещё раз"}
+    wj(d / "publish_titles.json", out)
+    log(f"{w['name']}: названия на выбор для «{it.get('title')}» готовы")
+    return {"msg": "Названия готовы — выбери", "titles": out}
+
+
+DESC_LOCK = threading.Lock()
+
+
+def desc_auto(wid: str, iid: str):
+    """Перед публикацией: названия и описания ещё нет — SMM-агент пишет сам. Готовое и выбранное владельцем не трогает."""
+    with DESC_LOCK:                       # публикация ждёт, если текст уже пишется, а не заказывает второй
+        it = item_get(wid, iid)
+        if not it or it.get("desc_owner") or it.get("desc_ai"):
+            return
+        pj = rj(item_dir(wid, iid) / "publish.json", None)
+        if isinstance(pj, list) and len(pj) > 1:
+            return                        # пачка нарезок: у каждой уже своё название, одно общее их бы затёрло
+        desc_generate(wid, iid, "", True)
 
 
 def desc_generate(wid: str, iid: str, hint: str = "", auto: bool = False) -> str:
@@ -2575,6 +2666,9 @@ def desc_generate(wid: str, iid: str, hint: str = "", auto: bool = False) -> str
         return "Описание не получилось — попробуй ещё раз"
     if old and not (d / "publish_prev.json").exists():
         wj(d / "publish_prev.json", old)
+    it = item_get(wid, iid) or it
+    if it.get("title_owner"):                    # название уже выбрал владелец — агент пишет остальное
+        data["title"] = publish_text(wid, iid).get("title") or it.get("title")
     wj(d / "publish.json", {"title": str(data.get("title") or old.get("title") or "")[:100],
                             "description": str(data.get("description") or "")[:2000],
                             "hashtags": " ".join(t if t.startswith("#") else "#" + t for t in str(data.get("hashtags") or "").split())[:400]})
@@ -2683,6 +2777,11 @@ def publish_item(w: dict, it: dict):
             it["status"], it["error"] = "failed", "нет final.mp4 — публиковать нечего"
             item_save(w["id"], it)
             return
+        if not it.get("desc_owner") and not it.get("desc_ai"):     # «Опубликовать сейчас» или прошлый раз не вышло
+            _staff(w, it["stage"], "пишу название и описание…", 400)
+            desc_auto(w["id"], it["id"])
+            fresh = item_get(w["id"], it["id"]) or {}
+            it.update({k: fresh[k] for k in ("title", "title_owner", "desc_ai", "desc_owner") if k in fresh})
         _staff(w, it["stage"], f"публикую «{it.get('title') or ''}»…", 1800)
         ok_all = True
         for n, f in enumerate(fs):
@@ -2837,7 +2936,7 @@ def tick():
                         it["status"], it["pub_at"] = "pub_wait", next_slot(w).isoformat(timespec="minutes")
                         item_save(w["id"], it)
                         if not it.get("desc_owner") and not it.get("desc_ai"):     # SMM-агент дописывает описание
-                            threading.Thread(target=desc_generate, args=(w["id"], it["id"], "", True), daemon=True).start()
+                            threading.Thread(target=desc_auto, args=(w["id"], it["id"]), daemon=True).start()
                 else:
                     queue.append((rank(it), it.get("updated", ""), w, it))
             elif stt == "pub_wait" and w.get("active", True) and it.get("pub_at", "") <= dt.datetime.now().isoformat(timespec="minutes"):

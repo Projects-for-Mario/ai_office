@@ -1810,7 +1810,7 @@ def idea_style(wid: str, xid: str, style: str) -> str:
     return "Идея не найдена"
 
 
-def idea_set(wid: str, xid: str, status: str) -> str:
+def idea_set(wid: str, xid: str, status: str, auto: bool = False) -> str:
     lst = ideas(wid)
     for x in lst:
         if x["id"] == xid:
@@ -1820,15 +1820,25 @@ def idea_set(wid: str, xid: str, status: str) -> str:
                 it = item_new(wid, f"{x['title']}\n{x.get('pitch','')}", "idea", x["title"])
                 if x.get("style_preset") in STYLE_IDS:
                     it["style_preset"] = x["style_preset"]
-                it["prio"] = 100                      # «Сейчас» — вперёд очереди, цех берёт сразу
+                if not auto:                          # владелец нажал сам — вперёд всей очереди
+                    it["top"] = time.time()
+                elif x.get("top"):                    # цех взял идею по очереди, а владелец ставил её первой
+                    it["top"] = x["top"]
                 item_save(wid, it)
                 x.update(status="used", iid=it["id"])
+            elif status in ("first", "first_off"):    # первой среди идей: цех возьмёт её следующей
+                x.pop("top", None)
+                if status == "first":
+                    x.update(top=time.time(), status="approved")
             else:
                 x["status"] = status
             ideas_save(wid, lst)
+            if status == "first" and not int((ws_get(wid) or {}).get("auto_per_day") or 0):
+                return "Идея стоит первой, но цех сам ролики не начинает (в настройках 0 в день). Чтобы снять её, нажми «Снять первым»"
             return {"approved": "Идея одобрена — цех возьмёт её в работу по очереди",
                     "rejected": "Идея отклонена", "delete": "Идея удалена",
-                    "start": "Ролик по идее запущен"}.get(status, "Готово")
+                    "first": "Идея первая — цех возьмёт её следующей", "first_off": "Идея снова в общей очереди",
+                    "start": "Ролик по идее — первый в очереди. Начнётся, как только освободится место"}.get(status, "Готово")
     return "Идея не найдена"
 
 
@@ -2770,6 +2780,16 @@ def publish_item(w: dict, it: dict):
 OFFLINE = False          # нет интернета — новые этапы не начинаем (офис включит обратно сам)
 
 
+def rank(it: dict) -> tuple:
+    """Место в очереди, больше — раньше: сперва те, кого владелец поставил первыми (последний нажатый — самый первый)."""
+    return float(it.get("top") or 0), int(it.get("prio") or 0)
+
+
+def idea_rank(x: dict) -> tuple:
+    """Порядок идей, меньше — раньше: поставленные первыми, затем идеи владельца, затем по дате."""
+    return -float(x.get("top") or 0), x.get("by") != "owner", x.get("created", "")
+
+
 def tick():
     cfgv = cfg()
     if cfgv.get("WS_ENGINE", "1") == "0" or cfgv.get("WS_PAUSE_ALL") == "1" or OFFLINE:
@@ -2819,7 +2839,7 @@ def tick():
                         if not it.get("desc_owner") and not it.get("desc_ai"):     # SMM-агент дописывает описание
                             threading.Thread(target=desc_generate, args=(w["id"], it["id"], "", True), daemon=True).start()
                 else:
-                    queue.append((it.get("prio", 0), it.get("updated", ""), w, it))
+                    queue.append((rank(it), it.get("updated", ""), w, it))
             elif stt == "pub_wait" and w.get("active", True) and it.get("pub_at", "") <= dt.datetime.now().isoformat(timespec="minutes"):
                 threading.Thread(target=publish_item, args=(w, it), daemon=True).start()
     # автоматические новые ролики (идеи) для цехов своего производства
@@ -2835,17 +2855,17 @@ def tick():
             mode = w.get("ideas_mode") or "auto"
             ready = [x for x in ideas(w["id"]) if x["status"] == "approved"]
             if ready:                                        # сначала одобренные идеи (владельца — первыми)
-                x = sorted(ready, key=lambda x: (x["by"] != "owner", x["created"]))[0]
-                idea_set(w["id"], x["id"], "start")
+                x = sorted(ready, key=idea_rank)[0]
+                idea_set(w["id"], x["id"], "start", auto=True)
                 it = item_get(w["id"], [i for i in ideas(w["id"]) if i["id"] == x["id"]][0]["iid"])
-                queue.append((0, it["updated"], w, it))
+                queue.append((rank(it), it["updated"], w, it))
             elif mode == "auto":
                 it = item_new(w["id"], "", "auto")
-                queue.append((0, it["updated"], w, it))
+                queue.append((rank(it), it["updated"], w, it))
             elif mode == "approve" and sum(1 for x in ideas(w["id"]) if x["status"] == "proposed") < 3 \
                     and (w.get("ideas_gen_at") or "") < (dt.datetime.now() - dt.timedelta(hours=6)).isoformat(timespec="minutes"):
                 threading.Thread(target=ideas_generate, args=(w["id"],), daemon=True).start()
-    queue.sort(key=lambda x: (-x[0], x[1]))
+    queue.sort(key=lambda x: (-x[0][0], -x[0][1], x[1]))
     slots = max(0, par - working)
     free = free_mem_mb()
     if free and free < 900 and working > 0:        # мало свободной памяти и что-то уже делается — новое не начинаем
@@ -3029,7 +3049,8 @@ def fix_notify(w: dict, it: dict, phase: str):
         pass
 
 
-def action(wid: str, iid: str, act: str, text: str = "", src: str = "office", ai: dict | None = None, style: str | None = None) -> str:
+def action(wid: str, iid: str, act: str, text: str = "", src: str = "office", ai: dict | None = None, style: str | None = None,
+           first: bool = False) -> str:
     with LOCK:
         w = ws_get(wid)
         if not w:
@@ -3045,6 +3066,8 @@ def action(wid: str, iid: str, act: str, text: str = "", src: str = "office", ai
         if act == "new":
             it = item_new(wid, text, "owner")
             it["prio"] = 1
+            if first:
+                it["top"] = time.time()
             if ai is not None:
                 it["ai"] = ai_clean(ai)
             if style in STYLE_IDS:
@@ -3065,6 +3088,25 @@ def action(wid: str, iid: str, act: str, text: str = "", src: str = "office", ai
             advance(w, it)
             item_save(wid, it)
             return "Одобрено — дальше по конвейеру"
+        if act in ("first", "first_off"):   # вперёд всей очереди и обратно; место держится до конца ролика
+            if st_ in ("done", "ready", "pub_wait"):
+                return "Ролик уже готов — очередь ему не нужна"
+            it.pop("top", None)
+            if act == "first":
+                it["top"] = time.time()
+            wj(item_dir(wid, iid) / "item.json", it)     # не item_save: «обновлён» решает порядок остальных
+            if act == "first_off":
+                return "Ролик снова в общей очереди"
+            if not w.get("active", True):
+                return "Ролик первый в очереди, но цех на паузе — включи цех"
+            if st_ == "paused":
+                return "Ролик первый в очереди, но остановлен — нажми «Продолжить»"
+            if st_ in ("review", "owner", "failed", "needs_login"):
+                return "После твоего решения ролик пойдёт первым"
+            if it.get("retry_at") and it["retry_at"] > dt.datetime.now().isoformat(timespec="minutes"):
+                return f"Ролик первый в очереди. Сейчас лимит ИИ — продолжит после {it['retry_at'][11:16]}"
+            return "Ролик первый" + (" и уже в работе — следующие этапы тоже вне очереди" if st_ == "working"
+                                     else " в очереди — начнётся, как только закончится текущий этап")
         if act == "style":              # свой стиль рисовки у этого ролика ("" — как в цехе)
             if st_ == "working":
                 return "Сейчас идёт этап — поменяй стиль, когда он закончится, или поставь ролик на паузу"
@@ -3147,6 +3189,8 @@ def action(wid: str, iid: str, act: str, text: str = "", src: str = "office", ai
                 if not it.get("title"):
                     it["title"] = it["brief"].split("\n")[0][:60]
             it.update(status="queued", tries=0, prio=1, error="")
+            if first:
+                it["top"] = time.time()
             if ai is not None:
                 it["ai"] = ai_clean(ai)
             if style in STYLE_IDS:
@@ -3364,7 +3408,7 @@ def ws_items_view(wid: str, limit: int = 60) -> list[dict]:
     out = []
     for i in items(wid)[:limit]:
         x = {k: i.get(k) for k in ("id", "title", "brief", "stage", "status", "created", "updated", "error", "source",
-                                   "pub_at", "pub", "done_at", "retry_at")}
+                                   "pub_at", "pub", "done_at", "retry_at", "top", "prio")}
         x["finals"] = [f.name for f in finals(wid, i["id"])]
         x["cover"] = (item_dir(wid, i["id"]) / "cover.jpg").exists()
         x["last"] = (i.get("history") or [{}])[-1].get("text", "")[:300] if i.get("history") else ""

@@ -9021,7 +9021,7 @@ def ws_post(path: str, b: dict) -> dict:
             return {"msg": W.ws_watch_del(b.get("ws", ""), b.get("url", ""))}
         if path == "action":
             return {"msg": W.action(b.get("ws", ""), b.get("id", ""), b.get("action", ""), b.get("text", ""),
-                                    ai=b.get("ai") if isinstance(b.get("ai"), dict) else None, style=b.get("style"))}
+                                    ai=b.get("ai") if isinstance(b.get("ai"), dict) else None, style=b.get("style"), first=bool(b.get("first")))}
         if path == "voice_test":        # одна фраза всеми голосами — подбор на слух
             wid_ = b.get("ws", "")
             if not W.ws_get(wid_):
@@ -9116,7 +9116,7 @@ def ws_post(path: str, b: dict) -> dict:
             return {"msg": "Идея добавлена — цех возьмёт её в работу по очереди"}
         if path == "idea_set":
             st = b.get("status", "")
-            if st not in ("approved", "rejected", "delete", "start", "proposed"):
+            if st not in ("approved", "rejected", "delete", "start", "proposed", "first", "first_off"):
                 return {"msg": "Неизвестное действие"}
             return {"msg": W.idea_set(b.get("ws", ""), b.get("id", ""), st)}
         if path == "ideas_gen":         # агенты придумывают идеи — фоном, владелец потом одобряет

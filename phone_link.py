@@ -160,7 +160,7 @@ def media_ok(t: str) -> bool:
 WS_OPS = {"action", "ideas_gen", "idea_add", "idea_set", "pub_text", "pub_text_set", "pub_text_gen", "cover_upload", "cover_gen",
           "cover_reset", "hero_set", "hero_sketch", "hero_approve", "hero_redraw", "hero_look_del", "idea_style", "hero_off", "hero_upload", "hero_pin", "voice_test", "voice_state",
           "watch_add", "watch_del", "new_item", "design", "create", "update", "style_presets"}
-ACTS = {"pause", "resume", "new", "approve", "redo", "back", "restart", "retry", "skip", "pub_time", "publish_now", "start", "stop",
+ACTS = {"first", "first_off", "pause", "resume", "new", "approve", "redo", "back", "restart", "retry", "skip", "pub_time", "publish_now", "start", "stop",
         "delete", "ai", "brief"}
 SLOW = {"pub_text_gen", "cover_gen"}             # до пары минут — туннель столько не ждёт, доделываем в фоне
 WAITING = ("review", "owner", "failed", "needs_login")
@@ -208,8 +208,10 @@ def view_home() -> dict:
             clips += [_clip(a, x) for x in _vids(a)["items"] if x["queue"]][:12]
         except Exception:
             pass
+    def order(x):                                # как цех их возьмёт: идёт сейчас, поставленные первыми, остальные
+        return (x["status"] != "working", *(-v for v in W.rank(x)), str(x.get("updated") or ""))
     return {"shops": shops, "chans": chans, "clips": clips, "wait": [x for x in items if x["status"] in WAITING][:30],
-            "work": [x for x in items if x["status"] in ("working", "queued")][:30],
+            "work": sorted((x for x in items if x["status"] in ("working", "queued")), key=order)[:30],
             "ready": [x for x in items if x["finals"] and x["status"] in ("done", "ready", "pub_wait")][:60],
             "version": O["office_dist"].version().get("display", ""), "net": not (O.get("NET") or {}).get("off"),
             "pc": socket.gethostname()[:40]}

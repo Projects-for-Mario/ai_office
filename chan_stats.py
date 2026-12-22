@@ -97,9 +97,13 @@ def _youtube(xid: str) -> dict:
     return dict(r, name=lg.get("name") or "")
 
 
+class Busy(Exception):
+    """Браузер занят публикацией — попробуем на следующем круге, а не через полдня."""
+
+
 def _tiktok(xid: str) -> dict:
     if not O["TT_LOCK"].acquire(timeout=5):
-        raise RuntimeError("браузер занят публикацией")
+        raise Busy
     try:
         r = O["tt_run"](["stats", xid], 400)
     finally:
@@ -156,6 +160,8 @@ def refresh(xid: str, net: str):
     at = dt.datetime.now().isoformat(timespec="minutes")
     try:
         save("ws", xid, net, dict(FETCH[net](xid), at=at, tried=at))
+    except Busy:
+        pass
     except Exception as e:
         save("ws", xid, net, {"tried": at, "err": f"{str(e)[:160]}"})
     finally:

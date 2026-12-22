@@ -12,6 +12,7 @@
   • Telegram-бот: уведомления о публикациях и ошибках + управление командами с телефона.
 
 Работает только на этом ПК (адрес 127.0.0.1) — снаружи к офису доступа нет.
+Телефон (по желанию, выключено по умолчанию) ходит не сюда, а на отдельный сервер phone_link.py: только цеха, только привязанные телефоны.
 Только стандартный Python, ничего ставить не нужно.
 """
 from __future__ import annotations
@@ -653,11 +654,89 @@ def publish_now(a: dict, name: str) -> str:
     return f"Агент опубликует этот ролик в течение минуты (окна и лимиты не учитываются)"
 
 
-def prepared_file(a: dict, name: str) -> Path | None:
-    if not re.fullmatch(r"[\w\-. ]+\.mp4", name):
+VIDEO_DIRS = ("prepared", "ready", "tiktok")
+VIDEO_STATUS = {"ready": "⏳ ждёт публикации", "hold": "⏸ отложен", "published": "✅ опубликован", "ext": "✅ опубликован",
+                "yt_only": "▶ только для YouTube", "yt_done": "✅ опубликован на YouTube", "failed": "⚠️ не опубликовался",
+                "done": "✅ опубликован", "scheduled": "🗓 запланирован в TikTok", "skipped": "⏭ пропущен"}
+
+
+def video_path(a: dict, raw: str) -> Path | None:
+    """Файл ролика по записи в базе. Папку агента могли перенести на другой диск, а готовый ролик — переложить:
+    путь из базы не подошёл — ищем по имени в папках готового."""
+    if not raw:
         return None
-    p = (Path(a["folder"]) / "data" / "prepared") / name
-    return p if p.exists() else None
+    base, name = Path(a["folder"]) / "data", re.split(r"[\\/]", str(raw))[-1]
+    p = Path(raw)
+    for f in [p if p.is_absolute() else Path(a["folder"]) / raw] + [base / d / name for d in VIDEO_DIRS]:
+        if f.is_file():
+            return f
+    return None
+
+
+def videos_all(a: dict, limit: int = 60) -> dict:
+    """Все смонтированные ролики канала: ждут публикации, отложенные, опубликованные и нарезки кампаний."""
+    out, seen, t = [], set(), READY_TABLE.get(a.get("type"))
+    queue = {x["name"] for x in prepared_list(a)}
+
+    def add(f: Path, **kw):
+        if f.name in seen:
+            return
+        seen.add(f.name)
+        st = f.stat()
+        out.append(dict({"name": f.name, "size_mb": round(st.st_size / 1048576, 1), "ts": st.st_mtime,
+                         "made": dt.datetime.fromtimestamp(st.st_mtime).strftime("%d.%m %H:%M"), "dur": None, "caption": "",
+                         "status": "", "label": "🎞 готов", "queue": f.name in queue, "link": ""}, **kw))
+
+    if t:
+        for r in db_query(a, f"SELECT * FROM {t} WHERE file IS NOT NULL AND file<>'' AND status<>'removed' ORDER BY id DESC LIMIT 500"):
+            f = video_path(a, r["file"])
+            if f:
+                code = r["ig_code"] if "ig_code" in r.keys() else ""
+                add(f, id=r["id"], dur=round(r["dur"] or 0), caption=r["caption"] or "", status=r["status"],
+                    label=VIDEO_STATUS.get(r["status"], "🎞 готов"), link=f"https://www.instagram.com/reel/{code}/" if code else "")
+    with olock:
+        camp = [dict(r) for r in odb.execute(
+            "SELECT k.*, p.status AS tt FROM camp_clips k JOIN campaigns c ON c.id=k.campaign LEFT JOIN tiktok_posts p ON p.agent=c.agent "
+            "AND p.clip_id=-k.id WHERE c.agent=? AND k.file IS NOT NULL ORDER BY k.id DESC LIMIT 200", (a["id"],))]
+    for r in camp:
+        f = video_path(a, r["file"])
+        if f:
+            add(f, name=f"camp:{r['id']}", caption=r["caption"] or r["title"] or "", dur=round((r["end"] or 0) - (r["start"] or 0)),
+                status=r["tt"] or r["status"], queue=False, label="🎬 нарезка · " + VIDEO_STATUS.get(r["tt"] or r["status"], "готова"))
+    for d in VIDEO_DIRS:                              # ролики, которых нет в базе (старая версия агента, свои файлы)
+        for f in (Path(a["folder"]) / "data" / d).glob("*.mp4"):
+            add(f)
+    out.sort(key=lambda x: (not x["queue"], -x["ts"]))
+    return {"items": out[:limit], "total": len(out), "ready": sum(x["queue"] for x in out)}
+
+
+def prepared_file(a: dict, name: str) -> Path | None:
+    if re.fullmatch(r"camp:\d+", name):
+        with olock:
+            r = odb.execute("SELECT k.file FROM camp_clips k JOIN campaigns c ON c.id=k.campaign WHERE k.id=? AND c.agent=?",
+                            (int(name[5:]), a["id"])).fetchone()
+        return video_path(a, r[0]) if r else None
+    if not re.fullmatch(r"[\w\-. ()\[\]]+\.mp4", name):
+        return None
+    f = next((p for p in (Path(a["folder"]) / "data" / d / name for d in VIDEO_DIRS) if p.is_file()), None)
+    if f:
+        return f
+    t = READY_TABLE.get(a.get("type"))               # файл лежит в другой папке — путь есть только в базе агента
+    rows = db_query(a, f"SELECT file FROM {t} WHERE file LIKE ?", (f"%{name}",)) if t else []
+    return next((p for p in (video_path(a, r["file"]) for r in rows) if p and p.name == name), None)
+
+
+def video_thumb(a: dict, name: str) -> Path | None:
+    f = prepared_file(a, name)
+    if not f:
+        return None
+    t = READY_TABLE.get(a.get("type"))
+    rows = db_query(a, f"SELECT thumb FROM {t} WHERE file LIKE ? AND thumb IS NOT NULL", (f"%{f.name}",)) if t and ":" not in name else []
+    for r in rows:
+        p = Path(r["thumb"]) if Path(r["thumb"]).is_absolute() else Path(a["folder"]) / r["thumb"]
+        if p.is_file() and p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
+            return p
+    return next((p for p in (f.with_suffix(e) for e in (".jpg", ".png")) if p.is_file()), None)
 
 
 EDITABLE = {
@@ -1763,29 +1842,143 @@ def tt_auto(a: dict) -> bool:
     return mode == "auto" and tt_ready() and tt_logged(a["id"])
 
 
-def tiktok_install():
+def tiktok_install() -> bool:
+    """Модуль соцсетей (вход и публикация через браузер): один на TikTok, YouTube и Instagram. Ставится сам при первом входе."""
     if TT_STATE["installing"]:
-        return
-    TT_STATE.update(installing=True, msg="создаю окружение для TikTok…")
+        return False
+    TT_STATE.update(installing=True, msg="⏳ Ставлю модуль соцсетей: готовлю Python…")
     TT_DIR.mkdir(exist_ok=True)
+    lg = TT_DIR / "install.log"
+    env = dict(os.environ, UV_PYTHON_INSTALL_DIR=str(BASE / "tts" / "python"), UV_CACHE_DIR=str(BASE / "tts" / "uv_cache"), PYTHONIOENCODING="utf-8")
+    kw = dict(stdin=subprocess.DEVNULL, creationflags=0x08000000 if IS_WIN else 0, env=env)
+    n = "uv.exe" if IS_WIN else "uv"
+    uv = next((p for p in [BASE / "runtime" / "uv" / n, *(BASE / "tts" / "uvpkg").rglob(n)] if p.is_file()), None) or shutil.which("uv")
     try:
-        with open(TT_DIR / "install.log", "w", encoding="utf-8") as lf:
-            if not tt_python().exists():
-                subprocess.run([str(office_python()), "-m", "venv", str(TT_DIR / "venv")], stdout=lf, stderr=lf,
-                               stdin=subprocess.DEVNULL, timeout=600, creationflags=0x08000000 if IS_WIN else 0, check=True)
-            TT_STATE["msg"] = "ставлю загрузчик (tiktok-uploader, selenium)…"
-            r = subprocess.run([str(tt_python()), "-m", "pip", "install", "--upgrade", "tiktok-uploader"], stdout=lf,
-                               stderr=lf, stdin=subprocess.DEVNULL, timeout=1500, creationflags=0x08000000 if IS_WIN else 0)
-        if r.returncode != 0:
-            raise RuntimeError(f"pip не смог поставить tiktok-uploader — смотри {BASE / 'tiktok' / 'install.log'}")
+        with open(lg, "w", encoding="utf-8") as lf:
+            def run(cmd, timeout):
+                lf.write("$ " + " ".join(map(str, cmd)) + "\n")
+                lf.flush()
+                try:
+                    return subprocess.run([str(c) for c in cmd], stdout=lf, stderr=lf, timeout=timeout, **kw).returncode == 0
+                except (OSError, subprocess.TimeoutExpired) as e:
+                    lf.write(f"{e}\n")
+                    return False
+
+            def works():
+                return tt_python().exists() and run([tt_python(), "-c", "import sys"], 60)
+            if not works():                      # два способа: на части ПК один из них даёт нерабочий Python
+                shutil.rmtree(TT_DIR / "venv", ignore_errors=True)
+                ok = run([office_python(), "-m", "venv", TT_DIR / "venv"], 600) and works()
+                if not ok and uv:
+                    shutil.rmtree(TT_DIR / "venv", ignore_errors=True)
+                    ok = run([uv, "venv", "--seed", "--python", "3.11", TT_DIR / "venv"], 900) and works()
+                if not ok:
+                    raise RuntimeError("не получилось подготовить Python для модуля")
+            TT_STATE["msg"] = "⏳ Ставлю модуль соцсетей: скачиваю (~100 МБ, 1–5 минут)…"
+            ok = run([tt_python(), "-m", "pip", "install", "--upgrade", "tiktok-uploader", "instagrapi", "pillow"], 1500)
+            if not ok and uv:
+                ok = run([uv, "pip", "install", "--python", tt_python(), "--upgrade", "tiktok-uploader", "instagrapi", "pillow"], 1500)
+            TT_STATE["msg"] = "⏳ Ставлю модуль соцсетей: проверяю…"
+            if not ok or not run([tt_python(), "-c", "import playwright.sync_api, tiktok_uploader"], 120):
+                raise RuntimeError("модуль не скачался — проверь интернет (или включи VPN) и нажми ещё раз")
         (TT_DIR / "installed.ok").write_text(dt.datetime.now().isoformat(timespec="minutes"), encoding="utf-8")
-        TT_STATE["msg"] = "✅ загрузчик TikTok установлен — теперь «Войти в TikTok»"
-        log("TikTok: загрузчик установлен")
+        TT_STATE["msg"] = "✅ модуль соцсетей установлен"
+        log("Соцсети: модуль установлен")
+        return True
     except Exception as e:
-        TT_STATE["msg"] = f"⚠️ не получилось: {str(e)[:200]}"
-        log(f"TikTok установка: {e}")
+        TT_STATE["msg"] = f"⚠️ Модуль соцсетей не поставился: {str(e)[:200]}. Подробности: {lg}"
+        log(f"Соцсети, установка модуля: {e}")
+        return False
     finally:
         TT_STATE["installing"] = False
+
+
+SOC_NAMES = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram"}
+SOC_BUSY: set[str] = set()                      # «платформа:id», для которых вход идёт прямо сейчас
+
+
+def browser_found() -> str:
+    """Chrome или Edge на этом ПК: в нём владелец входит в соцсети и через него офис публикует."""
+    if not IS_WIN:
+        return next((x for x in ("google-chrome", "chrome", "chromium") if shutil.which(x)), "")
+    roots = [os.environ.get(k) for k in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")]
+    for nm, rel in (("Chrome", r"Google\Chrome\Application\chrome.exe"), ("Edge", r"Microsoft\Edge\Application\msedge.exe")):
+        if any(r and (Path(r) / rel).is_file() for r in roots) or (nm == "Chrome" and shutil.which("chrome")):
+            return nm
+    return ""
+
+
+def soc_msg(platform: str, aid: str, msg: str):
+    if platform == "instagram":
+        IG_LOGIN_MSG[("ws:" + aid) if studio_ws.ws_get(aid) else aid] = msg
+    else:
+        (TT_STATE if platform == "tiktok" else YT_STATE)["login"][aid] = msg
+
+
+def soc_human(msg: str) -> str:
+    """Ответ браузера — человеческими словами, без простыни журналов."""
+    if re.search(r"has been closed|Target (page|closed)|existing browser session|launch_persistent_context", str(msg)):
+        return "браузер закрылся раньше времени. Закрой все окна входа, подожди 10 секунд и нажми «Ещё раз»"
+    if re.search(r"ERR_(INTERNET|NAME|CONNECTION|TIMED|PROXY)|Timeout \d+ms", str(msg)):
+        return "страница не открылась — проверь интернет (или VPN) и нажми «Ещё раз»"
+    return (str(msg).strip().splitlines() or ["не получилось"])[0][:260]
+
+
+def social_login(platform: str, aid: str, fn) -> str:
+    """Вход одной кнопкой: нет модуля — ставим сами и сразу открываем окно входа. Ход и причина отказа видны в карточке."""
+    key, name = f"{platform}:{aid}", SOC_NAMES[platform]
+    if key in SOC_BUSY:
+        return f"Вход в {name} уже идёт — смотри открытое окно браузера (оно могло оказаться за окном офиса)"
+    if not browser_found():
+        soc_msg(platform, aid, "⚠️ На этом ПК нет Google Chrome и Microsoft Edge. Установи Chrome (google.com/chrome) и нажми «Войти» ещё раз")
+        return "Нужен браузер Google Chrome — установи его и нажми ещё раз"
+    SOC_BUSY.add(key)
+    first = not tt_ready()
+    soc_msg(platform, aid, "⏳ Ставлю модуль соцсетей (один раз)…" if first else "⏳ Открываю окно браузера…")
+
+    def go():
+        try:
+            if first:
+                if not TT_STATE["installing"]:
+                    tiktok_install()
+                t0 = time.time()
+                while TT_STATE["installing"] and time.time() - t0 < 2700:   # уже ставит другой вход — ждём его
+                    time.sleep(1)
+                if not tt_ready():
+                    soc_msg(platform, aid, TT_STATE["msg"] if TT_STATE["msg"].startswith("⚠️") else "⚠️ Модуль соцсетей не поставился — нажми ещё раз")
+                    return
+            fn(aid)
+        except Exception as e:
+            soc_msg(platform, aid, f"⚠️ вход не получился: {str(e)[:200]}")
+            log(f"{name} вход ({aid}): {e}")
+        finally:
+            SOC_BUSY.discard(key)
+    bg(go)
+    return ("Сначала сам поставлю модуль соцсетей (1–5 минут), потом открою окно " + name + ". Ход видно в карточке"
+            if first else f"Открываю окно {name} — войди в аккаунт")
+
+
+def social_state(aid: str) -> dict:
+    """Карточка «Соцсети»: по каждой сети — подключена ли, что происходит сейчас и что делать."""
+    out, w_ = [], studio_ws.ws_get(aid)
+    for p, name in SOC_NAMES.items():
+        busy = f"{p}:{aid}" in SOC_BUSY
+        if p == "instagram":
+            ok = bool(w_ and ws_ig_sessionid(aid))
+            msg = IG_LOGIN_MSG.get("ws:" + aid, "") or ("✅ аккаунт подключён" if ok else "")
+        else:
+            ok, msg = login_status(p, aid)
+        if busy and TT_STATE["installing"]:
+            msg = TT_STATE["msg"]
+        elif busy and p == "youtube":
+            try:
+                if (YT_DIR / aid / "stage.txt").read_text(encoding="utf-8").strip() == "check":
+                    msg = "🔎 Окно закрыто — проверяю вход (до минуты)…"
+            except OSError:
+                pass
+        out.append({"id": p, "name": name, "ok": ok, "busy": busy, "msg": "" if msg == "ещё не входил" else msg,
+                    "bad": not busy and msg.startswith("⚠️")})
+    return {"nets": out, "module": tt_ready(), "browser": browser_found()}
 
 
 def tt_run(args: list[str], timeout: int, cover: str = "") -> dict:
@@ -1814,17 +2007,59 @@ def tt_run(args: list[str], timeout: int, cover: str = "") -> dict:
     return {"ok": False, "msg": ((r.stderr or r.stdout or "нет ответа").strip().splitlines() or ["?"])[-1][:300]}
 
 
+def soc_first_login(platform: str, aid: str, was: bool, ok: bool):
+    """Первый вход цеха в соцсеть — сразу включаем туда публикацию: иначе «подключено, но ничего не выходит».
+    Ролики, которые ждали только входа, публикуются сами."""
+    w_ = studio_ws.ws_get(aid)
+    if not ok or not w_:
+        return
+    if not was and not (w_.get("publish") or {}).get(platform):
+        studio_ws.ws_update(aid, {"publish": {platform: True}})
+    for it in studio_ws.items(aid):
+        if it.get("status") == "needs_login" and f"{platform}:" in str(it.get("error", "")):
+            it.update(status="pub_wait", pub_at=dt.datetime.now().isoformat(timespec="minutes"), tries=0, error="")
+            studio_ws.item_save(aid, it)
+
+
+IG_PY_LOCK = threading.Lock()
+
+
+def ig_python() -> Path | None:
+    """Python с instagrapi для публикации Reels: из модуля соцсетей; нет — доставляем туда (раньше брали только у агентов,
+    и у нового пользователя без агентов Instagram не работал вовсе)."""
+    with IG_PY_LOCK:
+        flags = 0x08000000 if IS_WIN else 0
+
+        def has(py):
+            try:
+                return py.exists() and subprocess.run([str(py), "-c", "import instagrapi"], capture_output=True, timeout=90, creationflags=flags).returncode == 0
+            except (OSError, subprocess.TimeoutExpired):
+                return False
+        for a in load_agents():
+            py = Path(a["folder"]) / "venv" / ("Scripts/python.exe" if IS_WIN else "bin/python")
+            if has(py):
+                return py
+        if not tt_ready() or has(tt_python()):
+            return tt_python() if tt_ready() else None
+        with open(TT_DIR / "install.log", "a", encoding="utf-8") as lf:
+            subprocess.run([str(tt_python()), "-m", "pip", "install", "instagrapi", "pillow"], stdout=lf, stderr=lf, stdin=subprocess.DEVNULL,
+                           timeout=900, creationflags=flags)
+        return tt_python() if has(tt_python()) else None
+
+
 def tiktok_login(aid: str):
     """Открывает окно браузера с TikTok — владелец сам вводит логин, пароль, код. Офис только сохраняет сессию."""
+    was = tt_logged(aid)
     if TT_LOCK.locked():
-        TT_STATE["login"][aid] = "⏳ жду, пока закончится загрузка роликов (браузер занят)…"
+        TT_STATE["login"][aid] = "⏳ браузер сейчас занят загрузкой или другим входом — открою окно сразу после…"
     with TT_LOCK:      # один профиль браузера — вход и загрузка не могут идти одновременно
-        TT_STATE["login"][aid] = "🔑 открыл окно TikTok — войди в аккаунт (до 15 минут)…"
+        TT_STATE["login"][aid] = "🔑 Окно TikTok открыто — войди в аккаунт, оно закроется само (до 15 минут). Не видно окна — оно за окном офиса"
         try:
             res = tt_run(["login", aid], 1000)
         except Exception as e:
             res = {"ok": False, "msg": str(e)[:200]}
-    TT_STATE["login"][aid] = ("✅ " if res["ok"] else "⚠️ ") + res["msg"]
+    TT_STATE["login"][aid] = ("✅ " if res["ok"] else "⚠️ ") + soc_human(res["msg"])
+    soc_first_login("tiktok", aid, was, bool(res["ok"]))
     TT_STATE["fails"][aid] = 0
     TT_STATE["pause_until"][aid] = 0
     log(f"TikTok вход ({aid}): {res['msg']}")
@@ -1835,7 +2070,7 @@ def ws_ig_login(wid: str):
     f = studio_ws.ws_dir(wid) / "ig_settings.txt"
     if not f.exists():
         f.write_text("IG_SESSIONID=\n", encoding="utf-8")
-    IG_LOGIN_MSG["ws:" + wid] = "🔑 открыл окно Instagram — войди в аккаунт мультиков сам (до 15 минут)…"
+    IG_LOGIN_MSG["ws:" + wid] = "🔑 Окно Instagram открыто — войди в аккаунт, оно закроется само (до 15 минут). Не видно окна — оно за окном офиса"
     with TT_LOCK:
         try:
             subprocess.run([str(tt_python()), str(BASE / "ig_login.py"), str(f), "ws_" + wid], cwd=str(BASE), timeout=1000,
@@ -1853,6 +2088,9 @@ def ws_ig_login(wid: str):
             studio_ws.ws_update(wid, {"publish": {"instagram": True, "instagram_agent": "self"}})
     IG_LOGIN_MSG["ws:" + wid] = "✅ вход в Instagram выполнен — цех публикует Reels в этот аккаунт" if sid else "⚠️ вход не выполнен — попробуй ещё раз"
     log(f"Instagram цеха {wid}: {'вход выполнен' if sid else 'вход не выполнен'}")
+    if sid:
+        soc_first_login("instagram", wid, True, True)
+        ig_python()                                    # заранее готовим публикацию, чтобы первый ролик не ждал
 
 
 def ws_ig_sessionid(wid: str) -> str:
@@ -3964,17 +4202,19 @@ def yt_run(args: list[str], timeout: int) -> dict:
 
 def youtube_login(aid: str, url: str = ""):
     """Обычное окно Chrome с профилем канала: владелец сам входит в Google и закрывает окно — офис проверяет вход."""
+    was = bool(yt_logged(aid))
     if TT_LOCK.locked():
-        YT_STATE["login"][aid] = "⏳ жду, пока закончится загрузка роликов (браузер занят)…"
+        YT_STATE["login"][aid] = "⏳ браузер сейчас занят загрузкой или другим входом — открою окно сразу после…"
     with TT_LOCK:
         YT_STATE["login"][aid] = ("📱 открыл окно Chrome с проверкой канала — подтверди по телефону и закрой окно (до 25 минут)…"
-                                  if url else "🔑 открыл окно Chrome — войди в Google, открой YouTube Studio нужного канала "
-                                  "и закрой окно (до 25 минут)…")
+                                  if url else "🔑 Окно открыто: 1) войди в Google, 2) дождись страницы YouTube Studio своего "
+                                  "канала, 3) закрой это окно — офис сам проверит вход. Не видно окна — оно за окном офиса")
         try:
             res = yt_run(["login", aid] + ([url] if url else []), 1700)
         except Exception as e:
             res = {"ok": False, "msg": str(e)[:200]}
-    YT_STATE["login"][aid] = ("✅ " if res["ok"] else "⚠️ ") + res["msg"]
+    YT_STATE["login"][aid] = ("✅ " if res["ok"] else "⚠️ ") + soc_human(res["msg"])
+    soc_first_login("youtube", aid, was, bool(res["ok"]))
     YT_STATE["fails"][aid] = 0
     YT_STATE["pause_until"][aid] = 0
     log(f"YouTube вход ({aid}): {res['msg']}")
@@ -5635,6 +5875,14 @@ def tiktok_stats(aid: str) -> dict:
     return {r[0]: r[1] for r in rows}
 
 
+def chan_of(x: dict, agent: bool = False) -> dict | None:
+    """Подписчики и просмотры для карточки цеха или канала; сеть не трогает — читает собранное в фоне."""
+    try:
+        return (chan_stats.of_agent if agent else chan_stats.of_ws)(x) if chan_stats.O else None
+    except Exception:
+        return None
+
+
 def html_escape(t: str) -> str:
     return t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -5788,8 +6036,8 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if u.path == "/jarvis.js":
-            body = (BASE / "jarvis.js").read_bytes()
+        if u.path in ("/jarvis.js", "/qrcode.js"):
+            body = (BASE / u.path[1:]).read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "text/javascript; charset=utf-8")
             self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
@@ -5797,7 +6045,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if u.path in ("/classic", "/index.html"):           # старые панели — только внутри 3D-офиса (?embed=1)
+        if u.path in ("/classic", "/index.html"):           # панель каналов — внутри студии (?embed=1)
             body = (BASE / "index.html").read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -5805,14 +6053,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
-        elif u.path in ("/", "/home", "/home.html", "/3d", "/office3d.html", "/studio", "/studio.html"):   # главный экран — лёгкий home; 3D-офис по кнопке
-            _page = ("studio.html" if u.path.startswith("/studio")
-                     else "office3d.html" if u.path in ("/3d", "/office3d.html")
-                     else "home.html")
-            _pf = BASE / _page
-            if not _pf.exists():          # защита: если нового экрана нет в поставке — не падаем, открываем 3D-офис
-                _pf = BASE / "office3d.html"
-            body = _pf.read_bytes()
+        elif u.path in ("/3d", "/office3d.html"):            # 3D-офиса больше нет — старые закладки ведут на главную
+            self.send_response(302)
+            self.send_header("Location", "/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        elif u.path in ("/", "/home", "/home.html", "/studio", "/studio.html"):
+            body = (BASE / ("studio.html" if u.path.startswith("/studio") else "home.html")).read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
@@ -5842,6 +6089,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(jarvis.state())
         elif u.path == "/api/jarvis/report":
             self._json(jarvis_report(int((q.get("days") or ["7"])[0] or 7), (q.get("agent") or [""])[0]))
+        elif u.path == "/api/remote":     # доступ с телефона: состояние для «Настроек»
+            self._json(phone_link.state())
+        elif u.path == "/api/office_opts":
+            self._json({"opts": office_opts()})
         elif u.path == "/api/ws":
             self._json(studio_ws.summary())
         elif u.path == "/api/ws/items":
@@ -5863,9 +6114,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_file(fp)
             self.send_error(404)
         elif u.path == "/api/ws/hero":    # картинки главного персонажа цеха
-            wid_, f_ = q.get("ws", [""])[0], q.get("f", [""])[0]
-            if studio_ws.ws_get(wid_) and re.fullmatch(r"[\w\-. ]+", f_) and f_ in studio_ws.hero_files(wid_):
-                return self._send_file(studio_ws.hero_dir(wid_) / f_)
+            wid_, f_, st_ = q.get("ws", [""])[0], q.get("f", [""])[0], q.get("style", [""])[0]
+            if studio_ws.ws_get(wid_) and re.fullmatch(r"[\w\-. ]+", f_) and f_ in studio_ws.hero_files(wid_, st_):
+                return self._send_file(studio_ws.hero_dir(wid_, st_) / f_)
             self.send_error(404)
         elif u.path == "/api/ws/file":
             f_ = studio_ws.file_path(q.get("ws", [""])[0], q.get("id", [""])[0], q.get("f", [""])[0])
@@ -5880,9 +6131,6 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             self._json({"items": office_dist.news(), "whatsnew": wn if wn and not wn.get("shown") else None,
                         "version": office_dist.version().get("display") or office_dist.ver_str(office_dist.version().get("version", 0))})
-        elif u.path == "/api/office3d/theme":
-            f_ = BASE / "office3d_theme.json"
-            self._json(json.loads(f_.read_text(encoding="utf-8")) if f_.exists() else {})
         elif u.path == "/api/dist":
             mlog = MIGRATE["log"][-15:]
             try:
@@ -5890,12 +6138,15 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             self._json(dict(office_dist.info(), migrate=mlog))
+        elif u.path == "/api/social":
+            self._json(social_state(q.get("id", [""])[0]))
         elif u.path == "/api/ws/design":
             self._json(studio_ws.design_status(q.get("job", [""])[0]))
         elif u.path == "/api/ws/workshop":
             w_ = studio_ws.ws_get(q.get("ws", [""])[0])
             self._json({"ws": w_, "bible": studio_ws.bible(w_["id"]) if w_ else "", "lessons": studio_ws.lessons(w_["id"]) if w_ else "",
-                        "hero": dict(studio_ws.hero_of(w_), files=studio_ws.hero_files(w_["id"])) if w_ else {},
+                        "hero": studio_ws.hero_state(w_) if w_ else {}, "cartoon": studio_ws._is_cartoon(w_) if w_ else False,
+                        "style": studio_ws.style_preset_of(w_)["id"] if w_ else "",
                         "ideas": studio_ws.ideas(w_["id"]) if w_ else [],
                         "tt": login_status("tiktok", w_["id"])[1] if w_ else "",
                         "tt_ok": login_status("tiktok", w_["id"])[0] if w_ else False,
@@ -5904,7 +6155,7 @@ class Handler(BaseHTTPRequestHandler):
                         "yt": login_status("youtube", w_["id"])[1] if w_ else "",
                         "yt_ok": login_status("youtube", w_["id"])[0] if w_ else False})
         elif u.path == "/api/state":
-            self._json({"agents": [dict(state_of(a), phone=phone_info(a)) for a in load_agents()], "tasks": tasks_list(),
+            self._json({"agents": [dict(state_of(a), phone=phone_info(a), chan=chan_of(a, True)) for a in load_agents()], "tasks": tasks_list(),
                         "time": f"{dt.datetime.now():%H:%M:%S}", "bot": bool(read_settings(SETTINGS).get("TG_BOT_TOKEN")),
                         "bot_owner": bool(ometa("tg_owner")),
                         "windows": read_settings(SETTINGS).get("AGENT_WINDOWS", "hidden"),
@@ -5913,7 +6164,7 @@ class Handler(BaseHTTPRequestHandler):
                                        last=STAFF.get(f"role:{r['id']}", {}).get("last", "")) for r in roles_load()],
                         "staff": {k: {"busy": staff_busy(k), "last": STAFF.get(k, {}).get("last", "")}
                                   for k in STAFF_KEYS},
-                        "ws": studio_ws.state_lite(),
+                        "ws": [dict(w_, chan=chan_of(w_)) for w_ in studio_ws.state_lite()],
                         "net": {"off": NET["off"], "since": NET["since"], "stopped": NET["stopped"]},
                         "ver": int((BASE / "index.html").stat().st_mtime), "reload": RELOAD, "work": WORK["n"],
                         "learners": [{"id": r["id"], "name": r["name"], "group": r["group"], "life": r["life"]}
@@ -6018,7 +6269,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"lines": tail(apath(a, a.get("log", "")))[-200:] if a else []})
         elif u.path == "/api/prepared":
             a = agent_by_id(q.get("agent", [""])[0])
-            self._json({"items": prepared_list(a) if a else []})
+            self._json(videos_all(a, min(500, int((q.get("limit") or ["60"])[0] or 60))) if a else {"items": [], "total": 0, "ready": 0})
         elif u.path == "/api/channels":
             a = agent_by_id(q.get("agent", [""])[0])
             self._json({"items": channels_status(a) if a and a.get("type") == "rehab" else [], "ok": bool(a and a.get("type") == "rehab")})
@@ -6027,7 +6278,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"items": settings_view(a) if a else []})
         elif u.path == "/video":
             a = agent_by_id(q.get("agent", [""])[0])
-            f = prepared_file(a, q.get("name", [""])[0]) if a else None
+            f = (video_thumb if q.get("thumb") else prepared_file)(a, q.get("name", [""])[0]) if a else None
             if not f:
                 return self._json({"error": "нет файла"}, 404)
             self._send_file(f)
@@ -6140,12 +6391,10 @@ class Handler(BaseHTTPRequestHandler):
                 wn["shown"] = True
                 wf.write_text(json.dumps(wn, ensure_ascii=False), encoding="utf-8")
             return self._json({"ok": True})
-        if u.path == "/api/office3d/theme":
-            raw_ = json.dumps(b, ensure_ascii=False)
-            if len(raw_) > 60000:
-                return self._json({"ok": False})
-            (BASE / "office3d_theme.json").write_text(raw_, encoding="utf-8")
-            return self._json({"ok": True})
+        if u.path.startswith("/api/remote/"):
+            return self._json(phone_link.post(u.path[12:], b))
+        if u.path == "/api/office_opts":
+            return self._json({"msg": office_opt_set(str(b.get("key", "")), b.get("value")), "opts": office_opts()})
         if u.path.startswith("/api/ws/"):
             return self._json(ws_post(u.path[8:], b))
         if u.path == "/api/action" and a:
@@ -6234,9 +6483,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"msg": "Ставлю загрузчик TikTok (~100 МБ, несколько минут)"})
         if u.path == "/api/youtube/login":
             a = agent_by_id(b.get("agent", ""))
-            if not a or not tt_ready():
-                return self._json({"msg": "Сначала нужен загрузчик TikTok (он же нужен для YouTube)"})
-            bg(youtube_login, a["id"])
+            if a:
+                return self._json({"msg": social_login("youtube", a["id"], youtube_login)})
             return self._json({"msg": "Открываю окно Chrome — войди в Google и открой YouTube Studio канала, потом закрой окно"})
         if u.path == "/api/youtube/verify":
             a = agent_by_id(b.get("agent", ""))
@@ -6283,10 +6531,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"msg": "сохранено"})
         if u.path == "/api/tiktok/login":
             a = agent_by_id(b.get("agent", ""))
-            if not a or not tt_ready():
-                return self._json({"msg": "Сначала «Установить загрузчик TikTok»"})
-            bg(tiktok_login, a["id"])
-            return self._json({"msg": "Открываю окно TikTok — войди в аккаунт сам"})
+            return self._json({"msg": social_login("tiktok", a["id"], tiktok_login) if a else "Канал не найден"})
         if u.path == "/api/tiktok/run":
             a = agent_by_id(b.get("agent", ""))
             if not a or not tt_auto(a):
@@ -6567,8 +6812,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": False})
             settings_set_office("JARVIS_VOICE", v_)
             return self._json({"ok": True})
+        if u.path == "/api/jarvis/lang":
+            v_ = str(b.get("lang", ""))
+            if v_ in jarvis.LANGS:
+                settings_set_office("JARVIS_LANG", v_)
+            return self._json({"ok": v_ in jarvis.LANGS})
+        if u.path == "/api/jarvis/job":
+            return self._json(jarvis.job(str(b.get("id", ""))))
         if u.path == "/api/jarvis/say":
-            mp3 = jarvis.speak(b.get("text", ""))
+            mp3 = jarvis.speak(b.get("text", ""), str(b.get("lang", "")))
             if not mp3:                        # нет интернета или голоса — страница прочитает голосом Windows
                 return self._json({"ok": False})
             self.send_response(200)
@@ -8378,6 +8630,8 @@ AI.CFG["write"] = settings_set_office
 import office_dist  # noqa: E402
 import office_license  # noqa: E402
 import jarvis  # noqa: E402
+import phone_link  # noqa: E402
+import chan_stats  # noqa: E402
 
 LICENSE = {"ok": None}
 
@@ -8711,6 +8965,46 @@ def notify_loop():
                 log(f"уведомления цехов: {str(e)[:120]}")
 
 
+# ---------------------------------------------------------------- переключатели офиса: «Настройки → Функции офиса» и голос (Джарвис)
+OFFICE_OPTS = [
+    # ключ, название, пояснение, вид, по умолчанию
+    ("WS_PAUSE_ALL", "Пауза для всех цехов", "новые этапы не начинаются; то, что уже делается, доработает", "bool", "0"),
+    ("WS_PARALLEL", "Роликов одновременно", "больше — быстрее, но сильнее нагружает ПК и лимиты ИИ", "1-3", "1"),
+    ("WS_CLEAN", "Автоочистка", "ролик опубликован — кадры, черновики и скачанные исходники удаляются; готовое видео, обложка, тексты и твои файлы остаются", "bool", "1"),
+    ("AUTOSTART_AGENTS", "Запускать каналы вместе с офисом", "каналы-нарезчики включаются сами при старте", "bool", "1"),
+    ("AUTORESTART_AGENTS", "Поднимать упавшие каналы", "если канал неожиданно остановился, офис запустит его снова", "bool", "1"),
+    ("TIKTOK_SMART_CAPTIONS", "Умные подписи TikTok", "ИИ пишет подпись по содержанию ролика", "bool", "1"),
+    ("YT_AI_TITLES", "Умные названия YouTube", "ИИ придумывает название и описание", "bool", "1"),
+]
+
+
+def office_opts() -> list[dict]:
+    cfg, out = read_settings(SETTINGS), []
+    for k, name, hint, kind, d in OFFICE_OPTS:
+        if k in ("AUTOSTART_AGENTS", "AUTORESTART_AGENTS", "TIKTOK_SMART_CAPTIONS", "YT_AI_TITLES") and not load_agents():
+            continue                                    # у кого нет каналов-нарезчиков, тому эти строки ни к чему
+        v = str(cfg.get(k) or d)
+        out.append({"key": k, "name": name, "hint": hint, "kind": kind, "value": v == "1" if kind == "bool" else int(v) if v.isdigit() else int(d)})
+    return out
+
+
+def office_opt_set(key: str, value) -> str:
+    o = next((x for x in OFFICE_OPTS if x[0] == key), None)
+    if not o:
+        return "Нет такой настройки"
+    if o[3] == "bool":
+        on = value in (True, 1, "1", "true", "on", "да", "вкл")
+        settings_set_office(key, "1" if on else "0")
+        return f"{o[1]}: {'включено' if on else 'выключено'}"
+    lo, hi = map(int, o[3].split("-"))
+    try:
+        n = max(lo, min(hi, int(value)))
+    except (TypeError, ValueError):
+        return f"{o[1]}: нужно число от {lo} до {hi}"
+    settings_set_office(key, str(n))
+    return f"{o[1]}: {n}"
+
+
 def ws_post(path: str, b: dict) -> dict:
     W = studio_ws
     try:
@@ -8727,7 +9021,7 @@ def ws_post(path: str, b: dict) -> dict:
             return {"msg": W.ws_watch_del(b.get("ws", ""), b.get("url", ""))}
         if path == "action":
             return {"msg": W.action(b.get("ws", ""), b.get("id", ""), b.get("action", ""), b.get("text", ""),
-                                    ai=b.get("ai") if isinstance(b.get("ai"), dict) else None)}
+                                    ai=b.get("ai") if isinstance(b.get("ai"), dict) else None, style=b.get("style"))}
         if path == "voice_test":        # одна фраза всеми голосами — подбор на слух
             wid_ = b.get("ws", "")
             if not W.ws_get(wid_):
@@ -8797,7 +9091,14 @@ def ws_post(path: str, b: dict) -> dict:
             threading.Thread(target=W.hero_sketch, args=(wid_, str(b.get("comment") or "")[:1000]), daemon=True).start()
             return {"msg": "Художник рисует эскиз главного персонажа — пришлю, когда будет готово"}
         if path == "hero_approve":
-            return {"msg": W.hero_approve(b.get("ws", ""))}
+            return {"msg": W.hero_approve(b.get("ws", ""), str(b.get("style") or ""))}
+        if path == "hero_redraw":       # тот же герой в других стилях рисовки
+            st = b.get("styles") if isinstance(b.get("styles"), list) else []
+            return {"msg": W.hero_redraw(b.get("ws", ""), [str(x) for x in st], str(b.get("comment") or "")[:1000])}
+        if path == "hero_look_del":
+            return {"msg": W.hero_look_del(b.get("ws", ""), str(b.get("style") or ""))}
+        if path == "idea_style":
+            return {"msg": W.idea_style(b.get("ws", ""), b.get("id", ""), str(b.get("style") or ""))}
         if path == "hero_off":
             W.hero_set(b.get("ws", ""), on=False)
             return {"msg": "Главный персонаж отключён — цех придумывает героев сам"}
@@ -8809,7 +9110,7 @@ def ws_post(path: str, b: dict) -> dict:
         if path == "idea_add":          # идея владельца — сразу одобрена, цех возьмёт по очереди (или сразу, start=True)
             if not W.ws_get(b.get("ws", "")) or not str(b.get("title") or "").strip():
                 return {"msg": "Напиши название ролика"}
-            x = W.idea_add(b["ws"], str(b["title"]), str(b.get("pitch") or ""), "owner", "approved")
+            x = W.idea_add(b["ws"], str(b["title"]), str(b.get("pitch") or ""), "owner", "approved", str(b.get("style") or ""))
             if b.get("start"):
                 return {"msg": W.idea_set(b["ws"], x["id"], "start")}
             return {"msg": "Идея добавлена — цех возьмёт её в работу по очереди"}
@@ -8888,19 +9189,8 @@ def ws_post(path: str, b: dict) -> dict:
             wid = b.get("ws", "")
             if not W.ws_get(wid):
                 return {"msg": "Нет такого цеха"}
-            if b.get("platform") == "tiktok":
-                if not tt_ready():
-                    return {"msg": "TikTok-модуль ещё не установлен — установи его в пульте (🎛 → TikTok)"}
-                bg(tiktok_login, wid)
-                return {"msg": "Открываю окно TikTok на этом ПК — войди в аккаунт сам (до 15 минут)"}
-            if b.get("platform") == "instagram":
-                if not tt_ready():
-                    return {"msg": "Модуль браузера ещё не установлен — установи его в пульте (🎛 → TikTok), он же нужен для входа в Instagram"}
-                bg(ws_ig_login, wid)
-                return {"msg": "Открываю окно Instagram на этом ПК — войди в аккаунт мультиков сам (до 15 минут)"}
-            if b.get("platform") == "youtube":
-                bg(youtube_login, wid)
-                return {"msg": "Открываю окно Chrome — войди в Google и YouTube Studio нужного канала, потом закрой окно"}
+            fn = {"tiktok": tiktok_login, "youtube": youtube_login, "instagram": ws_ig_login}.get(str(b.get("platform")))
+            return {"msg": social_login(b["platform"], wid, fn)} if fn else {"msg": "Неизвестная соцсеть"}
         return {"msg": "?"}
     except Exception as e:
         return {"msg": f"Ошибка: {e}"}
@@ -9258,6 +9548,8 @@ def main():
     threading.Thread(target=code_watcher, daemon=True).start()
     threading.Thread(target=hang_watch, daemon=True, name="hang_watch").start()
     threading.Timer(5, ensure_tray).start()
+    phone_link.start(globals())
+    chan_stats.start(globals())
     start_channel_bots()
     if "--no-browser" not in sys.argv:
         threading.Timer(1.0, lambda: webbrowser.open(f"http://localhost:{PORT}")).start()

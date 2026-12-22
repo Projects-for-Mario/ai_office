@@ -269,11 +269,11 @@ def setup_render(scene=None, engine="EEVEE", fps=30, w=1080, h=1920, samples=Non
 
 def _is_cartoon(w: dict) -> bool:
     """Мультяшный ли цех (как isCartoon во фронте) — к нему применяется выбор стиля."""
-    if (w.get("hero") or {}).get("on"):
+    if _cartoon_strict(w):
         return True
-    txt = " ".join([w.get("name") or "", w.get("goal") or "", w.get("style") or ""] +
-                   [(s.get("name") or "") + " " + (s.get("do") or "") for s in w.get("stages", [])])
-    return bool(re.search(r"мульт|анимац|персонаж|cartoon|герой", txt, re.I))
+    # слова «герой» и «персонаж» бывают и в нарезках с фактами — считаем цех мультяшным, только если ему выбран стиль рисовки
+    txt = " ".join([w.get("name") or "", w.get("goal") or ""] + [s.get("name") or "" for s in w.get("stages", [])])
+    return bool(w.get("style_preset") and re.search(r"анимац|персонаж", txt, re.I))
 
 
 # Добавляется к промпту этапа рисовки/анимации для стилей, которые рендерятся на видеокарте.
@@ -308,9 +308,13 @@ _GPU_RENDER_DIRECTIVE = (
 
 STYLE_PRESETS = [
     {"id": "real", "emoji": "🎥", "name": "Реалистичный 3D", "engine": "real",
-     "desc": "Кино-картинка: мех и волосы прядями, настоящая кожа, ткань и дерево, мягкий свет, глубина резкости, губы по голосу. Нужен Blender; с видеокартой ролик считается 30–90 минут, без неё — за ночь.",
+     "desc": "Кино-картинка для любого героя — человека, зверя, робота: мех и волосы прядями, настоящая кожа, ткань и дерево, мягкий свет, глубина резкости, губы по голосу. Нужен Blender; с видеокартой ролик считается 30–90 минут, без неё — за ночь.",
      "prompt": "Реалистичный 3D-мультфильм уровня кинотеатра: природные цвета, утренний или вечерний свет, крупные планы с живыми глазами, неторопливая камера, "
                "юмор через игру и паузы. Мало героев (2–3), мало мест (1–3), зато каждый план красив."},
+    {"id": "voxel", "emoji": "🟩", "name": "Кубический мир", "engine": "real", "toon": "voxel", "film": "voxel",
+     "desc": "Всё из блоков, как в играх-песочницах: кубические герои, деревья и дома с пиксельной фактурой, живая мимика, губы по голосу. Нужен Blender; считается быстрее реалистичного.",
+     "prompt": "Кубический мир (воксели): герои, дома, деревья и облака собраны из блоков с крупной пиксельной фактурой, цвета сочные и чистые. Юмор игр-песочниц: стройка, "
+               "добыча, крафт, ночные страхи, нелепая логика блоков. Мир, герои и чудища — только свои: не копируй персонажей, мобов, предметы и названия из существующих игр."},
     {"id": "cartoon", "emoji": "🧊", "name": "Объёмный 3D", "engine": "blender",
      "desc": "Мягкий 3D-мультяшный стиль на видеокарте: большая голова, крупные глаза, toon-свет, тёплые цвета — как в анимационных студиях.",
      "prompt": "Объёмный мультяшный стиль (3D toon): мягкие округлые формы, большая голова, большие выразительные глаза, toon-материал с 2–3 ступенями тени, тёплый мягкий свет, 3–4 насыщенных цвета, лёгкий контур."},
@@ -364,6 +368,16 @@ STYLE_PRESETS = [
      "prompt": "Неоновая ночь: night_city, lab, space; светлая одежда героев, киберпанк-настроение."},
 ]
 STYLE_IDS = {x["id"] for x in STYLE_PRESETS}
+
+
+def ws_for(w: dict, it: dict | None) -> dict:
+    """Цех глазами одного ролика: у ролика может быть свой стиль рисовки, не такой, как в настройках цеха."""
+    sid = (it or {}).get("style_preset")
+    return dict(w, style_preset=sid) if sid in STYLE_IDS and sid != w.get("style_preset") else w
+
+
+def style_name(sid: str) -> str:
+    return next((x["name"] for x in STYLE_PRESETS if x["id"] == sid), "как в цехе")
 
 
 def style_preset_of(w: dict) -> dict:
@@ -919,8 +933,8 @@ PUBLISH = st("publish", "Публикация", "Публикатор", "📤", 
 
 TEMPLATES = {
     "cartoon": {
-        "name": "Мультстудия", "emoji": "🎨", "icon": "🎨", "about": "Свои мультики: идея → сценарий → персонажи → анимация → озвучка → монтаж",
-        "goal": "Короткие 2D-мультики с постоянными персонажами для TikTok/Shorts/Reels.",
+        "name": "Мультстудия", "emoji": "🎨", "icon": "🎨", "about": "Свои мультики в любом стиле — рисованный, аниме, комикс, реалистичный 3D, кубический мир: стиль выберешь ниже, а отдельному ролику можно дать другой",
+        "goal": "Короткие мультики с постоянными персонажами для TikTok/Shorts/Reels.",
         "format": "9:16", "duration": "40–70 секунд", "auto_per_day": 1,
         "stages": [
             st("idea", "Генератор идей", "Идейщик", "💡", "Придумай 5 идей серии в духе цеха (учти, что уже выходило — список в истории цеха), выбери лучшую по силе крючка в первые 2 секунды и пиши её в idea.md: название, логлайн, крючок, поворот, концовка/панчлайн."),
@@ -930,29 +944,10 @@ TEMPLATES = {
             st("anim", "Анимация и монтаж", "Аниматор", "🎬", "Поставь мультик по script.md и timeline.json: игра персонажей, смена планов, эффекты и звуки, субтитры, музыка. Посмотри раскадровку, исправь слабые места, отрендери final.mp4 (1080x1920, 30 fps) и cover.jpg, проверь готовое видео.", approve=True),
             dict(PUBLISH),
         ]},
-    "cartoon3d": {
-        "name": "Реалистичные 3D-мультики", "emoji": "🎥", "icon": "🎥", "style_preset": "real",
-        "about": "Объёмные мультики как в кино: мех, кожа и ткань, настоящий свет, живые голоса и музыка (Blender внутри)",
-        "goal": "Короткие реалистичные 3D-мультики с постоянным героем для TikTok/Shorts/Reels.",
-        "format": "9:16", "duration": "25–45 секунд", "auto_per_day": 1, "hero": {"on": True},
-        "stages": []},                         # этапы — те же, что у «Мультстудии»: рисует другой движок
-    "cartoon2d_blender": {
-        "name": "2D-мультики студийного качества (Blender)", "emoji": "🖼", "icon": "🖼",
-        "about": "2D-мультики через Blender: персонажи на слоях, параллакс, камера, свет, размытие движения — на видеокарте",
-        "goal": "Короткие 2D-мультики студийного качества с постоянными персонажами для TikTok/Shorts/Reels.",
-        "format": "9:16", "duration": "40–70 секунд", "auto_per_day": 1, "hero": {"on": True},
-        "stages": [
-            st("idea", "Генератор идей", "Идейщик", "💡", "Придумай 5 идей серии (учти, что уже выходило), выбери лучшую. idea.md: крючок, сюжет, концовка, 5–9 сцен."),
-            st("script", "Сценарий", "Сценарист", "✍", "По idea.md напиши script.md: сцены по 3–8 сек — место, действие, план камеры, реплики с именем персонажа и эмоцией. Отдельно voice.json [{scene, who, text, emotion}]."),
-            st("art", "Персонажи и сцены", "Художник", "🖌", "Нарисуй (Python: cairo/Pillow, сглаженные контуры) персонажей по частям на прозрачном фоне: тело, голова, рты (открыт/закрыт), глаза (открыты/закрыты), руки в позах — art/chars/. Главного героя бери из папки hero/ цеха, не перерисовывай заново. Фоны по слоям для параллакса: дальний, средний, передний — art/bg/<сцена>_far/mid/near.png."),
-            st("voice", "Озвучка", "Диктор", "🎙", "Озвучь voice.json через tts.py со склада (голоса — из «Голоса цеха», если выбраны), voice/NN_кто.mp3, timeline.json с длительностями (ffprobe)."),
-            st("anim", "Анимация и рендер", "Аниматор", "🎬", "Собери мультик в Blender (2.5D): слои фона и части персонажей — плоскости с картинками на разной глубине (параллакс), камера с плавными наездами и сменой планов, мягкий свет и лёгкая виньетка, motion blur, частицы (пыль, искры) где уместно. Анимация: покачивание, моргание, рот по громкости реплики, жесты по сценарию. Рендер EEVEE на видеокарте 1080×1920 30 fps в frames/, сначала 3 проверочных кадра. ffmpeg (h264_nvenc, если есть NVIDIA): озвучка, тихая музыка без авторских прав, субтитры-стикеры крупно. Итог: final.mp4, cover.jpg, publish.json.", approve=True),
-            dict(PUBLISH),
-        ]},
     "facts": {
-        "name": "Ролики на стоках", "emoji": "📚", "icon": "📚", "about": "Факты/истории/топы: сценарий → стоковые кадры → озвучка → монтаж с субтитрами",
+        "name": "Факты и истории с диктором", "emoji": "📚", "icon": "📚", "about": "Познавательные ролики: цех сам находит тему, пишет текст, подбирает бесплатные видео со стоков и озвучивает",
         "goal": "Познавательные короткие ролики с закадровым голосом на стоковых видео.",
-        "format": "9:16", "duration": "30–60 секунд", "auto_per_day": 2,
+        "format": "9:16", "duration": "30–60 секунд", "auto_per_day": 2, "inputs": {"links": False, "watch": False},
         "stages": [
             st("idea", "Тема и крючок", "Исследователь", "🔎", "Найди в интернете свежую цепляющую тему в нише цеха, проверь факты (2 источника), запиши topic.md: тема, крючок, 5–7 фактов с источниками."),
             st("script", "Сценарий", "Сценарист", "✍", "script.md: текст для озвучки 90–150 слов, первая фраза — крючок, короткие предложения; для каждой фразы — ключевые слова для поиска кадров (англ.)."),
@@ -962,39 +957,38 @@ TEMPLATES = {
             dict(PUBLISH),
         ]},
     "inbox": {
-        "name": "Мои материалы", "emoji": "📥", "icon": "📥", "about": "Загружаешь своё видео и пишешь, что с ним сделать",
+        "name": "Мои материалы", "emoji": "📥", "icon": "📥", "about": "Загружаешь СВОИ видео и фото с ПК и пишешь, что сделать: смонтировать, обрезать, добавить субтитры, перевести",
         "goal": "Обработка видео владельца по его указаниям: нарезка, субтитры, перевод, озвучка, трейлеры.",
-        "format": "9:16", "duration": "как скажет владелец", "auto_per_day": 0,
+        "format": "9:16", "duration": "как скажет владелец", "auto_per_day": 0, "ideas_mode": "mine", "inputs": {"links": False, "watch": False},
         "stages": [
             st("plan", "Разбор задания", "Продюсер", "🧭", "Посмотри файлы в input/ (ffprobe, при необходимости распознай речь) и задание владельца. Запиши plan.md: что именно сделаешь, сколько роликов получится, какие инструменты."),
             st("make", "Обработка", "Монтажёр", "🎬", "Сделай по plan.md. Если роликов несколько — final.mp4, final_2.mp4, … Для каждого cover.jpg и publish.json (если роликов несколько — publish.json со списком).", approve=True),
             dict(PUBLISH),
         ]},
     "clips": {
-        "name": "Нарезки длинных видео", "emoji": "✂", "icon": "✂", "about": "Ссылка на длинное видео → лучшие моменты → вертикальные клипы с субтитрами",
+        "name": "Нарезки длинных видео", "emoji": "✂", "icon": "✂", "about": "ССЫЛКА на длинное видео или слежка за каналом → лучшие моменты → вертикальные клипы с субтитрами для TikTok, Shorts и Reels",
         "goal": "Вертикальные клипы с субтитрами из длинных видео (подкасты, интервью, стримы), на которые есть права.",
-        "format": "9:16", "duration": "20–60 секунд", "auto_per_day": 0,
+        "format": "9:16", "duration": "20–60 секунд", "auto_per_day": 0, "inputs": {"links": True, "watch": True},
         "stages": [
             st("get", "Скачивание и расшифровка", "Разведчик", "⬇", "Возьми ссылки из раздела «Ссылки на видео» в задании (одна или несколько). Каждое видео скачай (yt-dlp) в src_1.mp4, src_2.mp4, … и распознай речь с таймингами (transcribe) в subs_1.json, subs_2.json, …. Если ссылок в задании нет — ничего не выдумывай, остановись и попроси владельца прислать ссылку."),
             st("pick", "Поиск моментов", "Редактор", "🎯", "По каждому subs_N.json выбери 3 самых сильных законченных момента 20–60 сек (крючок в начале, панчлайн в конце), moments.json: [{src,start,end,title,hook}]."),
-            st("cut", "Монтаж клипов", "Монтажёр", "🎬", "Нарежь моменты в 1080x1920 (лицо/центр в кадре, размытый фон если нужно), субтитры по словам крупно, final.mp4, final_2.mp4, … + publish.json со списком.", approve=True),
+            st("cut", "Монтаж клипов", "Монтажёр", "🎬", "Нарежь моменты в 1080x1920 (лицо/центр в кадре, размытый фон если нужно), субтитры по словам крупно и не под кнопками приложений (нижние 18% кадра и правый край свободны), final.mp4, final_2.mp4, … + publish.json со списком. Знак чужого канала не ставь и не закрывай.", approve=True),
             dict(PUBLISH),
         ]},
-    "clips_ig": {
-        "name": "Нарезки для Instagram", "emoji": "📺", "icon": "📺",
-        "about": "Ссылки на видео → лучшие моменты → вертикальные клипы 9:16 с субтитрами для Reels",
-        "goal": "Короткие вертикальные клипы для Instagram Reels из видео, на которые есть права (ссылки даёт владелец).",
-        "format": "9:16", "duration": "15–60 секунд", "auto_per_day": 0,
+    "promo": {
+        "name": "Реклама товара или услуги", "emoji": "🛍", "icon": "🛍", "about": "Твои фото и пара слов о товаре → сценарий → голос → динамичный рекламный ролик",
+        "goal": "Короткие рекламные ролики о товарах и услугах владельца: польза за секунды, честно, с призывом к действию.",
+        "format": "9:16", "duration": "15–30 секунд", "auto_per_day": 0, "ideas_mode": "mine", "inputs": {"links": False, "watch": False},
         "stages": [
-            st("get", "Скачивание и расшифровка", "Разведчик", "⬇", "Возьми ссылки из раздела «Ссылки на видео» в задании. Каждое видео скачай (yt-dlp) в src_1.mp4, src_2.mp4, … и распознай речь с таймингами (transcribe) в subs_1.json, subs_2.json, …. Если ссылок нет — остановись и попроси владельца прислать ссылку."),
-            st("pick", "Поиск моментов", "Редактор", "🎯", "По каждому subs_N.json выбери 2–3 самых ярких момента 15–60 сек (крючок в первую секунду, законченная мысль), moments.json: [{src,start,end,title,hook}]."),
-            st("cut", "Монтаж Reels", "Монтажёр", "🎬", "Нарежь моменты в 1080x1920 для Reels (лицо в центре, размытый фон сверху и снизу), субтитры по словам крупно, final.mp4, final_2.mp4, … + publish.json со списком. Знак чужого канала не ставь и не убирай.", approve=True),
+            st("brief", "Разбор товара", "Маркетолог", "🧭", "Открой фото и видео владельца в input/ и его задание. brief.md: что продаём, кому, главная выгода, 3 факта, цена и контакты — только если их дал владелец. Свойства, отзывы и скидки не выдумывай: чего не хватает, напиши отдельной строкой «уточнить у владельца»."),
+            st("script", "Сценарий", "Сценарист", "✍", "script.md на 15–30 секунд: первые 2 секунды — проблема или вопрос покупателя, затем товар крупно, 2–3 выгоды по одной на план, призыв к действию. Для каждого плана: какое фото/видео из input/, надпись до 5 слов, фраза диктора."),
+            st("voice", "Озвучка", "Диктор", "🎙", "Озвучь фразы через tts.py со склада (голос — из «Голоса цеха», если выбран): voice/NN.mp3, timeline.json с длительностями (ffprobe)."),
+            st("edit", "Монтаж", "Монтажёр", "🎬", "Собери final.mp4 1080x1920 из материалов владельца: товар не искажай и не перерисовывай, плавные наезды и смена планов каждые 1–3 секунды, крупные надписи графикой (Remotion), голос, тихая музыка без авторских прав. Последний план — призыв и контакты. cover.jpg — товар крупно и главная выгода, publish.json.", approve=True),
             dict(PUBLISH),
         ]},
 }
 
 
-TEMPLATES["cartoon3d"]["stages"] = [dict(x) for x in TEMPLATES["cartoon"]["stages"]]
 for _k, _m in {"cartoon": {},
                "facts": {"idea": "deep-research", "script": "short-video-distribution", "edit": "video-editing"},
                "clips": {"pick": "video-editing"}}.items():
@@ -1116,7 +1110,7 @@ def ws_update(wid: str, patch: dict) -> str:
             who = str(who).strip()[:40]
             if not x:
                 vs.pop(who, None)
-            elif who and re.fullmatch(r"(cb_)?[a-z]{2}-[A-Z]{2}-\w+Neural|el_[A-Za-z0-9]{10,40}|oa_[a-z]{2,12}", str(x.get("voice", ""))):
+            elif who and re.fullmatch(r"st_[0-9]|(cb_)?[a-z]{2}-[A-Z]{2}-\w+Neural|el_[A-Za-z0-9]{10,40}|oa_[a-z]{2,12}", str(x.get("voice", ""))):
                 vs[who] = {"voice": x["voice"], "rate": re.sub(r"[^\d+\-%]", "", str(x.get("rate") or "+0%"))[:5] or "+0%"}
                 if x["voice"].startswith("cb_"):      # образец тембра для Chatterbox храним в цехе (проба может смениться)
                     src = vt_dir(w["id"]) / f"{x['voice'][3:]}.mp3"
@@ -1126,6 +1120,8 @@ def ws_update(wid: str, patch: dict) -> str:
     if "ai" in patch:                                  # свой ИИ и модель для этого цеха ("" — как в офисе)
         w["ai"] = ai_clean(patch["ai"])
     if patch.get("style_preset") in STYLE_IDS:
+        if (w.get("hero") or {}).get("status") == "approved" and not w["hero"].get("style"):
+            w["hero"]["style"] = style_preset_of(w)["id"]      # герой нарисован в прежнем стиле — запоминаем
         w["style_preset"] = patch["style_preset"]
     if patch.get("ideas_mode") in IDEAS_MODES:
         w["ideas_mode"] = patch["ideas_mode"]
@@ -1285,24 +1281,88 @@ IDEAS_MODES = ("auto", "approve", "mine")      # цех придумывает �
 HERO_EXT = (".png", ".jpg", ".jpeg", ".webp")
 
 
-def hero_dir(wid: str) -> Path:
-    return ws_dir(wid) / "hero"
+def hero_dir(wid: str, sid: str = "") -> Path:
+    """Папка героя; sid — его версия под другой стиль рисовки."""
+    return ws_dir(wid) / "hero" / f"style_{sid}" if sid in STYLE_IDS else ws_dir(wid) / "hero"
 
 
 def hero_of(w: dict) -> dict:
     return dict({"on": False, "name": "", "desc": "", "status": "none", "note": "", "busy": False}, **(w.get("hero") or {}))
 
 
-def hero_files(wid: str) -> list[str]:
-    d = hero_dir(wid)
+def hero_files(wid: str, sid: str = "") -> list[str]:
+    d = hero_dir(wid, sid)
     return sorted(p.name for p in d.iterdir() if p.suffix.lower() in HERO_EXT) if d.exists() else []
 
 
-def hero_set(wid: str, **kw):
+def hero_set(wid: str, sid: str = "", **kw):
+    with LOCK:
+        w = ws_get(wid)
+        if w and sid:
+            h = hero_of(w)
+            looks = h.setdefault("looks", {})
+            looks[sid] = {"status": "none", "note": "", "busy": False, **looks.get(sid, {}), **kw}
+            w["hero"] = h
+            ws_save(w)
+        elif w:
+            w["hero"] = dict(hero_of(w), **kw)
+            ws_save(w)
+
+
+def hero_main_style(w: dict) -> str:
+    """В каком стиле нарисован основной герой цеха."""
+    return hero_of(w).get("style") or w.get("style_preset") or default_style(w)
+
+
+def hero_look(w: dict) -> str:
+    """Версия героя под стиль ролика: её id или '' — основной герой."""
+    sid = style_preset_of(w)["id"]
+    return sid if sid != hero_main_style(w) and (hero_of(w).get("looks") or {}).get(sid, {}).get("status") == "approved" else ""
+
+
+def hero_state(w: dict) -> dict:
+    """Герой со всеми версиями — для экранов офиса и телефона."""
+    h = dict(hero_of(w), files=hero_files(w["id"]), style=hero_main_style(w))
+    h["looks"] = {k: dict(v, files=hero_files(w["id"], k)) for k, v in (h.get("looks") or {}).items() if k in STYLE_IDS}
+    return h
+
+
+def hero_redraw(wid: str, sids: list[str], comment: str = "") -> str:
+    """Перерисовать того же героя под другие стили — по очереди, каждый на одобрение."""
     w = ws_get(wid)
-    if w:
-        w["hero"] = dict(hero_of(w), **kw)
+    if not w:
+        return "Нет такого цеха"
+    looks = hero_of(w).get("looks") or {}
+    sids = [s for s in dict.fromkeys(sids) if s in STYLE_IDS and s != hero_main_style(w) and not looks.get(s, {}).get("busy")][:8]
+    if not sids:
+        return "Выбери другой стиль — в этом герой уже есть или рисуется прямо сейчас"
+    if not hero_of(w)["desc"] and not hero_files(wid):
+        return "Сначала опиши героя или нарисуй основной эскиз"
+    for s in sids:
+        hero_set(wid, s, busy=True, status="drawing", note="")
+
+    def go():
+        for s in sids:
+            hero_sketch(wid, comment, s)
+    threading.Thread(target=go, daemon=True).start()
+    return f"Художник рисует героя в стиле «{style_name(sids[0])}»" + (f" и ещё в {len(sids) - 1} — по очереди, каждый пришлю на одобрение" if len(sids) > 1 else " — пришлю на одобрение")
+
+
+def hero_look_del(wid: str, sid: str) -> str:
+    if sid not in STYLE_IDS:
+        return "Нет такой версии"
+    with LOCK:
+        w = ws_get(wid)
+        h = hero_of(w or {})
+        if not w or sid not in (h.get("looks") or {}):
+            return "Нет такой версии"
+        if h["looks"][sid].get("busy"):
+            return "Художник ещё рисует — подожди пару минут"
+        h["looks"].pop(sid)
+        w["hero"] = h
         ws_save(w)
+    shutil.rmtree(hero_dir(wid, sid), ignore_errors=True)
+    return "Версия героя убрана"
 
 
 def hero_upload(wid: str, data_url: str) -> str:
@@ -1339,7 +1399,8 @@ def hero_pin(wid: str, iid: str, rel: str, name: str = "", desc: str = "") -> st
     shutil.copy2(src, d / f"hero_main{src.suffix.lower()}")
     w = ws_get(wid)
     h = hero_of(w)
-    hero_set(wid, on=True, status="approved", note="", name=(name or h["name"] or prefix.capitalize())[:80],
+    it_ = item_get(wid, iid) or {}
+    hero_set(wid, on=True, status="approved", note="", style=style_preset_of(ws_for(w, it_))["id"], name=(name or h["name"] or prefix.capitalize())[:80],
              desc=(desc or h["desc"])[:2000])
     log(f"{w['name']}: главный персонаж закреплён — {src.name} (+{n} поз)")
     return f"Главный персонаж закреплён: {n} картинок. Дальше все ролики цеха — с ним"
@@ -1366,7 +1427,7 @@ exec(open(r"{TOOLS / 'blender_gpu.py'}", encoding="utf-8").read()); setup_render
     if is_toon(w) or is_real(w):
         run = f'"{studio_py()}" "{TOOLS / ("film3d.py" if is_real(w) and blender_exe() else "toon.py")}"'
         return f"""Героя рисует встроенный движок (не Pillow, не SVG и не свой скрипт Blender). Сначала прочитай: {run} docs
-- movie.json: "style":"{style_preset_of(w).get('toon', 'classic')}", "subs": false, в chars — один герой: подбери вид, причёску, одежду, цвета и аксессуары под описание и образцы
+- movie.json: "style":"{style_preset_of(w).get('film') or style_preset_of(w).get('toon', 'classic')}", "subs": false, в chars — один герой: подбери вид, причёску, одежду, цвета и аксессуары под описание и образцы
   (чего нет в движке — добавь сам, как описано в docs, и впиши имя в acc); одна сцена с фоном "gradient" и этим героем;
 - {run} chars movie.json --out hero_sheet.png — герой с разными эмоциями и позами; ОТКРОЙ, сравни с описанием, поправь;
 - {run} still movie.json --t 1 --out hero_main.png — герой крупно (shots: medium);
@@ -1376,16 +1437,25 @@ exec(open(r"{TOOLS / 'blender_gpu.py'}", encoding="utf-8").read()); setup_render
 - hero_main.png 800×800 — герой крупно, спокойная поза, прозрачный или однотонный фон;"""
 
 
-def hero_sketch(wid: str, comment: str = ""):
-    """Художник рисует эскиз главного героя на одобрение: лист с позами и эмоциями в hero/."""
+def hero_sketch(wid: str, comment: str = "", sid: str = ""):
+    """Художник рисует эскиз главного героя на одобрение: лист с позами и эмоциями в hero/ (sid — версия под другой стиль)."""
     w = ws_get(wid)
     if not w:
         return
     h = hero_of(w)
-    hero_set(wid, busy=True, status="drawing", note="")
-    d = hero_dir(wid)
+    if sid:
+        w = dict(w, style_preset=sid)
+        hero_set(wid, sid, busy=True, status="drawing", note="")
+    else:
+        hero_set(wid, busy=True, status="drawing", note="", style=style_preset_of(w)["id"])
+    d, d0 = hero_dir(wid, sid), hero_dir(wid)
     d.mkdir(parents=True, exist_ok=True)
-    refs = "\n".join(f"- {d / f}" for f in hero_files(wid) if f.startswith("ref_")) or "- нет, рисуй по описанию"
+    own = [f for f in hero_files(wid) if f.startswith("ref_") or sid]
+    refs = "\n".join(f"- {d0 / f}" for f in own[:12]) or "- нет, рисуй по описанию"
+    if sid:
+        refs += f"""\nЭто УЖЕ СУЩЕСТВУЮЩИЙ герой цеха: перерисуй ЕГО ЖЕ в стиле «{style_preset_of(w)['name']}». Сохрани всё, по чему его узнают: вид, пропорции силуэта, причёску или
+окрас, цвета, одежду, аксессуары, характер — меняется только техника рисовки. Прежние файлы в папке {d0} не трогай, результат сохраняй в текущую папку.""" + (
+            f"\nОписание и JSON героя в прежнем стиле: {d0 / 'hero.md'}" if (d0 / "hero.md").exists() else "")
     prompt = f"""Ты — художник цеха «{w['name']}» ИИ-студии. Нарисуй ГЛАВНОГО ПЕРСОНАЖА цеха на одобрение владельцу.
 Цель цеха: {w.get('goal') or '—'}
 Стиль цеха: {w.get('style') or '—'}{style_preset_prompt(w)}
@@ -1402,8 +1472,8 @@ def hero_sketch(wid: str, comment: str = ""):
     try:
         O["_claude"](prompt, ["Bash", "Read", "Write", "Edit"], d, 900, light=False)
         ok = (d / "hero_main.png").exists() or (d / "hero_sheet.png").exists()
-        hero_set(wid, busy=False, status="review" if ok else "none",
-                 note="" if ok else "Художник не сохранил эскиз — нажми «Нарисовать эскиз» ещё раз")
+        hero_set(wid, sid, busy=False, status="review" if ok else "none",
+                 note="" if ok else "Художник не сохранил эскиз — нажми «Нарисовать» ещё раз")
         if ok:
             log(f"{w['name']}: эскиз главного персонажа готов — нужна твоя проверка")
             try:
@@ -1411,10 +1481,14 @@ def hero_sketch(wid: str, comment: str = ""):
             except Exception:
                 pass
     except Exception as e:
-        hero_set(wid, busy=False, status="none", note=f"не получилось: {str(e)[:200]}")
+        hero_set(wid, sid, busy=False, status="none", note=f"не получилось: {str(e)[:200]}")
 
 
-def hero_approve(wid: str) -> str:
+def hero_approve(wid: str, sid: str = "") -> str:
+    if sid in STYLE_IDS:
+        md = hero_dir(wid, sid) / "hero.md"
+        hero_set(wid, sid, status="approved", note="", desc=md.read_text(encoding="utf-8")[:2500] if md.exists() else "")
+        return f"Готово: ролики в стиле «{style_name(sid)}» пойдут с этой версией героя"
     d = hero_dir(wid)
     md = d / "hero.md"
     if md.exists():
@@ -1427,9 +1501,21 @@ def hero_prompt(w: dict) -> str:
     h = hero_of(w)
     if not h["on"]:
         return ""
-    files = hero_files(w["id"])
-    imgs = "\n".join(f"- {hero_dir(w['id']) / f}" for f in files) or "- картинок пока нет"
-    if h["status"] == "approved":
+    sid = hero_look(w)
+    if sid:
+        h = dict(h, desc=h["looks"][sid].get("desc") or h["desc"])
+    hd, now_ = hero_dir(w["id"], sid), style_preset_of(w)["id"]
+    files = hero_files(w["id"], sid)
+    imgs = "\n".join(f"- {hd / f}" for f in files) or "- картинок пока нет"
+    if h["status"] == "approved" and not sid and now_ != hero_main_style(w) and style_engine(w) != "2d":
+        return f"""
+# Главный персонаж цеха — утверждён владельцем, но в другом стиле («{style_name(hero_main_style(w))}»)
+Имя: {h['name'] or '—'}
+Описание: {h['desc'] or '—'}
+Образцы (открой): {imgs}
+Этот ролик — в стиле «{style_preset_of(w)['name']}»: нарисуй ТОГО ЖЕ героя в этом стиле. Вид, силуэт, причёска или окрас, цвета, одежда и аксессуары прежние — меняется только техника.
+"""
+    if h["status"] == "approved" or sid:
         return f"""
 # Главный персонаж цеха — УТВЕРЖДЁН ВЛАДЕЛЬЦЕМ, внешность менять НЕЛЬЗЯ
 Имя: {h['name'] or '—'}
@@ -1438,7 +1524,7 @@ def hero_prompt(w: dict) -> str:
 {imgs}
 Он — главный герой каждого ролика. Нужна новая поза или эмоция — дорисуй её в том же стиле, сохранив узнаваемость.
 Готовые картинки героя можно копировать в art/ ролика и использовать как есть.
-{('3D-модель героя: ' + str(hero_dir(w['id']) / 'hero.blend') + ' — в Blender только append (Object/Collection), не моделируй заново.') if (hero_dir(w['id']) / 'hero.blend').exists() else ''}
+{('3D-модель героя: ' + str(hd / 'hero.blend') + ' — в Blender только append (Object/Collection), не моделируй заново.') if (hd / 'hero.blend').exists() else ''}
 """
     return f"""
 # Главный персонаж цеха — ещё не утверждён владельцем
@@ -1700,13 +1786,28 @@ def ideas_save(wid: str, lst: list[dict]):
     ideas_file(wid).write_text(json.dumps(lst[-300:], ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def idea_add(wid: str, title: str, pitch: str, by: str = "owner", status: str = "approved") -> dict:
+def idea_add(wid: str, title: str, pitch: str, by: str = "owner", status: str = "approved", style: str = "") -> dict:
     lst = ideas(wid)
     x = {"id": uuid.uuid4().hex[:8], "title": title.strip()[:120], "pitch": pitch.strip()[:1500], "by": by,
          "status": status, "created": now()}
+    if style in STYLE_IDS:
+        x["style_preset"] = style
     lst.append(x)
     ideas_save(wid, lst)
     return x
+
+
+def idea_style(wid: str, xid: str, style: str) -> str:
+    """Свой стиль рисовки для одной идеи; пусто — как в настройках цеха."""
+    lst = ideas(wid)
+    for x in lst:
+        if x["id"] == xid:
+            x.pop("style_preset", None)
+            if style in STYLE_IDS:
+                x["style_preset"] = style
+            ideas_save(wid, lst)
+            return f"Эта идея выйдет в стиле «{style_name(style)}»" if style in STYLE_IDS else "Стиль — как в настройках цеха"
+    return "Идея не найдена"
 
 
 def idea_set(wid: str, xid: str, status: str) -> str:
@@ -1717,6 +1818,8 @@ def idea_set(wid: str, xid: str, status: str) -> str:
                 lst.remove(x)
             elif status == "start":
                 it = item_new(wid, f"{x['title']}\n{x.get('pitch','')}", "idea", x["title"])
+                if x.get("style_preset") in STYLE_IDS:
+                    it["style_preset"] = x["style_preset"]
                 it["prio"] = 100                      # «Сейчас» — вперёд очереди, цех берёт сразу
                 item_save(wid, it)
                 x.update(status="used", iid=it["id"])
@@ -1881,7 +1984,7 @@ def craft(w: dict, si: int) -> str:
     real = is_real(w) and bool(blender_exe())
     toon, sp, tp = is_toon(w) or is_real(w), studio_py(), TOOLS / ("film3d.py" if real else "toon.py")      # Blender ещё не встал — тот же фильм рисуем в 2D
     run = f'"{sp}" "{tp}"'
-    style = style_preset_of(w).get("toon", "classic")
+    style = style_preset_of(w).get("film") or style_preset_of(w).get("toon", "classic")
     t = ""
     if kind == "idea":
         t = _SCRIPT_CRAFT + """
@@ -2017,7 +2120,7 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 
 
 def start_stage(w: dict, it: dict):
-    si = it["stage"]
+    si, w = it["stage"], ws_for(w, it)
     it.pop("retry_at", None)
     it.pop("limit_requeued", None)
     it.pop("empty_requeued", None)
@@ -2356,6 +2459,7 @@ def cover_generate(wid: str, iid: str, hint: str = "") -> str:
     w, it = ws_get(wid), item_get(wid, iid)
     if not w or not it:
         return "Ролик не найден"
+    w = ws_for(w, it)
     d = item_dir(wid, iid)
     if not d.exists():
         return "Ролик не найден"
@@ -2490,6 +2594,71 @@ def publish_meta(w: dict, it: dict, n: int) -> dict:
             "thumb": str(d / "cover.jpg") if (d / "cover.jpg").exists() else ""}
 
 
+CLEAN_DIR = re.compile(r"^(\.3d_.*|\.job|frames?\d*|frames?[_-].*|.*[_-]frames?|tmp.*|temp.*|\.?cache|__pycache__|node_modules|footage|contact|segments?|parts?|proxy|render(s|ed)?|work|out)$", re.I)
+CLEAN_EXT = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".ts", ".wav", ".flac", ".aif", ".aiff", ".npy", ".npz", ".pkl", ".zip", ".part", ".ytdl",
+             ".tmp", ".blend1", ".blend2", ".raw", ".yuv", ".rgba"}
+
+
+def item_clean(w: dict, it: dict) -> int:
+    """Ролик опубликован — убираем то, что нужно было только для сборки: кадры рендера, скачанные исходники, черновые видео и звук.
+    Остаются: готовые ролики, обложки, твои файлы (input), сценарий, голос, рисунки и movie.json — ролик можно пересобрать."""
+    d, freed = item_dir(w["id"], it["id"]), 0
+    if not d.is_dir() or d.is_symlink():
+        return 0
+
+    def size(p: Path) -> int:
+        return sum(f.stat().st_size for f in p.rglob("*") if f.is_file() and not f.is_symlink())
+
+    def drop(p: Path):
+        nonlocal freed
+        try:
+            n = size(p) if p.is_dir() else p.stat().st_size
+            shutil.rmtree(p) if p.is_dir() else p.unlink()
+            freed += n
+        except OSError:
+            pass                                        # файл занят (открыт в плеере) — уберём в следующий раз
+
+    def walk(cur: Path, top: bool):
+        for p in list(cur.iterdir()):
+            if p.is_symlink() or (top and (p.name in ("input", "item.json") or re.match(r"(final|cover)", p.name, re.I) and p.is_file())):
+                continue
+            if p.is_dir():
+                if CLEAN_DIR.match(p.name) or sum(1 for f in p.iterdir() if f.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".exr", ".bmp")) > 80:
+                    drop(p)
+                else:
+                    walk(p, False)
+            elif p.suffix.lower() in CLEAN_EXT and not (p.suffix.lower() == ".wav" and p.stat().st_size < 8_000_000):    # голос и музыка нужны для пересборки
+                drop(p)
+    walk(d, True)
+    return freed
+
+
+def published_ok(it: dict) -> bool:
+    """Опубликован везде, куда собирались: повторной загрузки уже не будет."""
+    pub = it.get("pub") or {}
+    return it.get("status") == "done" and bool(pub) and all(v.get("ok") for v in pub.values())
+
+
+def clean_published(force: bool = False) -> tuple[int, int]:
+    """Проход по всем цехам: опубликованные ролики, которые ещё не почищены."""
+    if not force and str(cfg().get("WS_CLEAN", "1")) == "0":
+        return 0, 0
+    n = total = 0
+    for w in ws_list():
+        for it in items(w["id"]):
+            if published_ok(it) and not it.get("cleaned") and (force or (it.get("done_at") or "") < (dt.datetime.now() - dt.timedelta(minutes=30)).isoformat(timespec="minutes")):
+                b = item_clean(w, it)
+                with LOCK:
+                    cur = item_get(w["id"], it["id"])
+                    if cur:
+                        cur["cleaned"] = {"at": now(), "mb": round(b / 1048576)}
+                        wj(item_dir(w["id"], it["id"]) / "item.json", cur)      # не item_save: порядок роликов в списке не меняем
+                n, total = n + 1, total + b
+    if total > 1048576:
+        log(f"автоочистка: опубликованных роликов {n}, освобождено {total / 1048576:.0f} МБ")
+    return n, total
+
+
 def publish_item(w: dict, it: dict):
     """Выкладывает все final*.mp4 ролика в выбранные площадки. Вызывается в отдельном потоке."""
     key = f"{w['id']}/{it['id']}"
@@ -2534,16 +2703,16 @@ def publish_item(w: dict, it: dict):
             if p.get("instagram") and not (pub.get(f"instagram:{n}") or {}).get("ok"):
                 own = p.get("instagram_agent") == "self"            # свой аккаунт цеха (вход в настройках цеха)
                 ag = next((a for a in _agents() if a.get("id") == p.get("instagram_agent")), None)
-                if own:                                              # python с instagrapi берём у любого агента
-                    ag = next((a for a in _agents() if (Path(a["folder"]) / "venv").exists()), None)
                 fld = Path(ag["folder"]) if ag else None
-                py = fld / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python") if fld else None
+                py = O["ig_python"]() if own or fld else None
                 sess = (ws_dir(w["id"]) / "instagram_session.json") if own else (fld / "data" / "instagram_session.json" if fld else None)
                 sid = O["ws_ig_sessionid"](w["id"]) if own else ""
                 if own and not sid and not sess.exists():
-                    r = {"ok": False, "msg": "нет входа в Instagram цеха: настройки цеха → «🔑 Войти в Instagram»"}
-                elif not ag or not py or not py.exists() or not (sess.exists() or sid):
-                    r = {"ok": False, "msg": "не выбран аккаунт Instagram: в настройках цеха выбери агента, у которого уже есть вход в Instagram"}
+                    r = {"ok": False, "msg": "нет входа в Instagram цеха: настройки цеха → «Куда публиковать» → Instagram → «Подключить»"}
+                elif not own and (not ag or not sess.exists()):
+                    r = {"ok": False, "msg": "не выбран аккаунт Instagram: настройки цеха → «Куда публиковать» → Instagram → «Подключить»"}
+                elif not py:
+                    r = {"ok": False, "msg": "модуль Instagram не скачался — проверь интернет, офис повторит сам"}
                 else:
                     cf = jd / f"ig_caption_{n}.txt"
                     cf.write_text(meta["caption"], encoding="utf-8")
@@ -2603,7 +2772,7 @@ OFFLINE = False          # нет интернета — новые этапы �
 
 def tick():
     cfgv = cfg()
-    if cfgv.get("WS_ENGINE", "1") == "0" or OFFLINE:
+    if cfgv.get("WS_ENGINE", "1") == "0" or cfgv.get("WS_PAUSE_ALL") == "1" or OFFLINE:
         return
     par = max(1, int(cfgv.get("WS_PARALLEL", "1") or 1))
     working = 0
@@ -2621,7 +2790,7 @@ def tick():
                         finish_stage(w, it, {"ok": False, "text": "процесс этапа пропал (перезагрузка ПК?) — повторю"})
                     else:
                         working += 1
-                elif time.time() - it.get("started", 0) > stage_timeout(w) + 600:
+                elif time.time() - it.get("started", 0) > stage_timeout(ws_for(w, it)) + 600:
                     kill_tree(it.get("pid", 0))
                     finish_stage(w, it, {"ok": False, "text": "этап завис — остановил"})
                 else:
@@ -2688,9 +2857,10 @@ def tick():
         STATE["lowmem_note"] = False
     for _, _, w, it in queue[:slots]:
         s = w["stages"][it["stage"]]
-        heavy = style_engine(w) in ("blender", "real") and bool(
+        wi = ws_for(w, it)
+        heavy = style_engine(wi) in ("blender", "real") and bool(
             re.search(r"анимац|монтаж|сцен|рисуй|render|blender|рендер", (s.get("name", "") + " " + s.get("do", "")).lower()))
-        if is_real(w) and stage_kind(s) in ("art", "anim") and not blender_exe() and wait_blender(w):
+        if is_real(wi) and stage_kind(s) in ("art", "anim") and not blender_exe() and wait_blender(w):
             continue
         if heavy and free and free < 1200:          # объёмный 3D-рендер требует памяти — иначе процесс убьёт нехватка ОЗУ
             it["mem_waits"] = it.get("mem_waits", 0) + 1
@@ -2822,6 +2992,12 @@ def loop():
             sklad.auto()
         except Exception:
             pass
+        if time.time() - STATE.get("clean_at", 0) > 1200:
+            STATE["clean_at"] = time.time()
+            try:
+                clean_published()
+            except Exception as e:
+                log(f"автоочистка: {str(e)[:150]}")
         time.sleep(15)
 
 
@@ -2835,6 +3011,12 @@ def start():
         return
     STATE["started"] = True
     WS.mkdir(exist_ok=True)
+    for w in ws_list():                                # офис закрыли, пока художник рисовал героя, — не ждём его вечно
+        h = w.get("hero") or {}
+        for x in [h, *(h.get("looks") or {}).values()]:
+            if x.get("busy"):
+                x.update(busy=False, status="none", note="Рисование прервалось — нажми «Нарисовать» ещё раз")
+                ws_save(w)
     threading.Thread(target=loop, daemon=True).start()
 
 
@@ -2847,7 +3029,7 @@ def fix_notify(w: dict, it: dict, phase: str):
         pass
 
 
-def action(wid: str, iid: str, act: str, text: str = "", src: str = "office", ai: dict | None = None) -> str:
+def action(wid: str, iid: str, act: str, text: str = "", src: str = "office", ai: dict | None = None, style: str | None = None) -> str:
     with LOCK:
         w = ws_get(wid)
         if not w:
@@ -2865,6 +3047,8 @@ def action(wid: str, iid: str, act: str, text: str = "", src: str = "office", ai
             it["prio"] = 1
             if ai is not None:
                 it["ai"] = ai_clean(ai)
+            if style in STYLE_IDS:
+                it["style_preset"] = style
             item_save(wid, it)
             return f"Принято в работу — первым этапом займётся {w['stages'][0]['who']}"
         it = item_get(wid, iid)
@@ -2881,6 +3065,21 @@ def action(wid: str, iid: str, act: str, text: str = "", src: str = "office", ai
             advance(w, it)
             item_save(wid, it)
             return "Одобрено — дальше по конвейеру"
+        if act == "style":              # свой стиль рисовки у этого ролика ("" — как в цехе)
+            if st_ == "working":
+                return "Сейчас идёт этап — поменяй стиль, когда он закончится, или поставь ролик на паузу"
+            it.pop("style_preset", None)
+            if style in STYLE_IDS:
+                it["style_preset"] = style
+            kinds = [stage_kind(s) for s in w["stages"]]
+            si = next((i for i, k in enumerate(kinds) if k in ("art", "anim")), len(kinds))
+            back = it["stage"] > si and st_ not in ("done", "ready", "pub_wait")
+            if back:                                    # картинка уже нарисована по-старому — рисуем заново, сценарий остаётся
+                it.update(stage=si, status="queued", tries=0, error="", prio=1)
+                it.pop("qc_redo", None)
+            item_save(wid, it)
+            nm = f"Стиль ролика — «{style_name(style)}»" if style in STYLE_IDS else "Стиль ролика — как в цехе"
+            return nm + (f". Вернул на этап «{w['stages'][si]['name']}», сценарий остаётся" if back else "")
         if act == "redo":
             if st_ == "working":
                 kill_tree(it.get("pid", 0))
@@ -2950,6 +3149,8 @@ def action(wid: str, iid: str, act: str, text: str = "", src: str = "office", ai
             it.update(status="queued", tries=0, prio=1, error="")
             if ai is not None:
                 it["ai"] = ai_clean(ai)
+            if style in STYLE_IDS:
+                it["style_preset"] = style
             it.pop("draft", None)
             item_save(wid, it)
             return f"Принято в работу — первым этапом займётся {w['stages'][it['stage']]['who']}"
@@ -3146,7 +3347,8 @@ def summary() -> dict:
             "failed": sum(1 for i in its if i.get("status") == "failed"),
             "working": len(cur), "per_stage": per_stage},
             working=[{"id": i["id"], "stage": i["stage"], "title": i.get("title", "")} for i in cur],
-            bible_size=len(bible(w["id"]))))
+            bible_size=len(bible(w["id"])), style_now=style_preset_of(w)["id"] if _is_cartoon(w) else "",
+            chan=O["chan_of"](w)))
     agents = []
     for a in _agents():
         agents.append({"id": a["id"], "name": a["name"], "type": a.get("type"), "instagram": a.get("instagram", "")})
@@ -3171,7 +3373,10 @@ def ws_items_view(wid: str, limit: int = 60) -> list[dict]:
 
 
 def state_lite() -> list[dict]:
-    """Короткая сводка для 3D-офиса (раз в 4 секунды)."""
+    """Короткая сводка по цехам: пульт каналов, Джарвис, отчёты."""
+    c = STATE.get("lite")
+    if c and time.time() - c[0] < 2:                    # страниц открыто несколько — считаем один раз
+        return [dict(x) for x in c[1]]
     out = []
     try:
         for w in ws_list():
@@ -3183,6 +3388,7 @@ def state_lite() -> list[dict]:
                         "review": sum(1 for i in its if i.get("status") in ("review", "owner")),
                         "queued": sum(1 for i in its if i.get("status") in ("queued", "pub_wait")),
                         "done": sum(1 for i in its if i.get("status") == "done")})
+        STATE["lite"] = (time.time(), out)
     except Exception:
         pass
-    return out
+    return [dict(x) for x in out]

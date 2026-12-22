@@ -28,11 +28,12 @@ STATE = {"busy": False, "msg": "", "update": None, "checked": 0}
 NOWIN = 0x08000000 if os.name == "nt" else 0
 
 # код офиса (только эти файлы приходят обновлением)
-CODE = ["office.py", "studio_ws.py", "sklad.py", "office_dist.py", "home.html", "office3d.html", "studio.html", "index.html", "tiktok_worker.py",
+CODE = ["office.py", "studio_ws.py", "sklad.py", "office_dist.py", "home.html", "studio.html", "index.html", "tiktok_worker.py",
         "youtube_worker.py", "longvid.py", "tts_setup.py", "ig_login.py", "ig_probe.py", "ig_fetch.py", "ig_publish.py", "banner_dl.py",
         "bleep.py", "budget_check.py", "ext_prep.py", "start_office.bat", "stop_office_force.bat", "office_license.py",
         "activate.html", "license_public.txt", "contacts.json", "revoked.json", "migrate_helper.py", "launcher.pyw",
-        "office.ico", "office_icon.png", "setup.ico", "wizard_small.bmp", "wizard_big.bmp", "changelog.json", "ai_engines.py", "secure.py", "license_server.txt", "pack_loader.py", "pack_key.py", "fix_pin.ps1", "jarvis.py", "jarvis.js"]
+        "office.ico", "office_icon.png", "setup.ico", "wizard_small.bmp", "wizard_big.bmp", "changelog.json", "ai_engines.py", "secure.py", "license_server.txt", "pack_loader.py", "pack_key.py", "fix_pin.ps1", "jarvis.py", "jarvis.js",
+        "phone_link.py", "phone.html", "qrcode.js", "chan_stats.py"]
 CODE_DIRS = ["design/setup_ui", "pk", "tools/g1", "tools/g3"]
 # шаблоны агентов-нарезчиков: только код и нужные картинки, без settings/.env/data/venv
 AGENT_TEMPLATE_EXT = (".py", ".onnx", ".txt", ".bat", ".jpg", ".png", ".md")
@@ -98,6 +99,7 @@ TEMPLATE_TYPES = {"comedy"}
 USER_FILES = {"settings.txt", "agents.json", "staff_roles.json", "start_office.bat"}
 # после перехода на защищённую поставку у человека удаляются старые открытые исходники ядра
 OBSOLETE = ["office_license.py", "studio_ws.py", "ai_engines.py", "office_dist.py", "secure.py", "installer.iss"]
+GONE = ["office3d.html", "office3d_theme.json"]          # убранные из офиса файлы — удаляются у всех
 
 
 def _protect(out: Path) -> bool:
@@ -329,7 +331,7 @@ def dist_build(notes: str = "") -> str:
         nv = {"version": int(v.get("version", 0)) + 1, "date": dt.datetime.now().isoformat(timespec="minutes"),
               "notes": notes.strip()[:2000], "protected": protected,
               "code": [f for f in files if f not in USER_FILES and f != "version.json" and not f.startswith("design/")],
-              "remove": OBSOLETE if protected else []}
+              "remove": GONE + (OBSOLETE if protected else [])}
         (OUT / "version.json").write_text(json.dumps(nv, ensure_ascii=False, indent=1), encoding="utf-8")
         VERSION_FILE.write_text(json.dumps(nv, ensure_ascii=False, indent=1), encoding="utf-8")
         z = DIST / f"ai_office_v{nv['version']}.zip"
@@ -353,7 +355,7 @@ README = """ИИ-ОФИС — ИИ-студия видео на твоём ПК
 1. Нужны: Windows 10/11, Python 3.11+ (python.org, галочка «Add to PATH»), Node.js 22+ (nodejs.org),
    ffmpeg (winget install ffmpeg), Claude Code (claude.ai/code) — в нём работают все ИИ-сотрудники.
 2. Распакуй папку «ИИ-офис» в любое место (например, в «Документы») и запусти start_office.bat.
-3. Откроется 3D-офис и мастер: опиши, какие видео хочешь делать, — ИИ соберёт первый цех.
+3. Откроется офис и мастер: опиши, какие видео хочешь делать, — ИИ соберёт первый цех.
 4. Ключи и пароли вписываешь только сам (settings.txt и настройки цехов). Никому их не отправляй.
 5. Обновления приходят сами (UPDATE_AUTO=1 в settings.txt). Твои цеха, ролики и настройки при обновлении не меняются.
 """
@@ -599,6 +601,11 @@ def _cleanup_old():
     for f in list(BASE.glob("*.aio_old")):
         try:
             f.unlink()
+        except OSError:
+            pass
+    for rel in GONE:
+        try:
+            (BASE / rel).unlink(missing_ok=True)
         except OSError:
             pass
     # переход с открытой версии: старое обновление не умело удалять файлы — убираем исходники ядра,

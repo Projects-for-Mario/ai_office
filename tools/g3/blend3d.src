@@ -63,6 +63,7 @@ def far(a, b):
 
 # ════════════════════════════════════════════════════════════ материалы
 MATS = {}
+VOX = {"on": False}                  # «кубический» стиль: всё из блоков с пиксельной фактурой
 
 
 def _set(bsdf, **kw):
@@ -73,6 +74,8 @@ def _set(bsdf, **kw):
 
 def mat(color="#888", rough=.5, metal=0.0, kind="", c2=None, scale=1.0, bump=.0, emit=0.0, sss=0.0, coat=0.0, sheen=0.0, alpha=1.0, trans=0.0):
     """kind: '' | wood | tile | plaster | cloth | fur | skin | grass | stone | brick | noise | vcol"""
+    if VOX["on"]:
+        return vox_mat(color, kind, c2, scale, emit, alpha, trans)
     key = (rgb(color), rough, metal, kind, rgb(c2) if c2 else None, scale, bump, emit, sss, coat, sheen, alpha, trans)
     if key in MATS:
         return MATS[key]
@@ -172,6 +175,27 @@ def mat(color="#888", rough=.5, metal=0.0, kind="", c2=None, scale=1.0, bump=.0,
 
 
 # ════════════════════════════════════════════════════════════ сетки
+def vox_mat(color, kind="", c2=None, scale=1.0, emit=0.0, alpha=1.0, trans=0.0, cell=None, amp=None):
+    """Матовый блок с крупной пиксельной фактурой: цвет каждого «пикселя» чуть светлее или темнее"""
+    big = kind in ("grass", "stone", "brick", "sand") or (kind in ("tile", "noise") and scale < 1.5)
+    cell = cell or (.125 if big else .0625); amp = amp if amp is not None else {"skin": .05, "fur": .13, "grass": .22, "stone": .20, "wood": .18, "plaster": .06}.get(kind, .11)
+    key = ("vox", rgb(color), rgb(c2) if c2 else None, emit, alpha, trans, cell, amp, kind == "wood")
+    if key in MATS:
+        return MATS[key]
+    m = bpy.data.materials.new("v"); m.use_nodes = True; N, L = m.node_tree.nodes, m.node_tree.links; b = N["Principled BSDF"]; col = (*rgb(color), 1)
+    _set(b, **{"Base Color": col, "Roughness": .92, "Specular IOR Level": .15, "Alpha": alpha, "Transmission Weight": trans * .6})
+    if emit:
+        _set(b, **{"Emission Color": col, "Emission Strength": emit})
+    else:
+        tc = N.new("ShaderNodeTexCoord"); ad = N.new("ShaderNodeVectorMath"); ad.operation = "MULTIPLY_ADD"; ad.inputs[1].default_value = (1, 1, 1 if kind != "wood" else .25); ad.inputs[2].default_value = (.0131, .0173, .0117)
+        sn = N.new("ShaderNodeVectorMath"); sn.operation = "SNAP"; sn.inputs[1].default_value = (cell,) * 3; wn = N.new("ShaderNodeTexWhiteNoise"); rp = N.new("ShaderNodeValToRGB")
+        a, z = [q * (1 - amp) for q in rgb(color)], ([q for q in rgb(c2)] if c2 else [min(1, q * (1 + amp)) for q in rgb(color)])
+        rp.color_ramp.elements[0].color = (*a, 1); rp.color_ramp.elements[1].color = (*z, 1)
+        L.new(tc.outputs["Object"], ad.inputs[0]); L.new(ad.outputs[0], sn.inputs[0]); L.new(sn.outputs[0], wn.inputs[0]); L.new(wn.outputs["Value"], rp.inputs[0]); L.new(rp.outputs[0], b.inputs["Base Color"])
+    MATS[key] = m
+    return m
+
+
 def link(o, coll=None):
     (coll or bpy.context.scene.collection).objects.link(o)
     return o
@@ -319,13 +343,15 @@ class Kit:
         x, y, z = (q / 2 for q in size)
         v = [(a * x, b * y, c * z) for a in (-1, 1) for b in (-1, 1) for c in (-1, 1)]
         f = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
-        o = mesh_obj("box", v, f, self._m(m), bool(bevel), self.coll)
-        if bevel:
+        o = mesh_obj("box", v, f, self._m(m), bool(bevel) and not VOX["on"], self.coll)
+        if bevel and not VOX["on"]:
             b = o.modifiers.new("b", "BEVEL"); b.width = min(bevel, min(size) * .45); b.segments = 3; b.harden_normals = True
         return self.put(o, loc, rot)
 
     def ball(self, loc, r, m="#999", rot=(0, 0, 0)):
         r = (r, r, r) if np.isscalar(r) else r
+        if VOX["on"]:
+            return self.box(loc, [q * 1.7 for q in r], m, 0, rot)
         n, k = 32, 20
         v = [(r[0] * math.sin(PI * i / k) * math.cos(2 * PI * j / n), r[1] * math.sin(PI * i / k) * math.sin(2 * PI * j / n), r[2] * math.cos(PI * i / k)) for i in range(k + 1) for j in range(n)]
         f = [(i * n + j, (i + 1) * n + j, (i + 1) * n + (j + 1) % n, i * n + (j + 1) % n) for i in range(k) for j in range(n)]
@@ -333,6 +359,12 @@ class Kit:
 
     def lathe(self, loc, prof, m="#999", rot=(0, 0, 0), n=40):
         """Тело вращения: prof — [(радиус, высота), …] снизу вверх (ваза, чашка, лампа, бутылка)"""
+        if VOX["on"]:                                               # ступенчатая башенка из блоков
+            z0, z1 = min(z for _, z in prof), max(z for _, z in prof); k = max(1, min(4, round((z1 - z0) / .14))); V, F = [], []
+            for i in range(k):
+                a, b = z0 + (z1 - z0) * i / k, z0 + (z1 - z0) * (i + 1) / k; q = max([r for r, z in prof if a - .03 <= z <= b + .03] or [np.interp((a + b) / 2, [z for _, z in prof], [r for r, _ in prof])]) * .88; j = len(V)
+                V += [(x * q, y * q, z) for x in (-1, 1) for y in (-1, 1) for z in (a, b)]; F += [tuple(j + t for t in f) for f in ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3))]
+            return self.put(mesh_obj("lathe", V, F, self._m(m), False, self.coll), loc, rot)
         v = [(max(r, 1e-4) * math.cos(2 * PI * j / n), max(r, 1e-4) * math.sin(2 * PI * j / n), z) for r, z in prof for j in range(n)]
         f = [(i * n + j, i * n + (j + 1) % n, (i + 1) * n + (j + 1) % n, (i + 1) * n + j) for i in range(len(prof) - 1) for j in range(n)]
         o = mesh_obj("lathe", v, f, self._m(m), True, self.coll)
@@ -344,6 +376,8 @@ class Kit:
         return self.lathe(loc, [(0, 0), (r - b, 0), (r, b), (r2, h - b), (r2 - b if r2 > b else r2, h), (0, h)], m, rot)
 
     def tube(self, pts, r, m="#999", sides=10):
+        if VOX["on"]:
+            sides = 4; r = [max(.02, q * 1.15) for q in r] if hasattr(r, "__len__") else max(.02, r * 1.15); pts = list(pts); pts = pts if len(pts) < 10 else pts[::max(1, len(pts) // 8)] + pts[-1:]
         v, f = tube(pts, r, sides)
         return self.put(mesh_obj("tube", v, f, self._m(m), True, self.coll))
 
@@ -353,6 +387,11 @@ class Kit:
 
     def blob(self, loc, r, m="#4a9a4a", seed=1, rough=.25, n=3):
         """Неровный шар: крона дерева, куст, камень, облако"""
+        if VOX["on"]:
+            r = (r, r, r) if np.isscalar(r) else r; rng = random.Random(seed)
+            for _ in range(2):
+                self.box([c + rng.uniform(-.4, .4) * q for c, q in zip(loc, r, strict=False)], [q * rng.uniform(.9, 1.3) for q in r], m, 0)
+            return self.box(loc, [q * 1.6 for q in r], m, 0)
         rng = random.Random(seed)
         ph = [(rng.uniform(1.5, 4), rng.uniform(0, 6), [rng.gauss(0, 1) for _ in range(3)]) for _ in range(8)]
         o = self.ball(loc, r, m)
@@ -860,6 +899,91 @@ class RobotHead:
             o.scale = (1, 1, .18 + 1.5 * op * (.45 + .55 * abs(math.sin(t * 23 + j * 1.9))) * (1 - .45 * x * x))
 
 
+class VoxHead:
+    """Голова-кубик: лицо собрано из крупных «пикселей», брови, веки и рот двигаются"""
+    def __init__(self, ch):
+        self.ch = ch; self.furry = False; q = .47 * ch.hs; self.r = np.array([q, q * (.94 if ch.kind == "human" else .88), q * (.98 if ch.kind == "human" else .86)])
+        self.ed = [unit([s * .5, -.9, .1]) for s in (-1, 1)]; self.re = .12 * ch.hs
+
+    def surf(self, d):
+        d = np.atleast_2d(d); return d / (np.abs(d) / self.r).max(1)[:, None]
+
+    def build(self):
+        ch = self.ch; sp = ch.spec; K = Kit(ch.coll, ch.head); a, b, c = self.r; u = self.u = a / 4; k = ch.kind; hum = k == "human"
+        sk = vox_mat(ch.skin, "skin" if hum else "fur"); K.box((0, 0, 0), (a * 2, b * 2, c * 2), sk, 0); y = -b - .012
+        white, pup = vox_mat("#ffffff", amp=.0), vox_mat(sp.get("eye_color") or ("#3a5fb0" if hum else "#2c7a4a" if k == "cat" else "#3a2418"), amp=.1); self.eye, self.pup, self.brow, self.lidm, self.mouth = [], [], [], [], []
+        if k == "robot":
+            K.box((0, -b, 0), (a * 1.7, .03, c * 1.5), vox_mat("#0c1018"), 0); white = vox_mat(sp.get("eye_color") or "#35d6ff", emit=3); pup = vox_mat("#0c1018")
+        ez = u * .5; self.ez = ez
+        for s in (-1, 1):
+            self.eye.append(K.box((s * u * 2, y, ez), (u * 1.9, .03, u * 1.5), white, 0)); self.pup.append(K.box((s * u * 1.6, y - .012, ez), (u * .95, .03, u * 1.5), pup, 0)); self.lidm.append(K.box((s * u * 2, y - .020, ez), (u * 1.94, .03, u * 1.54), sk if k != "robot" else vox_mat("#0c1018"), 0))
+            self.brow.append(K.box((s * u * 2, y - .026, ez + u * 1.35), (u * 1.9, .035, u * .5), vox_mat(sp.get("brow_color") or (dark(ch.hairc, .15) if hum else dark(ch.skin, .45))) if k != "robot" else white, 0))
+        self.my = y; self.mz = -u * 2.3
+        if k in ("cat", "dog", "bear", "bunny", "fox"):
+            dp = {"dog": .30, "fox": .34, "bear": .24}.get(k, .13) * ch.hs; mw = vox_mat(sp.get("belly") or light(ch.skin, .5), "fur"); K.box((0, -b - dp / 2, -u * 2.0), (u * 3.6, dp, u * 2.6), mw, 0)
+            K.box((0, -b - dp - .015, -u * 1.15), (u * 1.3, .05, u * .8), vox_mat(sp.get("nose") or ("#e87f8f" if k in ("cat", "bunny") else "#1c1518")), 0); self.my = -b - dp - .012; self.mz = -u * 2.35
+            inn = vox_mat("#f0a0a8" if k in ("cat", "bunny", "fox") else dark(ch.skin, .3)); er = vox_mat(sp.get("patch") or dark(ch.skin, .25), "fur") if k == "dog" else sk
+            for s in (-1, 1):
+                if k in ("cat", "fox"):
+                    for i, w in enumerate((2.6, 1.7, .8)):
+                        K.box((s * (a - u * 1.3), 0, c + u * (.45 + .9 * i)), (u * w, u * 1.4, u * .92), sk, 0)
+                    K.box((s * (a - u * 1.3), -u * .72, c + u * .75), (u * 1.2, .03, u * 1.2), inn, 0)
+                elif k == "bunny":
+                    K.box((s * u * 1.7, 0, c + u * 2.4), (u * 1.6, u, u * 4.8), sk, 0); K.box((s * u * 1.7, -u * .52, c + u * 2.3), (u * .8, .03, u * 3.8), inn, 0)
+                elif k == "dog":
+                    K.box((s * (a + u * .4), -u * .2, c * .35), (u * .9, u * 2.4, u * 4.2), er, 0)
+                else:
+                    K.box((s * (a - u * .6), 0, c + u * .7), (u * 2, u * 1.2, u * 1.8), sk, 0); K.box((s * (a - u * .6), -u * .62, c + u * .7), (u, .03, u), inn, 0)
+        elif hum:
+            K.box((0, -b - u * .3, -u * .75), (u * .95, u * .7, u * .95), vox_mat(dark(ch.skin, .10), "skin"), 0)
+            for s in (-1, 1):
+                K.box((s * a * 1.03, 0, 0), (u * .5, u * 1.1, u * 1.5), sk, 0)
+        dk = vox_mat("#5e2229" if k != "robot" else (sp.get("eye_color") or "#35d6ff"), emit=0 if k != "robot" else 3)
+        self.mouth = [K.box(((i - 2) * u * .72, self.my, self.mz), (u * .73, .03, u * .5), dk, 0) for i in range(5)]
+        if hum:
+            self.hair(K, sp.get("hair") or "short", vox_mat(ch.hairc, "fur", cell=.0625))
+            if "beard" in ch.acc or sp.get("beard") or "mustache" in ch.acc:
+                h = vox_mat(sp.get("beard_color") or ch.hairc, "fur"); K.box((0, -b - .03, -u * 1.55), (u * 4.4, .07, u * .7), h, 0)
+                if "beard" in ch.acc or sp.get("beard"):
+                    K.box((0, -b - .02, -c + u * .3), (a * 1.8, .09, u * 1.5), h, 0)
+                    for s in (-1, 1):
+                        K.box((s * (a - u * .4), -b - .02, -u * 1.9), (u * .9, .09, u * 3.6), h, 0)
+
+    def hair(self, K, st, m):
+        a, b, c = self.r; u = self.u
+        if st in ("bald", "none"):
+            return
+        if st == "mohawk":
+            return K.box((0, u * .3, c + u * .8), (u * 1.4, b * 2.1, u * 2.2), m, 0)
+        g = 1.06; low = {"long": -c - u * 3.2, "bob": -c * .9, "ponytail": -c * .2, "bun": -c * .2, "afro": -c * .5}.get(st, -c * .35); tp = {"afro": 3, "curly": 1.8, "spiky": 1.0}.get(st, .8)
+        if st != "grandpa":
+            K.box((0, 0, c + u * (tp - .5) / 2), (a * 2 * g, b * 2 * g, u * (tp + .5)), m, 0)
+            for x, w, h in ((-3.1, 1.9, 1.5), (-1.2, 1.9, 1.0), (.7, 1.9, 1.3), (2.6, 2.7, 1.7)):
+                K.box((x * u * .98, -b * g, c - u * h / 2), (u * w, u * .5, u * h), m, 0)
+        K.box((0, b * g - u * .1, (c + low) / 2), (a * 2 * g, u * (2.4 if st in ("long", "afro") else 1.4), c - low), m, 0)
+        for s in (-1, 1):
+            K.box((s * a * g, b * .35, (c + max(low, -c * .95)) / 2), (u * (1.6 if st == "afro" else .55), b * (1.7 if st in ("long", "bob", "afro") else 1.3), c - max(low, -c * .95)), m, 0)
+        if st == "ponytail":
+            K.box((0, b + u * 1.1, c * .5), (u * 1.8, u * 1.6, u * 1.8), m, 0); K.box((0, b + u * 1.6, -c * .5), (u * 1.5, u * 1.3, c * 1.7), m, 0)
+        if st == "bun":
+            K.box((0, u, c + u * 1.7), (u * 3, u * 3, u * 2.4), m, 0)
+        if st in ("spiky", "messy", "curly"):
+            q = random.Random(3)
+            for _ in range(9):
+                K.box((q.uniform(-.8, .8) * a, q.uniform(-.9, .8) * b, c + u * (tp + .2)), (u * 1.2, u * 1.2, u * q.uniform(1, 2.2 if st == "spiky" else 1.4)), m, 0)
+
+    def pose(self, st, t):
+        e = st["emo"]; u = self.u; gx = clamp(e["lx"] * .8 + st["lookx"] * .6 + st["gx"], -1, 1); gy = clamp(e["ly"] + st["looky"], -1, 1)
+        lid = clamp(max(e["lid"] * .85, st["blink"])); low = clamp(e["low"]); H = u * 1.5
+        for i, s in enumerate((-1, 1)):
+            self.pup[i].location.x = (s * 1.95 + gx * .45) * u; self.pup[i].location.z = self.ez + gy * u * .2; self.pup[i].scale = (clamp(e["pup"], .45, 1.25), 1, clamp(e["pup"] * 1.0, .5, 1.0))
+            o = self.lidm[i]; k = max(.001, lid); o.scale = (1, 1, k); o.location.z = self.ez + H * (1 - k) / 2 + u * .02; o.hide_render = lid < .06 or not self.ch.root
+            b = self.brow[i]; b.location.z = self.ez + u * (1.25 + e["browY"] * .022); b.rotation_euler = (0, math.radians(e["browA"] * .8) * -s, 0)
+        op = max(st["open"], e["rest"] * .8); wd = .75 + .25 * clamp(e["width"], .5, 1.4)
+        for j, o in enumerate(self.mouth):
+            x = (j - 2) / 2; o.location.x = x * 1.44 * u * wd; o.location.z = self.mz + u * (.42 * e["curve"] * (x * x - .5) - .3 * op); o.scale = (wd * 1.02, 1, (.5 + 2.3 * op * (1 - .6 * x * x)) * (1 - .2 * low))
+
+
 POSE_FRONT = {"facepalm": 1, "scared": .8, "cross": .9, "think": .9, "phone": .8, "hold": .85, "shy": .8}
 
 
@@ -881,7 +1005,11 @@ class Char:
         self.head = link(bpy.data.objects.new(name + "_h", None), coll); self.head.rotation_mode = "QUATERNION"
         self.head.parent = self.root
         self.parts, self.ext = [], []
-        self.skelet(); self.body()
+        self.skelet()
+        if VOX["on"]:
+            self.vox_body(); self.H = VoxHead(self); self.H.build(); self.vox_wear()
+            return
+        self.body()
         self.H = RobotHead(self) if self.kind == "robot" else Head(self)
         self.H.build()
         if self.kind == "human":
@@ -1118,6 +1246,76 @@ class Char:
                 self.bind(K.tube([p + w * .04, p + w * .085 + d * .07, p + w * .035 + d * .16], .024, a, 12), "ha" + n)
             f = J["ft" + n][0]
             self.bind(K.box(f + Vector((0, -.07, -.03)), (.20, .36, .13), a, bevel=.05), "ft" + n)
+
+    def vox_body(self):
+        """Тело из брусков: корпус, руки и ноги из двух частей"""
+        J, bw, L, sz, sp = self.J, self.bw, self.leg, self.shz, self.spec; K = Kit(self.coll); hum = self.kind == "human"
+        sk = vox_mat(self.skin, "skin" if hum else "fur"); an = not hum
+        top = vox_mat(sp["top"]) if sp.get("top") else (sk if an else vox_mat("#3f8fd0")); bot = vox_mat(sp["bottom"]) if sp.get("bottom") else (sk if an else vox_mat("#39406b"))
+        shoe = vox_mat(sp.get("shoes") or (self.skin if an and not sp.get("shoes") else "#4a4038"), "fur" if an else ""); w, d = self.shx * 2 * .80, .36 * bw; h = sz + .10 - L
+        self.bind(K.box((0, 0, L + h * .56), (w, d, h * .90), top, 0), "chest"); self.bind(K.box((0, 0, L + .06), (w * .98, d * .98, .24), bot, 0), "pelvis")
+        if an and (sp.get("belly") or self.kind != "robot") and not sp.get("top"):
+            self.bind(K.box((0, -d * .5, L + h * .50), (w * .62, .03, h * .66), vox_mat(sp.get("belly") or light(self.skin, .45), "fur"), 0), "chest")
+        if self.kind == "robot":
+            for i, c in enumerate(("#ff5a4d", "#ffd23f", "#4be38a")):
+                self.bind(K.box(((i - 1) * .12, -d * .52, L + h * .7), (.07, .04, .07), vox_mat(c, emit=2.5), 0), "chest")
+        self.bind(K.box((0, 0, sz + .10), (.24, .24, .16), sk, 0), "chest")
+        a_ = .24 * min(1.15, bw ** .5); l_ = self.hipx * 2 * .98
+        for s, n in ((-1, "L"), (1, "R")):
+            an_ = -s * 35.52                                          # руки в позе лепки разведены на .62 рад
+            for k, m, g in (("ua", top, 1.0), ("fa", sk, .97), ("ha", sk, .99)):
+                p, q = J[k + n]; e = .05 if k != "ha" else 0; ln = (q - p).length + e
+                self.bind(K.box((p + q) / 2, (a_ * g, a_ * g, ln), m, 0, rot=(0, an_, 0)), k + n)
+            for k, m, g in (("th", bot, 1.0), ("sh", bot, .97)):
+                p, q = J[k + n]; self.bind(K.box((p.x, 0, (p.z + q.z) / 2 + .02), (l_ * g, l_ * g, abs(p.z - q.z) + .06), m, 0), k + n)
+            f = J["ft" + n][0]; self.bind(K.box((f.x, -.05, .075), (l_ * 1.03, l_ * 1.3, .15), shoe, 0), "ft" + n)
+        for i in range(self.tail):
+            p, q = J[f"t{i}"]; g = {"fox": .17 + .05 * (i in (2, 3, 4)), "bunny": .22, "bear": .18}.get(self.kind, .11); tip = self.kind == "fox" and i >= self.tail - 2
+            o = K.box((p + q) / 2, (g, (q - p).length + .06, g), vox_mat("#fff4e6", "fur") if tip else sk, 0, rot=(math.degrees(math.atan2(q.z - p.z, q.y - p.y)), 0, 0)); self.bind(o, f"t{i}")
+
+    def vox_wear(self):
+        K = Kit(self.coll, self.head); B = Kit(self.coll); a, b, c = self.H.r; sp = self.spec; d = .36 * self.bw; w = self.shx * 1.6; L, sz = self.leg, self.shz; h = sz + .1 - L; u = a / 4
+
+        def m(n, q, **kw):
+            return vox_mat(sp.get(n) or q, **kw)
+        for x in self.acc:
+            if x in ("glasses", "sunglasses"):
+                f = m("glasses", "#1d1a22")
+                for s in (-1, 1):
+                    K.box((s * u * 2, -b - .035, u * .5), (u * 2.3, .03, u * 1.9), vox_mat("#0b0b10") if x == "sunglasses" else vox_mat("#cfe6f5", alpha=.35), 0); K.box((s * u * 2, -b - .045, u * 1.55), (u * 2.5, .035, u * .35), f, 0); K.box((s * (a + .012), -b * .45, u * 1.4), (.03, b * 1.15, u * .35), f, 0)
+                K.box((0, -b - .045, u * .9), (u * 1.6, .035, u * .35), f, 0)
+            elif x in ("cap", "beanie", "helmet"):
+                f = m("beanie" if x == "beanie" else "cap", "#d0433a"); K.box((0, 0, c * .92), (a * 2.16, b * 2.16, c * .52), f, 0)
+                if x == "cap":
+                    K.box((0, -b * 1.35, c * .70), (a * 1.7, b * .7, u * .4), f, 0)
+                if x == "beanie":
+                    K.box((0, 0, c * 1.30), (u * 1.4,) * 3, vox_mat("#ffffff"), 0); K.box((0, 0, c * .72), (a * 2.22, b * 2.22, u * .9), vox_mat(light(sp.get("beanie") or "#d0433a", .25)), 0)
+            elif x == "crown":
+                g = vox_mat("#ffc933", emit=.25); K.box((0, 0, c * 1.10), (a * 1.8, b * 1.8, u * .9), g, 0)
+                for i in range(-1, 2):
+                    for s in (-1, 1):
+                        K.box((i * a * .75, s * b * .8, c * 1.32), (u * .9, u * .7, u * 1.1), g, 0)
+            elif x == "headphones":
+                f = m("headphones", "#2b2f3a"); K.box((0, 0, c * 1.10), (a * 2.3, u, u * .7), f, 0)
+                for s in (-1, 1):
+                    K.box((s * a * 1.12, 0, c * .5), (u * .5, u, c * 1.3), f, 0); K.box((s * a * 1.14, 0, 0), (u * .9, u * 2.4, u * 2.6), vox_mat("#ff5a4d"), 0)
+            elif x == "bow":
+                f = m("bow", "#ff5a8a")
+                for s in (-1, 1):
+                    K.box((s * u * 1.2, -b * .4, c * 1.18), (u * 1.6, u, u * 1.8), f, 0)
+                K.box((0, -b * .42, c * 1.18), (u * .8, u * 1.1, u * .9), vox_mat(light(sp.get("bow") or "#ff5a8a", .3)), 0)
+            elif x == "scarf":
+                f = m("scarf", "#c8443c"); self.bind(B.box((0, 0, sz + .08), (w * .86, d * 1.35, .17), f, 0), "chest"); self.bind(B.box((w * .2, -d * .60, sz - .20), (.16, .05, .46), f, 0), "chest")
+            elif x == "tie":
+                self.bind(B.box((0, -d * .54, sz - .22), (.11, .04, .52), m("tie", "#c0392b"), 0), "chest")
+            elif x == "backpack":
+                self.bind(B.box((0, d * .5 + .13, L + h * .58), (w * .8, .26, h * .66), m("backpack", "#c0563c"), 0), "chest")
+            elif x == "apron":
+                self.bind(B.box((0, -d * .53, L + h * .42), (w * .84, .03, h * .70), m("apron", "#f4efe2"), 0), "chest")
+            elif x == "cape":
+                self.bind(B.box((0, d * .56, L + h * .28), (w * 1.1, .04, h * 1.45), m("cape", "#b3262e"), 0), "chest")
+            elif "acc_" + x in EXT:
+                EXT["acc_" + x](K, self)
 
     def bind(self, o, bone):
         g = o.vertex_groups.new(name=bone); g.add(range(len(o.data.vertices)), 1.0, "REPLACE")
@@ -1664,6 +1862,16 @@ def lamp(K, x, y, h=2.6, c="#ffe0a8", on=True):
 
 def tree(K, x, y, h=4.0, c="#4f9a48", seed=1, pine=False):
     b = mat("#6d4a33", .9, kind="stone", scale=2)
+    if VOX["on"]:
+        q = .5 * h / 4.4; rng = random.Random(seed); lf = [vox_mat(k, "grass", cell=.125) for k in (c, dark(c, .14), light(c, .08))]; K.box((x, y, h * .28), (q * .8, q * .8, h * .56), vox_mat("#6d4a33", "wood", cell=.125), 0); z0 = h * (.2 if pine else .46)
+        for i, w in enumerate((3, 2, 2, 1, 1) if pine else (2, 2, 1, 1)):
+            for a in range(-w, w + 1):
+                for d in range(-w, w + 1):
+                    if abs(a) == w and abs(d) == w and rng.random() < .6:
+                        continue
+                    if max(abs(a), abs(d)) == w or i in (0, 3, 4):
+                        K.box((x + a * q, y + d * q, z0 + (i + .5) * q * (1.25 if pine else 1)), (q, q, q * (1.25 if pine else 1)), lf[rng.randrange(3)], 0)
+        return
     if pine:
         K.cyl((x, y, 0), .13 * h / 4, h * .3, b)
         for i in range(5):
@@ -1688,6 +1896,14 @@ def leaves(K, loc, r, c, seed, n=900, size=.075):
 
 
 def grass(K, c="#5da548", y0=-6.5, y1=6, w=9, n=26000, h=.17, path=None):
+    if VOX["on"]:                                                    # редкие пучки травы крестиком
+        q = random.Random(4); m = vox_mat(c, "grass")
+        for _ in range(46):
+            x, y = round(q.uniform(-5, 5) * 2) / 2, round(q.uniform(-2, 5) * 2) / 2; hh = q.uniform(.14, .34)
+            for a in (45, -45):
+                for i in (-1, 0, 1) if a > 0 else (-1, 1):
+                    K.box((x + i * .07 * math.cos(math.radians(a)), y + i * .07 * math.sin(math.radians(a)), hh * (.5 if i else .62)), (.035, .035, hh * (1 if i else 1.24)), m, 0)
+        return
     rng = np.random.default_rng(2); x, y = rng.uniform(-w, w, n), rng.uniform(y0, y1, n)
     if path:
         k = np.abs(x - .5 * np.sin(y * .8)) > path; x, y = x[k], y[k]
@@ -1697,11 +1913,23 @@ def grass(K, c="#5da548", y0=-6.5, y1=6, w=9, n=26000, h=.17, path=None):
 
 
 def ground(K, c, kind="grass", rough=.95, c2=None, scale=1.0, bump=0):
+    if VOX["on"]:                                                    # поле из блоков двух-трёх оттенков, вдали ступеньки
+        ms = [vox_mat(q, "grass" if kind == "grass" else "stone", cell=.125, amp=.10) for q in (c, dark(c, .09), light(c, .06))]; rg = random.Random(7); K.box((0, 20, -.6), (90, 70, 1), ms[1], 0)
+        for a in range(-9, 10):
+            for b in range(-9, 14):
+                K.box((a, b, -.5 + (rg.choice((0, 0, .5)) if b > 9 else 0)), (1, 1, 1), ms[rg.randrange(3)], 0)
+        return
     K.quad((0, 20, -.005), 90, 70, mat(c, rough, kind=kind, c2=c2, scale=scale, bump=bump), rot=(0, 0, 0))
 
 
 def clouds(K, t, n=6, seed=1):
     rng = random.Random(seed); m = mat({"day": "#ffffff", "morning": "#fff0e0", "evening": "#ffb79a", "night": "#2a3560"}[t], 1, emit={"night": .02}.get(t, .35))
+    if VOX["on"]:
+        for _ in range(n):
+            x, y, z = round(rng.uniform(-12, 12)), rng.uniform(17, 26), rng.uniform(6.5, 13)
+            for a in range(3):
+                K.box((x + a * 1.2 - 1.2, y, z + .25 * (a == 1)), (rng.choice((2, 3)), 2, .7), m, 0)
+        return
     for i in range(n):
         x, y, z = rng.uniform(-12, 12), rng.uniform(17, 26), rng.uniform(6.5, 13)
         for j in range(5):
@@ -1710,6 +1938,10 @@ def clouds(K, t, n=6, seed=1):
 
 def hills(K, c1="#6fb255", c2="#5a9a56"):
     for x, y, r, h, c in ((-9, 20, 12, 3.4, c1), (8, 24, 14, 4.6, c2), (0, 30, 20, 6, mixc(c2, "#a8c8e0", .4))):
+        if VOX["on"]:
+            for i in range(int(h) + 1):
+                q = r * (1 - i / (h + 1.2)) * 1.7; K.box((x + (i % 2) * .5, y, i * 1.0 + .3), (q, 6 - i * .5, 1), vox_mat(c, "grass", cell=.25), 0)
+            continue
         K.ball((x, y, -.4), (r, 6, h), mat(c, 1, kind="grass", scale=.6))
 
 
@@ -2099,13 +2331,13 @@ def shoot_cam(c, focus):
     q = (tg - pos).to_track_quat("-Z", "Y") @ Quaternion((0, 0, 1), math.radians(-c.get("rot", 0)))
     cam.rotation_mode = "QUATERNION"; cam.rotation_quaternion = q
     cam.data.dof.focus_distance = max(.8, (Vector(focus) - pos).length) if focus is not None else D
-    cam.data.dof.aperture_fstop = {"close": .55, "medium": .8}.get(c.get("kind"), 1.5)
+    cam.data.dof.aperture_fstop = {"close": .55, "medium": .8}.get(c.get("kind"), 1.5) * (3.5 if VOX["on"] else 1)
     return cam
 
 
 def main(path):
     global FUR
-    plan = json.loads(Path(path).read_text(encoding="utf-8")); out = Path(plan["out"]); out.mkdir(parents=True, exist_ok=True)
+    plan = json.loads(Path(path).read_text(encoding="utf-8")); out = Path(plan["out"]); out.mkdir(parents=True, exist_ok=True); VOX["on"] = plan.get("look") == "voxel"
     g, eng = setup(plan); print("GPU:", g, "ENGINE:", eng, flush=True)
     FUR = float(plan.get("fur", 1.0 if g else .6))
     try:

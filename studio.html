@@ -162,7 +162,6 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite'];var c=
   <span id="setupMsg" class="muted" style="color:var(--warn);padding:8px 6px 0;font-size:12px"></span>
   <div class="sfoot">
     <button class="tbtn" onclick="cycleTheme()" title="Сменить цвета">🎨 Тема</button>
-    <button class="tbtn" onclick="location.href='/3d'" title="Объёмный 3D-офис (тяжелее по памяти)">🧊 3D-офис</button>
     <button class="tbtn" onclick="shutdownOffice()" title="Выключить офис">⏻ Выключить</button>
   </div>
 </aside>
@@ -197,7 +196,7 @@ async function route(){
   const navKey = h[0] === 'tools' ? 'tools' : h[0] === 'office' ? 'office' : 'ws';   // ch/… (каналы) — тоже «Цеха»
   document.querySelectorAll('.sidebar .nav[data-nav]').forEach(b => b.classList.toggle('sel', b.dataset.nav === navKey));
   if (!h[0] && S.first_run) return viewNew(true);
-  // список цехов — один, на главной; старый список студии остаётся только внутри 3D-офиса и для пустого офиса
+  // список цехов — один, на главной; старый список студии остаётся только для пустого офиса
   if (!h[0] && !document.body.classList.contains('embed') && (S.workshops.length || S.agents.length)) { location.replace('/'); return; }
   if (h[0] === 'ws' && h[1]) { CURWS = h[1]; if (h[2] === 'settings') return viewSettings(h[1]); if (h[2] === 'hero') return viewHero(h[1]); if (h[2] === 'voices') return viewVoices(h[1]); if (h[2] === 'style') return viewStyle(h[1]); if (h[2] === 'look') return viewLook(h[1]); if (h[2] === 'tune') { await viewWs(h[1]); history.replaceState(null, '', '#ws/' + h[1]); return tuneBox(h[1]); } return viewWs(h[1]); }
   if (h[0] === 'ch') return viewChannel(location.hash.slice(4));
@@ -1325,7 +1324,6 @@ function showDraft(d, missing){
 async function createWs(){
   const f = readForm(); const r = await post('/api/ws/create', f); toast(r.msg);
   if (!r.id) return;
-  if (parent !== window) parent.postMessage({ reload3d: true }, '*');
   if (hasVoice(f)) { go('ws/' + r.id + '/voices'); setTimeout(() => toast('🎧 В цехе есть озвучка — выбери голоса персонажам (можно подключить ElevenLabs или OpenAI)'), 600); }
   else go('ws/' + r.id);
 }
@@ -1415,7 +1413,7 @@ async function viewOffice(){
         <button class="btn" onclick="restartOffice()" title="Перезапустить офис — окно и сервер поднимутся заново, агенты продолжат работу">🔄 Перезапустить офис</button>
       </div></div>
     ${d.self ? `<h3>Раздать офис другим людям</h3>
-    <div class="card"><p class="muted" style="margin-top:0">Собирается чистая копия: код, 3D-офис, студия, шаблоны цехов и агентов, склад (библиотека специалистов, навыки).
+    <div class="card"><p class="muted" style="margin-top:0">Собирается чистая копия: код, студия, шаблоны цехов и агентов, склад (библиотека специалистов, навыки).
       <b>Без</b> твоих паролей, сессий, ботов, роликов, баз и настроек каналов — перед упаковкой каждый файл проверяется на ключи.
       Новый владелец при первом запуске проходит мастер и собирает свои цеха.</p>
       <label>Что нового (для получателей)</label><textarea id="dNotes" style="min-height:60px" placeholder="Например: новый цех «Мультстудия», загрузка своих видео"></textarea>

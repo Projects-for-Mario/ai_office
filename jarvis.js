@@ -35,7 +35,6 @@
   .m{max-width:92%;padding:9px 12px;border-radius:14px;overflow-wrap:anywhere}
   .me{align-self:flex-end;background:var(--ac);color:var(--on);border-bottom-right-radius:5px}
   .he{align-self:flex-start;background:var(--p2);border:1px solid var(--ln);border-bottom-left-radius:5px}
-  .left{--p:#1a1626;--p2:#262036;--ln:#3a3553;--tx:#ECEAF3;--mu:#a29cb8;--ac:#8b5cf6;--ac2:#a78bfa;--on:#fff;color:var(--tx)} .left .fab,.left .box{right:auto;left:18px}
   .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(64px,1fr));gap:6px;margin-top:8px}
   .cd{background:var(--p);border:1px solid var(--ln);border-radius:10px;padding:6px 8px;font-size:11.5px;color:var(--mu)} .cd b{display:block;font-size:17px;color:var(--tx);white-space:nowrap}
   .sh{margin-top:8px;font-size:13px;border-top:1px solid var(--ln);padding-top:4px} .sh div{padding:3px 0}
@@ -60,7 +59,6 @@
     <div class="log"></div><div class="chips"></div>
     <form class="ft"><input placeholder="Скажи или напиши…" autocomplete="off" maxlength="2000"><button type="submit" class="ic" title="Отправить">➤</button><button type="button" class="ic mic" title="Говорить">🎤</button></form>
   </section>`;
-  if (location.pathname.startsWith('/3d') || location.pathname.startsWith('/office3d')) { const w = document.createElement('div'); w.className = 'left'; w.append(...root.querySelectorAll('.fab,.box')); root.append(w); }   // справа внизу там карточка цеха
   const q = s => root.querySelector(s);
   const box = q('.box'), fab = q('.fab'), inp = q('.ft input'), logEl = q('.log');
 
@@ -76,7 +74,6 @@
   }
   function add(m){ log.push(m); log = log.slice(-30); try { sessionStorage.setItem('jrv_log', JSON.stringify(log)); } catch { /* переполнено */ } draw(); }
   function goTo(url){
-    if (window.openPanel && url.startsWith('/studio')) return window.openPanel(url.replace('/studio', '/studio?embed=1'));   // в 3D-офисе — в боковой панели
     const u = new URL(url, location.href);
     if (u.pathname === location.pathname){ if (u.hash !== location.hash) { location.hash = u.hash || (u.pathname === '/' ? '#shops' : ''); } return; }
     location.href = url;

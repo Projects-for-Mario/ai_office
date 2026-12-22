@@ -18,7 +18,6 @@ body{margin:0;background:var(--wall2);color:var(--text);font-family:Rubik,system
 .pix{font-family:"Press Start 2P",monospace;letter-spacing:.5px}
 header{display:flex;align-items:center;gap:14px;padding:14px 22px;background:var(--wall);border-bottom:6px solid #1a1b2b;
   position:sticky;top:0;z-index:5;flex-wrap:wrap}
-.sign{background:#5b3cf5;color:#fff;padding:10px 14px;border:4px solid #fff;box-shadow:4px 4px 0 #000;font-size:14px}
 .logo{display:flex;align-items:center;gap:9px;font-weight:800;font-size:18px;color:#fff;letter-spacing:.2px}
 .logo .mark{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:linear-gradient(135deg,var(--lacc,#8b5cf6),var(--lacc2,#a78bfa));color:#fff;font-size:15px;flex:none}
 .clock{font-size:12px;color:var(--glow)}
@@ -34,127 +33,15 @@ header{display:flex;align-items:center;gap:14px;padding:14px 22px;background:var
 .ig:hover{color:var(--glow)}
 select.btn{padding:7px 8px}
 header{padding:7px 16px;gap:12px;border-bottom-width:4px}
-.sign{font-size:12px;padding:7px 10px}
 header .btn,header select.btn{padding:5px 9px;font-size:13px;box-shadow:2px 2px 0 var(--ink)}
 :root{--wallc:#4b4e5f;--walld:#363846;--glass:#9fd8f5}
 body{overflow-x:hidden}
-#stage{padding:10px 0 0;display:flex;justify-content:center}
-#office{width:1900px;height:900px;display:grid;grid-template-rows:296px 136px 1fr;gap:8px;padding:10px;
-  background:var(--wallc);border-radius:4px;box-shadow:0 0 0 3px #22232e,0 14px 40px #0008;position:relative}
-.wing{display:flex;gap:8px;min-height:0}
-/* ---- комната */
-.room{position:relative;flex:3 1 0;min-width:0;display:flex;flex-direction:column;background:#ccc}
-.room .fl{position:relative;flex:1;overflow:hidden;box-shadow:inset 0 0 0 1px #0003,inset 0 12px 22px -8px #0006,inset 0 -6px 14px -8px #0005}
-.f-parquet{background:repeating-linear-gradient(90deg,#c9965f 0 26px,#be8b55 26px 27px),#c9965f}
-.f-parquet2{background:repeating-linear-gradient(0deg,#d8ad78 0 18px,#cfa26c 18px 19px),#d8ad78}
-.f-carpet{background:repeating-linear-gradient(0deg,#ffffff0a 0 1px,transparent 1px 30px),repeating-linear-gradient(90deg,#ffffff0a 0 1px,transparent 1px 30px),#6b7a8f}
-.f-carpet2{background:repeating-linear-gradient(0deg,#ffffff0a 0 1px,transparent 1px 30px),repeating-linear-gradient(90deg,#ffffff0a 0 1px,transparent 1px 30px),#5f8a7e}
-.f-carpet3{background:repeating-linear-gradient(45deg,#ffffff07 0 6px,transparent 6px 12px),#8a6f8f}
-.f-studio{background:repeating-linear-gradient(90deg,#33343d 0 40px,#2e2f37 40px 41px),#33343d}
-.f-tile{background:conic-gradient(#e9e6df 25%,#dcd8cf 0 50%,#e9e6df 0 75%,#dcd8cf 0) 0 0/36px 36px}
-.f-tile2{background:conic-gradient(#d7e3ea 25%,#c7d6df 0 50%,#d7e3ea 0 75%,#c7d6df 0) 0 0/22px 22px}
-.f-open{background:repeating-linear-gradient(90deg,#d9b382 0 30px,#cfa877 30px 31px),#d9b382}
-/* табличка на двери */
-.plate{position:absolute;left:10px;top:8px;z-index:6;display:flex;align-items:center;gap:6px;padding:4px 9px 4px 7px;
-  background:#22232e;color:#fff;font:700 11px Rubik,sans-serif;letter-spacing:.6px;border-radius:3px;
-  border-left:5px solid var(--c,#888);box-shadow:0 2px 0 #0006;white-space:nowrap}
-.plate .lv{font-weight:500;color:#bfc3d9;letter-spacing:0}
-.lamp{width:9px;height:9px;border-radius:50%;border:1px solid #000;flex:none}
-.lamp.busy{background:var(--ok);box-shadow:0 0 8px var(--ok);animation:blink 1.4s infinite}
-.lamp.idle{background:var(--idle)} .lamp.off{background:var(--off)} .lamp.error{background:var(--err);animation:blink .5s infinite}
+
 @keyframes blink{50%{opacity:.35}}
-/* окна в наружной стене и двери в коридор */
-.win{position:absolute;top:-10px;height:10px;background:linear-gradient(90deg,var(--glass),#d8f1ff 50%,var(--glass));
-  box-shadow:inset 0 0 0 2px #6a8ea3;z-index:3}
-.win.b{top:auto;bottom:-10px}
-.door{position:absolute;width:54px;height:8px;left:calc(50% - 27px);z-index:3;background:#d8d4cb}
-.door.d{bottom:-8px}.door.u{top:-8px}
-.door::after{content:"";position:absolute;left:0;width:52px;height:52px;border:2px dashed #0002;border-radius:0 0 52px 0;
-  border-left:0;border-top:0;pointer-events:none}
-.door.d::after{bottom:8px;transform:scaleY(-1);transform-origin:bottom}
-.door.u::after{top:8px}
-/* мебель (вид сверху) */
-.dec{position:absolute;pointer-events:none}
-.plant{width:34px;height:34px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#7ed36f 0 22%,transparent 23%),
-  radial-gradient(circle at 68% 40%,#5fbf55 0 24%,transparent 25%),radial-gradient(circle at 45% 70%,#4aa845 0 26%,transparent 27%),
-  radial-gradient(circle,#3c8a3a 0 58%,#8b5a3c 59% 70%,#6d4430 71%);filter:drop-shadow(0 3px 2px #0005)}
-.shelf{height:22px;background:repeating-linear-gradient(90deg,#c0392b 0 7px,#2980b9 7px 13px,#f1c40f 13px 18px,#27ae60 18px 25px,#8e44ad 25px 30px,#ecf0f1 30px 34px);
-  border:3px solid #6b4426;box-shadow:0 3px 0 #0004}
-.wboard{height:12px;background:#fff;border:3px solid #9aa3ad;box-shadow:0 3px 0 #0003}
-.wboard::after{content:"";position:absolute;left:6px;right:30%;top:3px;height:2px;background:#e74c3c;box-shadow:12px 0 0 #3498db}
-.cab{width:46px;height:28px;background:repeating-linear-gradient(90deg,#95a5a6 0 14px,#7f8c8d 14px 15px);border:2px solid #57606a;box-shadow:0 3px 0 #0004}
-.safe{width:34px;height:34px;background:#57606f;border:3px solid #2f3542;border-radius:3px;box-shadow:inset 0 0 0 5px #6c7a89}
-.safe::after{content:"";position:absolute;left:10px;top:10px;width:8px;height:8px;border-radius:50%;background:#f1c40f}
-.rug{border-radius:8px;background:repeating-linear-gradient(90deg,#8e3b46 0 6px,#a8474f 6px 12px);border:4px solid #d8b26e;opacity:.85}
-.sofa{width:90px;height:34px;background:#3d5a80;border-radius:10px;box-shadow:inset 0 10px 0 #2c4466,0 3px 0 #0005}
-.ctable{border-radius:50%;background:radial-gradient(#b5835a,#9c6b44);border:3px solid #6b4426;box-shadow:0 4px 0 #0004}
-.rack{width:34px;height:60px;background:#1e2128;border:3px solid #0c0d10;
-  background-image:repeating-linear-gradient(0deg,transparent 0 8px,#000 8px 9px)}
-.rack::before{content:"";position:absolute;left:4px;top:3px;width:4px;height:4px;background:#2ecc71;box-shadow:0 9px #2ecc71,0 18px #f1c40f,0 27px #2ecc71,0 36px #2ecc71,0 45px #e74c3c;animation:blink 1s infinite}
-.printer{width:42px;height:30px;background:#dfe4ea;border:3px solid #a4b0be;border-radius:3px;box-shadow:inset 0 -8px 0 #ced6e0,0 3px 0 #0004}
-.cooler{width:24px;height:24px;border-radius:50%;background:radial-gradient(#d6f0ff 0 45%,#74b9ff 46% 70%,#dfe6e9 71%);border:2px solid #636e72}
-.green{background:#27ae60;box-shadow:inset 0 -14px 20px #1e8449}
-.camera{width:22px;height:16px;background:#111;border-radius:3px;box-shadow:16px 0 0 -3px #333}
-.tripod{width:40px;height:40px;border-radius:50%;border:2px dashed #888}
-.softbox{width:30px;height:30px;background:radial-gradient(#fff 0 40%,#ffeaa7 70%,#636e72 72%);border-radius:4px;box-shadow:0 0 22px #ffeaa799}
-.counter{height:24px;background:linear-gradient(#b2bec3,#a0aab0);border:3px solid #636e72}
-.coffee{width:18px;height:18px;background:#2d3436;border-radius:3px;box-shadow:inset 0 -6px 0 #b2bec3}
-.fridge{width:30px;height:30px;background:#f5f6fa;border:3px solid #a4b0be}
-.wcstall{width:40px;height:44px;border:3px solid #7f8c8d;background:#ecf0f1}
-.wcstall::after{content:"";position:absolute;left:9px;top:6px;width:16px;height:22px;border-radius:50% 50% 45% 45%;background:#fff;border:2px solid #b2bec3}
-.sink{width:22px;height:16px;border-radius:0 0 10px 10px;background:#dfe6e9;border:2px solid #95a5a6}
-.glassdoor{width:100%;height:100%;background:linear-gradient(90deg,#9fd8f566,#d8f1ff99,#9fd8f566);border-left:3px solid #6a8ea3;border-right:3px solid #6a8ea3}
-/* ---- рабочее место: стул, сотрудник, стол с монитором, табличка */
-.desks{position:absolute;left:0;right:0;bottom:6px;display:flex;justify-content:space-evenly;align-items:flex-end;padding:0 6px;z-index:4}
-.desk{position:relative;flex:1 1 0;max-width:120px;min-width:0;height:142px;cursor:pointer}
-.desk .chair{position:absolute;top:8px;left:50%;width:38px;height:34px;margin-left:-19px;background:#2d3142;border-radius:10px 10px 6px 6px;
-  box-shadow:0 0 0 3px #1e2130 inset;transition:transform .5s}
-.desk .sprite{position:absolute;top:4px;left:50%;width:46px;height:46px;margin-left:-23px;image-rendering:pixelated;z-index:1;transition:filter .3s}
-.desk .table{position:absolute;top:44px;left:6%;width:88%;height:34px;background:linear-gradient(#b98552,#a4723f);
-  border:2px solid #5e3b1e;border-radius:3px;box-shadow:0 5px 0 #7a4c25,0 9px 8px #0004;z-index:2}
-.desk .monitor{position:absolute;top:2px;left:50%;width:34px;height:9px;margin-left:-17px;background:#22252e;border-radius:2px;
-  box-shadow:0 2px 0 #111}
-.desk .monitor::after{content:"";position:absolute;left:14px;top:9px;width:6px;height:5px;background:#333}
-.desk .kb{position:absolute;top:16px;left:50%;width:26px;height:7px;margin-left:-13px;background:#dfe4ea;border-radius:2px;opacity:.9}
-.desk .mug{position:absolute;top:14px;right:8px;width:9px;height:9px;border-radius:50%;background:#e17055;box-shadow:inset 0 0 0 2px #fff}
-.desk .papers{position:absolute;top:10px;left:7px;width:14px;height:17px;background:#fff;transform:rotate(-8deg);box-shadow:2px 2px 0 #ddd}
-.desk .name{position:absolute;top:88px;left:0;right:0;text-align:center;font:600 11px/1.15 Rubik,sans-serif;color:#fff;
-  background:#1d1f2bdd;padding:3px 4px;border-radius:3px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-.desk .sub{position:absolute;top:118px;left:-4px;right:-4px;text-align:center;font:10px Rubik,sans-serif;color:#1d1f2b;
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:#ffffffb8;border-radius:3px;padding:1px 3px}
-.f-carpet .desk .sub,.f-carpet2 .desk .sub,.f-carpet3 .desk .sub,.f-studio .desk .sub{background:#ffffffcc}
-.desk.active .name{background:#1f9e57}
-.desk.active .monitor{box-shadow:0 2px 0 #111,0 -6px 14px #7ef9ffcc}
-.desk.active .sprite{animation:type .5s infinite alternate;filter:drop-shadow(0 4px 8px #7ef9ff88)}
 @keyframes type{to{transform:translateY(-2px)}}
-.desk.sleep .sprite{filter:grayscale(.35) brightness(.9);animation:breathe 2.6s infinite ease-in-out}
 @keyframes breathe{50%{transform:translateY(1.5px)}}
-.desk.away .sprite{visibility:hidden}
-.desk.away .chair{transform:translateY(-6px) rotate(-16deg)}
-.desk.away .name::after{content:" " attr(data-away)}
-.desk .zz{position:absolute;top:0;right:10px;font:700 11px Rubik,sans-serif;color:#fff;opacity:0;text-shadow:0 1px 2px #000;z-index:3}
-.desk.sleep .zz{animation:zz 2.4s infinite}
-.desk.away .zz{opacity:0!important;animation:none!important}
 @keyframes zz{0%{transform:translateY(6px);opacity:0}50%{opacity:1}100%{transform:translateY(-8px);opacity:0}}
-.desk:hover .name{outline:2px solid #fff}
-.desk .bubble{position:absolute;top:-14px;left:50%;transform:translateX(-50%);background:#fff;color:#000;border:2px solid #000;
-  font:700 11px Rubik,sans-serif;padding:1px 6px;border-radius:8px;white-space:nowrap;z-index:5}
-.desk.plus .add{position:absolute;top:8px;left:50%;margin-left:-19px;width:38px;height:38px;border:3px dashed #fff;border-radius:50%;
-  color:#fff;font:700 24px/31px Rubik;text-align:center;z-index:1}
-/* ---- производственные цеха */
-.hall{flex:1 1 0}
-.hall .fl{flex:1;height:auto}
-.hall .panel{flex:none}
-.hall .desks{zoom:1.14}
-.hall .desks{bottom:10px}
-.hall .desk{max-width:132px}
-.hall .plate{font-size:12px;top:10px}
-.hall .plate a{color:#a8d8ff;font-weight:500;text-decoration:none;letter-spacing:0}
-.hall .state{position:absolute;right:10px;top:10px;z-index:6;font:600 11px Rubik;background:#22232ecc;color:#fff;padding:4px 8px;border-radius:3px}
-.offline{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#05060acc;
-  font:700 14px Rubik;letter-spacing:2px;color:#fff;z-index:7;pointer-events:none}
 .alert{position:absolute;top:40px;right:10px;background:var(--err);color:#fff;font:700 11px Rubik;padding:5px 8px;border:2px solid #000;z-index:7;animation:blink .8s infinite}
-.panel{background:#262838;border-top:3px solid #191a24;display:flex;flex-direction:column;flex:1;min-height:0}
 .stats{display:grid;grid-template-columns:repeat(4,1fr)}
 .stat{padding:5px 10px;border-right:2px solid #191a24;background:#2f3247}
 .stat:last-child{border-right:0}
@@ -162,35 +49,8 @@ body{overflow-x:hidden}
 .stat .l{font-size:11px;color:var(--muted);margin-top:1px}
 .activity{padding:5px 10px;font-size:12px;color:#d6d4ff;border-top:2px solid #191a24;height:42px;overflow:hidden}
 .activity time{color:var(--glow);margin-right:8px}
-.actions{display:flex;gap:6px;flex-wrap:wrap;padding:6px 10px;border-top:2px solid #191a24}
-.actions .btn,.actions select.btn{padding:4px 8px;font-size:12px;box-shadow:2px 2px 0 var(--ink);border-width:2px}
-.err-list{color:#ffb3b3;font-size:11px;margin:2px 0 0;padding-left:18px}
 /* ---- коридор: кухня, туалет, проход, школа, вход */
-#campus{display:flex;gap:8px;min-height:0;position:relative}
-#campus .zonebox{position:relative;overflow:hidden;box-shadow:inset 0 0 0 1px #0003,inset 0 8px 16px -8px #0006}
-#campus .z-kitchen{flex:0 0 300px}
-#campus .z-wc{flex:0 0 118px}
-#campus .z-hall{flex:1;overflow:visible}
-#campus .z-school{flex:0 0 420px}
-#campus .z-entry{flex:0 0 62px}
-.board{position:absolute;left:50%;top:10px;transform:translateX(-50%);max-width:70%;background:#101418;color:#ffbe3d;
-  font:600 12px/22px ui-monospace,Consolas,monospace;padding:0 12px;border:3px solid #444;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:3;
-  text-shadow:0 0 6px #ff9f1a}
-.ticker{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);background:#22232ecc;color:#fff;font:12px Rubik;padding:4px 12px;
-  border-radius:12px;white-space:nowrap;max-width:94%;overflow:hidden;text-overflow:ellipsis;z-index:3}
-.chalk{position:absolute;left:12px;right:12px;top:8px;height:26px;background:#24452f;border:3px solid #8d6e63;color:#e8f5e9;
-  font:600 11px/20px Rubik;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 8px}
-.school{position:absolute;left:8px;right:8px;bottom:8px;display:flex;gap:5px;align-items:center;z-index:6}
-.school select{flex:1;min-width:0;font-size:11px;padding:3px 4px;border-width:2px;box-shadow:none}
-.school .btn{font-size:11px;padding:4px 8px;border-width:2px;box-shadow:2px 2px 0 var(--ink);white-space:nowrap}
-.sdesk{position:absolute;width:36px;height:16px;background:#b98552;border:2px solid #5e3b1e;border-radius:2px}
-#walkers{position:absolute;inset:0;pointer-events:none;z-index:8}
-.walker{position:absolute;width:34px;height:40px;margin-left:-17px;transition:left 3s linear,top 3s linear}
-.walker .sprite{width:34px;height:34px;margin:0;animation:walk .32s infinite alternate}
-.walker .tag{position:absolute;top:-14px;left:50%;transform:translateX(-50%);font-size:13px}
-.walker.still .sprite{animation:none}
 @keyframes walk{to{transform:translateY(-3px) rotate(5deg)}}
-.zlabel{position:absolute;left:8px;top:6px;font:700 10px Rubik;letter-spacing:.6px;color:#2d3436;background:#ffffffcc;padding:2px 6px;border-radius:3px;z-index:4}
 
 /* панели */
 .drawer{position:fixed;top:0;right:0;width:min(640px,100%);height:100vh;background:#1f2033;border-left:6px solid #000;
@@ -262,22 +122,17 @@ var P={purple:['#0e0c15','#15121d','#1a1626','#211c30','#2c2740','#ECEAF3','#9a9
     <option value="minimized">🗕 Окна агентов: свёрнуты</option>
     <option value="normal">🗔 Окна агентов: открыты</option>
   </select>
-  <a class="btn to3d" href="/" style="text-decoration:none">🧊 3D</a>
   <button class="btn" onclick="openHire()">➕ Нанять агента</button>
   <button class="btn" onclick="restartOfficeTop()" title="Перезапустить офис (агенты продолжат работать)">↻</button>
   <button class="btn stop" onclick="shutdown()" title="Выключить офис">⏻</button>
 </header>
 <style>
-  body.embed #stage, body.embed .to3d { display:none !important; }
-  /* внутри 3D панель уже узкая — карточки открываются на всю её ширину, без «окна в окне» */
+  /* внутри студии панель уже узкая — карточки открываются на всю её ширину, без «окна в окне» */
   body.embed .drawer { width:100% !important; border-left:0; }
   body.embed .modal { padding:0; background:var(--e-card); }
   body.embed .modal .card { max-width:none !important; width:100%; min-height:100vh; border-radius:0; margin:0; }
   #launch { display:none; padding:14px; gap:12px; flex-wrap:wrap; }
   body.embed #launch { display:flex; }
-  #launch .lc { background:#fff; border-radius:12px; padding:12px; min-width:230px; flex:1; box-shadow:0 2px 6px #0002; color:#1e1e2a; }
-  #launch .lc b { display:block; margin-bottom:8px; }
-  #launch .lc button { margin:3px 4px 3px 0; }
 
   /* ===== Тёмная тема офиса для управления старыми каналами (встроенный пульт) ===== */
   body.embed { background:var(--e-bg); color:var(--e-ink); font-family:"Segoe UI",system-ui,sans-serif; }
@@ -291,7 +146,6 @@ var P={purple:['#0e0c15','#15121d','#1a1626','#211c30','#2c2740','#ECEAF3','#9a9
   body.embed .tab { font:600 13px "Segoe UI",system-ui,sans-serif; padding:8px 13px; border:0 !important; border-radius:10px; background:var(--e-card2); color:#cfc9ee; box-shadow:none; }
   body.embed .tab.on { background:var(--lacc, #6c5ce7); color:#fff; }
   body.embed .log { font:12px/1.55 ui-monospace,Consolas,monospace; color:#c7e7d8; background:var(--e-inp); border:1px solid var(--e-line) !important; border-radius:12px; padding:12px; }
-  body.embed .panel { background:var(--e-card); border-top:1px solid var(--e-line); }
   body.embed .card { background:var(--e-card); border:1px solid var(--e-line); border-radius:14px; color:var(--e-ink); box-shadow:none; }
   body.embed .btn { border:0 !important; border-radius:10px; background:var(--e-card2); color:var(--e-ink); box-shadow:none !important; font:700 13px "Segoe UI",system-ui,sans-serif; padding:8px 13px; }
   body.embed .btn:active { transform:none; }
@@ -369,7 +223,7 @@ var P={purple:['#0e0c15','#15121d','#1a1626','#211c30','#2c2740','#ECEAF3','#9a9
   .oprop { background:#2c2717; border:1px solid #fdcb6e66; border-radius:14px; padding:12px 14px; margin-top:12px; }
 </style>
 <div id="launch"></div>
-<main id="stage"><div id="office"><div class="wing" id="wingTop"></div><section id="campus"></section><div class="wing" id="wingBottom"></div></div></main>
+
 
 <aside class="drawer" id="drawer">
   <div class="drawer-head"><b id="dtitle" class="pix" style="font-size:12px"></b><div class="spacer"></div>
@@ -419,7 +273,7 @@ var P={purple:['#0e0c15','#15121d','#1a1626','#211c30','#2c2740','#ECEAF3','#9a9
 <div class="toast" id="toast"></div>
 
 <script>
-// 2D-офис выключен: эта страница — только «пульт» внутри 3D-офиса (/classic?embed=1#go=…)
+// Эта страница — только «пульт» внутри студии (/classic?embed=1#go=…)
 const EMBED = new URLSearchParams(location.search).has('embed');
 if (!EMBED) location.replace('/');
 document.body.classList.toggle('embed', EMBED);
@@ -521,14 +375,6 @@ function sprite(i){
   return `<svg class="sprite" viewBox="0 0 16 16" shape-rendering="crispEdges">${r}</svg>`;
 }
 
-const DEPTS = [
-  {key:'lead', floor:'f-parquet', name:'РУКОВОДСТВО', color:'#b2bec3', staff:[['director','Директор',0],['deputy','Зам директора',4],['secretary','Секретарь',5]]},
-  {key:'ops', floor:'f-carpet', name:'ОПЕРАЦИОННЫЙ ОТДЕЛ', color:'#0984e3', staff:[['manager','Менеджер агентов',1],['guard','Охранник',8],['cleaner','Уборщик',7]]},
-  {key:'fin', floor:'f-carpet2', name:'ФИНАНСЫ И ПРАВО', color:'#00b894', staff:[['accountant','Бухгалтер',3],['lawyer','Юрист',6]]},
-  {key:'hr', floor:'f-parquet2', name:'ОТДЕЛ КАДРОВ', color:'#e17055', staff:[['hr','HR-менеджер',10]]},
-  {key:'dev', floor:'f-carpet3', name:'ОТДЕЛ РАЗВИТИЯ (ИИ)', color:'#a29bfe', brain:true, staff:[['brain','Исследователь',9],['brain','Сценарист',11],['brain','Наставник',2]]},
-  {key:'studio', floor:'f-studio', name:'ВИДЕОСТУДИЯ', color:'#d63031', studio:true, staff:[['studio','Режиссёр',0],['studio','Монтажёр',8],['studio','Диктор',4]]},
-];
 const STAFF_INFO = {
   director:['Директор','Каждое утро (8:00) — сводка по всем отделам. В Telegram, если бот подключён.','director'],
   deputy:['Зам директора','Вечером (21:30) — итоги дня и готовность на завтра.','deputy'],
@@ -541,118 +387,6 @@ const STAFF_INFO = {
   studio:['Видеостудия','Делает ИИ-ролики с нуля: сценарий → озвучка → кадры со стока → монтаж в Remotion → в «мои_ролики» канала.',null],
   cleaner:['Уборщик','Раз в 6 часов убирает временные файлы агентов (рабочие и старые превью). Готовые ролики, TikTok-папку и базы не трогает.','cleaner'],
 };
-// ---- план здания: комнаты отделов (верхнее крыло), коридор, цеха агентов (нижнее крыло)
-const DECOR = {
-  lead:  `<i class="dec rug" style="left:7%;right:7%;top:62px;height:150px"></i><i class="dec shelf" style="right:10px;top:4px;width:96px"></i>
-          <i class="dec plant" style="left:10px;top:40px"></i><i class="dec plant" style="right:10px;top:40px"></i>`,
-  ops:   `<i class="dec wboard" style="right:10px;top:4px;width:110px"></i><i class="dec cab" style="left:12px;top:44px"></i>
-          <i class="dec plant" style="right:12px;top:40px"></i><i class="dec cooler" style="left:68px;top:48px"></i>`,
-  fin:   `<i class="dec safe" style="right:14px;top:40px"></i><i class="dec cab" style="left:12px;top:44px"></i>
-          <i class="dec shelf" style="right:60px;top:4px;width:70px"></i><i class="dec plant" style="left:66px;top:40px"></i>`,
-  hr:    `<i class="dec sofa" style="right:12px;top:40px"></i><i class="dec plant" style="left:12px;top:40px"></i>
-          <i class="dec shelf" style="right:12px;top:4px;width:70px"></i>`,
-  dev:   `<i class="dec wboard" style="left:30%;right:10px;top:4px"></i><i class="dec ctable" style="left:50%;top:44px;width:64px;height:40px;margin-left:-32px"></i>
-          <i class="dec plant" style="left:10px;top:40px"></i><i class="dec plant" style="right:10px;top:40px"></i>`,
-  studio:`<i class="dec green" style="left:40%;right:8px;top:0;height:22px"></i><i class="dec softbox" style="right:10px;top:34px"></i>
-          <i class="dec softbox" style="left:12px;top:40px"></i><i class="dec tripod" style="left:50%;top:44px;margin-left:-20px"></i>
-          <i class="dec camera" style="left:50%;top:56px;margin-left:-14px"></i>`,
-  roles: `<i class="dec printer" style="right:12px;top:40px"></i><i class="dec plant" style="left:12px;top:40px"></i>
-          <i class="dec wboard" style="right:12px;top:4px;width:80px"></i>`,
-};
-const STUDIO_SUB = ['сценарий','монтаж','озвучка'], BRAIN_SUB = ['ищет тренды','пишет идеи','база знаний'];
-function deskHTML(o){
-  const prop = ['<i class="papers"></i>','<i class="mug"></i>',''][(o.i||0)%3];
-  const life = o.life ? ` data-life="${esc(o.life)}" data-ci="${o.ci}" data-busy="${o.busy?1:0}"` : '';
-  return `<div class="desk ${o.cls||''}"${life} onclick="${o.click}" title="${esc(o.title||'')}">
-    <div class="chair"></div>${o.empty ? '' : sprite(o.ci)}${o.add||''}
-    <div class="table"><div class="monitor"></div><i class="kb"></i>${prop}</div>
-    <div class="name">${esc(o.name)}</div>${o.sub ? `<div class="sub">${esc(o.sub)}</div>` : ''}${o.badge||''}<div class="zz">z z</div></div>`;
-}
-function wins(){ return '<i class="win" style="left:14%;width:24%"></i><i class="win" style="left:62%;width:24%"></i>'; }
-function deptRoom(d){
-  const st = STATE.staff || {}, xp = STATE.xp || {};
-  const desks = d.staff.map(([k,n,ci],i)=>{ const s = st[k] || {}, busy = !!s.busy;
-    let sub = s.last || (k==='studio' ? STUDIO_SUB[i] : k==='brain' ? BRAIN_SUB[i] : 'ждёт');
-    if ((k==='studio' || k==='brain') && i>0) sub = (k==='studio' ? STUDIO_SUB : BRAIN_SUB)[i];
-    return deskHTML({cls: busy?'active':'sleep', life:n, ci, busy, i, name:n, sub:`ур. ${xp[k]||1} · ${sub}`,
-      click: k==='brain' ? 'openBrain()' : k==='studio' ? 'openStudio()' : `openStaff('${k}')`, title:(STAFF_INFO[k]||['',''])[1]}); }).join('');
-  return `<section class="room" style="flex:${Math.max(3,d.staff.length)} 1 0">${wins()}<i class="door d"></i>
-    <div class="fl ${d.floor}"><div class="plate" style="--c:${d.color}"><span class="lamp busy"></span>${d.name}</div>${DECOR[d.key]||''}
-      <div class="desks">${desks}</div></div></section>`;
-}
-function rolesRoom(){
-  const R = STATE.roles || [];
-  const all = R.map((r,i)=>deskHTML({cls:r.busy?'active':'sleep', life:'r:'+r.id, ci:r.color, busy:r.busy, i,
-      name:r.name, sub:r.title, click:`openRole('${r.id}')`, title:`${r.name} — ${r.title} · ур. ${r.level}`+(r.last?' — '+r.last:'')}))
-    .concat([deskHTML({cls:'plus', empty:true, add:'<div class="add">+</div>', i:2, name:'нанять', sub:'свободное место',
-      click:"openStaff('hr')", title:'Нанять нового сотрудника'})]);
-  // много сотрудников — два ряда столов (как в опенспейсе), чтобы каждого было видно
-  const rows = all.length > 6 ? 2 : 1, per = Math.ceil(all.length / rows);
-  const z = rows > 1 ? 0.84 : 1;
-  const rowsHTML = [...Array(rows)].map((_, k) =>
-    `<div class="desks" style="zoom:${z};bottom:${Math.round((6 + (rows - 1 - k) * 128) / z)}px">${all.slice(k*per, (k+1)*per).join('')}</div>`).join('');
-  return `<section class="room roles" style="flex:${rows > 1 ? 8 : Math.max(3,R.length+1)} 1 0">${wins()}<i class="door d"></i>
-    <div class="fl f-tile2"><div class="plate" style="--c:#fd79a8"><span class="lamp busy"></span>${R.length > 4 ? 'МАРКЕТИНГ И КОНТЕНТ' : 'НОВЫЕ СОТРУДНИКИ'}</div>${DECOR.roles}
-      ${rowsHTML}</div></section>`;
-}
-function hallRoom(a){
-  const s = a.stats || {};
-  const desks = a.roles.map((r,i) => {
-    const staff = r==='Оптимизатор' || r==='Контролёр';
-    const active = a.active_role === r || (a.staff_busy||[]).includes(r);
-    const present = a.running || staff;
-    const tab = r==='Оптимизатор' ? 'opt' : r==='Контролёр' ? 'qa' : 'role:'+r;
-    const badge = r==='Контролёр' && a.qa.length ? `<div class="bubble">⚠ ${a.qa.length}</div>` :
-                  r==='Оптимизатор' && a.proposals ? `<div class="bubble">💡 ${a.proposals}</div>` : '';
-    return deskHTML({cls: !present ? '' : active ? 'active' : 'sleep', empty:!present, i, ci:i, name:r, badge,
-      life: present ? a.id+':'+r : null, busy: active,
-      sub: !present ? 'нет на месте' : active ? '⌨ в работе' : 'ждёт', click:`openDrawer('${a.id}','${tab}')`});
-  }).join('');
-  const last = s.last_post ? `<a class="ig" href="${s.last_post.url}" target="_blank">${s.last_post.at.slice(11,16)} ↗</a>` : '—';
-  const cmds = a.commands.map(c => `<option>${esc(c)}</option>`).join('');
-  return `<section class="room hall"><i class="door u"></i>
-    <div class="fl f-open">
-      <div class="plate" style="--c:${a.color}"><span class="lamp ${a.status}" title="${a.status}"></span>ЦЕХ «${esc(a.name)}»
-        ${a.instagram ? `<a target="_blank" href="https://www.instagram.com/${esc(a.instagram)}/">@${esc(a.instagram)}</a>` : ''}</div>
-      <span class="state">${a.running ? '🟢 работает' : '⚫ остановлен'}</span>
-      <i class="dec rack" style="left:12px;top:44px"></i><i class="dec rack" style="left:50px;top:44px"></i>
-      <i class="dec printer" style="right:14px;top:46px"></i><i class="dec plant" style="right:64px;top:44px"></i>
-      <i class="dec wboard" style="left:30%;width:18%;top:4px"></i><i class="dec wboard" style="right:24%;width:14%;top:4px"></i>
-      <div class="desks">${desks}</div>
-      ${!a.running ? `<div class="offline">ЦЕХ ЗАКРЫТ · СВЕТ ВЫКЛЮЧЕН</div>` : ''}
-      ${a.status === 'error' ? `<div class="alert">ОШИБКА!</div>` : ''}
-    </div>
-    <div class="panel">
-      <div class="stats">${stat(s.today,'вышло сегодня')}${stat(s.ready,'готово впрок')}${stat(s.queue,'в очереди')}${stat(last,'последний пост')}</div>
-      <div class="activity">${a.phone && a.phone.mode ? `<div style="color:#7bed9f">📱 Публикуешь через Edits · в очереди ${a.phone.scheduled}${a.phone.next ? ' (ближайший ' + a.phone.next.slice(11,16) + ')' : ''} · ждут подтверждения ${a.phone.waiting}${!a.phone.bot ? ' · ⚠ нет бота (токен TG_BOT_' + a.id.toUpperCase() + ')' : !a.phone.owner ? ' · ⚠ напиши боту /start' : ''}</div>` : ''}
-        ${a.activity ? `<time>${esc(a.activity_at)}</time>${esc(a.activity)}` : '<span class="empty">журнал пуст</span>'}
-        ${a.errors.length ? `<ul class="err-list">${a.errors.slice(-1).map(e=>`<li>${esc(e)}</li>`).join('')}</ul>` : ''}</div>
-      <div class="actions">
-        ${a.running ? `<button class="btn stop" onclick="act('${a.id}','stop')">⏹ Стоп</button>
-                       <button class="btn" onclick="act('${a.id}','restart')">↻ Перезапуск</button>`
-                    : `<button class="btn go" onclick="act('${a.id}','start')">▶ Запустить</button>`}
-        ${a.phone ? (a.phone.mode
-          ? `<button class="btn go" onclick="phoneSend('${a.id}')" title="Прислать готовые ролики в Telegram-бота канала">📱 На телефон</button>
-             <button class="btn dark" onclick="phoneMode('${a.id}',0)" title="Агент снова публикует сам">🤖 Авто</button>`
-          : `<button class="btn dark" onclick="phoneMode('${a.id}',1)" title="Публикую сам через Edits: бот присылает ролики, время и подпись">📱 Через телефон</button>`) : ''}
-        ${a.phone ? `<button class="btn dark" onclick="openTikTok('${a.id}')" title="TikTok: вход и отложенная публикация через TikTok Studio">🎵 TikTok</button>` : ''}
-        ${a.id === 'rehab' ? `<button class="btn dark" onclick="openYouTube('${a.id}')" title="YouTube: Shorts и длинные ролики-сборники">▶️ YouTube</button>` : ''}
-        ${a.phone ? `<button class="btn dark" onclick="openCampaign('${a.id}')" title="Вставь ссылку на YouTube — офис сам нарежет клипы для кампании и поставит в TikTok">🎬 Нарезки</button>` : ''}
-        <button class="btn dark" onclick="openDrawer('${a.id}','videos')">🎞 Готовые</button>
-        <button class="btn dark" onclick="openDrawer('${a.id}','settings')">⚙ Настройки</button>
-        <button class="btn dark" onclick="openDrawer('${a.id}','log')">📜 Журнал</button>
-        ${cmds ? `<select class="btn dark" onchange="if(this.value){cmd('${a.id}',this.value);this.selectedIndex=0}">
-          <option value="">⚡ Команда…</option>${cmds}</select>` : ''}
-      </div></div></section>`;
-}
-function fitOffice(){
-  const o = $('#office'); if (!o) return;
-  const hh = document.querySelector('header').offsetHeight;
-  const k = Math.min((innerWidth - 12) / 1900, (innerHeight - hh - 16) / 900);
-  o.style.zoom = Math.max(.5, Math.min(k, 1.5));
-}
-addEventListener('resize', fitOffice);
-
 async function openRole(id){
   CUR = null; $('#drawer').classList.add('open'); $('#dtabs').innerHTML='';
   const r = await (await fetch('/api/roles?id='+id)).json();
@@ -700,10 +434,6 @@ async function hireAI(){ const req=$('#hr_req').value.trim(); if(!req) return; c
 function stat(v,l){ return `<div class="stat"><div class="v pix">${v ?? '—'}</div><div class="l">${l}</div></div>`; }
 
 function render(){
-  if (!$('#wingTop')) return;
-  $('#wingTop').innerHTML = DEPTS.map(deptRoom).join('') + rolesRoom();
-  $('#wingBottom').innerHTML = STATE.agents.map(hallRoom).join('');
-  fitOffice();
   const open = STATE.tasks.filter(t => t.status !== 'done').length;
   $('#taskcount').textContent = open ? `(${open})` : '';
   $('#botchip').innerHTML = STATE.bot ? (STATE.bot_owner ? 'Telegram: <b>подключён</b>' : 'Telegram: напиши боту <b>/start</b>')
@@ -716,7 +446,6 @@ function render(){
   }
   if ($('#tasksModal').classList.contains('open')) renderTasks();
   if (document.activeElement !== $('#winmode')) $('#winmode').value = STATE.windows || 'hidden';
-  lifeSync();
   const rl = STATE.reload || {}, uc = $('#updchip');
   uc.style.display = (rl.pending || rl.error || PAGE_OLD) ? '' : 'none';
   uc.style.cursor = PAGE_OLD ? 'pointer' : ''; uc.onclick = PAGE_OLD ? ()=>location.reload() : null;
@@ -902,10 +631,6 @@ async function ttReset(id){ if(!confirm('Забыть всё, что уже за
   const r = await post('/api/tiktok/reset',{agent:id}); toast(r.msg); setTimeout(()=>openTikTok(id),500); }
 async function ttStats(id){ const r = await post('/api/tiktok/stats',{agent:id}); toast(r.msg); }
 async function ttSet(id,f){ const r = await post('/api/tiktok/set', Object.assign({agent:id}, f)); toast(r.msg); setTimeout(()=>openTikTok(id),500); }
-async function phoneSend(id){ const r = await post('/api/phone/send',{agent:id}); toast(r.msg); }
-async function phoneMode(id,on){
-  if (on && !confirm('Включить публикацию через телефон?\n\nАгент перестанет выкладывать сам: бот канала будет присылать ролики, время и подпись, ты ставишь их в очередь в Edits.')) return;
-  const r = await post('/api/phone/mode',{agent:id,on}); toast(r.msg); setTimeout(refresh,1500); }
 async function setWin(mode){ const r = await post('/api/windows',{mode}); toast(r.msg); }
 async function restartOfficeTop(){
   if(!confirm('Перезапустить офис?\n\nАгенты каналов продолжат работать. Текущая нарезка/рендер в офисе прервётся и продолжится после запуска.')) return;
@@ -1079,20 +804,25 @@ async function loadLog(){
     + (html || '<p class="empty">Здесь пусто — записей такого вида нет.</p>');
   $('#dbody').scrollTop = 0;
 }
+let VLIM = 60, VCUR = '';
 async function loadVideos(){
-  const r = await (await fetch('/api/prepared?agent='+CUR)).json();
-  $('#dbody').innerHTML = r.items.length ? `<p class="empty">Ролики, которые ждут публикации. Не нравится — удали, агент подготовит замену.</p>
-   <div class="vids">${r.items.map((v,i)=>`<div class="vid">
-     <video src="/video?agent=${CUR}&name=${encodeURIComponent(v.name)}" controls preload="metadata"></video>
-     <div><div class="meta">${esc(v.name)} · ${v.made}${v.dur?` · ${v.dur} сек`:''} · ${v.size_mb} МБ</div>
-       <textarea id="cap_${i}" placeholder="Подпись под постом">${esc(v.caption)}</textarea>
-       <div class="bar">
+  if (VCUR !== CUR) { VCUR = CUR; VLIM = 60; }
+  const id = CUR, r = await (await fetch('/api/prepared?agent='+id+'&limit='+VLIM)).json(); if (id !== CUR || CURTAB !== 'videos') return;
+  const card = (v,i) => { const u = `/video?agent=${id}&name=${encodeURIComponent(v.name)}`; return `<div class="vid">
+     <video src="${u}" poster="${u}&thumb=1" controls preload="${i < 6 ? 'metadata' : 'none'}"></video>
+     <div><div class="meta"><b>${esc(v.label)}</b> · ${v.made}${v.dur?` · ${v.dur} сек`:''} · ${v.size_mb} МБ${v.link ? ` · <a href="${esc(v.link)}" target="_blank">открыть пост ↗</a>` : ''}</div>
+       <textarea id="cap_${i}" placeholder="Подпись под постом" ${v.queue ? '' : 'readonly'}>${esc(v.caption)}</textarea>
+       <div class="bar">${v.queue ? `
          <button class="btn" onclick="saveCap('${esc(v.name)}',${i})">💾 Сохранить подпись</button>
          <button class="btn dark" onclick="aiCap('${esc(v.name)}',${i})">✨ Улучшить (ИИ)</button>
          <button class="btn go" onclick="pubNow('${esc(v.name)}',${i})">🚀 Опубликовать сейчас</button>
-         <button class="btn stop" onclick="delVid('${esc(v.name)}')">🗑 Удалить</button>
-       </div></div></div>`).join('')}</div>`
-   : '<p class="empty">Готовых роликов сейчас нет.</p>';
+         <button class="btn stop" onclick="delVid('${esc(v.name)}')">🗑 Удалить</button>` : `<a class="btn" style="text-decoration:none" href="${u}" download="${esc(v.name.replace(':','_'))}${v.name.endsWith('.mp4') ? '' : '.mp4'}">⬇ Скачать</a>`}
+       </div></div></div>`; };
+  const q = r.items.filter(v => v.queue).length, rest = r.items.length - q;
+  $('#dbody').innerHTML = r.items.length ? (q ? `<h4>⏳ Ждут публикации — ${r.ready}</h4><p class="empty">Не нравится — удали, агент подготовит замену.</p>` : '<p class="empty">Сейчас в очереди на публикацию пусто — ниже уже смонтированные ролики.</p>')
+     + `<div class="vids">${r.items.map((v,i) => (i === q && q && rest ? `</div><h4>🎞 Остальные смонтированные — ${r.total - r.ready}</h4><div class="vids">` : '') + card(v,i)).join('')}</div>`
+     + (r.total > r.items.length ? `<button class="btn" style="margin-top:12px" onclick="VLIM+=60;loadVideos()">Показать ещё (${r.total - r.items.length})</button>` : '')
+   : '<p class="empty">Смонтированных роликов пока нет. Агент складывает их сюда сразу после монтажа.</p>';
 }
 async function saveCap(name,i){ const r = await post('/api/prepared/caption',{agent:CUR,name,caption:$('#cap_'+i).value}); toast(r.msg); }
 async function pubNow(name,i){
@@ -1357,109 +1087,8 @@ async function hire(){
   toast(r.msg); closeModal('hireModal'); refresh();
 }
 
-/* ===== жизнь офиса: сотрудники ходят, обедают, учатся; приём и увольнение ===== */
-const ZONES = {
-  lunch:{x:6, tag:'🍽', away:'🍽', secs:25, w:.8}, wc:{x:18, tag:'🚻', away:'🚻', secs:12, w:1},
-  water:{x:25, tag:'💧', away:'💧', secs:8, w:1.3}, school:{x:82, tag:'📖', away:'🎓', secs:30, w:.8}};
-const ZONE_MSG = {wc:'🚻 вышел в туалет', water:'💧 пошёл попить воды', lunch:'🍽 ушёл на обед', school:'🎓 отправился на занятия в школу'};
-const COURSES = ['Основы сценария и хука','Тренды и аналитика','Монтаж и ритм','Копирайтинг и подписи','Работа с аудиторией','Авторское право и этика','Работа с ИИ-инструментами'];
-const LIFE = {away:{}, walkers:{}, rolesSeen:null};
-function lifeInit(){
-  const sec = $('#campus'); if (!sec || sec.dataset.ready) return; sec.dataset.ready = 1;
-  const chairs = (x,y)=>`<i class="dec" style="left:${x-10}px;top:${y+12}px;width:12px;height:12px;border-radius:50%;background:#2d3142"></i>
-    <i class="dec" style="left:${x+44}px;top:${y+12}px;width:12px;height:12px;border-radius:50%;background:#2d3142"></i>
-    <i class="dec ctable" style="left:${x}px;top:${y}px;width:46px;height:36px"></i>`;
-  const sdesks = [0,1,2,3,4,5,6,7].map(k=>`<i class="sdesk" style="left:${30+(k%4)*92}px;top:${44+Math.floor(k/4)*28}px"></i>`).join('');
-  sec.innerHTML = `
-   <div class="zonebox z-kitchen f-tile"><span class="zlabel">КУХНЯ · СТОЛОВАЯ</span>
-     <i class="dec counter" style="left:150px;right:0;top:0"></i><i class="dec coffee" style="left:170px;top:3px"></i>
-     <i class="dec coffee" style="left:196px;top:3px;background:#636e72"></i><i class="dec fridge" style="right:6px;top:30px"></i>
-     ${chairs(30,60)}${chairs(130,70)}<i class="dec plant" style="left:8px;top:94px"></i></div>
-   <div class="zonebox z-wc f-tile2"><span class="zlabel">WC</span>
-     <i class="dec wcstall" style="left:10px;top:24px"></i><i class="dec wcstall" style="left:62px;top:24px"></i>
-     <i class="dec sink" style="left:20px;bottom:10px"></i><i class="dec sink" style="left:70px;bottom:10px"></i></div>
-   <div class="zonebox z-hall f-tile">
-     <div class="board" id="ticker">Все на местах…</div>
-     <i class="dec cooler" style="left:28px;top:20px"></i><i class="dec plant" style="left:24px;bottom:10px"></i>
-     <i class="dec plant" style="right:24px;top:12px"></i><i class="dec plant" style="right:24px;bottom:10px"></i>
-     <i class="dec sofa" style="left:42%;bottom:6px;width:120px;height:24px"></i></div>
-   <div class="zonebox z-school f-parquet2"><span class="zlabel">ШКОЛА</span><div class="chalk" id="board" style="left:70px">ШКОЛА ИИ-ОФИСА</div>
-     ${sdesks}
-     <div class="school"><select class="btn" id="schRole"></select><select class="btn" id="schCourse">${COURSES.map(c=>`<option>${c}</option>`).join('')}</select>
-       <button class="btn go" onclick="schoolEnroll()">🎓 Записать</button></div></div>
-   <div class="zonebox z-entry f-tile"><div class="glassdoor"></div><span class="zlabel" style="left:4px;top:auto;bottom:6px;font-size:9px">ВХОД</span></div>
-   <div id="walkers"></div>`;
-}
-function lifeSay(t){ const e=$('#ticker'); if(e) e.textContent = t; }
-function lifeWalker(key, ci, zone, secs, opt){
-  opt = opt||{}; const box=$('#walkers'); if(!box) return;
-  const z = ZONES[zone]; const n=Object.keys(LIFE.walkers).length;
-  const el = document.createElement('div'); el.className='walker';
-  el.innerHTML = sprite(ci)+`<div class="tag">${opt.tag||z.tag}</div>`;
-  el.style.left=(opt.from!=null?opt.from:50)+'%'; el.style.top='58%'; box.appendChild(el);
-  LIFE.walkers[key]=el;
-  const tx = (opt.x!=null?opt.x:z.x-3+(n%4)*2)+'%', ty=(opt.y!=null?opt.y:30+(n%3)*14)+'%';
-  setTimeout(()=>{ el.style.left=tx; el.style.top=ty; },60);
-  setTimeout(()=>el.classList.add('still'),3100);
-  setTimeout(()=>{ el.classList.remove('still'); el.style.left=(opt.exit!=null?opt.exit:50)+'%'; el.style.top='58%'; },3000+secs*1000);
-  setTimeout(()=>{ el.remove(); delete LIFE.walkers[key]; if(opt.done) opt.done(); },6200+secs*1000);
-}
-function lifeGo(key, ci, label, zone){
-  const z=ZONES[zone]; LIFE.away[key]=z.away;
-  applyAway(); lifeSay(label+' '+ZONE_MSG[zone]);
-  lifeWalker(key, ci, zone, z.secs, {done:()=>{ delete LIFE.away[key]; applyAway(); }});
-}
-function applyAway(){
-  document.querySelectorAll('[data-life]').forEach(d=>{
-    const a = LIFE.away[d.dataset.life]; d.classList.toggle('away', !!a);
-    const nm = d.querySelector('.name'); if (nm) nm.dataset.away = a||'';
-  });
-}
-function lifeTick(){
-  if (!STATE || !$('#campus') || document.hidden) return;
-  const desks=[...document.querySelectorAll('[data-life]')].filter(d=>!LIFE.away[d.dataset.life] && d.dataset.busy!=='1');
-  const h=new Date().getHours();
-  desks.forEach(d=>{
-    if (Object.keys(LIFE.away).length >= 4 || Math.random() > 1/200) return;
-    const w = Object.entries(ZONES).map(([k,z])=>[k, z.w*(k==='lunch'&&h>=12&&h<15?4:1)]);
-    let r=Math.random()*w.reduce((a,b)=>a+b[1],0), zone=w[0][0];
-    for (const [k,v] of w){ if((r-=v)<=0){zone=k;break;} }
-    const nm = d.querySelector('.name');
-    lifeGo(d.dataset.life, +d.dataset.ci, nm ? nm.textContent.trim() : '?', zone);
-  });
-}
-function lifeSync(){
-  lifeInit(); applyAway();
-  const R = STATE.roles||[], ids = R.map(r=>r.id).join(',');
-  const cur = Object.fromEntries(R.map(r=>[r.id,r]));
-  if (LIFE.rolesSeen!==null){
-    for (const id in cur) if(!LIFE.rolesSeen[id]){ LIFE.away['r:'+id]='👋';
-      lifeSay(`🎉 В офисе новый сотрудник: ${cur[id].name} (${cur[id].title})! Знакомится с коллективом и идёт в школу`);
-      lifeWalker('new'+id, cur[id].color, 'school', 10, {tag:'🎉', from:101, done:()=>{ delete LIFE.away['r:'+id]; applyAway(); }}); applyAway(); }
-    for (const id in LIFE.rolesSeen) if(!cur[id]){ const o=LIFE.rolesSeen[id];
-      lifeSay(`🚪 ${o.name} (${o.title}) уволился и ушёл с коробкой вещей. Нужен новый — нажми ➕ нанять`);
-      lifeWalker('quit'+id, o.color, 'wc', 1, {tag:'📦', x:96, y:44, exit:104}); }
-  }
-  LIFE.rolesSeen=cur;
-  const L = STATE.learners||[], lids = ids+'|'+L.map(x=>x.id).join(',');
-  const sel=$('#schRole'); if (sel && sel.dataset.ids!==lids && document.activeElement!==sel){ const keep=sel.value; sel.dataset.ids=lids;
-    const groups = {}; L.forEach(x=>(groups[x.group]=groups[x.group]||[]).push(x));
-    sel.innerHTML = (R.length ? `<optgroup label="Нанятые">${R.map(r=>`<option value="${esc(r.id)}">${esc(r.name)} (${esc(r.title)})</option>`).join('')}</optgroup>` : '')
-      + Object.entries(groups).map(([g,xs])=>`<optgroup label="${esc(g)}">${xs.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</optgroup>`).join('');
-    if (keep) sel.value = keep; }
-  const b=$('#board'); if (b) b.textContent='ШКОЛА: '+COURSES[Math.floor(Date.now()/20000)%COURSES.length];
-}
-async function schoolEnroll(){
-  const id=$('#schRole').value, c=$('#schCourse').value; if(!id){ toast('Выбери сотрудника'); return; }
-  const hired=(STATE.roles||[]).find(x=>x.id===id), b=(STATE.learners||[]).find(x=>x.id===id);
-  const life = hired ? 'r:'+id : b ? b.life : null, nm = hired ? hired.name : b ? b.name : '?';
-  const res=await post('/api/roles/train',{id, topic:c}); toast(nm+': '+res.msg);
-  const d = life && [...document.querySelectorAll('[data-life]')].find(x=>x.dataset.life===life);
-  if (d && !LIFE.away[life]) lifeGo(life, +d.dataset.ci, nm, 'school');
-}
-setInterval(lifeTick, 1000);
 
-lifeInit(); fitOffice(); refresh(); setInterval(refresh, 4000); loadJobs(); setInterval(loadJobs, 2500);
+refresh(); setInterval(refresh, 4000); loadJobs(); setInterval(loadJobs, 2500);
 setInterval(()=>{ if(CUR && CURTAB==='log') loadLog(); }, 6000);
 </script>
 </body>

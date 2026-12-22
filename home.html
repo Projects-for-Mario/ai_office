@@ -193,7 +193,6 @@
       </div>
       <div class="sfoot">
         <button class="tbtn" id="btnTheme" title="Сменить цвета">🎨 Тема</button>
-        <button class="tbtn" id="btn3d" title="Открыть объёмный 3D-офис (тяжелее по памяти)">🧊 3D-офис</button>
         <button class="tbtn" id="btnOff" title="Выключить офис">⏻ Выключить</button>
         <span class="clock" id="clock" style="display:none">--:--</span>
       </div>
@@ -311,7 +310,6 @@ $("#nav").addEventListener("click", e => {
   if (b.dataset.scroll) { show("shops"); const t = document.getElementById(b.dataset.scroll); if (t) t.scrollIntoView({behavior:"smooth"}); return; }
   if (b.dataset.view) show(b.dataset.view);
 });
-$("#btn3d").onclick = () => location.href = "/3d";
 $("#btnTheme").onclick = cycleTheme;
 $("#btnOff").onclick = async () => {
   if (!confirm("Выключить офис? Остановятся агенты, загрузки и рендеры роликов.")) return;
@@ -452,11 +450,13 @@ function agCard(a, box){
      <div class="crow">
        <button class="btn primary" data-open>▶ Открыть</button>
        <button class="btn" data-toggle>${a.running ? "⏹ Стоп" : "▶ Запустить"}</button>
+       <button class="btn" data-vids title="Все смонтированные ролики канала">🎞 Готовые${(a.stats && a.stats.ready) ? " · " + a.stats.ready : ""}</button>
        <button class="btn" data-clips title="Видео на нарезку и YouTube-каналы для слежки">🎬 Нарезки</button>
        <button class="btn" data-cfg>⚙ Настроить</button>
      </div>`;
   const openAg = () => location.href = "/studio#ch/agent:" + encodeURIComponent(a.id) + ":overview";
   card.querySelector("[data-open]").onclick = openAg;
+  card.querySelector("[data-vids]").onclick = () => location.href = "/studio#ch/agent:" + encodeURIComponent(a.id) + ":videos";
   card.querySelector("[data-clips]").onclick = () => location.href = "/studio#clips/" + encodeURIComponent(a.id);
   card.querySelector("[data-cfg]").onclick = () => location.href = "/studio#ch/agent:" + encodeURIComponent(a.id) + ":settings";
   card.style.cursor = "pointer";
@@ -519,7 +519,7 @@ async function tick(){
   }catch(e){ /* сервер мог перезапускаться — молча ждём следующий тик */ }
 }
 
-// ===== перенесено из 3D-офиса: подключение ИИ =====
+// ===== подключение ИИ =====
 let AIS = null, aiTimer = null, AIKEY = null;
 const aiPost = (op, body) => fetch('/api/ai/' + op, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body || {})}).then(r => r.json()).catch(() => ({msg: 'Офис не ответил'}));
 async function aiLoad(){ try { AIS = await (await fetch('/api/ai', {cache:'no-store'})).json(); } catch {} document.querySelectorAll('.aiBadge').forEach(b => b.style.display = AIS && !AIS.ready ? 'inline-block' : 'none'); const nb = document.getElementById('aiBanner'); if (nb) nb.style.display = AIS && !AIS.ready ? 'flex' : 'none'; return AIS; }
@@ -671,7 +671,7 @@ const HELP = {
 <div class="hrow">🧰 <b>Склад инструментов</b> — монтаж, озвучка, субтитры, рисованная графика, видеоредактор; новые добавляются ссылкой с GitHub</div>
 <div class="hrow">🎙 <b>Джарвис</b> — голосовой помощник: «сколько набрали ролики за неделю?», сводки и управление голосом</div>
 <div class="hrow">📊 <b>Аналитика</b> — какие видео сколько набрали, что зашло лучше всего</div>
-<div class="hrow">🏢 <b>Живой 3D-офис</b> (по кнопке слева внизу) — видно, чем занят каждый сотрудник; автопилот делает ролики каждый день сам</div>
+<div class="hrow">🤖 <b>Автопилот</b> — цеха делают ролики каждый день сами, а ты только проверяешь</div>
 <div class="hrow">🔒 <b>Безопасность</b> — ключи и пароли хранятся зашифрованными, бесполезны на чужом компьютере</div>
 <p style="color:var(--muted);margin-top:10px">Это короткий обзор. Как начать — на вкладке «🚀 Первые шаги».</p>`],
   start: ['🚀 Первые шаги', `
@@ -690,7 +690,7 @@ const HELP = {
 <div class="hrow">🧠 <b>Подключение ИИ</b> — Claude, ChatGPT, Gemini, Qwen или свой API-ключ</div>
 <div class="hrow">⚙️ <b>Настройки</b> — тема, Джарвис, промпты, «что выполняется», пульт каналов, помощь</div>
 <div class="hrow">🔄 <b>Обновления</b> — версия офиса, проверка обновлений, перезапуск</div>
-<p style="margin-top:10px">Внизу слева: <b>🎨 Тема</b>, <b>🧊 3D-офис</b> (живой офис с интерьером) и <b>⏻ Выключить</b>.</p>
+<p style="margin-top:10px">Внизу слева: <b>🎨 Тема</b> и <b>⏻ Выключить</b>.</p>
 <p style="color:var(--muted)">Закрыть окно крестиком — офис продолжает работать в фоне (значок у часов Windows). Выключить полностью — ⏻.</p>`],
   ws: ['🏭 Цеха и ролики', `
 <p><b>Цех</b> — конвейер из этапов (идея → сценарий → озвучка → монтаж → проверка → публикация). На каждом этапе свой ИИ-сотрудник.</p>
@@ -802,7 +802,7 @@ loadVer();
 openFromHash();          // после объявления всего кода выше (в т.ч. перенесённого из 3D)
 aiLoad();
 newsBadge(); setInterval(newsBadge, 15 * 60 * 1000);
-// после обновления — «что нового» один раз; в первый запуск — помощь (как было в 3D-офисе)
+// после обновления — «что нового» один раз; в первый запуск — помощь
 setTimeout(async () => {
   const d = await loadInfo();
   if (d.new && d.new.length){

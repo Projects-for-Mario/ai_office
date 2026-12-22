@@ -654,11 +654,89 @@ def publish_now(a: dict, name: str) -> str:
     return f"Агент опубликует этот ролик в течение минуты (окна и лимиты не учитываются)"
 
 
-def prepared_file(a: dict, name: str) -> Path | None:
-    if not re.fullmatch(r"[\w\-. ]+\.mp4", name):
+VIDEO_DIRS = ("prepared", "ready", "tiktok")
+VIDEO_STATUS = {"ready": "⏳ ждёт публикации", "hold": "⏸ отложен", "published": "✅ опубликован", "ext": "✅ опубликован",
+                "yt_only": "▶ только для YouTube", "yt_done": "✅ опубликован на YouTube", "failed": "⚠️ не опубликовался",
+                "done": "✅ опубликован", "scheduled": "🗓 запланирован в TikTok", "skipped": "⏭ пропущен"}
+
+
+def video_path(a: dict, raw: str) -> Path | None:
+    """Файл ролика по записи в базе. Папку агента могли перенести на другой диск, а готовый ролик — переложить:
+    путь из базы не подошёл — ищем по имени в папках готового."""
+    if not raw:
         return None
-    p = (Path(a["folder"]) / "data" / "prepared") / name
-    return p if p.exists() else None
+    base, name = Path(a["folder"]) / "data", re.split(r"[\\/]", str(raw))[-1]
+    p = Path(raw)
+    for f in [p if p.is_absolute() else Path(a["folder"]) / raw] + [base / d / name for d in VIDEO_DIRS]:
+        if f.is_file():
+            return f
+    return None
+
+
+def videos_all(a: dict, limit: int = 60) -> dict:
+    """Все смонтированные ролики канала: ждут публикации, отложенные, опубликованные и нарезки кампаний."""
+    out, seen, t = [], set(), READY_TABLE.get(a.get("type"))
+    queue = {x["name"] for x in prepared_list(a)}
+
+    def add(f: Path, **kw):
+        if f.name in seen:
+            return
+        seen.add(f.name)
+        st = f.stat()
+        out.append(dict({"name": f.name, "size_mb": round(st.st_size / 1048576, 1), "ts": st.st_mtime,
+                         "made": dt.datetime.fromtimestamp(st.st_mtime).strftime("%d.%m %H:%M"), "dur": None, "caption": "",
+                         "status": "", "label": "🎞 готов", "queue": f.name in queue, "link": ""}, **kw))
+
+    if t:
+        for r in db_query(a, f"SELECT * FROM {t} WHERE file IS NOT NULL AND file<>'' AND status<>'removed' ORDER BY id DESC LIMIT 500"):
+            f = video_path(a, r["file"])
+            if f:
+                code = r["ig_code"] if "ig_code" in r.keys() else ""
+                add(f, id=r["id"], dur=round(r["dur"] or 0), caption=r["caption"] or "", status=r["status"],
+                    label=VIDEO_STATUS.get(r["status"], "🎞 готов"), link=f"https://www.instagram.com/reel/{code}/" if code else "")
+    with olock:
+        camp = [dict(r) for r in odb.execute(
+            "SELECT k.*, p.status AS tt FROM camp_clips k JOIN campaigns c ON c.id=k.campaign LEFT JOIN tiktok_posts p ON p.agent=c.agent "
+            "AND p.clip_id=-k.id WHERE c.agent=? AND k.file IS NOT NULL ORDER BY k.id DESC LIMIT 200", (a["id"],))]
+    for r in camp:
+        f = video_path(a, r["file"])
+        if f:
+            add(f, name=f"camp:{r['id']}", caption=r["caption"] or r["title"] or "", dur=round((r["end"] or 0) - (r["start"] or 0)),
+                status=r["tt"] or r["status"], queue=False, label="🎬 нарезка · " + VIDEO_STATUS.get(r["tt"] or r["status"], "готова"))
+    for d in VIDEO_DIRS:                              # ролики, которых нет в базе (старая версия агента, свои файлы)
+        for f in (Path(a["folder"]) / "data" / d).glob("*.mp4"):
+            add(f)
+    out.sort(key=lambda x: (not x["queue"], -x["ts"]))
+    return {"items": out[:limit], "total": len(out), "ready": sum(x["queue"] for x in out)}
+
+
+def prepared_file(a: dict, name: str) -> Path | None:
+    if re.fullmatch(r"camp:\d+", name):
+        with olock:
+            r = odb.execute("SELECT k.file FROM camp_clips k JOIN campaigns c ON c.id=k.campaign WHERE k.id=? AND c.agent=?",
+                            (int(name[5:]), a["id"])).fetchone()
+        return video_path(a, r[0]) if r else None
+    if not re.fullmatch(r"[\w\-. ()\[\]]+\.mp4", name):
+        return None
+    f = next((p for p in (Path(a["folder"]) / "data" / d / name for d in VIDEO_DIRS) if p.is_file()), None)
+    if f:
+        return f
+    t = READY_TABLE.get(a.get("type"))               # файл лежит в другой папке — путь есть только в базе агента
+    rows = db_query(a, f"SELECT file FROM {t} WHERE file LIKE ?", (f"%{name}",)) if t else []
+    return next((p for p in (video_path(a, r["file"]) for r in rows) if p and p.name == name), None)
+
+
+def video_thumb(a: dict, name: str) -> Path | None:
+    f = prepared_file(a, name)
+    if not f:
+        return None
+    t = READY_TABLE.get(a.get("type"))
+    rows = db_query(a, f"SELECT thumb FROM {t} WHERE file LIKE ? AND thumb IS NOT NULL", (f"%{f.name}",)) if t and ":" not in name else []
+    for r in rows:
+        p = Path(r["thumb"]) if Path(r["thumb"]).is_absolute() else Path(a["folder"]) / r["thumb"]
+        if p.is_file() and p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
+            return p
+    return next((p for p in (f.with_suffix(e) for e in (".jpg", ".png")) if p.is_file()), None)
 
 
 EDITABLE = {
@@ -5798,7 +5876,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if u.path in ("/classic", "/index.html"):           # старые панели — только внутри 3D-офиса (?embed=1)
+        if u.path in ("/classic", "/index.html"):           # панель каналов — внутри студии (?embed=1)
             body = (BASE / "index.html").read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -5806,14 +5884,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
-        elif u.path in ("/", "/home", "/home.html", "/3d", "/office3d.html", "/studio", "/studio.html"):   # главный экран — лёгкий home; 3D-офис по кнопке
-            _page = ("studio.html" if u.path.startswith("/studio")
-                     else "office3d.html" if u.path in ("/3d", "/office3d.html")
-                     else "home.html")
-            _pf = BASE / _page
-            if not _pf.exists():          # защита: если нового экрана нет в поставке — не падаем, открываем 3D-офис
-                _pf = BASE / "office3d.html"
-            body = _pf.read_bytes()
+        elif u.path in ("/3d", "/office3d.html"):            # 3D-офиса больше нет — старые закладки ведут на главную
+            self.send_response(302)
+            self.send_header("Location", "/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        elif u.path in ("/", "/home", "/home.html", "/studio", "/studio.html"):
+            body = (BASE / ("studio.html" if u.path.startswith("/studio") else "home.html")).read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
@@ -5883,9 +5960,6 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             self._json({"items": office_dist.news(), "whatsnew": wn if wn and not wn.get("shown") else None,
                         "version": office_dist.version().get("display") or office_dist.ver_str(office_dist.version().get("version", 0))})
-        elif u.path == "/api/office3d/theme":
-            f_ = BASE / "office3d_theme.json"
-            self._json(json.loads(f_.read_text(encoding="utf-8")) if f_.exists() else {})
         elif u.path == "/api/dist":
             mlog = MIGRATE["log"][-15:]
             try:
@@ -6021,7 +6095,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"lines": tail(apath(a, a.get("log", "")))[-200:] if a else []})
         elif u.path == "/api/prepared":
             a = agent_by_id(q.get("agent", [""])[0])
-            self._json({"items": prepared_list(a) if a else []})
+            self._json(videos_all(a, min(500, int((q.get("limit") or ["60"])[0] or 60))) if a else {"items": [], "total": 0, "ready": 0})
         elif u.path == "/api/channels":
             a = agent_by_id(q.get("agent", [""])[0])
             self._json({"items": channels_status(a) if a and a.get("type") == "rehab" else [], "ok": bool(a and a.get("type") == "rehab")})
@@ -6030,7 +6104,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"items": settings_view(a) if a else []})
         elif u.path == "/video":
             a = agent_by_id(q.get("agent", [""])[0])
-            f = prepared_file(a, q.get("name", [""])[0]) if a else None
+            f = (video_thumb if q.get("thumb") else prepared_file)(a, q.get("name", [""])[0]) if a else None
             if not f:
                 return self._json({"error": "нет файла"}, 404)
             self._send_file(f)
@@ -6142,12 +6216,6 @@ class Handler(BaseHTTPRequestHandler):
                 wn = json.loads(wf.read_text(encoding="utf-8"))
                 wn["shown"] = True
                 wf.write_text(json.dumps(wn, ensure_ascii=False), encoding="utf-8")
-            return self._json({"ok": True})
-        if u.path == "/api/office3d/theme":
-            raw_ = json.dumps(b, ensure_ascii=False)
-            if len(raw_) > 60000:
-                return self._json({"ok": False})
-            (BASE / "office3d_theme.json").write_text(raw_, encoding="utf-8")
             return self._json({"ok": True})
         if u.path.startswith("/api/remote/"):
             return self._json(phone_link.post(u.path[12:], b))

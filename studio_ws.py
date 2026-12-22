@@ -3171,7 +3171,7 @@ def ws_items_view(wid: str, limit: int = 60) -> list[dict]:
 
 
 def state_lite() -> list[dict]:
-    """Короткая сводка для 3D-офиса (раз в 4 секунды)."""
+    """Короткая сводка по цехам: пульт каналов, Джарвис, отчёты."""
     out = []
     try:
         for w in ws_list():

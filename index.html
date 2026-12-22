@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="ru">
 <head>
+<script src="/i18n.js"></script>
 <script>window.__aioReady=1;</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -963,7 +964,7 @@ async function openBrain(){
        <button class="btn" onclick='ideaTask(${JSON.stringify(i.title+" — "+(i.script||"")).replace(/'/g,"&#39;")}, ${JSON.stringify(i.for||"")})'>📋 В задачи</button></div>`).join('')}
      ${(m.tasks||[]).length?`<h4>Задачи от совещания</h4><ul>${m.tasks.map(t=>`<li class="note">${esc(t)}</li>`).join('')}</ul>`:''}` : '<p class="note">Совещаний ещё не было.</p>'}
     <h4>📚 База знаний (чему офис научился)</h4><div class="log">${esc(r.knowledge || 'Пока пусто — появится после первого совещания.')}</div>`;
-  if (r.busy) setTimeout(()=>{ if($('#dtitle').textContent.startsWith('ОТДЕЛ РАЗВИТИЯ')) openBrain(); }, 8000);
+  if (r.busy) setTimeout(()=>{ if($('#dtitle').textContent.startsWith(T('ОТДЕЛ РАЗВИТИЯ'))) openBrain(); }, 8000);
 }
 // ---- видеостудия
 async function openStudio(){
@@ -992,7 +993,7 @@ async function openStudio(){
     <h4>Последние заказы</h4>${jobs}`;
   if (ch) $('#st_ch').value = ch; $('#st_topic').value = topic; $('#st_script').value = script;
   if ((r.remotion && r.remotion.installing) || r.voice.installing || r.jobs.some(j=>j.progress<100 && !j.status.startsWith('⚠')))
-    setTimeout(()=>{ if($('#dtitle').textContent==='ВИДЕОСТУДИЯ' && $('#drawer').classList.contains('open') && document.activeElement.tagName!=='TEXTAREA' && document.activeElement.tagName!=='INPUT') openStudio(); }, 8000);
+    setTimeout(()=>{ if($('#dtitle').textContent===T('ВИДЕОСТУДИЯ') && $('#drawer').classList.contains('open') && document.activeElement.tagName!=='TEXTAREA' && document.activeElement.tagName!=='INPUT') openStudio(); }, 8000);
 }
 async function studioMake(){
   const r = await post('/api/studio/make',{agent:$('#st_ch').value, topic:$('#st_topic').value, script:$('#st_script').value});

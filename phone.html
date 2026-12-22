@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="ru">
 <head>
+<script>var PL="__LANG__";try{PL=localStorage.getItem("lang")||PL}catch(e){}if(PL==="uk")document.write('<script src="/i18n.js?l=uk"><\/script>');</script>
 <meta charset="utf-8">
 <title>ИИ-офис</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -251,6 +252,7 @@ async function offLoad() {
 }
 async function offUp(b) { b.disabled = true; const r = await api("office_do", { action: OFC.update ? "update" : "check" }); if (r) toast(r.msg); offLoad(); }
 async function offRe(force) { const r = await api("office_do", { action: "restart", force: !!force }); if (!r) return; if (r.ask) return ask("Всё равно перезапустить?", r.ask, "Перезапустить", () => offRe(true), "bad"); if (!r.ok) return toast(r.msg); OFW = { boot: r.boot, at: Date.now() }; offDraw(); clearTimeout(OFT); OFT = setTimeout(offLoad, 4000); }
+function setLang(l) { try { localStorage.setItem("lang", l); } catch {} location.reload(); }
 const PAGE = {
   channel(f, d) {
     const s = d.shop; $("#ti").textContent = s.name;
@@ -275,6 +277,7 @@ const PAGE = {
   more(f) {
     put(`<div class="card"><button class="sw" onclick="homeScreen()">📲 <span>Значок на экран «Домой»</span></button><button class="sw" onclick="go('make')">🏭 <span>Новый цех по описанию</span></button><button class="sw" onclick="showAi()">🧠 <span>Какие ИИ подключены</span></button></div>
     <h2>Офис на ПК</h2><div class="card" id="ofc"><div class="m">Загружаю…</div></div>
+    <h2>Язык</h2><div class="chips">${[["uk", "Українська"], ["ru", "Русский"]].map(([k, n]) => `<button class="chip ${PL === k ? "on" : ""}" onclick="setLang('${k}')">${n}</button>`).join("")}</div>
     <h2>Цвет</h2><div class="chips">${[["", "Фиолетовый"], ["red", "Красный"], ["ocean", "Синий"], ["emerald", "Зелёный"], ["graphite", "Графит"], ["yb_aqua", "Жёлто-синий, бирюза"], ["yb_coral", "Жёлто-синий, коралл"], ["yk_orange", "Жёлто-чёрный, оранжевый"], ["yk_cyan", "Жёлто-чёрный, голубой"]].map(([k, n]) => `<button class="chip ${theme() === k ? "on" : ""}" onclick="setTheme('${k}')">${n}</button>`).join("")}</div>
     <h2>Этот телефон</h2><div class="card"><div class="m">Подключён к ПК «${esc(HOME.pc)}», офис ${esc(HOME.version)}. Входы в соцсети, ключи ИИ и установка программ — только на самом ПК.</div>
     <button class="btn bad w" style="margin-top:12px" onclick="ask('Отвязать телефон?','Чтобы зайти снова, понадобится новый код с экрана ПК.','Отвязать',async()=>{await api('unpair');saveTok('');gate(true,'Телефон отвязан')},'bad')">Отвязать этот телефон</button></div>`, f); offLoad();

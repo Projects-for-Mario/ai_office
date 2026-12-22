@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="ru">
 <head>
+<script src="/i18n.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ИИ-офис</title>
@@ -260,6 +261,9 @@
         <div class="themes" id="themes"></div>
         <div class="sec"><span class="ic">📱</span>Телефон <small>управление цехами с iPhone и Android, пока ПК включён</small></div>
         <div class="card rem" id="remBox"><div class="muted">Загружаю…</div></div>
+        <div class="sec"><span class="ic">🌍</span>Язык</div>
+        <div class="crow" id="lngBox"><button class="btn" data-l="uk">Українська</button><button class="btn" data-l="ru">Русский</button></div>
+        <div class="muted" style="margin:8px 0 18px">Язык всего офиса, новых цехов и ответов Джарвиса. На телефоне язык можно выбрать отдельно. У готовых цехов язык роликов меняется в настройках цеха.</div>
         <div class="sec"><span class="ic">🎛</span>Функции офиса</div>
         <div class="card opts" id="optBox"><div class="muted">Загружаю…</div></div>
         <div class="sec"><span class="ic">🧰</span>Инструменты офиса</div>
@@ -534,6 +538,9 @@ function renderShops(ws, agents){
   box.innerHTML = "";
   orderApply(items).forEach(it => box.appendChild(it.kind === "ws" ? wsCard(it.data, box) : agCard(it.data, box)));
 }
+
+/* ---------- Язык ---------- */
+document.querySelectorAll("#lngBox [data-l]").forEach(b => { b.classList.toggle("primary", b.dataset.l === (window.UIL || "ru")); b.onclick = async () => { await post("/api/ui_lang", {lang: b.dataset.l}); location.reload(); }; });
 
 /* ---------- Функции офиса ---------- */
 const swt = (on, act, dis) => `<label class="swt"><input type="checkbox" ${on ? "checked" : ""} ${dis ? "disabled" : ""} onchange="${act}"><i></i></label>`;

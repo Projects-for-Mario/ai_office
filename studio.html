@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="ru">
 <head>
+<script src="/i18n.js"></script>
 <script>window.__aioReady=1;try{var _t=localStorage.getItem('aio_theme');if(_t&&_t!=='purple')document.documentElement.setAttribute('data-theme',_t);}catch(e){}
 function cycleTheme(){var T=['purple','red','ocean','emerald','graphite','yb_aqua','yb_coral','yk_orange','yk_cyan'];var c='purple';try{c=localStorage.getItem('aio_theme')||'purple';}catch(e){}var n=T[(T.indexOf(c)+1)%T.length];try{localStorage.setItem('aio_theme',n);}catch(e){}document.documentElement.setAttribute('data-theme',n==='purple'?'':n);}</script>
 <meta charset="utf-8">
@@ -1128,7 +1129,7 @@ async function viewVoices(id){
       </div>
       <div class="muted" style="margin-top:8px;font-size:13px">После ввода ключа нажми «🎙 Озвучить всеми голосами» ниже — новые голоса появятся в списке, послушай и назначь персонажам.</div></div>
     <div class="card" style="margin-top:12px"><b style="font-size:16px">1. Фраза для пробы</b>
-      <textarea id="vtText" style="min-height:60px">${esc(st.text || 'Я включил пылесос в воскресенье. Через четыре секунды у меня появился враг!')}</textarea>
+      <textarea id="vtText" style="min-height:60px">${esc(st.text || (/^(uk|ua|укр)/i.test(d.ws.lang || '') ? 'Я ввімкнув пилосос у неділю. За чотири секунди в мене з\'явився ворог!' : 'Я включил пылесос в воскресенье. Через четыре секунды у меня появился враг!'))}</textarea>
       <div class="row" style="gap:8px;margin-top:6px"><button class="btn go" ${st.busy ? 'disabled' : ''} onclick="voiceTest('${id}')">🎙 Озвучить всеми голосами</button>
         <span class="muted">${st.busy ? `⏳ озвучиваю… ${st.done || 0} из ${st.total || ''}` : st.err ? '⚠️ ' + esc(st.err) : 'Все голоса проходят студийную обработку: чистка, ровная громкость'}</span></div></div>
     <div class="card" style="margin-top:12px"><b style="font-size:16px">2. Послушай и выбери</b>
@@ -1297,7 +1298,7 @@ function wsForm(w, bible){
     <label>Цель цеха — что делаем и для кого</label><textarea id="f_goal">${esc(w.goal)}</textarea>
     <label>Стиль и постоянные правила</label><textarea id="f_style" placeholder="Тон, юмор, цвета, чего не делать">${esc(w.style || '')}</textarea>
     <div class="two"><div><label>Длительность</label><input type="text" id="f_duration" value="${esc(w.duration || '')}"></div>
-      <div><label>Язык роликов</label><input type="text" id="f_lang" value="${esc(w.lang || 'ru')}"></div></div>
+      <div><label>Язык роликов</label><select id="f_lang">${(l => [["ru", "Русский"], ["uk", "Українська"], ["en", "English"], ["pl", "Polski"], ["de", "Deutsch"], ["es", "Español"]].concat([l].filter(x => !["ru", "uk", "en", "pl", "de", "es"].includes(x)).map(x => [x, x])).map(([k, n]) => `<option value="${esc(k)}" ${k === l ? 'selected' : ''}>${esc(n)}</option>`).join(''))(/^(ru|рус|рос)/i.test(w.lang || 'ru') ? 'ru' : /^(uk|ua|укр)/i.test(w.lang) ? 'uk' : w.lang)}</select></div></div>
     <div class="two"><div><label>Сам начинает роликов в день (0 — только по заданиям)</label><input type="number" id="f_auto" min="0" max="20" value="${w.auto_per_day || 0}"></div>
       <div><label>Не больше роликов в работе одновременно</label><input type="number" id="f_backlog" min="1" max="20" value="${w.backlog || 2}"></div></div>
     <h3>🧠 ИИ цеха</h3>

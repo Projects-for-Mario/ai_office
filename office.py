@@ -6026,6 +6026,8 @@ class Handler(BaseHTTPRequestHandler):
                     st_["server"] = {"error": str(e)}
             return self._json(st_)
         if not license_ok():               # копия без ключа — только экран активации
+            if u.path == "/i18n.js":
+                return self._js(i18n.js(i18n.ui_lang()))
             if u.path.startswith("/api/"):
                 return self._json({"locked": True, "msg": "офис не активирован"}, 403)
             body = (BASE / "activate.html").read_bytes()
@@ -6037,14 +6039,9 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         if u.path in ("/jarvis.js", "/qrcode.js"):
-            body = (BASE / u.path[1:]).read_bytes()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/javascript; charset=utf-8")
-            self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
+            return self._js((BASE / u.path[1:]).read_bytes())
+        if u.path == "/i18n.js":
+            return self._js(i18n.js(i18n.ui_lang()))
         if u.path in ("/classic", "/index.html"):           # панель каналов — внутри студии (?embed=1)
             body = (BASE / "index.html").read_bytes()
             self.send_response(200)
@@ -6313,6 +6310,14 @@ class Handler(BaseHTTPRequestHandler):
                     break
                 left -= len(chunk)
 
+    def _js(self, body: bytes):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/javascript; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_POST(self):
         if not self._guard(True):
             return
@@ -6320,6 +6325,11 @@ class Handler(BaseHTTPRequestHandler):
         if u.path.startswith("/api/license/"):
             r_ = license_api(u.path, self._body())
             return self._json(r_ if r_ is not None else {"msg": "?"})
+        if u.path == "/api/ui_lang":
+            lang_ = "uk" if self._body().get("lang") == "uk" else "ru"
+            settings_set_office("UI_LANG", lang_)
+            log(f"язык офиса: {'украинский' if lang_ == 'uk' else 'русский'}")
+            return self._json({"ok": True, "lang": lang_})
         if not license_ok():
             return self._json({"locked": True, "msg": "офис не активирован"}, 403)
         if u.path == "/api/jarvis/listen":      # фраза с микрофона (WAV) → текст
@@ -8629,6 +8639,7 @@ AI.CFG["read"] = lambda: read_settings(SETTINGS)
 AI.CFG["write"] = settings_set_office
 import office_dist  # noqa: E402
 import office_license  # noqa: E402
+import i18n
 import jarvis  # noqa: E402
 import phone_link  # noqa: E402
 import chan_stats  # noqa: E402
@@ -9462,6 +9473,13 @@ def main():
         STOP_FLAG.unlink(missing_ok=True)
     except Exception:
         pass
+    try:                       # язык, выбранный в установщике
+        lf = BASE / "runtime" / "install_lang.txt"
+        if lf.exists():
+            settings_set_office("UI_LANG", "uk" if lf.read_text(encoding="utf-8-sig", errors="replace").strip() == "uk" else "ru")
+            lf.unlink()
+    except Exception as e:
+        log(f"язык из установщика: {e}")
     try:
         patch_agent_login()
     except Exception as e:

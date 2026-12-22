@@ -12,6 +12,7 @@
 текущий; если его нет — новый адрес приходит в Telegram. По желанию — ещё и напрямую по домашнему Wi-Fi.
 По умолчанию всё выключено."""
 import datetime as dt
+import gzip
 import hashlib
 import hmac
 import json
@@ -29,6 +30,8 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+import i18n
 
 BASE = Path(__file__).resolve().parent
 CONF = BASE / "data" / "phone.json"
@@ -470,13 +473,19 @@ class H(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         if u.path == "/":
             shell = _server() or "'none'"
-            page = (BASE / "phone.html").read_text(encoding="utf-8").replace("__SHELL__", _server())
+            page = (BASE / "phone.html").read_text(encoding="utf-8").replace("__SHELL__", _server()).replace("__LANG__", i18n.ui_lang())
             b = page.encode()
             return self._head_body(b, "text/html; charset=utf-8", {
                 "Cache-Control": "no-store",
                 "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
                 "img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; "
                 f"frame-ancestors {shell}"})
+        if u.path == "/i18n.js":
+            js = i18n.js(q.get("l", ""))
+            ex = {"Cache-Control": "private, max-age=86400" if q.get("v") else "no-store"}
+            if "gzip" in (self.headers.get("Accept-Encoding") or ""):
+                js, ex["Content-Encoding"] = gzip.compress(js, 6), "gzip"
+            return self._head_body(js, "text/javascript; charset=utf-8", ex)
         if u.path == "/icon.png":
             return self._file(BASE / "office_icon.png", "image/png", 86400)
         if u.path == "/manifest.json":

@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="ru">
 <head>
+<script src="/i18n.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ИИ-офис — активация</title>
@@ -26,6 +27,7 @@
 </head>
 <body>
 <div class="card">
+  <div style="float:right;font-size:14px"><a href="#" onclick="return lng('uk')">Українська</a> · <a href="#" onclick="return lng('ru')">Русский</a></div>
   <img src="/logo.png" alt="" style="width:64px;height:64px;vertical-align:middle"> <span class="logo">ИИ-ОФИС</span>
   <h1>Активация программы</h1>
   <p class="muted" id="why">Чтобы начать работу, нужен ключ активации. Он привязывается к этому компьютеру.</p>
@@ -51,6 +53,7 @@
 <script>
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function lng(l){ fetch('/api/ui_lang', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({lang:l})}).then(() => location.reload()); return false; }
 async function load(){
   const s = await (await fetch('/api/license', {cache:'no-store'})).json();
   if (s.active) { location.href = '/'; return; }

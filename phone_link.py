@@ -109,7 +109,7 @@ def new_code(kind: str = "qr") -> str:
         t = time.time()
         for k in [k for k, v in CODES.items() if v["till"] < t or (kind == "qr" and v["kind"] == "qr")]:
             CODES.pop(k, None)
-        code = "".join(secrets.choice(ALPH) for _ in range(8)) if kind == "qr" else secrets.token_urlsafe(24)
+        code = "".join(secrets.choice(ALPH) for _ in range(8)) if kind == "qr" else secrets.token_hex(16)      # только буквы и цифры: «-» в конце ссылки мессенджер может отрезать
         CODES[code] = {"till": t + {"qr": 600, "app": 1800, "tg": 86400}[kind], "kind": kind}
         if kind != "qr":                          # длинные коды переживают перезапуск офиса и работают, когда отвечает сторож
             c = conf()
@@ -530,6 +530,8 @@ class H(BaseHTTPRequestHandler):
                 time.sleep(1)
                 return self._json({"msg": "Код не подошёл или устарел — возьми новый на ПК: Настройки → Телефон"}, 403)
             return self._json({"token": tok})
+        if u.path == "/api/new_link":            # не у ПК и без кода: ссылка уходит только в Telegram владельца, сюда её не отдаём
+            return self._drop({"msg": send_link()}, 200)
         d = device((self.headers.get("Authorization") or "").removeprefix("Bearer ").strip())
         if not d:
             return self._drop({"msg": "Телефон не привязан", "auth": False}, 401)
@@ -773,6 +775,33 @@ def _server() -> str:
         return ""
 
 
+LINK = {"at": 0.0, "day": "", "n": 0}
+
+
+def _link_text(head: str) -> dict:
+    url = ST["stable"] or ST["url"]
+    return {"text": f"📱 <b>{head}</b>\n{url}/#{new_code('tg')}\n\nСсылка одноразовая: входит тот браузер, который откроет её первым (действует сутки)."}
+
+
+def send_link() -> str:
+    """«Прислать ссылку в Telegram» с экрана входа. Нажать может любой, кто знает адрес, поэтому: не чаще раза в минуту,
+    не больше 10 в сутки, а сама ссылка приходит только в Telegram, подключённый к этому офису."""
+    with LOCK:
+        t, day = time.time(), now()[:10]
+        if LINK["day"] != day:
+            LINK.update(day=day, n=0)
+        if t - LINK["at"] < 60:
+            return "Ссылка уже отправлена — посмотри в Telegram. Новую можно попросить через минуту"
+        if LINK["n"] >= 10 or not ST["url"]:
+            return "Сейчас ссылку прислать нельзя — попробуй позже"
+        LINK.update(at=t, n=LINK["n"] + 1)
+    r = O["notify_call"]("/api/notify/send", _link_text("Вход в ИИ-офис с телефона"))
+    if r.get("ok"):
+        log("отправил в Telegram новую ссылку для входа с телефона")
+        return "✅ Отправил ссылку в Telegram — открой её в этом браузере"
+    return "Не получилось: Telegram не подключён к офису или нет связи с сервером"
+
+
 def stable_push(force: bool = False):
     """Сообщаем серверу лицензий текущий адрес туннеля. Старый сервер такого не умеет — тогда просто без постоянного адреса."""
     if not ST["url"] or (not force and time.time() - ST["stable_at"] < 1800):
@@ -786,8 +815,7 @@ def stable_push(force: bool = False):
         c["told"] = ST["url"]
         save(c)
     elif not ok and c.get("told") != ST["url"] and c["devices"]:       # адрес сменился, постоянного нет — шлём в Telegram
-        t = O["notify_call"]("/api/notify/send", {"text": "📱 <b>Новый адрес ИИ-офиса для телефона</b>\n"
-                             f"{ST['url']}/#{new_code('tg')}\n\nСсылка одноразовая: открой её на своём телефоне (действует сутки)."})
+        t = O["notify_call"]("/api/notify/send", _link_text("Новый адрес ИИ-офиса для телефона"))
         if t.get("ok"):
             c["told"] = ST["url"]
             save(c)

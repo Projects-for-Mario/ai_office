@@ -96,7 +96,8 @@ audio{width:100%;height:42px;margin-top:6px}
 <div id="gate"><div style="text-align:center"><div style="font-size:52px">🏭</div><h2 style="font-size:23px;margin:10px 0">Подключи телефон к офису</h2>
   <p class="m">На ПК: «Настройки» → «Телефон» → «Добавить телефон». Наведи камеру на QR или введи код с экрана.</p>
   <input type="text" id="code" placeholder="ABCD-2345" autocomplete="one-time-code" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="9">
-  <button class="btn p w" style="margin-top:14px" onclick="doPair($('#code').value)">Подключить</button><p id="gm" style="color:var(--warn)"></p></div></div>
+  <button class="btn p w" style="margin-top:14px" onclick="doPair($('#code').value)">Подключить</button>
+  <button class="btn w" style="margin-top:10px" onclick="askLink(this)">Я не у ПК — прислать ссылку в Telegram</button><p id="gm" style="color:var(--warn)"></p></div></div>
 <script>
 "use strict";
 const $ = s => document.querySelector(s), SHELL = "__SHELL__", FRAMED = parent !== window;
@@ -136,6 +137,12 @@ async function doPair(code, quiet) {
     if (!j.token) return gate(true, j.msg || "Не получилось");
     saveTok(j.token); gate(false, ""); if (!quiet) begin();
   } catch { gate(true, "Нет связи с ПК — попробуй ещё раз"); }
+}
+
+async function askLink(b) {
+  b.disabled = true; let m = "Нет связи с ПК — попробуй ещё раз";
+  try { m = (await (await fetch("/api/new_link", { method: "POST", body: "{}" })).json()).msg || m; } catch {}
+  gate(true, m); b.disabled = false;
 }
 
 // ---------- запросы

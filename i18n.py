@@ -37,6 +37,11 @@ def _load():
     _C.update(key=key, js=js, exact=words, tpl=tpl)
 
 
+def stamp() -> str:
+    """Версия словаря: телефон хранит его у себя и качает заново только после обновления."""
+    return str(int(max((BASE / n).stat().st_mtime for n in ("i18n.js", "uk.json"))))
+
+
 def js(lang: str) -> bytes:
     """Скрипт перевода для страниц офиса и телефона."""
     if lang != "uk":
@@ -69,7 +74,7 @@ def to_uk(text: str, deep: int = 0) -> str:
     parts = re.split(r"(?<=[.!?…])\s+", t)
     if len(parts) > 1 and deep < 3:
         done = [to_uk(x, deep + 1) for x in parts]
-        if not first or all(a != b for a, b in zip(parts, done)):
+        if not first or all(a != b for a, b in zip(parts, done, strict=True)):
             return " ".join(done)
     if first:
         return first

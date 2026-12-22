@@ -473,7 +473,7 @@ class H(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         if u.path == "/":
             shell = _server() or "'none'"
-            page = (BASE / "phone.html").read_text(encoding="utf-8").replace("__SHELL__", _server()).replace("__LANG__", i18n.ui_lang())
+            page = (BASE / "phone.html").read_text(encoding="utf-8").replace("__SHELL__", _server()).replace("__LANG__", i18n.ui_lang()).replace("__I18N__", i18n.stamp())
             b = page.encode()
             return self._head_body(b, "text/html; charset=utf-8", {
                 "Cache-Control": "no-store",

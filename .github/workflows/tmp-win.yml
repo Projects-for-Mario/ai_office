@@ -27,9 +27,9 @@ jobs:
           Add-Type -AssemblyName System.Windows.Forms,System.Drawing
           function shot($n) { $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $m=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($m); $g.CopyFromScreen(0,0,0,0,$m.Size); $m.Save("$pwd\out\$n.png") }
           $e=(Get-ChildItem out/*.exe)[0].FullName
-          Start-Process $e; Start-Sleep 7; shot lang
+          Start-Process $e '/CURRENTUSER'; Start-Sleep 7; shot lang
           Get-Process | Where-Object { $_.Name -like 'AIOffice-Setup*' } | Stop-Process -Force
-          Start-Process $e '/LANG=uk'; Start-Sleep 9; shot uk
+          Start-Process $e '/CURRENTUSER','/LANG=uk'; Start-Sleep 9; shot uk
           Get-Process | Where-Object { $_.Name -like 'AIOffice-Setup*' } | Stop-Process -Force
       - name: b64
         shell: python

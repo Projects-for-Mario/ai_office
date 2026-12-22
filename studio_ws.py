@@ -935,7 +935,7 @@ PUBLISH = st("publish", "Публикация", "Публикатор", "📤", 
 TEMPLATES = {
     "cartoon": {
         "name": "Мультстудия", "emoji": "🎨", "icon": "🎨", "about": "Свои мультики в любом стиле — рисованный, аниме, комикс, реалистичный 3D, кубический мир: стиль выберешь ниже, а отдельному ролику можно дать другой",
-        "goal": "Короткие мультики с постоянными персонажами для TikTok/Shorts/Reels.",
+        "goal": "Короткие мультики с постоянными персонажами.",
         "format": "9:16", "duration": "40–70 секунд", "auto_per_day": 1,
         "stages": [
             st("idea", "Генератор идей", "Идейщик", "💡", "Придумай 5 идей серии в духе цеха (учти, что уже выходило — список в истории цеха), выбери лучшую по силе крючка в первые 2 секунды и пиши её в idea.md: название, логлайн, крючок, поворот, концовка/панчлайн."),
@@ -967,9 +967,9 @@ TEMPLATES = {
             dict(PUBLISH),
         ]},
     "clips": {
-        "name": "Нарезки длинных видео", "emoji": "✂", "icon": "✂", "about": "ССЫЛКА на длинное видео или слежка за каналом → лучшие моменты → вертикальные клипы с субтитрами для TikTok, Shorts и Reels",
+        "name": "Нарезки длинных видео", "emoji": "✂", "icon": "✂", "about": "ССЫЛКА на длинное видео или слежка за каналом → лучшие моменты → вертикальные клипы с субтитрами",
         "goal": "Вертикальные клипы с субтитрами из длинных видео (подкасты, интервью, стримы), на которые есть права.",
-        "format": "9:16", "duration": "20–60 секунд", "auto_per_day": 0, "inputs": {"links": True, "watch": True},
+        "format": "9:16", "duration": "20–60 секунд", "auto_per_day": 0, "ideas_mode": "off", "inputs": {"links": True, "watch": True},
         "stages": [
             st("get", "Скачивание и расшифровка", "Разведчик", "⬇", "Возьми ссылки из раздела «Ссылки на видео» в задании (одна или несколько). Каждое видео скачай (yt-dlp) в src_1.mp4, src_2.mp4, … и распознай речь с таймингами (transcribe) в subs_1.json, subs_2.json, …. Если ссылок в задании нет — ничего не выдумывай, остановись и попроси владельца прислать ссылку."),
             st("pick", "Поиск моментов", "Редактор", "🎯", "По каждому subs_N.json выбери 3 самых сильных законченных момента 20–60 сек (крючок в начале, панчлайн в конце), moments.json: [{src,start,end,title,hook}]."),
@@ -1081,7 +1081,7 @@ def ws_create(data: dict) -> dict:
     w = ws_get(wid)
     if data.get("bible"):
         (ws_dir(wid) / "bible.md").write_text(str(data["bible"])[:20000], encoding="utf-8")
-    ws_update(wid, {k: data[k] for k in ("ideas_mode", "hero", "style_preset", "ai") if k in data})
+    ws_update(wid, {k: data[k] for k in ("ideas_mode", "hero", "style_preset", "ai", "banners") if data.get(k) is not None})
     if (data.get("hero") or {}).get("img"):              # картинка героя от владельца — образец для эскиза
         hero_upload(wid, data["hero"]["img"])
     w = ws_get(wid)
@@ -1183,6 +1183,10 @@ def ws_update(wid: str, patch: dict) -> str:
                         it["stage"] = ns
                         item_save(wid, it)
             w["stages"] = new
+    if isinstance(patch.get("banners"), list):         # баннеры и вставки: правила меняются, загруженные файлы остаются за ними
+        import adbanner as banners
+        w["banners"] = banners.clean(patch["banners"], w.get("banners"))
+        banners.drop_unused(w)
     if "bible" in patch:
         (ws_dir(wid) / "bible.md").write_text(str(patch["bible"])[:20000], encoding="utf-8")
     ws_save(w)
@@ -1289,7 +1293,7 @@ def finals(wid: str, iid: str) -> list[Path]:
 
 
 # ======================================================================= главный герой цеха и идеи роликов
-IDEAS_MODES = ("auto", "approve", "mine")      # цех придумывает сам · цех предлагает — владелец одобряет · только идеи владельца
+IDEAS_MODES = ("auto", "approve", "mine", "off")      # цех придумывает сам · цех предлагает — владелец одобряет · только идеи владельца · идеи не нужны (нарезки, обработка)
 HERO_EXT = (".png", ".jpg", ".jpeg", ".webp")
 
 
@@ -2101,6 +2105,7 @@ think love tired disgust shy dead — у соседних реплик одно�
 
 
 def build_prompt(w: dict, it: dict, si: int) -> str:
+    import adbanner as banners
     s = w["stages"][si]
     d = item_dir(w["id"], it["id"])
     try:
@@ -2147,7 +2152,7 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 {('# ПРОШЛАЯ ПОПЫТКА ЭТОГО ЭТАПА НЕ ПРИНЯТА — причина (исправь именно это, готовые файлы не переделывай зря):' + chr(10) + str(it.get('last_fail'))[-1500:] + chr(10)) if it.get('last_fail') else ''}
 # Твоя задача на этом этапе
 {s['do'] or s['name']}
-Следующий этап: «{nxt}» — оставь ему всё нужное в файлах.
+{nets_prompt(w, si)}{banners.prompt(w, si)}Следующий этап: «{nxt}» — оставь ему всё нужное в файлах.
 
 # Склад инструментов на этом ПК (Windows) — подобрано под твой этап, всё проверено и работает. Бери готовое, а не пиши своё с нуля
 {tools_text(stage_kind(s) or ('cut' if stage_needs_video(w, si) else ''))}
@@ -2168,6 +2173,8 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 
 def start_stage(w: dict, it: dict):
     si, w = it["stage"], ws_for(w, it)
+    import adbanner as banners
+    banners.restore(w, it)
     it.pop("retry_at", None)
     it.pop("limit_requeued", None)
     it.pop("empty_requeued", None)
@@ -2207,6 +2214,24 @@ def _staff(w: dict, si: int, msg: str, sec: int = 1800):
 
 _NO_ACCESS_RX = re.compile(r"approval request failed|approval.{0,20}(denied|rejected|failed)|sandbox.{0,40}(denied|blocked)|"
                            r"не (удалось|смог\w*) (оформить|получить) (разрешение|доступ)|нужен (рабочий )?доступ к папке", re.I)
+
+
+def nets_of(w: dict) -> list[str]:
+    p = w.get("publish") or {}
+    return [n for k, n in (("tiktok", "TikTok"), ("youtube", "YouTube Shorts" if w.get("format") != "16:9" else "YouTube"), ("instagram", "Instagram Reels")) if p.get(k)]
+
+
+def nets_text(w: dict) -> str:
+    n = nets_of(w)
+    return ("горизонтальные видео" if w.get("format") == "16:9" else "короткие вертикальные ролики") + (f": {', '.join(n)}; под другие площадки не пиши и не упоминай их" if n else "")
+
+
+def nets_prompt(w: dict, si: int) -> str:
+    """Делаем только под те соцсети, куда цех публикует: лишних версий, подписей и призывов под другие площадки не нужно."""
+    n = nets_of(w)
+    if not n or stage_kind(w["stages"][si]) in ("voice", "art"):
+        return ""
+    return f"Ролик выходит только в {' и '.join(n)}. Под другие площадки ничего не делай и не упоминай их — ни отдельных версий, ни подписей, ни призывов, даже если в задаче этапа или в цели цеха они названы.\n"
 
 
 def stage_needs_video(w: dict, si: int) -> bool:
@@ -2312,6 +2337,11 @@ def finish_stage(w: dict, it: dict, res: dict):
                 fixed = True
         if fixed:
             fix_notify(w, it, "done")
+    if res.get("ok") and (stage_needs_video(w, si) or it.get("ad_wait")) and finals(w["id"], it["id"]):
+        import adbanner as banners
+        note = banners.apply(w, it)
+        if note:
+            text += "\n\n" + note
     it["history"].append({"stage": si, "stage_name": s["name"], "who": s["who"], "at": now(), "ok": bool(res.get("ok")),
                           "text": text[:6000], "sec": int((res.get("ended") or time.time()) - (res.get("started") or time.time())),
                           "cost": res.get("cost")})
@@ -2498,7 +2528,7 @@ def cover_upload(wid: str, iid: str, data_url: str) -> str:
     if it:
         it["cover_owner"] = True
         item_save(wid, it)
-    return "Твоя обложка поставлена — с ней ролик выйдет в TikTok, YouTube и Instagram"
+    return "Твоя обложка поставлена — с ней ролик и выйдет"
 
 
 def cover_generate(wid: str, iid: str, hint: str = "") -> str:
@@ -2624,7 +2654,7 @@ def titles_generate(wid: str, iid: str, hint: str = "") -> dict:
         f = d / name
         return f.read_text(encoding="utf-8", errors="replace")[:n] if f.exists() else ""
     was = [publish_text(wid, iid).get("title") or it.get("title") or "", *titles_of(wid, iid)]
-    prompt = f"""Ты — редактор канала «{w['name']}» (короткие вертикальные ролики: TikTok, YouTube Shorts, Instagram Reels).
+    prompt = f"""Ты — редактор канала «{w['name']}» ({nets_text(w)}).
 Цель канала: {w.get('goal') or '—'}
 Язык названий: {lang_code(w)}
 {lang_prompt(w)}Сценарий / текст ролика:
@@ -2677,7 +2707,7 @@ def desc_generate(wid: str, iid: str, hint: str = "", auto: bool = False) -> str
         f = d / name
         return f.read_text(encoding="utf-8", errors="replace")[:n] if f.exists() else ""
     old = publish_text(wid, iid)
-    prompt = f"""Ты — SMM-редактор канала «{w['name']}» (короткие вертикальные ролики: TikTok, YouTube Shorts, Instagram Reels).
+    prompt = f"""Ты — SMM-редактор канала «{w['name']}» ({nets_text(w)}).
 Цель канала: {w.get('goal') or '—'}
 Язык: {lang_code(w)}
 {lang_prompt(w)}Ролик: «{it.get('title') or old.get('title') or ''}»
@@ -2693,7 +2723,7 @@ def desc_generate(wid: str, iid: str, hint: str = "", auto: bool = False) -> str
 Напиши публикацию, которая цепляет и вызывает комментарии:
 - title: до 70 знаков, крючок или смешной конфликт, без кликбейта, без кавычек-ёлочек по краям;
 - description: 2–4 коротких строки. 1) крючок, 2) о чём ролик без спойлера концовки, 3) вопрос зрителям, чтобы писали в комментарии, 4) короткий призыв подписаться. 1–3 эмодзи всего, без воды;
-- hashtags: 6–9 штук через пробел: 2–3 широких (#мультик #юмор), 3–4 по теме ролика, 1–2 нишевых; только существующие слова, без ошибок.
+- hashtags: 6–9 штук через пробел: 2–3 широких по жанру, 3–4 по теме ролика, 1–2 нишевых; только существующие слова, без ошибок.
 Проверь орфографию. Ответь ТОЛЬКО JSON: {{"title": "…", "description": "…", "hashtags": "#… #…"}}"""
     try:
         data = O["_json_from"](O["_claude"](prompt, [], d, 300, light=True))
@@ -2800,6 +2830,64 @@ def clean_published(force: bool = False) -> tuple[int, int]:
     return n, total
 
 
+def login_fail(msg: str) -> bool:
+    """Сломанный вход повтором не лечится — нужен владелец."""
+    return bool(re.search(r"вход|войти|login|session|устар|не выполнен|не выбран|авториз|нет входа", str(msg), re.I))
+
+
+def publish_one(w: dict, it: dict, n: int, f: Path, plat: str) -> dict:
+    """Одно видео в одну соцсеть. Ответ — запись для it["pub"]; maybe — кнопку нажали, но подтверждения не увидели."""
+    meta, p = publish_meta(w, it, n), w.get("publish") or {}
+    jd = item_dir(w["id"], it["id"]) / ".job"
+    jd.mkdir(exist_ok=True)
+    if plat == "tiktok":
+        cf = jd / f"tt_caption_{n}.txt"
+        cf.write_text(meta["caption"], encoding="utf-8")
+        with O["TT_LOCK"]:
+            try:
+                r = O["tt_run"](["upload", w["id"], str(f), str(cf), "now"], 900, cover=meta["thumb"])
+            except Exception as e:
+                r = {"ok": False, "msg": str(e)[:200], "maybe_posted": isinstance(e, subprocess.TimeoutExpired)}
+    elif plat == "youtube":
+        mf = jd / f"yt_meta_{n}.json"
+        wj(mf, {k: meta[k] for k in ("title", "description", "tags", "thumb")})
+        with O["TT_LOCK"]:
+            try:
+                r = O["yt_run"](["upload", w["id"], str(f), str(mf), dt.datetime.now().isoformat(timespec="minutes")], 2400)
+            except Exception as e:
+                r = {"ok": False, "msg": str(e)[:200], "maybe_posted": isinstance(e, subprocess.TimeoutExpired)}
+    else:
+        own = p.get("instagram_agent") in ("self", None, "") and bool(O["ws_ig_sessionid"](w["id"])) or p.get("instagram_agent") == "self"   # свой аккаунт цеха
+        ag = next((a for a in _agents() if a.get("id") == p.get("instagram_agent")), None)
+        fld = Path(ag["folder"]) if ag else None
+        py = O["ig_python"]() if own or fld else None
+        sess = (ws_dir(w["id"]) / "instagram_session.json") if own else (fld / "data" / "instagram_session.json" if fld else None)
+        sid = O["ws_ig_sessionid"](w["id"]) if own else ""
+        if own and not sid and not sess.exists():
+            r = {"ok": False, "msg": "нет входа в Instagram цеха: настройки цеха → «Куда публиковать» → Instagram → «Подключить»"}
+        elif not own and (not ag or not sess.exists()):
+            r = {"ok": False, "msg": "не выбран аккаунт Instagram: настройки цеха → «Куда публиковать» → Instagram → «Подключить»"}
+        elif not py:
+            r = {"ok": False, "msg": "модуль Instagram не скачался — проверь интернет, офис повторит сам"}
+        else:
+            cf = jd / f"ig_caption_{n}.txt"
+            cf.write_text(meta["caption"], encoding="utf-8")
+            try:
+                out = subprocess.run([str(py), str(BASE / "ig_publish.py"), str(sess), str(f), str(cf), meta["thumb"]],
+                                     env=dict(os.environ, PYTHONIOENCODING="utf-8", IG_SESSIONID=sid), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900,
+                                     creationflags=0x08000000 if os.name == "nt" else 0)
+                js = next((json.loads(x) for x in reversed(out.stdout.splitlines()) if x.startswith("{")), {})
+                r = {"ok": bool(js.get("ok")), "msg": js.get("err") or (f"instagram.com/reel/{js['code']}" if js.get("code") else out.stderr[-200:])}
+            except Exception as e:
+                r = {"ok": False, "msg": str(e)[:200], "maybe_posted": isinstance(e, subprocess.TimeoutExpired)}
+    rec = {"ok": bool(r.get("ok")), "msg": str(r.get("msg", ""))[:300], "at": now()}
+    if plat == "youtube":
+        rec["url"] = r.get("url", "")
+    if not rec["ok"] and r.get("maybe_posted"):
+        rec["maybe"] = True
+    return rec
+
+
 def publish_item(w: dict, it: dict):
     """Выкладывает все final*.mp4 ролика в выбранные площадки. Вызывается в отдельном потоке."""
     key = f"{w['id']}/{it['id']}"
@@ -2814,6 +2902,9 @@ def publish_item(w: dict, it: dict):
             it["status"], it["error"] = "failed", "нет final.mp4 — публиковать нечего"
             item_save(w["id"], it)
             return
+        if it.get("ad_wait"):                                      # баннер сняли перед переделкой, а этап пропустили
+            import adbanner as banners
+            banners.apply(w, it)
         if not it.get("desc_owner") and not it.get("desc_ai"):     # «Опубликовать сейчас» или прошлый раз не вышло
             _staff(w, it["stage"], "пишу название и описание…", 400)
             desc_auto(w["id"], it["id"])
@@ -2822,64 +2913,16 @@ def publish_item(w: dict, it: dict):
         _staff(w, it["stage"], f"публикую «{it.get('title') or ''}»…", 1800)
         ok_all = True
         for n, f in enumerate(fs):
-            meta = publish_meta(w, it, n)
-            jd = item_dir(w["id"], it["id"]) / ".job"
-            jd.mkdir(exist_ok=True)
-            if p.get("tiktok") and not (pub.get(f"tiktok:{n}") or {}).get("ok"):
-                cf = jd / f"tt_caption_{n}.txt"
-                cf.write_text(meta["caption"], encoding="utf-8")
-                with O["TT_LOCK"]:
-                    try:
-                        r = O["tt_run"](["upload", w["id"], str(f), str(cf), "now"], 900, cover=meta["thumb"])
-                    except Exception as e:
-                        r = {"ok": False, "msg": str(e)[:200]}
-                pub[f"tiktok:{n}"] = {"ok": bool(r.get("ok")), "msg": str(r.get("msg", ""))[:300], "at": now()}
-                ok_all &= bool(r.get("ok"))
-            if p.get("youtube") and not (pub.get(f"youtube:{n}") or {}).get("ok"):
-                mf = jd / f"yt_meta_{n}.json"
-                wj(mf, {k: meta[k] for k in ("title", "description", "tags", "thumb")})
-                with O["TT_LOCK"]:
-                    try:
-                        r = O["yt_run"](["upload", w["id"], str(f), str(mf), dt.datetime.now().isoformat(timespec="minutes")], 2400)
-                    except Exception as e:
-                        r = {"ok": False, "msg": str(e)[:200]}
-                pub[f"youtube:{n}"] = {"ok": bool(r.get("ok")), "msg": str(r.get("msg", ""))[:300], "at": now(),
-                                       "url": r.get("url", "")}
-                ok_all &= bool(r.get("ok"))
-            if p.get("instagram") and not (pub.get(f"instagram:{n}") or {}).get("ok"):
-                own = p.get("instagram_agent") == "self"            # свой аккаунт цеха (вход в настройках цеха)
-                ag = next((a for a in _agents() if a.get("id") == p.get("instagram_agent")), None)
-                fld = Path(ag["folder"]) if ag else None
-                py = O["ig_python"]() if own or fld else None
-                sess = (ws_dir(w["id"]) / "instagram_session.json") if own else (fld / "data" / "instagram_session.json" if fld else None)
-                sid = O["ws_ig_sessionid"](w["id"]) if own else ""
-                if own and not sid and not sess.exists():
-                    r = {"ok": False, "msg": "нет входа в Instagram цеха: настройки цеха → «Куда публиковать» → Instagram → «Подключить»"}
-                elif not own and (not ag or not sess.exists()):
-                    r = {"ok": False, "msg": "не выбран аккаунт Instagram: настройки цеха → «Куда публиковать» → Instagram → «Подключить»"}
-                elif not py:
-                    r = {"ok": False, "msg": "модуль Instagram не скачался — проверь интернет, офис повторит сам"}
-                else:
-                    cf = jd / f"ig_caption_{n}.txt"
-                    cf.write_text(meta["caption"], encoding="utf-8")
-                    try:
-                        out = subprocess.run([str(py), str(BASE / "ig_publish.py"), str(sess), str(f), str(cf), meta["thumb"]],
-                                             env=dict(os.environ, PYTHONIOENCODING="utf-8", IG_SESSIONID=sid), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900,
-                                             creationflags=0x08000000 if os.name == "nt" else 0)
-                        js = next((json.loads(x) for x in reversed(out.stdout.splitlines()) if x.startswith("{")), {})
-                        r = {"ok": bool(js.get("ok")), "msg": js.get("err") or (f"instagram.com/reel/{js['code']}" if js.get("code") else out.stderr[-200:])}
-                    except Exception as e:
-                        r = {"ok": False, "msg": str(e)[:200]}
-                pub[f"instagram:{n}"] = {"ok": bool(r.get("ok")), "msg": str(r.get("msg", ""))[:300], "at": now()}
-                ok_all &= bool(r.get("ok"))
+            for plat in ("tiktok", "youtube", "instagram"):
+                if p.get(plat) and not (pub.get(f"{plat}:{n}") or {}).get("ok"):
+                    r = publish_one(w, it, n, f, plat)
+                    r.pop("maybe", None)
+                    pub[f"{plat}:{n}"] = r
+                    ok_all &= r["ok"]
         # разбираем, что не прошло и почему: сломанный вход повтором не лечится — нужен владелец
-        def _login_fail(msg: str) -> bool:
-            return bool(re.search(r"вход|войти|login|session|устар|не выполнен|не выбран|авториз|нет входа", str(msg), re.I))
-
-        enabled = [k for k in ("tiktok", "youtube", "instagram") if p.get(k)]
         bad = {k: v for k, v in pub.items() if not v.get("ok")}
         good = [k for k, v in pub.items() if v.get("ok")]
-        bad_login = bad and all(_login_fail(v.get("msg", "")) for v in bad.values())
+        bad_login = bad and all(login_fail(v.get("msg", "")) for v in bad.values())
         if ok_all:
             it["status"], it["done_at"] = "done", now()
             it["error"] = ""
@@ -2927,10 +2970,21 @@ def idea_rank(x: dict) -> tuple:
     return -float(x.get("top") or 0), x.get("by") != "owner", x.get("created", "")
 
 
+def _finish_bg(key: str, w: dict, it: dict, res: dict):
+    import adbanner as banners
+    try:
+        finish_stage(w, it, res)
+    except Exception as e:
+        log(f"{w['name']}: этап не закрылся — {e}")
+    finally:
+        banners.BUSY.discard(key)
+
+
 def tick():
     cfgv = cfg()
     if cfgv.get("WS_ENGINE", "1") == "0" or cfgv.get("WS_PAUSE_ALL") == "1" or OFFLINE:
         return
+    import adbanner as banners
     par = max(1, int(cfgv.get("WS_PARALLEL", "1") or 1))
     working = 0
     queue = []
@@ -2940,7 +2994,13 @@ def tick():
             if stt == "working":
                 job = Path(it.get("job") or "")
                 rf = job / "result.json"
-                if rf.exists():
+                if rf.exists() and banners.active(w) and stage_needs_video(w, it["stage"]):
+                    working += 1                       # баннеры ставятся минуту-другую — остальные цеха не ждут
+                    key = f"{w['id']}/{it['id']}"
+                    if key not in banners.BUSY:
+                        banners.BUSY.add(key)
+                        threading.Thread(target=_finish_bg, args=(key, w, it, rj(rf, {}) or {}), daemon=True).start()
+                elif rf.exists():
                     finish_stage(w, it, rj(rf, {}) or {})
                 elif not pid_alive(it.get("pid", 0)):
                     if time.time() - it.get("started", 0) > 90:
@@ -2981,6 +3041,8 @@ def tick():
                     queue.append((rank(it), it.get("updated", ""), w, it))
             elif stt == "pub_wait" and w.get("active", True) and it.get("pub_at", "") <= dt.datetime.now().isoformat(timespec="minutes"):
                 threading.Thread(target=publish_item, args=(w, it), daemon=True).start()
+    import repost
+    repost.tick(ws_list())
     # автоматические новые ролики (идеи) для цехов своего производства
     for w in ws_list():
         n = int(w.get("auto_per_day") or 0)
@@ -3397,19 +3459,82 @@ def design(text: str, base: str = "", ws: str = "") -> str:
     return jid
 
 
+NET_RX = {"tiktok": r"тик[\s-]?ток|тікток|tik[\s-]?tok|\bтт\b|\btt\b", "youtube": r"ютуб|ютюб|youtube|\byt\b|shorts|шортс|\bют\b",
+          "instagram": r"инст[аеуы]|інст[аеуи]|insta|reels|рилс|рілс|\biг\b|\big\b"}
+ALL_NETS_RX = r"(?:везде|всюду|усюди|(?:все|всех|всем|всі|всіх|усі|усіх)\s+(?:\w+\s+)?(?:площадк|соц|сет|мереж|платформ)|кажд\w+ (?:площадк|соц|платформ))"
+NOT_RX = r"(?:\bне\b|\bбез\b|кроме|окрім|крім|убери|прибери|отключи|вимкни|удали|перестань|хватит)[^.,;\n]{0,25}$"
+
+
+def nets_said(text: str) -> dict:
+    """Что владелец сам сказал о площадках: {"instagram": True, "tiktok": False}. Чего нет в ответе — о том не говорил."""
+    t, out = (text or "").lower(), {}
+    for k, rx in NET_RX.items():
+        for m in re.finditer(rx, t):
+            head = re.split(r"[.,;\n]", t[:m.start()])[-1]          # «убери ютуб», «не в тикток»; «кроме тиктока и ютуба»
+            neg = re.search(NOT_RX, t[:m.start()][-40:]) or re.search(r"(?:кроме|окрім|крім|убери|прибери|отключи|вимкни)\b", head)
+            yes = re.search(r"\bтолько\b|\bлише\b|\bтільки\b", head)
+            out[k] = not (neg and not yes)
+    if re.search(ALL_NETS_RX, t):
+        for k in NET_RX:
+            out.setdefault(k, True)
+    elif any(out.values()) and re.search(r"только|лише|тільки", t):
+        for k in NET_RX:
+            m = re.search(r"(?:только|лише|тільки)[^.;\n]{0,60}", t)
+            if m and any(re.search(NET_RX[x], m[0]) for x in NET_RX):    # «только в Инстаграм» — остальные точно нет
+                out.setdefault(k, False)
+    return out
+
+
+_BANNER_DOC = """"banners" — баннеры и рекламные вставки, если владелец о них говорит (не говорит — пустой список). Вставляет их сам офис после монтажа, ЭТАП ДЛЯ ЭТОГО НЕ НУЖЕН и
+в "do" о них не пиши. Правило: {"name":"коротко","kind":"insert"|"overlay","on":true, …}.
+ insert — картинка или клип на весь экран МЕЖДУ фрагментами основного видео: "at":"middle" (в середине; "count": сколько раз, равномерно) | "every" ("every": каждые N секунд) |
+ "start" | "end" | "time" ("sec": секунда); "dur": сколько секунд показывать (картинка — обычно 3–5; 0 — клип целиком); "sound": звук клипа.
+ overlay — баннер ПОВЕРХ видео: "pos":"top"|"bottom"|"center"|"tl"|"tr"|"bl"|"br", "size": ширина в % кадра, "from": с какой секунды, "show": сколько секунд (0 — до конца).
+ "text": если владелец назвал слова баннера, но не говорил про свою картинку или видео — офис сам нарисует табличку с этим текстом; иначе "" — файл владелец загрузит в настройках цеха.
+ Числа, которых владелец не назвал, выбирай умеренно: одна вставка в середине, 4 секунды."""
+
+
+def _strict(text: str, data: dict, cur: dict | None = None) -> dict:
+    """ИИ-архитектор любит добавить от себя — оставляем ровно то, о чём сказал владелец."""
+    said, p = nets_said(text), data.get("publish") if isinstance(data.get("publish"), dict) else {}
+    old = (cur or {}).get("publish") or {}
+    want, p = p, {k: v for k, v in p.items() if k in ("times", "hashtags") and v}
+    for k in NET_RX:                               # площадку не назвали — она не появится и не пропадёт
+        p[k] = bool(old.get(k)) if cur is not None and k not in said else bool(want.get(k)) and (cur is not None or said.get(k, False))
+    if p["instagram"] and not old.get("instagram_agent"):
+        p["instagram_agent"] = "self"
+    data["publish"] = p
+    st_ = [s for s in data.get("stages") or [] if isinstance(s, dict) and str(s.get("name") or "").strip()]
+    pub = [s for s in st_ if s.get("type") == "publish"] or [dict(PUBLISH)]
+    data["stages"] = [s for s in st_ if s.get("type") != "publish"] + pub[:1]           # публикация одна и последняя
+    if data.get("ideas_mode") not in IDEAS_MODES:
+        data.pop("ideas_mode", None)
+    data["banners"] = data["banners"] if isinstance(data.get("banners"), list) else [] if cur is None else None
+    if data["banners"] is None:
+        data.pop("banners")
+    for k in ("does", "skips", "changes", "missing"):
+        data[k] = [x for x in data.get(k) or [] if x] if isinstance(data.get(k), list) else []
+    return data
+
+
 def _redesign(jid: str, text: str, w: dict):
     """Доработка уже существующего цеха по описанию владельца: меняем только то, о чём просят."""
-    cur = {k: w.get(k) for k in ("name", "emoji", "goal", "style", "format", "duration", "lang", "auto_per_day", "stages", "publish", "inputs")}
+    import adbanner as banners
+    keys = ("name", "emoji", "goal", "style", "format", "duration", "lang", "auto_per_day", "ideas_mode", "stages", "publish", "inputs", "banners")
+    cur = {k: w.get(k) for k in keys}
+    cur["publish"] = {k: v for k, v in (w.get("publish") or {}).items() if k != "instagram_agent"}
+    cur["banners"] = [{k: v for k, v in b.items() if k not in ("where", "file", "video")} for b in banners.view(w)]
     prompt = f"""Ты — архитектор ИИ-студии. У владельца уже работает цех (конвейер видео). Он хочет его доработать.
 Внеси ТОЛЬКО те изменения, о которых он просит (и то, что из них неизбежно следует) — остальное оставь как было,
-слово в слово. У существующих этапов сохраняй поле "key". Новым этапам придумай новый key латиницей.
+слово в слово. Ничего не «улучшай» заодно: лишний этап, площадка или правило — ошибка. У существующих этапов сохраняй поле "key",
+у существующих баннеров — "id". Новым этапам придумай новый key латиницей.
 Этапы выполняет ИИ (Claude Code) на ПК владельца, пользуясь ТОЛЬКО этим складом инструментов:
 {tools_text()}
 Нельзя: платные сервисы, которых нет на складе; чужой контент без прав; нейросетевое видео — анимацию делаем кодом.
 Если нужен инструмент, которого нет, — укажи его в "missing" (название и зачем). Последний этап — публикация (type "publish").
 
 Текущий цех (JSON):
-{json.dumps(cur, ensure_ascii=False)[:9000]}
+{json.dumps(cur, ensure_ascii=False)[:14000]}
 
 Текущая библия цеха:
 {bible(w["id"])[:3000]}
@@ -3418,6 +3543,8 @@ def _redesign(jid: str, text: str, w: dict):
 на чужие видео (YouTube и др.), только если цех режет/обрабатывает видео по ссылкам; watch — слежка за YouTube-каналами
 (новый выпуск цех сам берёт в работу). Если цех работает с СОБСТВЕННЫМИ видео/фото владельца (он загружает файлы) или
 придумывает ролики сам — оба false. Файлы владелец может загрузить всегда.
+"ideas_mode": "auto" цех придумывает и делает сам, "approve" предлагает владельцу, "mine" только идеи владельца, "off" идеи не нужны (нарезки, обработка).
+{_BANNER_DOC}
 
 Что хочет владелец:
 {text[:4000]}
@@ -3430,63 +3557,91 @@ def _redesign(jid: str, text: str, w: dict):
         data = O["_json_from"](out)
         if not isinstance(data, dict) or not data.get("stages"):
             raise ValueError("архитектор вернул пустой ответ — попробуй описать по‑другому")
+        data = {k: v for k, v in _strict(text, data, w).items() if k in keys + ("bible", "missing", "changes")}      # героя и стиль рисовки меняют отдельно
+        if "banners" in data:                      # показываем владельцу, что и куда встанет, и чего не хватает
+            bs = banners.clean(data["banners"], w.get("banners"))
+            data["banners"] = [dict(b, where=banners.where(b), need=not (b["file"] or b["text"])) for b in bs]
         STATE["designs"][jid] = {"state": "ok", "data": data}
     except Exception as e:
         STATE["designs"][jid] = {"state": "error", "msg": str(e)[:300]}
 
 
 def _design(jid: str, text: str, base: str):
+    import adbanner as banners
     tpl = TEMPLATES.get(base)
-    example = json.dumps({k: tpl[k] for k in ("name", "emoji", "goal", "format", "duration", "auto_per_day", "stages")},
-                         ensure_ascii=False)[:5000] if tpl else json.dumps(
-        {k: TEMPLATES["cartoon"][k] for k in ("name", "emoji", "goal", "format", "duration", "auto_per_day", "stages")},
-        ensure_ascii=False)[:5000]
-    prompt = f"""Ты — архитектор ИИ-студии. Владелец описал, какой цех (производственный конвейер видео) ему нужен.
-Спроектируй цех: этапы по порядку, у каждого — сотрудник (имя-должность), эмодзи и подробная инструкция «do»
-(что сделать, из каких файлов прошлых этапов, какие файлы оставить следующему; финальный этап монтажа делает final.mp4,
-cover.jpg и publish.json). Этапы выполняет ИИ (Claude Code) на ПК владельца, пользуясь ТОЛЬКО этим складом инструментов:
-{tools_text()}
-
-Нельзя: платные сервисы, которых нет на складе; чужой контент без прав; нейросетевое видео (нет такой видеокарты) —
-мультики делают движки со склада (toon.py — рисованные, film3d.py — реалистичные 3D), графику и титры — Remotion. Если владельцу явно нужен инструмент, которого нет, — укажи его
-в "missing" (название и зачем), но цех спроектируй из того, что есть.
-Где нужен вкус владельца — ставь "approve": true (обычно на этапе перед публикацией и, при желании, на идее/сценарии).
-Каждому ИИ-этапу можно дать "persona" — id специалиста из библиотеки (его методика добавится к инструкции):
-{'; '.join(a['id'] + ' — ' + a['name'] for a in agency_index())}
-Последний этап — публикация: {{"key":"publish","name":"Публикация","who":"Публикатор","emoji":"📤","type":"publish"}}.
-"auto_per_day" — сколько роликов в день цех начинает сам (0 — только по заданиям владельца/загрузкам).
-"inputs" — какие поля нужны владельцу в форме «Новый ролик»: {{"links": bool, "watch": bool}}. links — поле для ссылок
-на чужие видео (YouTube и др.), только если цех режет/обрабатывает видео по ссылкам; watch — слежка за YouTube-каналами
-(новый выпуск цех сам берёт в работу). Если цех работает с СОБСТВЕННЫМИ видео/фото владельца (он загружает файлы) или
-придумывает ролики сам — оба false. Файлы владелец может загрузить всегда.
-"style" — постоянные правила стиля, "bible" — стартовая библия (персонажи, мир, тон), если уместно.
-"style_preset" — стиль мультиков (только если цех делает мультики). Рисованные, быстрый движок со склада (toon.py): {', '.join(x['id'] + '=' + x['name'].lower() for x in STYLE_PRESETS if x['engine'] == 'toon')}.
+    toon = base == "cartoon" or bool(re.search(r"мульт(?!и-?(?:язы|медиа|форм))|анимац|анімац|аниме|аніме|cartoon|anime|pixar|пиксар|стикман|3d|3д", text.lower()))
+    if tpl:
+        start = f"""Владелец выбрал основу — «{tpl['name']}». Возьми из неё только то, что подходит под описание; что описанию не нужно — выброси, чего не хватает — добавь.
+Описание главнее основы. Основа:
+{json.dumps({k: tpl[k] for k in ("name", "emoji", "goal", "format", "duration", "auto_per_day", "stages")}, ensure_ascii=False)[:5000]}"""
+    else:
+        start = """Готовой основы нет: собери цех с нуля под это описание, не под образец. Вид одного этапа (только форма, не содержание):
+{"key":"латиницей","name":"…","who":"должность","emoji":"…","do":"подробная инструкция","approve":false,"type":"ai","persona":""}"""
+    cartoon = f"""
+"style_preset" — стиль мультиков. Рисованные, быстрый движок со склада (toon.py): {', '.join(x['id'] + '=' + x['name'].lower() for x in STYLE_PRESETS if x['engine'] == 'toon')}.
 Объёмный мультик, «как в кино», «реалистичный», «3D», «Pixar» — "real" (движок film3d.py: Blender внутри, те же этапы, что у рисованных; рендер долгий, лучше с видеокартой).
 Прочие 3D-стили (сцены Blender пишет сам ИИ; только если владелец прямо просит такой вид): {', '.join(x['id'] + '=' + x['name'].lower() for x in STYLE_PRESETS if x['engine'] == 'blender')}. По умолчанию classic.
-Для мультиков (рисованных и real) этапы: идея, сценарий, персонажи и сцены, озвучка, анимация и монтаж (рисует toon.py или film3d.py, а не Pillow/SVG и не свои сцены Blender).
-"ideas_mode" — откуда берутся идеи роликов: "auto" (цех придумывает и делает сам), "approve" (агенты предлагают названия
-с пересказом, владелец одобряет — если владелец хочет контролировать темы), "mine" (только идеи владельца).
-"hero" — постоянный главный персонаж: {{"on": true, "name": "…", "desc": "внешность, одежда, характер"}}, если владелец
-говорит о постоянном герое/персонаже/маскоте или это мультики с одним героем; иначе {{"on": false}}.
-Озвучку этапы делают только через tts.py со склада (голоса владелец выберет на слух в «Голосах цеха»: студийные без интернета, Microsoft, Chatterbox,
-ElevenLabs, OpenAI — выбранные голоса подставятся в этап сами). Если в роликах звучит речь (диктор, закадровый голос,
-персонажи говорят) — ОБЯЗАТЕЛЬНО отдельный этап озвучки: "name":"Озвучка", "who":"Актёр озвучки", "emoji":"🎙",
-в "do" — озвучить реплики через tts.py голосами цеха (каждому персонажу свой голос) и сложить файлы для монтажа.
+Для мультиков (рисованных и real) обычно нужны этапы: идея, сценарий, персонажи и сцены, озвучка (если герои говорят), анимация и монтаж — рисует toon.py или film3d.py, а не Pillow/SVG и не свои сцены Blender.
+Идею или сценарий даёт сам владелец — этап идеи не нужен.
+"hero" — {{"on": true, "name": "…", "desc": "внешность, одежда, характер"}}, если владелец говорит о постоянном герое/маскоте; иначе {{"on": false}}.""" if toon else """
+"style_preset" не указывай, "hero" — {"on": false}: это не мультики."""
+    prompt = f"""Ты — архитектор ИИ-студии. Владелец описал, какой цех (производственный конвейер видео) ему нужен.
+Собери цех РОВНО по описанию. Это не шаблон «для всех»: у другого описания был бы другой цех.
+
+# Главное правило — ничего лишнего
+- Каждый этап, площадка, настройка должны следовать из слов владельца. Не можешь показать, из каких слов, — не добавляй.
+- Этапов столько, сколько нужно работе, не больше: просит только нарезки — значит скачать/взять видео, выбрать моменты, нарезать; без идей, сценария, озвучки, персонажей.
+  Просит обработать свои видео — без поиска тем. Не просит озвучку, субтитры, музыку, обложку «в стиле» — не обещай их в инструкциях.
+- Площадки — только названные. «Только в Инстаграм» — только instagram, и в целях, инструкциях, описаниях роликов ни слова про другие. Не названы — все false.
+- Не придумывай за владельца нишу, героев, частоту, время, хэштеги, стиль. Чего он не сказал и без чего можно работать — оставь пустым; коротко отметь в "skips".
+- Инструкции "do" пиши под ЭТОТ цех: его тема, длина, язык, тон, площадка, — а не общими словами.
+
+{start}
+
+# Как устроен цех
+Этапы идут по порядку, у каждого — сотрудник (имя-должность), эмодзи и подробная инструкция «do» (что сделать, из каких файлов прошлых этапов,
+какие файлы оставить следующему; финальный этап монтажа делает final.mp4, cover.jpg и publish.json). Этапы выполняет ИИ (Claude Code) на ПК владельца, пользуясь ТОЛЬКО этим складом инструментов:
+{tools_text()}
+
+Нельзя: платные сервисы, которых нет на складе; чужой контент без прав; нейросетевое видео (нет такой видеокарты) — мультики делают движки со склада, графику и титры — Remotion.
+Если владельцу явно нужен инструмент, которого нет, — укажи его в "missing" (название и зачем), но цех спроектируй из того, что есть.
+"approve": true — после этапа ждать владельца. Сказал, где хочет проверять, — ровно там; просил публиковать без него — нигде; не говорил — один раз, на готовом видео.
+Каждому ИИ-этапу можно дать "persona" — id специалиста из библиотеки, если его методика правда нужна:
+{'; '.join(a['id'] + ' — ' + a['name'] for a in agency_index())}
+Последний этап — публикация: {{"key":"publish","name":"Публикация","who":"Публикатор","emoji":"📤","type":"publish"}}.
+"auto_per_day" — сколько роликов в день цех начинает сам: число от владельца; не говорил о частоте — 0.
+"publish.times" — время выхода, если владелец назвал; иначе не указывай.
+"inputs" — какие поля нужны владельцу в форме «Новый ролик»: {{"links": bool, "watch": bool}}. links — поле для ссылок
+на чужие видео (YouTube и др.), только если цех режет/обрабатывает видео по ссылкам; watch — слежка за YouTube-каналами
+(новый выпуск цех сам берёт в работу), только если владелец этого хочет. Работает с СОБСТВЕННЫМИ видео/фото или придумывает ролики сам — оба false. Файлы владелец может загрузить всегда.
+"ideas_mode" — откуда берутся идеи: "auto" (цех придумывает и делает сам), "approve" (агенты предлагают, владелец одобряет — если хочет контролировать темы),
+"mine" (только идеи владельца), "off" (идеи не нужны: нарезки, обработка готовых видео).
+"style" — постоянные правила стиля, "bible" — стартовая библия (персонажи, мир, тон) — только из того, что описал владелец.{cartoon}
+Озвучку этапы делают только через tts.py со склада (голоса владелец выберет на слух в «Голосах цеха»). Если по описанию в роликах должна звучать НОВАЯ речь (диктор, закадровый голос,
+персонажи говорят) — отдельный этап: "name":"Озвучка", "who":"Актёр озвучки", "emoji":"🎙", в "do" — озвучить реплики через tts.py голосами цеха и сложить файлы для монтажа.
+Речи нет или она уже есть в исходном видео — этапа озвучки быть не должно.
+{_BANNER_DOC}
 
 "lang" — язык роликов кодом: ru, uk (украинский), en… Владелец назвал язык — его; не назвал — "{i18n.ui_lang()}".
-Поля name, goal, style, bible, названия этапов и сотрудников и "do" пиши {i18n.answer()}.
+Поля name, goal, style, bible, does, skips, названия этапов и сотрудников и "do" пиши {i18n.answer()}.
 
-Пример формата (другой цех):
-{example}
+# Описание владельца
+{text[:6000]}
 
-Описание владельца:
-{text[:4000]}
-
+Перед ответом перечитай описание и проверь: всё ли из него есть в цехе и нет ли в цехе того, о чём владелец не говорил. Лишнее убери.
 Ответь ТОЛЬКО JSON: {{"name","emoji","goal","style","format","duration","lang","auto_per_day","inputs","ideas_mode","hero","stages":[…],
-"style_preset","bible","missing":[{{"name","why"}}],"publish":{{"tiktok":bool,"youtube":bool,"instagram":bool,"times":["HH:MM"],"hashtags"}}}}"""
+"style_preset","bible","banners":[…],"missing":[{{"name","why"}}],"publish":{{"tiktok":bool,"youtube":bool,"instagram":bool,"times":["HH:MM"],"hashtags"}},
+"does":["что цех будет делать — короткими строками, словами владельца"],"skips":["чего в цехе нет, потому что об этом не просили, или что осталось уточнить — до 4 строк"]}}"""
     try:
         out = O["_claude"](prompt, ["WebSearch"], BASE, 600, light=False)
         data = O["_json_from"](out)
+        if not isinstance(data, dict) or not data.get("stages"):
+            raise ValueError("архитектор вернул пустой ответ — попробуй описать по‑другому")
+        data = _strict(text, data)
+        if not toon:
+            data.pop("style_preset", None)
+            data["hero"] = {"on": False}
+        data["banners"] = [dict(b, where=banners.where(b), need=not b["text"]) for b in banners.clean(data["banners"])]
         STATE["designs"][jid] = {"state": "ok", "data": data}
     except Exception as e:
         STATE["designs"][jid] = {"state": "error", "msg": str(e)[:300]}
@@ -3550,7 +3705,7 @@ def ws_items_view(wid: str, limit: int = 60) -> list[dict]:
     out = []
     for i in items(wid)[:limit]:
         x = {k: i.get(k) for k in ("id", "title", "brief", "stage", "status", "created", "updated", "error", "source",
-                                   "pub_at", "pub", "done_at", "retry_at", "top", "prio")}
+                                   "pub_at", "pub", "done_at", "retry_at", "top", "prio", "more")}
         x["finals"] = [f.name for f in finals(wid, i["id"])]
         x["cover"] = (item_dir(wid, i["id"]) / "cover.jpg").exists()
         x["last"] = (i.get("history") or [{}])[-1].get("text", "")[:300] if i.get("history") else ""

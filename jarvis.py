@@ -447,7 +447,7 @@ def _ws_set(w: dict, patch: dict) -> str:
         if k == "active":
             return "работает" if v else "пауза"
         if k == "ideas_mode":
-            return {"auto": "сам придумывает", "approve": "предлагает тебе", "mine": "только твои"}[v]
+            return {"auto": "сам придумывает", "approve": "предлагает тебе", "mine": "только твои", "off": "не нужны"}[v]
         if k == "style_preset":
             return studio_ws.style_name(v)
         if k == "publish":
@@ -487,7 +487,7 @@ def _design_job(text: str, w: dict | None, lang: str) -> str:
             data = r["data"]
             miss = ", ".join(str(m.get("name")) for m in data.get("missing") or [] if isinstance(m, dict))
             if w:
-                studio_ws.ws_update(w["id"], {k: v for k, v in data.items() if k in ("name", "emoji", "goal", "style", "format", "duration", "lang", "auto_per_day",
+                studio_ws.ws_update(w["id"], {k: v for k, v in data.items() if k in ("name", "emoji", "goal", "style", "format", "duration", "lang", "auto_per_day", "ideas_mode", "banners",
                                                                                      "stages", "publish", "inputs", "bible")})
                 ch = [str(c)[:200] for c in data.get("changes") or []][:8]
                 say, show, go = (f"Цех «{w['name']}» доработав." if lang == "uk" else f"Доработал цех «{w['name']}»."), ch, f"/studio#ws/{w['id']}"
@@ -556,6 +556,15 @@ def act(a: dict, lang: str = "ru") -> tuple[str, str]:
             return _need_yes(dict(a, target=w["id"]), f"Убрать цех «{w['name']}» в архив (файлы останутся)", lang == "uk")
         O["log"](f"🎙 Джарвис: цех «{w['name']}» — в архив")
         return studio_ws.ws_delete(w["id"]), "/"
+    if do == "repost":                             # готовые ролики — в соцсеть, где их ещё нет, по расписанию
+        import repost
+        w, net = _ws(target), str(a.get("net") or "").lower()
+        if not w or net not in repost.NETS:
+            return "Скажи, какой цех и куда: TikTok, YouTube или Instagram", ""
+        pd = max(1, min(6, int(a["n"]))) if str(a.get("n") or "").isdigit() else 0
+        r = repost.plan(w["id"], net, None, pd or repost.conf(w, net)["per_day"])
+        n = next(x for x in repost.view(w["id"])["nets"] if x["id"] == net)
+        return f"📤 «{w['name']}» → {n['name']}: {r}" + ("" if n["login"] else ". Осталось войти в эту соцсеть в настройках цеха"), f"/studio#ws/{w['id']}/more/{net}"
     if do in ("idea_add", "ideas_gen"):
         w = _ws(target)
         if not w:
@@ -726,6 +735,7 @@ def _ws_details(w: dict) -> str:
 
 def snapshot(text: str = "", page: str = "") -> str:
     """Короткая картина офиса для ИИ: только нужное — ответ быстрее и дешевле."""
+    import repost
     r = O["jarvis_report"](7)
     out = [f"Сейчас {r['now']}, интернет: {r['internet']}. Данные за 7 дней."]
     for a in r["agents"]:
@@ -739,6 +749,8 @@ def snapshot(text: str = "", page: str = "") -> str:
         its = studio_ws.items(w["id"])
         out.append(f"ЦЕХ id={w['id']} «{w['name']}» {'работает' if w['active'] else 'на паузе'}: в работе {len(w['working'])}, ждут владельца "
                    f"{w['review']}, в очереди {w['queued']}, готово {w['done']}; этапы: {', '.join(s['name'] for s in w['stages'])}")
+        mr = repost.brief(w["id"])
+        out.append("  готовых роликов ещё нет: " + ", ".join(f"{repost.NETS[k]} — {v['free']}" + (f" (в расписании {v['wait']})" if v["wait"] else "") for k, v in mr.items()))
         for i in its[:5]:
             out.append(f"  ролик id={i['id']} «{i.get('title') or 'без темы'}» — {STATUS.get(i.get('status'), i.get('status'))}, этап {i.get('stage', 0) + 1} из {len(w['stages'])}"
                        + (f", причина: {str(i.get('error') or i.get('last_fail') or '')[:140]}" if i.get("status") == "failed" else ""))
@@ -785,6 +797,8 @@ def think(text: str, history: list, page: str) -> dict:
   hero {{"on":bool,"name","desc"}}, publish {{"tiktok":bool,"youtube":bool,"instagram":bool,"auto":bool,"times":["HH:MM"],"hashtags":"…"}}, approve {{"key этапа":bool}} (проверка владельцем после этапа)
 {{"do":"ws_create","text":"полное описание нового цеха"}} — собрать новый цех; {{"do":"ws_change","target":"…","text":"что изменить в этапах и сотрудниках"}} — сложная переделка
 {{"do":"ws_pause"|"ws_resume"|"ws_delete","target":"…"}}  {{"do":"agent_start"|"agent_stop","target":"id канала"}}
+{{"do":"repost","target":"…","net":"tiktok|youtube|instagram","n":сколько в день, если сказано}} — готовые ролики цеха, которых ещё нет в этой соцсети, поставить туда в расписание
+  Баннеры, рекламные вставки в видео — это ws_change со словами владельца
 {{"do":"idea_add","target":"…","title":"название","text":"сюжет"}}  {{"do":"ideas_gen","target":"…","n":5,"text":"пожелание"}}
 {{"do":"option","key":"ключ НАСТРОЙКИ ОФИСА","value":true|false|число}}  {{"do":"phone","value":bool}} — доступ с телефона  {{"do":"clean"}} — почистить кэш опубликованных
 {{"do":"theme","target":"{'|'.join(THEMES)}"}} ({', '.join(f'{k} — {v}' for k, v in THEMES.items())})

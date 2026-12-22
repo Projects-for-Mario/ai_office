@@ -2019,6 +2019,7 @@ def soc_first_login(platform: str, aid: str, was: bool, ok: bool):
         if it.get("status") == "needs_login" and f"{platform}:" in str(it.get("error", "")):
             it.update(status="pub_wait", pub_at=dt.datetime.now().isoformat(timespec="minutes"), tries=0, error="")
             studio_ws.item_save(aid, it)
+    repost.login_ok(aid, platform)
 
 
 IG_PY_LOCK = threading.Lock()
@@ -6115,6 +6116,11 @@ class Handler(BaseHTTPRequestHandler):
             if studio_ws.ws_get(wid_) and re.fullmatch(r"[\w\-. ]+", f_) and f_ in studio_ws.hero_files(wid_, st_):
                 return self._send_file(studio_ws.hero_dir(wid_, st_) / f_)
             self.send_error(404)
+        elif u.path == "/api/ws/banner":
+            f_ = banners.file(q.get("ws", [""])[0], q.get("f", [""])[0])
+            if f_:
+                return self._send_file(f_)
+            self.send_error(404)
         elif u.path == "/api/ws/file":
             f_ = studio_ws.file_path(q.get("ws", [""])[0], q.get("id", [""])[0], q.get("f", [""])[0])
             if f_:
@@ -6363,6 +6369,27 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": False, "msg": "Загрузка оборвалась"}, 400)
             threading.Thread(target=studio_ws.style_ref_process, args=(wid_, dst), daemon=True).start()
             return self._json({"ok": True, "msg": "Эталон загружен — арт-директор разбирает стиль (пара минут)"})
+        if u.path == "/api/ws/banner_upload":   # картинка или видео баннера — потоком
+            q = urllib.parse.parse_qs(u.query)
+            n = int(self.headers.get("Content-Length") or 0)
+            wid_, bid_ = q.get("ws", [""])[0], q.get("id", [""])[0]
+            dst = banners.upload_path(wid_, bid_, q.get("name", [""])[0]) if 0 < n <= 500_000_000 else None
+            if not dst:
+                self.close_connection = True
+                return self._json({"ok": False, "msg": "Нужна картинка (png, jpg, webp) или видео (mp4, mov, webm, gif) до 500 МБ"}, 400)
+            left = n
+            with open(dst, "wb") as fh:
+                while left > 0:
+                    chunk = self.rfile.read(min(1048576, left))
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+                    left -= len(chunk)
+            if left:
+                dst.unlink(missing_ok=True)
+                self.close_connection = True
+                return self._json({"ok": False, "msg": "Загрузка оборвалась"}, 400)
+            return self._json({"ok": True, "msg": banners.uploaded(wid_, bid_, dst)})
         if u.path == "/api/ws/upload":          # своё видео в цех: тело запроса — сам файл (потоком, без JSON)
             q = urllib.parse.parse_qs(u.query)
             n = int(self.headers.get("Content-Length") or 0)
@@ -8643,6 +8670,8 @@ import i18n
 import jarvis  # noqa: E402
 import phone_link  # noqa: E402
 import chan_stats  # noqa: E402
+import repost  # noqa: E402
+import adbanner as banners  # noqa: E402
 
 LICENSE = {"ok": None}
 
@@ -9082,6 +9111,24 @@ def ws_post(path: str, b: dict) -> dict:
             return {"msg": W.cover_generate(b.get("ws", ""), b.get("id", ""), str(b.get("hint") or "")[:500])}
         if path == "cover_reset":       # вернуть обложку, которую сделал агент
             return {"msg": W.cover_reset(b.get("ws", ""), b.get("id", ""))}
+        if path == "more":              # допубликация: каких роликов нет в какой соцсети и что запланировано
+            return repost.view(b.get("ws", ""))
+        if path == "banners":
+            w_ = W.ws_get(b.get("ws", ""))
+            return {"list": banners.view(w_) if w_ else [], "test": (W.STATE.get("adtest") or {}).get(b.get("ws", "")) or {}}
+        if path == "banners_set":
+            return {"msg": banners.save(b.get("ws", ""), b.get("list"))}
+        if path == "banner_del":
+            return {"msg": banners.remove(b.get("ws", ""), str(b.get("id") or ""))}
+        if path == "banner_test":
+            return banners.test(b.get("ws", ""))
+        if path == "banner_item":       # поставить баннеры в готовый ролик или убрать их из него
+            return {"msg": banners.item_act(b.get("ws", ""), b.get("id", ""), str(b.get("act") or "on"))}
+        if path == "more_plan":
+            return {"msg": repost.plan(b.get("ws", ""), b.get("net", ""), [str(x) for x in b.get("ids") or []], b.get("per_day") or 2,
+                                       b.get("times"), str(b.get("order") or "old"))}
+        if path == "more_act":
+            return {"msg": repost.act(b.get("ws", ""), b.get("id", ""), b.get("net", ""), b.get("act", ""), str(b.get("text") or ""))}
         if path == "pub_text":
             return dict(W.publish_text(b.get("ws", ""), b.get("id", "")), titles=W.titles_of(b.get("ws", ""), b.get("id", "")))
         if path == "pub_titles":        # пять названий на выбор (до минуты)

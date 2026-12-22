@@ -17,6 +17,7 @@ TRY = (30, 75)              # Instagram проверяем на ролике, к
 QUIET = 20                  # минут без правок: только что готовый ролик владелец ещё может поправить
 MAX_DAY = 8                 # загрузок заранее в сутки в одну соцсеть
 TRIES = 3
+VER = 2                     # загрузчик исправлен — прежние неудачные попытки не в счёт
 LANE = "ahead"
 
 
@@ -77,6 +78,8 @@ def info(w: dict) -> dict:
             out[p] = "запланировать пока нельзя — проверю снова на следующий день, а ролики выкладывает офис, когда ПК включён"
         else:
             out[p] = "проверю возможность планировать на ближайшем ролике, а пока выкладывает офис, когда ПК включён"
+        if on(w) and p != "instagram" and s.get("err"):
+            out[p] = f"{s['err_at'][8:10]}.{s['err_at'][5:7]} в {s['err_at'][11:16]} в расписание не встал: {s['err']}"
     return out
 
 
@@ -100,7 +103,7 @@ def _may(w: dict, st: dict, at: str, plat: str, it: dict, src: str) -> bool:
     except ValueError:
         return False
     a = (it.get("ahead") or {}).get(plat) or {}
-    if str(s.get("pause") or "") > _iso(t) or a.get("n", 0) >= TRIES or str(a.get("next") or "") > _iso(t) or not R.ready(w, plat):
+    if str(s.get("pause") or "") > _iso(t) or a.get("v") == VER and a.get("n", 0) >= TRIES or str(a.get("next") or "") > _iso(t) or not R.ready(w, plat):
         return False
     if sum(1 for x in s.get("log") or [] if x > _iso(t - dt.timedelta(days=1))) >= MAX_DAY:
         return False
@@ -201,6 +204,7 @@ def _run(wid: str, iid: str, plat: str, src: str):
         if not bad:
             def done(x):
                 (x.get("ahead") or {}).pop(plat, None)
+                _set(wid, plat, err="")
                 if src == "more":
                     R._drop(plat)(x)
                     if x.get("status") == "ready":
@@ -224,11 +228,16 @@ def _failed(w: dict, wid: str, iid: str, plat: str, src: str, msg: str, r: dict)
 
     def fn(x):
         a = x.setdefault("ahead", {}).setdefault(plat, {})
-        a.update(n=a.get("n", 0) + (0 if r.get("late") else 1), next=_iso(t + dt.timedelta(hours=3)), msg=msg)
+        a.update(v=VER, n=(a.get("n", 0) if a.get("v") == VER else 0) + (0 if r.get("late") else 1), next=_iso(t + dt.timedelta(hours=3)), msg=msg)
         m = (x.get("more") or {}).get(plat)
         if src == "more" and m:
             m.update(state="wait", msg="")
     R.edit(wid, iid, fn)
+    if not r.get("late"):
+        _set(wid, plat, err=msg, err_at=_iso(t))
+        x = W.item_get(wid, iid) or {}
+        if plat != "instagram" and not W.login_fail(msg) and ((x.get("ahead") or {}).get(plat) or {}).get("n") == TRIES:
+            W._notify(f"⚠️ {w['name']}: «{x.get('title') or 'ролик'}» не встал в расписание {nm} после трёх попыток: {msg[:160]}. Выложу сам в назначенное время — ПК должен быть включён.")
     if r.get("limit"):                                      # суточный лимит загрузок канала
         _set(wid, plat, pause=_iso(t + dt.timedelta(hours=24)), msg=msg)
     elif W.login_fail(msg):

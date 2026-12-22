@@ -3304,18 +3304,25 @@ def publish_item(w: dict, it: dict):
         for n, f in enumerate(fs):
             for plat in ("tiktok", "youtube", "instagram"):
                 if p.get(plat) and not (pub.get(f"{plat}:{n}") or {}).get("ok"):
+                    if ((it.get("more") or {}).get(plat) or {}).get("state") == "check":      # уже спросили владельца, вышел ли он
+                        continue
                     r = publish_one(w, it, n, f, plat)
-                    r.pop("maybe", None)
+                    if r.pop("maybe", None):       # кнопка нажата, ответа нет: повтор выложил бы ролик второй раз — решает владелец
+                        it.setdefault("more", {})[plat] = {"at": now()[:16], "state": "check", "msg": r["msg"]}
+                        _notify(f"❓ {w['name']}: «{it.get('title') or 'ролик'}» — {NET_NAME[plat]}: {r['msg']}. Посмотри там и нажми «Уже там» или «Сейчас» — сам второй раз не выкладываю.")
                     pub[f"{plat}:{n}"] = r
                     ok_all &= r["ok"]
         # разбираем, что не прошло и почему: сломанный вход повтором не лечится — нужен владелец
-        bad = {k: v for k, v in pub.items() if not v.get("ok")}
+        ask = [k for k in pub if not pub[k].get("ok") and ((it.get("more") or {}).get(k.split(":")[0]) or {}).get("state") == "check"]
+        bad = {k: v for k, v in pub.items() if not v.get("ok") and k not in ask}
         good = [k for k, v in pub.items() if v.get("ok")]
         bad_login = bad and all(login_fail(v.get("msg", "")) for v in bad.values())
         if ok_all:
             it["status"], it["done_at"] = "done", now()
             it["error"] = ""
             _notify(f"📤 {w['name']}: «{it.get('title') or 'ролик'}» опубликован.")
+        elif ask and not bad:
+            it["status"], it["done_at"], it["error"] = "done", now(), ""
         elif good and bad_login:
             # где-то опубликовалось, остальное блокирует только сломанный вход — считаем ролик опубликованным,
             # но предупреждаем, что нужно войти. Больше не переносим по кругу.
@@ -3337,6 +3344,8 @@ def publish_item(w: dict, it: dict):
             it["status"] = "pub_wait" if it["tries"] < 3 else "failed"
             it["pub_at"] = (dt.datetime.now() + dt.timedelta(minutes=40)).isoformat(timespec="minutes")
             it["error"] = "; ".join(f"{k}: {v['msg']}" for k, v in bad.items())[:600]
+            if it["status"] == "failed":
+                _notify(f"⚠️ {w['name']}: «{it.get('title') or 'ролик'}» не вышел после трёх попыток. " + "; ".join(f"{NET_NAME.get(k.split(':')[0], k)}: {v['msg'][:160]}" for k, v in bad.items()))
         item_save(w["id"], it)
         log(f"{w['name']}: публикация «{it.get('title')}» — {'ок' if ok_all else (it.get('pub_note') or it.get('error') or '')[:150]}")
     finally:

@@ -158,12 +158,12 @@ def cmd_check(ch: str):
     out(True, "сессия есть")
 
 
-STATE = {"clicked": False, "sched_fail": False, "dom": None}
+STATE = {"clicked": False, "sched_fail": False, "dom": None, "why": "", "login": False}
 
 
 def _dismiss(page):
     """Всплывающие окна TikTok Studio, которые перекрывают кнопки. Настройки аккаунта не меняем — только «Отмена»/«Понятно»."""
-    for name in ("Got it", "Понятно", "Not now", "Не сейчас"):
+    for name in ("Got it", "Понятно", "Зрозуміло", "Not now", "Не сейчас", "Не зараз"):
         try:
             b = page.get_by_role("button", name=name, exact=True)
             if b.count() and b.first.is_visible():
@@ -267,6 +267,37 @@ def set_location(page) -> None:
             pass
 
 
+# TikTok может открыться на языке аккаунта, а не браузера — узнаём кнопки и даты на трёх языках
+ALLOW = r"^\s*(Allow|Разрешить|Дозволити)\s*$"
+ASK_SAVE = r"saved for scheduled posting|(сохран|хран)[^\n]{0,80}(заплан|отлож)|(заплан|отлож)[^\n]{0,80}(сохран|хран)|(збер)[^\n]{0,80}(заплан|відклад)|(заплан|відклад)[^\n]{0,80}(збер)"
+MONTHS = ["jan янв січ", "feb фев лют", "mar мар бер", "apr апр кві", "may май мая тра", "jun июн чер", "jul июл лип", "aug авг сер", "sep сен вер", "oct окт жов", "nov ноя лис", "dec дек гру"]
+
+
+def _months(text: str) -> set:
+    """Номера месяцев, названных в тексте: «Dec 24, 2026», «24 дек. 2026 г.», «Грудень 2026»"""
+    import re as _re
+    w = {x[:3] for x in _re.findall(r"[^\W\d_]{3,}", text.lower())}
+    return {i for i, m in enumerate(MONTHS, 1) if w & set(m.split())}
+
+
+def _is_date(text: str, t) -> bool:
+    import re as _re
+    n = [int(x) for x in _re.findall(r"\d+", text)]
+    m = _months(text)
+    if m:
+        return m == {t.month} and sorted(n) == sorted([t.day, t.year])
+    return n in ([t.day, t.month, t.year], [t.year, t.month, t.day])      # «24.12.2026», «2026-12-24»
+
+
+def _asks_save(page):
+    """Видимые кнопки «Разрешить» в окне «сохранить видео до выхода по расписанию»"""
+    import re as _re
+    if not (_re.search(ASK_SAVE, _seen(page, "[role=dialog], [class*=odal]"), _re.I) or
+            any(x.is_visible() for x in page.get_by_text("Allow your video to be saved for scheduled posting?").all())):
+        return None
+    return [x for x in page.get_by_role("button", name=_re.compile(ALLOW, _re.I)).all() if x.is_visible()]
+
+
 def my_schedule(page, schedule):
     """Отложенная публикация в новом TikTok Studio: «When to post» → «Schedule» → дата → время.
     Если что-то не так — сохраняем разметку страницы для разбора и сообщаем офису (он опубликует в нужное время сам)."""
@@ -285,15 +316,17 @@ def my_schedule(page, schedule):
                 raise
         time.sleep(1.5)
         # TikTok спрашивает разрешение хранить ролик до публикации — подтверждаем, только если владелец разрешил
-        dlg = page.get_by_text("Allow your video to be saved for scheduled posting?")
         for _ in range(4):                    # TikTok может спросить «Allow» дважды подряд
-            if not (dlg.count() and dlg.first.is_visible()):
+            btns = _asks_save(page)
+            if btns is None:
                 break
             if os.environ.get("TIKTOK_ALLOW_SCHEDULE", "0") != "1":
                 raise RuntimeError("TikTok спрашивает разрешение на отложенную публикацию — нужно согласие владельца")
-            btns = [x for x in page.get_by_role("button", name="Allow", exact=True).all() if x.is_visible()]
             if btns:
-                btns[-1].click(timeout=5000)
+                try:                          # окно мог уже закрыть обработчик из _install_handlers — тогда кнопки больше нет
+                    btns[-1].click(timeout=5000, no_wait_after=True)
+                except Exception:
+                    pass
             time.sleep(2)
         _dismiss(page)
         if not radio.is_checked():
@@ -304,18 +337,28 @@ def my_schedule(page, schedule):
         # Новый TikTok Studio: дата и время — выпадающие списки (combobox «Select date» / «Select time»)
         date_cb = page.locator("[role='combobox'][aria-label='Select date']").first
         time_cb = page.locator("[role='combobox'][aria-label='Select time']").first
+        try:
+            date_cb.wait_for(state="visible", timeout=6000)
+        except Exception:                                # подписи на другом языке — узнаём по содержимому: у времени «18:00»
+            import re as _re
+            pk = [c for c in page.locator("[role='combobox']:has(.Picker__value)").all() if c.is_visible()]
+            tm = [c for c in pk if _re.fullmatch(r"\d{1,2}:\d{2}", c.locator(".Picker__value").inner_text().strip())]
+            dd = [c for c in pk if _re.search(r"20\d\d", c.locator(".Picker__value").inner_text())]
+            if not tm or not dd:
+                raise RuntimeError("не нашёл поля даты и времени") from None
+            date_cb, time_cb = dd[0], tm[0]
         date_cb.wait_for(state="visible", timeout=10000)
         val = lambda cb: cb.locator(".Picker__value").inner_text().strip()
         want_d = f"{t:%b} {t.day}, {t.year}"           # как показывает TikTok: «Nov 2, 2026»
         want_t = f"{t.hour:02d}:{t.minute:02d}"
-        if val(date_cb) != want_d:
+        if not _is_date(val(date_cb), t):
             date_cb.click()
             time.sleep(1)
             for _ in range(2):                           # нужный месяц: листаем вперёд, если надо
                 pop = page.locator("[role='dialog'], [class*='Picker__content'], [class*='calendar'], [class*='Calendar']")
-                if want_d.split()[0] in (pop.first.inner_text() if pop.count() else "") or not pop.count():
+                if not pop.count() or t.month in _months(pop.first.inner_text()):
                     break
-                nxt = [a for a in page.locator("[aria-label*='ext'], [class*='next'], [class*='Next'], [data-icon='ChevronRight'], [data-icon='ArrowRight']").all() if a.is_visible()]
+                nxt = [a for a in page.locator("[aria-label*='ext'], [aria-label*='ледующ'], [aria-label*='аступн'], [class*='next'], [class*='Next'], [data-icon='ChevronRight'], [data-icon='ArrowRight']").all() if a.is_visible()]
                 if not nxt:
                     break
                 nxt[-1].click()
@@ -333,9 +376,9 @@ def my_schedule(page, schedule):
                     time.sleep(1)
                 except Exception:
                     continue
-                if val(date_cb) == want_d:
+                if _is_date(val(date_cb), t):
                     break
-        if val(date_cb) != want_d:
+        if not _is_date(val(date_cb), t):
             raise RuntimeError(f"дата не выставилась: «{val(date_cb)}» вместо «{want_d}»")
         if val(time_cb) != want_t:
             time_cb.click()
@@ -369,46 +412,179 @@ def my_schedule(page, schedule):
             STATE["dom"] = STATE["dom"] or page.content()
         except Exception:
             pass
-        raise RuntimeError(f"не получилось выставить время публикации: {e}")
+        raise RuntimeError(str(e))
+
+
+GO = r"^\s*(Post now|Schedule now|Post anyway|Post|Schedule|Continue|Опубликовать сейчас|Опубликовать|Запланировать|Продолжить|Опублікувати зараз|Опублікувати|Запланувати|Продовжити)\s*$"
+REFUSED = (r"(couldn.t (post|upload|schedule)[^\n]{0,160}|(maximum|limit)[^\n]{0,40}(posts|videos|uploads|scheduled)[^\n]{0,120}|you.ve reached[^\n]{0,160}|too many (posts|attempts|requests)[^\n]{0,120}|"
+           r"something went wrong[^\n]{0,120}|(account|posting)[^\n]{0,40}(suspended|restricted|banned)[^\n]{0,120}|не удалось (опубликовать|загрузить|запланировать)[^\n]{0,160}|достигнут[^\n]{0,20}лимит[^\n]{0,120}|"
+           r"не вдалося (опублікувати|завантажити)[^\n]{0,160})")
+
+
+def _seen(page, sel: str) -> str:
+    """Текст видимых элементов (окна и всплывающие сообщения)"""
+    t = []
+    for x in page.locator(sel).all()[:12]:
+        try:
+            if x.is_visible():
+                t.append(x.inner_text(timeout=1500))
+        except Exception:
+            pass
+    return "\n".join(t)
+
+
+def _path(page) -> str:
+    return page.url.split("?")[0].split("#")[0]
+
+
+def logged_out(page) -> bool:
+    return "/login" in _path(page)
+
+
+def my_goto_upload(page) -> None:
+    """Открывает страницу загрузки. Вход слетел или нужна проверка — говорим сразу, а не ждём форму, которой не будет."""
+    import re as _re
+
+    from tiktok_uploader import config
+    u = str(config.paths.upload)
+    page.goto(u if "lang=" in u else u + ("&" if "?" in u else "?") + "lang=en")
+    t0 = time.time()
+    while time.time() - t0 < 120:
+        if logged_out(page):
+            STATE["login"] = True
+            raise RuntimeError("сессия TikTok устарела — нужно «Войти заново»")
+        if page.locator("input[type=file]").count():
+            return
+        time.sleep(1)
+    body = page.inner_text("body")[:3000]
+    if _re.search(r"drag the slider|verify to continue|puzzle|пазл|подтвердите, что вы", body, _re.I):
+        raise RuntimeError("TikTok просит проверку «я не робот» — открой вход в TikTok в настройках и пройди её")
+    raise RuntimeError("страница загрузки TikTok не открылась за 2 минуты — проверь интернет или VPN")
+
+
+def my_video(page, path: str = "", num_retries: int = 1, **kw) -> None:
+    """Отдаёт файл и ждёт форму. Формы нет — это ошибка: библиотека молча шла дальше и теряла минуты."""
+    import re as _re
+    page.locator("input[type=file]").first.set_input_files(path)
+    t0 = time.time()
+    while time.time() - t0 < 240:
+        if logged_out(page):
+            STATE["login"] = True
+            raise RuntimeError("сессия TikTok устарела — нужно «Войти заново»")
+        if page.locator("xpath=//div[contains(@class, 'resolution-label-text')]").count():
+            return
+        ed = page.locator("xpath=//div[@contenteditable='true']").first
+        if time.time() - t0 > 20 and ed.count() and ed.is_visible():      # подпись «1080P» TikTok мог переименовать, а форма уже есть
+            return
+        m = _re.search(REFUSED, _seen(page, "[role=dialog], [role=alert], [class*=oast]"), _re.I)
+        if m:
+            raise RuntimeError("TikTok не взял файл: " + m[0].strip()[:200])
+        time.sleep(1)
+    raise RuntimeError("TikTok не принял файл за 4 минуты — медленный интернет или изменилась страница")
 
 
 def my_post(page):
     """Нажимает «Post/Schedule» и ждёт подтверждения. После нажатия считаем, что ролик мог уйти (без повторов)."""
+    import re as _re
     set_location(page)          # при публикации «сейчас» my_schedule не вызывается
-    btn = page.locator("xpath=//button[@data-e2e='post_video_button']")
-    for _ in range(90):
+    btn = page.locator("xpath=//button[@data-e2e='post_video_button']").first
+    btn.wait_for(state="attached", timeout=30000)
+    ready, t0 = False, time.time()
+    while time.time() - t0 < 420:            # видео ещё догружается: на медленном интернете это минуты
         try:
-            if btn.get_attribute("data-disabled") == "false":
+            if btn.get_attribute("data-disabled", timeout=5000) in ("false", None) and btn.is_enabled(timeout=5000):
+                ready = True
                 break
         except Exception:
             pass
         time.sleep(2)
+    if not ready:                            # раньше жали неактивную кнопку и считали, что ролик «возможно ушёл»
+        raise RuntimeError("видео не догрузилось в TikTok за 7 минут — кнопка публикации так и не включилась")
     _dismiss(page)
     btn.scroll_into_view_if_needed()
     btn.click()
     STATE["clicked"] = True
-    try:
-        pn = page.get_by_role("button", name="Post now")
-        if pn.count() and pn.first.is_visible(timeout=4000):
-            pn.first.click()
-    except Exception:
-        pass
-    ok_texts = ["Your video has been uploaded", "Video published", "scheduled", "Scheduled", "Manage your posts",
-                "Your post", "Видео опубликовано", "запланирован"]
+    _mark()
+    ok = _re.compile(r"your video has been uploaded|video published|(video|post)[^\n]{0,30}scheduled|видео опубликовано|запланировано|відео опубліковано", _re.I)
     t0 = time.time()
-    while time.time() - t0 < 90:
+    while time.time() - t0 < 120:
         try:
-            if "/content" in page.url or "/manage" in page.url:
+            p = _path(page)
+            if "/content" in p or "/manage" in p:
                 return
-            body = page.inner_text("body")
-            if any(x in body for x in ok_texts) and "upload" not in page.url.split("?")[0][-7:]:
+            seen = _seen(page, "[role=dialog], [role=alert], [class*=oast], [class*=odal]")
+            m = _re.search(REFUSED, seen, _re.I)
+            if m:                            # TikTok прямо отказал — ролик точно не вышел, можно повторить
+                STATE["clicked"] = False
+                _mark()
+                raise PermissionError("TikTok отказал: " + _re.sub(r"\s+", " ", m[0]).strip()[:220])
+            if ok.search(seen):
                 return
-            if any(x in body for x in ok_texts[:2]):
-                return
+            # «Continue to post?» всплывает через несколько секунд после нажатия — подтверждаем, когда бы ни появилось
+            for b in page.locator("[role=dialog] button, [class*=odal] button").all():
+                if b.is_visible() and _re.match(GO, b.inner_text(timeout=1500), _re.I) and b.get_attribute("data-e2e") != "post_video_button":
+                    b.click(timeout=5000)
+                    time.sleep(2)
+                    break
+        except PermissionError as e:
+            raise RuntimeError(str(e)) from None
         except Exception:
             pass
-        time.sleep(2)
+        time.sleep(1)
     raise RuntimeError("после нажатия «Опубликовать» не дождался подтверждения")
+
+
+def _mark():
+    """Если загрузчик оборвут по времени, офис узнает отсюда: кнопку уже нажали или ролик точно не вышел"""
+    try:
+        (chan_dir(STATE.get("ch") or "x") / "upload_state.json").write_text(json.dumps({"clicked": STATE["clicked"], "step": STATE.get("step", "")}, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _step(name: str, fn):
+    """Библиотека глотает ошибки — запоминаем шаг и причину сами, чтобы владелец увидел её, а не «не принял ролик»"""
+    def g(*a, **k):
+        STATE["step"] = name
+        _mark()
+        try:
+            return fn(*a, **k)
+        except Exception as e:
+            STATE["why"] = STATE.get("why") or f"{name}: {(str(e).strip().splitlines() or [type(e).__name__])[0][:260]}"
+            raise
+    return g
+
+
+def _quick(fn, ms: int = 6000):
+    """Необязательный шаг: переключатель спрятан или переименован — не ждать его полторы минуты"""
+    def g(page, *a, **k):
+        from tiktok_uploader import config
+        page.set_default_timeout(ms)
+        try:
+            return fn(page, *a, **k)
+        finally:
+            page.set_default_timeout(config.implicit_wait * 1000)
+    return g
+
+
+def _free_profile(ch: str):
+    """Прошлую загрузку оборвали, а её браузер остался и держит профиль канала — закрываем только его"""
+    prof = str(chan_dir(ch) / "profile")
+    try:
+        if os.name == "nt":
+            import subprocess
+            subprocess.run(["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"Name='chrome.exe' or Name='msedge.exe'\" | "
+                            "Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:TT_PROFILE) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"],
+                           env=dict(os.environ, TT_PROFILE=prof), capture_output=True, timeout=40, creationflags=0x08000000)
+        else:
+            import signal
+            for p in Path("/proc").glob("[0-9]*/cmdline"):
+                a = p.read_bytes().decode("utf-8", "replace").split("\0")
+                if f"--user-data-dir={prof}" in a:
+                    os.kill(int(p.parent.name), signal.SIGKILL)
+    except Exception:
+        pass
+    time.sleep(2)
 
 
 def _hide_window():
@@ -454,6 +630,7 @@ def _persistent_page(ch: str, headless: bool):
         ctx = pw.chromium.launch_persistent_context(str(chan_dir(ch) / "profile"), chromium_sandbox=True,
                                                     ignore_default_args=["--enable-automation", "--no-sandbox"], **kw)
     except Exception:
+        _free_profile(ch)
         ctx = pw.chromium.launch_persistent_context(str(chan_dir(ch) / "profile"), **kw)
     ctx.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
     PERSIST.update(ch=ch, ctx=ctx, pw=pw)
@@ -631,9 +808,14 @@ def _patch_library():
         config.uploading_wait = 400
     except Exception:
         pass
-    U._set_schedule_video = my_schedule
-    U._post_video = my_post
-    U._set_cover = my_cover
+    U._go_to_upload = _step("открываю страницу загрузки", my_goto_upload)
+    U._set_video = _step("загружаю файл", my_video)
+    U._set_interactivity = _quick(U._set_interactivity)
+    U._remove_cookies_window = _quick(U._remove_cookies_window)
+    U._remove_split_window = _quick(U._remove_split_window)
+    U._set_schedule_video = _step("выставляю время", my_schedule)
+    U._post_video = _step("публикую", my_post)
+    U._set_cover = _step("ставлю обложку", my_cover)
     def set_desc(page, d):
         """Подпись вставляем целиком одним куском (родной способ библиотеки печатает по словам и путает текст)."""
         import re as _re
@@ -661,7 +843,7 @@ def _patch_library():
                 break
         else:
             print(f"подпись в TikTok отличается: {got[:300]!r}")
-    U._set_description = set_desc
+    U._set_description = _step("пишу подпись", set_desc)
 
 
 def _save_log(ch: str, junk: io.StringIO):
@@ -714,6 +896,7 @@ def cmd_upload(ch: str, video: str, cap_file: str, when: str):
                 STATE["cover_fail"] = False
                 STATE["loc_done"] = False
                 STATE["ch"] = ch
+                _mark()
                 res = up.upload_video(video, **kw)
                 if STATE.get("cover_fail"):
                     res = False
@@ -733,16 +916,23 @@ def cmd_upload(ch: str, video: str, cap_file: str, when: str):
         name = type(e).__name__
         if name == "InsufficientAuth":
             out(False, "сессия TikTok устарела — нужно «Войти заново»")
+        if _re.search(r"has been closed|existing browser|launch_persistent_context", str(e)):
+            out(False, "браузер канала занят или закрылся раньше времени — закрой его окна, повторю сам")
+        if _re.search(r"net::|Timeout \d+ms|to_have_title", str(e)):
+            out(False, "TikTok не открылся — проверь интернет или VPN")
         out(False, f"загрузка не удалась: {name}: {str(e)[:250]}")
     _save_log(ch, junk)
+    why = STATE["why"]
+    if not res and STATE["login"]:
+        out(False, "сессия TikTok устарела — нужно «Войти заново»")
     if not res and STATE["clicked"]:
         out(False, "кнопку «Опубликовать» нажал, но подтверждения не увидел — проверь TikTok Studio", maybe_posted=True)
     if not res and STATE.get("cover_fail") and not STATE["clicked"]:
         out(False, "не получилось поставить обложку — ролик без обложки не публикую, повторю позже")
     if not res and STATE["sched_fail"]:
-        out(False, "TikTok Studio: не получилось выставить время отложенной публикации", sched_fail=True)
+        out(False, "TikTok Studio: " + (why or "не получилось выставить время отложенной публикации")[:280], sched_fail=True)
     if not res:
-        out(False, "TikTok не принял ролик (возможно, проверка «я не робот» или изменилась страница)")
+        out(False, (f"TikTok, {why}" if why else "TikTok не принял ролик (возможно, проверка «я не робот» или изменилась страница)")[:300])
     out(True, "запланирован" if sched else "опубликован", scheduled=bool(sched))
 
 

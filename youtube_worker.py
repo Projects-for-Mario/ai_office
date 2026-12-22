@@ -371,6 +371,67 @@ def _keep_upload(page):
         pass
 
 
+OVER = """el => { const r = el.getBoundingClientRect(), t = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    if (!t || el.contains(t) || t.contains(el)) return ''; const b = t.closest('[role=dialog],[role=listbox],tp-yt-iron-dropdown,tp-yt-paper-dialog,ytcp-dialog') || t;
+    return (b.tagName.toLowerCase() + (b.id ? '#' + b.id : '') + ' ' + (b.innerText || '').replace(/\\s+/g, ' ').slice(0, 80)).trim(); }"""
+
+
+def _calm(page):
+    """Убирает с формы то, что всплывает само: подсказки хэштегов под описанием, «Понятно» у новинок Студии. Escape не жмём — он закрывает окно загрузки."""
+    try:
+        page.evaluate("() => { let e = document.activeElement; while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement; if (e && e !== document.body) e.blur(); }")
+        time.sleep(.4)
+        tip = page.get_by_role("button", name=re.compile(r"^\s*(Понятно|ОК|OK|Got it|Зрозуміло|Verstanden|J.ai compris)\s*$", re.I))
+        for b in tip.all()[:3]:
+            if b.is_visible():
+                b.click(timeout=3000)
+                time.sleep(.4)
+    except Exception:
+        pass
+    _keep_upload(page)
+
+
+def _press(page, loc, what: str, radio: bool = False, wait: int = 30000):
+    """Нажать кнопку Студии, даже если её что-то перекрыло: обычный клик → убрать всплывшее и ещё раз → клик мимо перекрытия.
+    У переключателя проверяем, что он включился. Не вышло — понятная причина вместо текста браузера."""
+    loc.wait_for(state="attached", timeout=wait)
+    on = lambda: loc.get_attribute("aria-checked", timeout=3000) == "true" or loc.get_attribute("checked", timeout=3000) is not None      # noqa: E731
+    if radio and on():
+        return                                           # уже выбрано (настройка канала)
+    over, err, hit = "", None, False
+    for step in range(4):
+        try:
+            if step < 2:
+                loc.click(timeout=8000 if step else 12000)
+            elif step == 2:
+                loc.evaluate("el => el.click()")
+            else:
+                loc.focus(timeout=3000)
+                page.keyboard.press("Space")
+            hit = hit or step < 2
+            time.sleep(.5)
+            if not radio or on() or loc.get_attribute("aria-checked", timeout=3000) is None:
+                if step:
+                    print(f"{what}: нажал с {step + 1}-й попытки", over, flush=True)
+                return
+        except Exception as e:
+            err = e
+            try:
+                over = over or str(loc.evaluate(OVER) or "")
+            except Exception:
+                pass
+        _calm(page)
+    if radio and loc.get_attribute("aria-disabled") == "true" and page.locator("tp-yt-paper-radio-button[name^='VIDEO_MADE_FOR_KIDS'][aria-checked='true']").count():
+        print(f"{what}: выбор закреплён в YouTube Studio, оставляю его", flush=True)
+        return
+    if hit:                                              # клик прошёл, а состояние Студия не показала — дальше решит кнопка «Далее»
+        print(f"{what}: нажал, но включился ли — не видно", flush=True)
+        return
+    if err:
+        print(f"{what}: {str(err)[:1500]}", flush=True)
+    raise RuntimeError(f"не нажимается «{what}»" + (f" — её закрывает окно «{over[:80]}»" if over else ""))
+
+
 def _type_box(page, sel: str, text: str):
     """Пишем в поле Студии (contenteditable). Фокус ставим именно на это поле и проверяем, что текст попал туда —
     иначе описание может уйти в поле названия."""
@@ -668,7 +729,8 @@ def cmd_upload(ch: str, video: str, meta_file: str, when: str):
             except Exception as e:
                 thumb_ok = False
                 print("обложка не встала:", str(e)[:150], flush=True)
-        page.locator("tp-yt-paper-radio-button[name='VIDEO_MADE_FOR_KIDS_NOT_MFK']").first.click(timeout=30000)
+        _calm(page)                                     # подсказки хэштегов под описанием закрывают переключатель ниже
+        _press(page, page.locator("tp-yt-paper-radio-button[name='VIDEO_MADE_FOR_KIDS_NOT_MFK']").first, "Видео не для детей", radio=True)
         related_ok = _set_related(page, meta.get("related", "")) if meta.get("related") else None
         if meta.get("tags"):
             _set_tags(page, meta["tags"])
@@ -684,7 +746,7 @@ def cmd_upload(ch: str, video: str, meta_file: str, when: str):
                 if nb.get_attribute("aria-disabled") != "true":
                     break
                 time.sleep(1)
-            nb.click()
+            _press(page, nb, "Далее")
             time.sleep(2)
         if not vis.is_visible():
             _snap(page, ch, "2_no_visibility")
@@ -695,9 +757,9 @@ def cmd_upload(ch: str, video: str, meta_file: str, when: str):
         except Exception:
             pass
         if sched:
-            page.locator("#second-container-expand-button").first.click(timeout=30000)
+            _press(page, page.locator("#second-container-expand-button").first, "Запланировать")
             time.sleep(1)
-            page.locator("#datepicker-trigger").first.click(timeout=30000)
+            _press(page, page.locator("#datepicker-trigger").first, "Дата")
             din = page.locator("ytcp-date-picker tp-yt-paper-input input, ytcp-date-picker input").first
             din.wait_for(state="visible", timeout=20000)
             din.fill(_fmt_date(sched.date(), din.input_value()))
@@ -713,7 +775,7 @@ def cmd_upload(ch: str, video: str, meta_file: str, when: str):
                 raise RuntimeError(f"дата не выставилась: «{' '.join(got.split())[:40]}» вместо {sched:%d.%m.%Y}")
             _snap(page, ch, "2b_schedule_set")
         else:
-            page.locator("tp-yt-paper-radio-button[name='PUBLIC']").first.click(timeout=30000)
+            _press(page, page.locator("tp-yt-paper-radio-button[name='PUBLIC']").first, "Открытый доступ", radio=True)
         _keep_upload(page)
         _snap(page, ch, "3_before_done")
         _wait_upload(page, int(meta.get("wait", 1500)))
@@ -722,7 +784,7 @@ def cmd_upload(ch: str, video: str, meta_file: str, when: str):
             if done.get_attribute("aria-disabled") != "true":
                 break
             time.sleep(1)
-        done.click(timeout=30000)
+        _press(page, done, "Запланировать" if sched else "Опубликовать")
         ok = False
         for _ in range(120):
             # бывает окно-предупреждение («опубликовать всё равно?») — подтверждаем
@@ -765,7 +827,7 @@ def cmd_upload(ch: str, video: str, meta_file: str, when: str):
     except Exception as e:
         try:
             page.screenshot(path=str(shot), full_page=True)
-            (chan_dir(ch) / "last_error.txt").write_text(page.url + "\n\n" + page.inner_text("body")[:5000],
+            (chan_dir(ch) / "last_error.txt").write_text(f"{page.url}\n\n{type(e).__name__}: {str(e)[:3000]}\n\n" + page.inner_text("body")[:5000],
                                                        encoding="utf-8")
         except Exception:
             pass
@@ -773,7 +835,9 @@ def cmd_upload(ch: str, video: str, meta_file: str, when: str):
             out(False, f"YouTube: {str(e)[:250]}")
         if re.search(r"net::|has been closed", str(e)):
             out(False, "YouTube Studio не открылась — проверь интернет, повторю сам")
-        out(False, f"YouTube не принял ролик: {type(e).__name__}: {str(e)[:220]}")
+        if type(e).__name__ == "TimeoutError":          # текст браузера владельцу ни о чём не говорит — он остаётся в last_error.txt
+            out(False, "YouTube Studio не ответила вовремя — повторю сам")
+        out(False, f"YouTube не принял ролик: {type(e).__name__}: {str(e).split('Call log')[0].strip()[:220]}")
     finally:
         close_ctx(pw, ctx)
 

@@ -1159,6 +1159,8 @@ def ws_update(wid: str, patch: dict) -> str:
     w = ws_get(wid)
     if not w:
         return "Нет такого цеха"
+    import sklad
+    had = sklad.needs(w)
     for k in ("name", "emoji", "goal", "style", "duration", "duration_wide", "lang", "color"):
         if k in patch:
             w[k] = str(patch[k])[:4000]
@@ -1279,9 +1281,8 @@ def ws_update(wid: str, patch: dict) -> str:
     if patch.get("ex"):                               # образец владельца: кадры и разбор остаются в цехе
         import examples
         examples.attach(w, str(patch["ex"]), str(patch.get("look") or ""))
-    if "stages" in patch or patch.get("style_preset"):
-        import sklad
-        sklad.for_shop(w)
+    if any(patch.get(k) for k in ("stages", "style_preset", "tools", "sources")):
+        sklad.for_shop(w, had)                        # правка добавила цеху новое умение — ставим только его
     return "Сохранено"
 
 

@@ -7,7 +7,7 @@
     stream.py get <запись> --moments moments.json        скачивает только выбранные куски в 1080p: clip_1.mp4, clip_2.mp4, …
     stream.py get <запись> --from 1:23:45 --to 1:24:30 --out clip_1.mp4
     stream.py look clip_1.mp4 [--out look_1.jpg]         кадр с сеткой координат и рамками A, B, C — где вебка стримера
-    stream.py vert clip_1.mp4 --cam A|x,y,w,h|none [--game x,y,w,h] [--gx 0.5] [--subs auto|subs.json] [--label "twitch.tv/имя"]
+    stream.py vert clip_1.mp4 --cam A|x,y,w,h|none [--game x,y,w,h] [--gx 0.5 — центр игры по ширине; без него кадр сам отходит от вебки] [--subs auto|subs.json] [--label "twitch.tv/имя"]
                    [--cut 2.5-41] [--lang ru] --out final.mp4 [--cover cover.jpg] [--at 12]
         вертикальный ролик 1080x1920: вебка сверху, игра снизу; без вебки — весь кадр на размытом фоне
         под образец владельца: --cam-at top|bottom, --cam-h 0.36 (доля высоты под вебку), --title "заголовок сверху" --title-bg FFFFFF --title-color 0F0F14 (цвет плашки и букв),
@@ -23,6 +23,11 @@ import os
 import re
 import subprocess
 import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 NW = 0x08000000 if os.name == "nt" else 0
@@ -259,6 +264,63 @@ def size(f) -> tuple[int, int, float, float]:
         return 0, 0, 0.0, 30.0
 
 
+def fetch(url: str) -> bytes:
+    err = None
+    for u in dict.fromkeys([url, url.replace("-unmuted.", "-muted.")] * 2):      # заглушённые за музыку куски лежат под другим именем
+        for i in range(3):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"}), timeout=60) as q:
+                    return q.read()
+            except urllib.error.HTTPError as e:
+                err = e
+                if e.code in (403, 404, 410):
+                    break
+            except OSError as e:
+                err = e
+            time.sleep(1 + i)
+    raise err or OSError("пустой ответ")
+
+
+LISTS: dict[str, tuple[str, str]] = {}
+
+
+def pieces(url: str, s: float, e: float, f: Path) -> str:
+    """Отрезок записи Twitch: берём только его кусочки напрямую и режем уже на диске. Перемотка ffmpeg по сети на новых записях
+    (кусочки mp4) выдаёт битый файл, а на старых ждёт минутами. Возвращает причину неудачи или пустую строку."""
+    if url not in LISTS:
+        q = ytdlp(["-g", "-f", "b[height<=1080]/b", "-S", "res:1080,fps", "--no-playlist", url])
+        u = next((x for x in (q.stdout or "").split() if ".m3u8" in x), "")
+        if not u:
+            return human(q.stderr)
+        LISTS[url] = u, fetch(u).decode("utf-8", "replace")
+    u, txt = LISTS[url]
+    at, dur, init, need, first = 0.0, 0.0, "", [], 0.0
+    for ln in map(str.strip, txt.splitlines()):
+        if ln.startswith("#EXTINF:"):
+            dur = float(ln[8:].split(",")[0])
+        elif ln.startswith("#EXT-X-MAP") and (m := re.search(r'URI="([^"]+)"', ln)) and not need:
+            init = m[1]
+        elif ln and not ln.startswith("#"):
+            if at < e + .5 and at + dur > s - .5:
+                first = first if need else at
+                need.append(ln)
+            at += dur
+    if not need:
+        return "этого места в записи нет"
+    raw = f.with_name(f.stem + ("_raw.mp4" if init else "_raw.ts"))
+    try:
+        with ThreadPoolExecutor(6) as ex, open(raw, "wb") as fh:
+            for b in ex.map(lambda x: fetch(urllib.parse.urljoin(u, x)), [init, *need] if init else need):
+                fh.write(b)
+        q = subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{max(0, s - first):.3f}", "-i", str(raw), "-t", f"{e - s:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p",
+                            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(f)], capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=NW)
+        return "" if size(f)[2] > 1 else human(q.stderr)
+    except OSError as x:
+        return human(str(x))
+    finally:
+        raw.unlink(missing_ok=True)
+
+
 def get(a):
     ms = json.loads(Path(a.moments).read_text(encoding="utf-8")) if a.moments else [{"start": a.a, "end": a.b}]
     ms = ms.get("moments") if isinstance(ms, dict) else ms
@@ -274,8 +336,17 @@ def get(a):
         if size(f)[2] < e - s - 1.5:                               # уже скачан целиком — второй раз не качаем
             say(f"{f.name}: {hms(s)}–{hms(e)}…")
             f.unlink(missing_ok=True)
-            r = ytdlp(["-f", "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b", "-S", "vcodec:h264,res:1080,fps", "--no-playlist", "--download-sections", f"*{s}-{e}", "--force-keyframes-at-cuts",
-                       "--merge-output-format", "mp4", "-o", f"{f.stem}.%(ext)s", m.get("url") or a.url], 1800)
+            why, url = "", m.get("url") or a.url
+            if re.search(r"twitch\.tv/(?:videos|\w+/v(?:ideo)?)/\d+", url):
+                try:
+                    why = pieces(url, s, e, f)
+                except (OSError, ValueError) as x:
+                    why = human(str(x))
+            if size(f)[2] > 1:
+                pass
+            elif (r := ytdlp(["-f", "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b", "-S", "vcodec:h264,res:1080,fps", "--no-playlist", "--download-sections", f"*{s}-{e}", "--force-keyframes-at-cuts",
+                       "--merge-output-format", "mp4", "-o", f"{f.stem}.%(ext)s", url], 1800)).returncode:
+                why = why or human(r.stderr)
             got = next((x for x in Path(".").glob(f"{f.stem}.*") if x.suffix in (".mp4", ".mkv", ".ts", ".webm") and x != f), None)
             if got and not f.exists():
                 subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(got), "-c", "copy", str(f)], creationflags=NW)
@@ -284,7 +355,8 @@ def get(a):
         if d > 1:
             out.append({"file": f.name, "start": s, "end": e, "dur": round(d, 1), "size": f"{w}x{h}", "fps": round(fps)})
         else:
-            bad.append(f"{f.name}: " + human(r.stderr))
+            f.unlink(missing_ok=True)
+            bad.append(f"{f.name}: " + (why or human(r.stderr)))
     done(ok=bool(out) and not bad, clips=out, errors=bad)
 
 
@@ -396,7 +468,7 @@ def look(a):
     o = Path(a.out or f"look_{f.stem}.jpg")
     im.save(o, quality=88)
     f.with_suffix(".cams.json").write_text(json.dumps(cams), encoding="utf-8")
-    done(ok=True, image=str(o), size=f"{w}x{h}", dur=round(d, 1), webcam=cams, msg="открой картинку: в какой рамке лицо стримера? Ни одна не подходит — впиши координаты по сетке: --cam x,y,ширина,высота" if cams else
+    done(ok=True, image=str(o), size=f"{w}x{h}", dur=round(d, 1), webcam=cams, msg="открой картинку: в какой рамке вебка стримера (лицо или руки)? Ни одна не подходит — впиши координаты по сетке: --cam x,y,ширина,высота" if cams else
          "рамок вебки не видно: посмотри картинку и впиши координаты по сетке (--cam x,y,ширина,высота); вебки нет — --cam none")
 
 
@@ -413,7 +485,17 @@ def words_of(src: str, clip: Path, lang) -> list[tuple[float, float, str]]:
         segs, _ = m.transcribe(str(clip), language=lang, word_timestamps=True, vad_filter=True)
         return [(w.start, w.end, w.word.strip()) for s in segs for w in (s.words or []) if w.word.strip()]
     d = json.loads(Path(src).read_text(encoding="utf-8"))
-    return [(w["s"], w["e"], w["w"]) for s in (d.get("segments") if isinstance(d, dict) else d) or [] for w in s.get("words") or [] if w["w"]]
+    out = []
+    for s in (d.get("segments") if isinstance(d, dict) else d) or []:
+        ws = [(sec(w.get("s", w.get("start", 0))), sec(w.get("e", w.get("end", 0))), str(w.get("w") or w.get("word") or "").strip()) for w in s.get("words") or []]
+        txt = str(s.get("text") or s.get("w") or s.get("word") or "").split()
+        if not ws and txt:                                         # фразы без слов: делим время фразы по длине слов
+            a, b, n = sec(s.get("start", s.get("s", 0))), sec(s.get("end", s.get("e", 0))), sum(len(x) + 1 for x in txt)
+            for x in txt:
+                ws.append((a, a + (b - a) * (len(x) + 1) / n, x))
+                a, b, n = ws[-1][1], b, n - len(x) - 1
+        out += [w for w in ws if w[2]]
+    return out
 
 
 def ass(words, f: Path, y: int, off: float, dur: float, size_=78, color="FFE500", per=3, upper=True):
@@ -502,7 +584,11 @@ def vert(a):
             gm = box(a.game, f, w, h)
         else:
             gw = min(w, round(h * 1080 / (1920 - cam_h)))
-            gm = (max(0, min(w - gw, round(w * a.gx - gw / 2))), 0, gw, h)
+            x0 = max(0, min(w - gw, round(w * (0.5 if a.gx is None else a.gx) - gw / 2)))
+            if a.gx is None:                                       # край вебки не должен попасть в игру второй раз: отодвигаемся, пока центр игры остаётся в кадре
+                x1 = next((x for x in sorted((cam[0] + cam[2] + 12, cam[0] - gw - 12), key=lambda x: abs(x - x0)) if 0 <= x <= w - gw and abs(x - x0) < gw * .24), x0)
+                x0 = x1 if cam[0] < x0 + gw and cam[0] + cam[2] > x0 else x0
+            gm = (x0, 0, gw, h)
         fl.append(f"[0:v]split[a][b];[a]{fill(*cam, 1080, cam_h)}[c];[b]{fill(*gm, 1080, 1920 - cam_h)}[g];{'[c][g]' if a.cam_at == 'top' else '[g][c]'}vstack[v0]")
         seam = (cam_h if a.cam_at == "top" else 1920 - cam_h) / 1920
         y = 1290 if a.cam_at == "top" else 1920 - cam_h - 260
@@ -574,7 +660,7 @@ q = c.add_parser("vert")
 q.add_argument("clip")
 q.add_argument("--cam", required=True)
 q.add_argument("--game")
-q.add_argument("--gx", type=float, default=0.5)
+q.add_argument("--gx", type=float, default=None)
 q.add_argument("--subs", default="none")
 q.add_argument("--label", default="")
 q.add_argument("--cut")

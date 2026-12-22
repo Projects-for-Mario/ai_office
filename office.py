@@ -1995,16 +1995,42 @@ def tt_run(args: list[str], timeout: int, cover: str = "", allow: bool = False) 
         env["TIKTOK_LOCATION"] = cfg.get(f"TT_LOCATION_{args[1].upper()}", "")
     if cover and Path(cover).is_file():      # обложка конкретного ролика (цех) — важнее общей обложки канала
         env["TIKTOK_COVER"] = cover
-    r = subprocess.run([str(tt_python()), str(BASE / "tiktok_worker.py")] + args, capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", timeout=timeout, env=env, stdin=subprocess.DEVNULL,
-                       creationflags=0x08000000 if IS_WIN else 0)
-    for line in reversed((r.stdout or "").strip().splitlines()):
+    st = BASE / "tiktok" / (args[1] if len(args) > 1 else "x") / "upload_state.json"
+    if args[0] == "upload":
+        st.unlink(missing_ok=True)
+        timeout = max(timeout, 1800)           # слабый интернет: ролик грузится долго, обрывать его на середине нельзя
+    try:
+        return run_worker([str(tt_python()), str(BASE / "tiktok_worker.py")] + args, timeout, env)
+    except subprocess.TimeoutExpired:
+        if args[0] != "upload":
+            raise
+        d = studio_ws.rj(st, {})
+        return {"ok": False, "maybe_posted": bool(d.get("clicked")),
+                "msg": "кнопку «Опубликовать» нажал, но ответа не дождался — проверь TikTok Studio" if d.get("clicked") else
+                f"TikTok не ответил за {timeout // 60} минут (шаг: {d.get('step') or 'запуск браузера'}) — ролик не вышел"}
+
+
+def run_worker(cmd: list[str], timeout: int, env: dict) -> dict:
+    """Загрузчик в отдельном процессе. Не уложился — закрываем вместе с его браузером: иначе окно держало профиль канала,
+    а офис ждал его вывод вечно, и вся очередь публикаций стояла."""
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", env=env,
+                         stdin=subprocess.DEVNULL, creationflags=0x08000000 if IS_WIN else 0, start_new_session=not IS_WIN)
+    try:
+        so, se = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        studio_ws.kill_tree(p.pid)
+        try:
+            p.communicate(timeout=15)
+        except subprocess.TimeoutExpired:
+            pass
+        raise
+    for line in reversed((so or "").strip().splitlines()):
         if line.startswith("{"):
             try:
                 return json.loads(line)
             except ValueError:
                 break
-    return {"ok": False, "msg": ((r.stderr or r.stdout or "нет ответа").strip().splitlines() or ["?"])[-1][:300]}
+    return {"ok": False, "msg": ((se or so or "нет ответа").strip().splitlines() or ["?"])[-1][:300]}
 
 
 def soc_first_login(platform: str, aid: str, was: bool, ok: bool):
@@ -4190,16 +4216,7 @@ def yt_logged(aid: str) -> dict:
 def yt_run(args: list[str], timeout: int) -> dict:
     cfg = read_settings(SETTINGS)
     env = dict(os.environ, PYTHONIOENCODING="utf-8", YT_WINDOW=cfg.get("YT_WINDOW", "hidden"))
-    r = subprocess.run([str(tt_python()), str(BASE / "youtube_worker.py")] + args, capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", timeout=timeout, env=env, stdin=subprocess.DEVNULL,
-                       creationflags=0x08000000 if IS_WIN else 0)
-    for line in reversed((r.stdout or "").strip().splitlines()):
-        if line.startswith("{"):
-            try:
-                return json.loads(line)
-            except ValueError:
-                break
-    return {"ok": False, "msg": ((r.stderr or r.stdout or "нет ответа").strip().splitlines() or ["?"])[-1][:300]}
+    return run_worker([str(tt_python()), str(BASE / "youtube_worker.py")] + args, timeout, env)
 
 
 def youtube_login(aid: str, url: str = ""):

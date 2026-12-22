@@ -1268,7 +1268,18 @@ def files_of(wid: str, iid: str) -> list[dict]:
                 if rel.count("/") > 3:
                     continue
                 out.append({"f": rel, "size": f.stat().st_size, "t": f.stat().st_mtime})
-    return out[:3000]
+    return files_cut(out, 3000)
+
+
+def files_cut(fl: list[dict], n: int) -> list[dict]:
+    """Не больше n файлов. У объёмного ролика тысячи кадров: обрезаем кадры в подпапках, а не готовое видео, тексты и звук."""
+    if len(fl) <= n:
+        return fl
+    def weight(x):
+        f = x["f"].lower()
+        return 0 if "/" not in f and not re.search(r"\d{3,}\.(png|jpe?g|webp)$", f) else 1 if f.endswith((".mp4", ".webm", ".mov")) else 2 if f.endswith((".mp3", ".wav", ".m4a", ".md")) else 3
+    keep = {x["f"] for x in sorted(fl, key=weight)[:n]}
+    return [x for x in fl if x["f"] in keep]
 
 
 def finals(wid: str, iid: str) -> list[Path]:

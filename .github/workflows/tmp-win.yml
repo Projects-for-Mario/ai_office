@@ -31,33 +31,12 @@ jobs:
           Get-Process | Where-Object { $_.Name -like 'AIOffice-Setup*' } | Stop-Process -Force
           Start-Process $e '/LANG=uk'; Start-Sleep 9; shot uk
           Get-Process | Where-Object { $_.Name -like 'AIOffice-Setup*' } | Stop-Process -Force
-      - name: install
-        shell: pwsh
+      - name: b64
+        shell: python
         run: |
-          $e=(Get-ChildItem out/*.exe)[0].FullName
-          $p=Start-Process $e '/VERYSILENT','/SUPPRESSMSGBOXES','/LANG=uk','/LOG=out\setup.txt' -PassThru
-          if (-not $p.WaitForExit(600000)) { "timeout" }
-          $a="$env:LOCALAPPDATA\Programs\AIOffice"
-          "code $($p.ExitCode) lang $(Get-Content $a\runtime\install_lang.txt)"
-          Get-Content $a\runtime\setup.log -Tail 8
-          $py="$a\runtime\venv\Scripts\python.exe"; & $py -c "import webview,pystray,sys;print(sys.version)"
-          $env:PYTHONUTF8="1"
-          Start-Process "$a\runtime\venv\Scripts\pythonw.exe" "`"$a\launcher.pyw`"" -WorkingDirectory $a
-          function up { try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 http://127.0.0.1:8765/api/license).StatusCode } catch { 0 } }
-          $t=Get-Date; while ((up) -ne 200 -and ((Get-Date)-$t).TotalSeconds -lt 90) { Start-Sleep 2 }
-          "office up: $(up) after $(((Get-Date)-$t).TotalSeconds)"
-          Select-String UI_LANG $a\settings.txt
-          Start-Sleep 12
-          "autostart: $((Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run).AIOffice)"
-          Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'launcher|office.py' } | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }
-          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
-          $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $m=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($m); $g.CopyFromScreen(0,0,0,0,$m.Size); $m.Save("$pwd\out\office.png")
-          "-- crash"
-          Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'office\.py' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-          $t=Get-Date; Start-Sleep 5; "down: $(up)"
-          while ((up) -ne 200 -and ((Get-Date)-$t).TotalSeconds -lt 170) { Start-Sleep 3 }
-          "after crash up: $(up) in $(((Get-Date)-$t).TotalSeconds)"
-          Get-ChildItem $a -Recurse -Depth 2 -Include *launcher*.log,*.log -Force -ErrorAction SilentlyContinue | Select-Object -First 6 | ForEach-Object { "== $($_.FullName)"; Get-Content $_ -Tail 12 -Encoding utf8 }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: {name: out, path: "out/*.png"}
+          import base64, io
+          from PIL import Image
+          for n in ("lang", "uk"):
+              im = Image.open(f"out/{n}.png").convert("RGB"); f = io.BytesIO(); im.save(f, "JPEG", quality=70)
+              b = base64.b64encode(f.getvalue()).decode()
+              for k in range(0, len(b), 4000): print(f"IMG {n} " + b[k:k+4000])

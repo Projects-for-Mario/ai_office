@@ -451,7 +451,7 @@ def _ws_set(w: dict, patch: dict) -> str:
         if k == "style_preset":
             return studio_ws.style_name(v)
         if k == "publish":
-            n = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram", "auto": "автопубликация"}
+            n = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram", "auto": "автопубликация", "ahead": "планирование заранее"}
             return ", ".join([f"{n[x]} {'вкл' if y else 'выкл'}" for x, y in v.items() if x in n] + (["время " + ", ".join(map(str, v["times"]))] if isinstance(v.get("times"), list) else []))
         return ("вкл" if v else "выкл") if isinstance(v, bool) else str(v)[:60] if isinstance(v, (str, int, float)) else "изменён"
     done = [f"{WS_FIELDS[k]} — {val(k, v)}" for k, v in patch.items()]
@@ -721,7 +721,7 @@ def _ws_details(w: dict) -> str:
                     for k, n in (("tiktok", "TikTok"), ("youtube", "YouTube"), ("instagram", "Instagram")))
     d = {k: w.get(k) for k in ("goal", "style", "format", "duration", "lang", "auto_per_day", "backlog", "ideas_mode", "tg_notify")}
     out = [f"НАСТРОЙКИ ЦЕХА id={w['id']} «{w['name']}»: {json.dumps(d, ensure_ascii=False)[:1200]}",
-           f"  соцсети: {soc}; автопубликация auto={bool(p.get('auto'))}, время {p.get('times')}, хэштеги {str(p.get('hashtags') or '')[:120]}",
+           f"  соцсети: {soc}; автопубликация auto={bool(p.get('auto'))}, заранее в расписание соцсети ahead={bool(p.get('ahead', True))}, время {p.get('times')}, хэштеги {str(p.get('hashtags') or '')[:120]}",
            "  этапы: " + "; ".join(f"{s['key']}=«{s['name']}»{' (ждёт проверки владельца)' if s.get('approve') else ''}" for s in w["stages"])]
     if studio_ws._is_cartoon(w):
         h = studio_ws.hero_of(w)
@@ -794,7 +794,7 @@ def think(text: str, history: list, page: str) -> dict:
   act first — сделать этот ролик вне очереди («срочно», «в первую очередь», «поставь первым»), first_off — вернуть в общую очередь
 {{"do":"ws_set","target":"…","patch":{{…}}}} — настройки цеха, в patch только то, что просят: name, goal, style (правила стиля), format ("9:16"|"16:9"|"1:1"), duration, lang,
   auto_per_day (0–20 роликов в день сам), ideas_mode ("auto" сам придумывает|"approve" предлагает владельцу|"mine" только идеи владельца), tg_notify, active, style_preset,
-  hero {{"on":bool,"name","desc"}}, publish {{"tiktok":bool,"youtube":bool,"instagram":bool,"auto":bool,"times":["HH:MM"],"hashtags":"…"}}, approve {{"key этапа":bool}} (проверка владельцем после этапа)
+  hero {{"on":bool,"name","desc"}}, publish {{"tiktok":bool,"youtube":bool,"instagram":bool,"auto":bool,"ahead":bool (ставить ролики в расписание самой соцсети заранее — выйдут и при выключенном ПК),"times":["HH:MM"],"hashtags":"…"}}, approve {{"key этапа":bool}} (проверка владельцем после этапа)
 {{"do":"ws_create","text":"полное описание нового цеха"}} — собрать новый цех; {{"do":"ws_change","target":"…","text":"что изменить в этапах и сотрудниках"}} — сложная переделка
 {{"do":"ws_pause"|"ws_resume"|"ws_delete","target":"…"}}  {{"do":"agent_start"|"agent_stop","target":"id канала"}}
 {{"do":"repost","target":"…","net":"tiktok|youtube|instagram","n":сколько в день, если сказано}} — готовые ролики цеха, которых ещё нет в этой соцсети, поставить туда в расписание

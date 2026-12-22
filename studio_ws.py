@@ -1138,7 +1138,7 @@ def ws_update(wid: str, patch: dict) -> str:
         w["inputs"] = {k: bool(patch["inputs"].get(k)) for k in ("links", "watch")}
     if "publish" in patch and isinstance(patch["publish"], dict):
         p = w.setdefault("publish", {})
-        for k in ("tiktok", "youtube", "instagram", "auto"):
+        for k in ("tiktok", "youtube", "instagram", "auto", "ahead"):
             if k in patch["publish"]:
                 p[k] = bool(patch["publish"][k])
         if "instagram_agent" in patch["publish"]:
@@ -2835,17 +2835,63 @@ def login_fail(msg: str) -> bool:
     return bool(re.search(r"вход|войти|login|session|устар|не выполнен|не выбран|авториз|нет входа", str(msg), re.I))
 
 
-def publish_one(w: dict, it: dict, n: int, f: Path, plat: str) -> dict:
-    """Одно видео в одну соцсеть. Ответ — запись для it["pub"]; maybe — кнопку нажали, но подтверждения не увидели."""
-    meta, p = publish_meta(w, it, n), w.get("publish") or {}
+def ig_auth(w: dict) -> tuple:
+    """(python, файл сессии, ключ сессии, что мешает) — чем цех входит в Instagram."""
+    p = w.get("publish") or {}
+    own = p.get("instagram_agent") in ("self", None, "") and bool(O["ws_ig_sessionid"](w["id"])) or p.get("instagram_agent") == "self"   # свой аккаунт цеха
+    ag = next((a for a in _agents() if a.get("id") == p.get("instagram_agent")), None)
+    fld = Path(ag["folder"]) if ag else None
+    py = O["ig_python"]() if own or fld else None
+    sess = (ws_dir(w["id"]) / "instagram_session.json") if own else (fld / "data" / "instagram_session.json" if fld else None)
+    sid = O["ws_ig_sessionid"](w["id"]) if own else ""
+    err = ""
+    if own and not sid and not sess.exists():
+        err = "нет входа в Instagram цеха: настройки цеха → «Куда публиковать» → Instagram → «Подключить»"
+    elif not own and (not ag or not sess.exists()):
+        err = "не выбран аккаунт Instagram: настройки цеха → «Куда публиковать» → Instagram → «Подключить»"
+    elif not py:
+        err = "модуль Instagram не скачался — проверь интернет, офис повторит сам"
+    return py, sess, sid, err
+
+
+def ig_run(py, sid: str, args: list) -> dict:
+    out = subprocess.run([str(py), str(BASE / "ig_publish.py")] + [str(a) for a in args],
+                         env=dict(os.environ, PYTHONIOENCODING="utf-8", IG_SESSIONID=sid), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900,
+                         creationflags=0x08000000 if os.name == "nt" else 0)
+    return next((json.loads(x) for x in reversed(out.stdout.splitlines()) if x.startswith("{")), {"ok": False, "err": out.stderr[-200:]})
+
+
+def ig_seen(w: dict, it: dict, x: dict) -> dict:
+    """Вышел ли запланированный ролик: {"seen": True/False} или {"seen": None}, если посмотреть не получилось."""
+    n = int(x["k"].split(":")[1])
+    cf = item_dir(w["id"], it["id"]) / ".job" / f"ig_caption_{n}.txt"
+    py, sess, sid, err = ig_auth(w)
+    if err or not cf.exists():
+        return {"seen": None}
+    try:
+        r = ig_run(py, sid, ["seen", sess, cf, x.get("pk") or "-", dt.datetime.fromisoformat(x["slot"]).timestamp()])
+    except Exception:
+        return {"seen": None}
+    return r if r.get("ok") else {"seen": None}
+
+
+def publish_one(w: dict, it: dict, n: int, f: Path, plat: str, when: dt.datetime | None = None) -> dict:
+    """Одно видео в одну соцсеть. Ответ — запись для it["pub"]; maybe — кнопку нажали, но подтверждения не увидели.
+    when — поставить в расписание самой соцсети (sched в ответе); не вышло — ошибка, а не публикация раньше времени."""
+    meta = publish_meta(w, it, n)
     jd = item_dir(w["id"], it["id"]) / ".job"
     jd.mkdir(exist_ok=True)
+
+    def late() -> bool:          # пока ждали браузер, время подошло: загрузчик выложил бы ролик сразу
+        return bool(when) and when < dt.datetime.now() + dt.timedelta(minutes=30)
+    late_r = {"ok": False, "msg": "до выхода осталось мало времени", "late": True}
     if plat == "tiktok":
         cf = jd / f"tt_caption_{n}.txt"
         cf.write_text(meta["caption"], encoding="utf-8")
         with O["TT_LOCK"]:
             try:
-                r = O["tt_run"](["upload", w["id"], str(f), str(cf), "now"], 900, cover=meta["thumb"])
+                at = when.astimezone(dt.timezone.utc).replace(tzinfo=None).isoformat(timespec="minutes") if when else "now"
+                r = late_r if late() else O["tt_run"](["upload", w["id"], str(f), str(cf), at], 900, cover=meta["thumb"], **({"allow": True} if when else {}))
             except Exception as e:
                 r = {"ok": False, "msg": str(e)[:200], "maybe_posted": isinstance(e, subprocess.TimeoutExpired)}
     elif plat == "youtube":
@@ -2853,36 +2899,29 @@ def publish_one(w: dict, it: dict, n: int, f: Path, plat: str) -> dict:
         wj(mf, {k: meta[k] for k in ("title", "description", "tags", "thumb")})
         with O["TT_LOCK"]:
             try:
-                r = O["yt_run"](["upload", w["id"], str(f), str(mf), dt.datetime.now().isoformat(timespec="minutes")], 2400)
+                r = late_r if late() else O["yt_run"](["upload", w["id"], str(f), str(mf), (when or dt.datetime.now()).isoformat(timespec="minutes")], 2400)
             except Exception as e:
                 r = {"ok": False, "msg": str(e)[:200], "maybe_posted": isinstance(e, subprocess.TimeoutExpired)}
     else:
-        own = p.get("instagram_agent") in ("self", None, "") and bool(O["ws_ig_sessionid"](w["id"])) or p.get("instagram_agent") == "self"   # свой аккаунт цеха
-        ag = next((a for a in _agents() if a.get("id") == p.get("instagram_agent")), None)
-        fld = Path(ag["folder"]) if ag else None
-        py = O["ig_python"]() if own or fld else None
-        sess = (ws_dir(w["id"]) / "instagram_session.json") if own else (fld / "data" / "instagram_session.json" if fld else None)
-        sid = O["ws_ig_sessionid"](w["id"]) if own else ""
-        if own and not sid and not sess.exists():
-            r = {"ok": False, "msg": "нет входа в Instagram цеха: настройки цеха → «Куда публиковать» → Instagram → «Подключить»"}
-        elif not own and (not ag or not sess.exists()):
-            r = {"ok": False, "msg": "не выбран аккаунт Instagram: настройки цеха → «Куда публиковать» → Instagram → «Подключить»"}
-        elif not py:
-            r = {"ok": False, "msg": "модуль Instagram не скачался — проверь интернет, офис повторит сам"}
+        py, sess, sid, err = ig_auth(w)
+        if err:
+            r = {"ok": False, "msg": err}
         else:
             cf = jd / f"ig_caption_{n}.txt"
             cf.write_text(meta["caption"], encoding="utf-8")
             try:
-                out = subprocess.run([str(py), str(BASE / "ig_publish.py"), str(sess), str(f), str(cf), meta["thumb"]],
-                                     env=dict(os.environ, PYTHONIOENCODING="utf-8", IG_SESSIONID=sid), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900,
-                                     creationflags=0x08000000 if os.name == "nt" else 0)
-                js = next((json.loads(x) for x in reversed(out.stdout.splitlines()) if x.startswith("{")), {})
-                r = {"ok": bool(js.get("ok")), "msg": js.get("err") or (f"instagram.com/reel/{js['code']}" if js.get("code") else out.stderr[-200:])}
+                js = ig_run(py, sid, [sess, f, cf, meta["thumb"]] + ([int(when.timestamp())] if when else []))
+                r = {"ok": bool(js.get("ok")), "msg": js.get("err") or (f"instagram.com/reel/{js['code']}" if js.get("code") else ""),
+                     "scheduled": js.get("sched"), "pk": js.get("pk", "")}
             except Exception as e:
                 r = {"ok": False, "msg": str(e)[:200], "maybe_posted": isinstance(e, subprocess.TimeoutExpired)}
     rec = {"ok": bool(r.get("ok")), "msg": str(r.get("msg", ""))[:300], "at": now()}
     if plat == "youtube":
         rec["url"] = r.get("url", "")
+    if when:
+        rec.update({k: r[k] for k in ("late", "limit", "pk") if r.get(k)})
+        if r.get("scheduled"):
+            rec["sched"] = True
     if not rec["ok"] and r.get("maybe_posted"):
         rec["maybe"] = True
     return rec
@@ -2895,7 +2934,10 @@ def publish_item(w: dict, it: dict):
         return
     STATE["publishing"].add(key)
     try:
-        p = w.get("publish") or {}
+        cur = item_get(w["id"], it["id"])                          # свежая карточка: пока поток стартовал, ролик мог встать в расписание соцсети
+        if not cur or cur.get("status") != it.get("status"):
+            return
+        it, p = cur, w.get("publish") or {}
         fs = finals(w["id"], it["id"])
         pub = it.setdefault("pub", {})
         if not fs:
@@ -3041,8 +3083,10 @@ def tick():
                     queue.append((rank(it), it.get("updated", ""), w, it))
             elif stt == "pub_wait" and w.get("active", True) and it.get("pub_at", "") <= dt.datetime.now().isoformat(timespec="minutes"):
                 threading.Thread(target=publish_item, args=(w, it), daemon=True).start()
+    import ahead
     import repost
     repost.tick(ws_list())
+    ahead.tick(ws_list())
     # автоматические новые ролики (идеи) для цехов своего производства
     for w in ws_list():
         n = int(w.get("auto_per_day") or 0)
@@ -3252,6 +3296,14 @@ def fix_notify(w: dict, it: dict, phase: str):
 
 def action(wid: str, iid: str, act: str, text: str = "", src: str = "office", ai: dict | None = None, style: str | None = None,
            first: bool = False) -> str:
+    warn = ""
+    if iid and act in ("pub_time", "publish_now", "redo", "back", "restart", "stop", "delete"):
+        import ahead
+        warn = ahead.note(item_get(wid, iid) or {})
+    return _action(wid, iid, act, text, src, ai, style, first) + warn
+
+
+def _action(wid: str, iid: str, act: str, text: str, src: str, ai: dict | None, style: str | None, first: bool) -> str:
     with LOCK:
         w = ws_get(wid)
         if not w:

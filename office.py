@@ -1981,10 +1981,10 @@ def social_state(aid: str) -> dict:
     return {"nets": out, "module": tt_ready(), "browser": browser_found()}
 
 
-def tt_run(args: list[str], timeout: int, cover: str = "") -> dict:
+def tt_run(args: list[str], timeout: int, cover: str = "", allow: bool = False) -> dict:
     cfg = read_settings(SETTINGS)
     env = dict(os.environ, PYTHONIOENCODING="utf-8", TIKTOK_WINDOW=cfg.get("TIKTOK_WINDOW", "hidden"),
-               TIKTOK_ALLOW_SCHEDULE=cfg.get("TIKTOK_ALLOW_SCHEDULE", "0"),
+               TIKTOK_ALLOW_SCHEDULE="1" if allow else cfg.get("TIKTOK_ALLOW_SCHEDULE", "0"),
                TIKTOK_USER=cfg.get(f"TIKTOK_USER_{args[1].upper()}", "") if len(args) > 1 else "")
     if len(args) > 1:       # одна обложка канала на все ролики TikTok (TT_COVER_<КАНАЛ>=путь к картинке)
         cov = (cfg.get(f"TT_COVER_{args[1].upper()}") or "").strip()
@@ -2020,6 +2020,7 @@ def soc_first_login(platform: str, aid: str, was: bool, ok: bool):
             it.update(status="pub_wait", pub_at=dt.datetime.now().isoformat(timespec="minutes"), tries=0, error="")
             studio_ws.item_save(aid, it)
     repost.login_ok(aid, platform)
+    ahead.login_ok(aid, platform)
 
 
 IG_PY_LOCK = threading.Lock()
@@ -8670,6 +8671,7 @@ import i18n
 import jarvis  # noqa: E402
 import phone_link  # noqa: E402
 import chan_stats  # noqa: E402
+import ahead  # noqa: E402
 import repost  # noqa: E402
 import adbanner as banners  # noqa: E402
 

@@ -1,0 +1,301 @@
+"""Планирование заранее: ролик загружается сразу и ставится в расписание самой соцсети — выйдет, даже если ПК выключен.
+
+TikTok и YouTube умеют это всегда. Instagram — не у всех: раз в день пробуем на ролике, которому и так скоро выходить
+(если Instagram время не учтёт и покажет ролик сразу, он выйдет максимум на час раньше). Получилось — планируем и дальше,
+нет — проверим завтра. Что бы ни случилось, ролик не теряется: не встал в расписание — офис сам выложит его в назначенное время.
+
+Запись о таком ролике: it["pub"]["tiktok:0"] = {"ok": True, "sched": True, "slot": "2026-12-23T18:00", …}; "check" — непонятно, встал ли."""
+import datetime as dt
+import threading
+
+import repost as R
+import studio_ws as W
+
+HORIZON = {"tiktok": 9, "youtube": 14, "instagram": 14}        # дней вперёд (у TikTok предел — 10)
+SOON = 50                   # минут: ближе — в расписание соцсети уже не успеть, офис выложит сам
+TRY = (30, 75)              # Instagram проверяем на ролике, которому выходить через столько минут
+QUIET = 20                  # минут без правок: только что готовый ролик владелец ещё может поправить
+MAX_DAY = 8                 # загрузок заранее в сутки в одну соцсеть
+TRIES = 3
+LANE = "ahead"
+
+
+def _now() -> dt.datetime:
+    return dt.datetime.now()
+
+
+def _iso(t: dt.datetime) -> str:
+    return t.isoformat(timespec="minutes")
+
+
+def on(w: dict) -> bool:
+    return bool((w.get("publish") or {}).get("ahead", True))
+
+
+def _file(wid: str):
+    return W.ws_dir(wid) / "ahead.json"
+
+
+def state(wid: str) -> dict:
+    d = W.rj(_file(wid), {})
+    return d if isinstance(d, dict) else {}
+
+
+def _set(wid: str, plat: str, **kw):
+    with W.LOCK:
+        d = state(wid)
+        d.setdefault(plat, {}).update(kw)
+        W.wj(_file(wid), d)
+
+
+def future(v: dict) -> bool:
+    return bool(v.get("sched")) and str(v.get("slot", "")) > _iso(_now())
+
+
+def note(it: dict) -> str:
+    """Предупреждение к действиям с роликом, который уже лежит в расписании соцсети: отсюда его не снять."""
+    s = {R.NETS[k.split(":")[0]]: v["slot"] for k, v in (it.get("pub") or {}).items() if k.split(":")[0] in R.NETS and future(v)}
+    if not s:
+        return ""
+    t = min(s.values())
+    return (f". Ролик уже стоит в расписании {', '.join(s)} на {t[8:10]}.{t[5:7]} в {t[11:]} — "
+            "время там меняется и отменяется только в приложении самой соцсети")
+
+
+def info(w: dict) -> dict:
+    """Для настроек цеха: что умеет каждая соцсеть и что мешает."""
+    st, out = state(w["id"]), {}
+    for p in R.NETS:
+        s = st.get(p) or {}
+        if not on(w):
+            out[p] = "выкладывает офис в назначенное время — ПК должен быть включён"
+        elif p != "instagram" or s.get("can") == "yes":
+            out[p] = "ролики встают в расписание соцсети заранее и выходят, даже если ПК выключен"
+        elif s.get("can") == "wait":
+            out[p] = "проверяю, выйдет ли запланированный ролик сам"
+        elif s.get("can") == "no":
+            out[p] = "запланировать пока нельзя — проверю снова на следующий день, а ролики выкладывает офис, когда ПК включён"
+        else:
+            out[p] = "проверю возможность планировать на ближайшем ролике, а пока выкладывает офис, когда ПК включён"
+    return out
+
+
+def _pending(w: dict) -> list[tuple]:
+    """(время, соцсеть, ролик, откуда) — всё, что ждёт публикации: новые ролики и допубликация."""
+    p, out = w.get("publish") or {}, []
+    for it in W.items(w["id"]):
+        if it.get("status") == "pub_wait" and it.get("pub_at"):
+            out += [(it["pub_at"], k, it, "new") for k in R.NETS if p.get(k) and R.missing(w, it, k)]
+        for k, m in (it.get("more") or {}).items():
+            if k in R.NETS and m.get("state") == "wait" and m.get("at") and R.missing(w, it, k):
+                out.append((m["at"], k, it, "more"))
+    return sorted(out, key=lambda x: x[0])
+
+
+def _may(w: dict, st: dict, at: str, plat: str, it: dict, src: str) -> bool:
+    t, s = _now(), st.get(plat) or {}
+    try:
+        left = (dt.datetime.fromisoformat(at) - t).total_seconds() / 60
+    except ValueError:
+        return False
+    a = (it.get("ahead") or {}).get(plat) or {}
+    if str(s.get("pause") or "") > _iso(t) or a.get("n", 0) >= TRIES or str(a.get("next") or "") > _iso(t) or not R.ready(w, plat):
+        return False
+    if sum(1 for x in s.get("log") or [] if x > _iso(t - dt.timedelta(days=1))) >= MAX_DAY:
+        return False
+    if plat == "instagram" and s.get("can") != "yes":
+        return s.get("can") != "wait" and str(s.get("next") or "") <= _iso(t) and TRY[0] <= left <= TRY[1]
+    if src == "new" and str(it.get("updated") or "") > _iso(t - dt.timedelta(minutes=QUIET)):
+        return False
+    return SOON <= left <= HORIZON[plat] * 1440
+
+
+def tick(ws: list[dict]):
+    """Один ролик за раз: браузер общий, и публикация «в срок» всегда важнее."""
+    import adbanner
+    busy = W.STATE["publishing"]
+    if LANE in busy or W.O["TT_LOCK"].locked():
+        return
+    t = _now()
+    for w in ws:
+        if not w.get("active", True):
+            continue
+        st = state(w["id"])
+        for x in (st.get("instagram") or {}).get("watch") or []:
+            if x["next"] <= _iso(t):
+                return _start(_watch, w["id"], x)
+    todo = [(at, plat, w, it, src) for w in ws if w.get("active", True) and on(w) for at, plat, it, src in _pending(w)]
+    if any(at <= _iso(t + dt.timedelta(minutes=10)) for at, *_ in todo):
+        return                                              # вот-вот публикация в срок — браузер нужен ей
+    sts = {}
+    for at, plat, w, it, src in sorted(todo, key=lambda x: x[0]):
+        key = f"{w['id']}/{it['id']}"
+        if key in busy or key in adbanner.BUSY:
+            continue
+        if _may(w, sts.setdefault(w["id"], state(w["id"])), at, plat, it, src):
+            return _start(_run, w["id"], it["id"], plat, src)
+
+
+def _start(fn, *a):
+    W.STATE["publishing"].add(LANE)
+
+    def go():
+        try:
+            fn(*a)
+        except Exception as e:
+            W.log(f"планирование заранее: {type(e).__name__}: {str(e)[:150]}")
+        finally:
+            W.STATE["publishing"].discard(LANE)
+    threading.Thread(target=go, daemon=True).start()
+
+
+def _tomorrow() -> str:
+    return _iso(dt.datetime.combine(dt.date.today() + dt.timedelta(days=1), dt.time(0, 5)))
+
+
+def _run(wid: str, iid: str, plat: str, src: str):
+    key = f"{wid}/{iid}"
+    if key in W.STATE["publishing"]:
+        return
+    W.STATE["publishing"].add(key)
+    try:
+        w, it = W.ws_get(wid), W.item_get(wid, iid)
+        now_ = [x for x in _pending(w) if x[1] == plat and x[2]["id"] == iid and x[3] == src] if w and it else []
+        if not now_ or not _may(w, state(wid), now_[0][0], plat, now_[0][2], src):
+            return                                          # пока ждали очереди, владелец всё поменял
+        at, nm, title = now_[0][0], R.NETS[plat], it.get("title") or "ролик"
+        if it.get("ad_wait"):
+            import adbanner
+            adbanner.apply(w, it)
+            R.edit(wid, iid, lambda x: (x.pop("ad_wait", None), x.update(ad=it.get("ad"))))
+        if src == "more":
+            R.edit(wid, iid, R._put(plat, state="busy", msg="ставлю в расписание соцсети…"))
+        if not it.get("desc_owner") and not it.get("desc_ai"):
+            W.desc_auto(wid, iid)
+        it = W.item_get(wid, iid) or it
+        fs, bad, when = W.finals(wid, iid), None, dt.datetime.fromisoformat(at)
+        for n in R.missing(w, it, plat):
+            try:
+                r = W.publish_one(w, it, n, fs[n], plat, when)
+            except Exception as e:
+                r = {"ok": False, "msg": str(e)[:200]}
+            _log(wid, plat)
+            if not r["ok"] and not r.get("maybe"):
+                bad = r
+                break
+            if r["ok"] and not r.get("sched"):                      # соцсеть время не учла — ролик уже вышел
+                rec = r
+            else:
+                rec = dict(r, ok=True, sched=True, slot=at, at=at,
+                           msg=r["msg"] if r.get("maybe") else f"стоит в расписании {nm}")
+                if rec.pop("maybe", None):
+                    rec["check"] = True
+                    W._notify(f"❓ {w['name']}: «{title}» — не увидел, встал ли ролик в расписание {nm}. Проверь там сам, второй раз не выкладываю.")
+
+            def ok(x, n=n, rec=rec):
+                x.setdefault("pub", {})[f"{plat}:{n}"] = rec
+            R.edit(wid, iid, ok)
+            if plat == "instagram":
+                _ig_after(wid, iid, n, rec, at)
+        if not bad:
+            def done(x):
+                (x.get("ahead") or {}).pop(plat, None)
+                if src == "more":
+                    R._drop(plat)(x)
+                    if x.get("status") == "ready":
+                        x.update(status="done", done_at=W.now())
+            R.edit(wid, iid, done)
+            W.log(f"{w['name']}: «{title}» — {nm}, {at.replace('T', ' ')}")
+            return
+        _failed(w, wid, iid, plat, src, str(bad.get("msg") or "")[:300], bad)
+    finally:
+        W.STATE["publishing"].discard(key)
+
+
+def _log(wid: str, plat: str):
+    log = [x for x in (state(wid).get(plat) or {}).get("log") or [] if x > _iso(_now() - dt.timedelta(days=1))]
+    _set(wid, plat, log=log + [_iso(_now())], pause=_iso(_now() + dt.timedelta(minutes=3)))
+
+
+def _failed(w: dict, wid: str, iid: str, plat: str, src: str, msg: str, r: dict):
+    """Не встал в расписание — не беда: время выхода не трогаем, офис выложит сам."""
+    t, nm = _now(), R.NETS[plat]
+
+    def fn(x):
+        a = x.setdefault("ahead", {}).setdefault(plat, {})
+        a.update(n=a.get("n", 0) + (0 if r.get("late") else 1), next=_iso(t + dt.timedelta(hours=3)), msg=msg)
+        m = (x.get("more") or {}).get(plat)
+        if src == "more" and m:
+            m.update(state="wait", msg="")
+    R.edit(wid, iid, fn)
+    if r.get("limit"):                                      # суточный лимит загрузок канала
+        _set(wid, plat, pause=_iso(t + dt.timedelta(hours=24)), msg=msg)
+    elif W.login_fail(msg):
+        _set(wid, plat, pause=_iso(t + dt.timedelta(hours=6)), msg=msg)
+        W._notify(f"🔑 {w['name']}: чтобы поставить ролики в расписание {nm}, нужен вход — «Настройки цеха → Куда публиковать».")
+    elif plat == "instagram" and not r.get("late"):
+        _set(wid, plat, can="no", next=_tomorrow(), msg=msg)
+    W.log(f"{w['name']}: {nm} — в расписание не встал, выложу сам в назначенное время ({msg[:120]})")
+
+
+# ---------- Instagram: поверил — проверь
+
+def _ig_after(wid: str, iid: str, n: int, rec: dict, at: str):
+    if not rec.get("sched"):
+        return _set(wid, "instagram", can="no", next=_tomorrow(), msg="Instagram не учёл время и показал ролик сразу")
+    s = state(wid).get("instagram") or {}
+    w8 = {"iid": iid, "k": f"instagram:{n}", "pk": rec.get("pk", ""), "slot": at, "n": 0,
+          "next": _iso(dt.datetime.fromisoformat(at) + dt.timedelta(minutes=12))}
+    _set(wid, "instagram", can="yes" if s.get("can") == "yes" else "wait", watch=(s.get("watch") or []) + [w8])
+
+
+def _watch(wid: str, x: dict):
+    """Время вышло — смотрим, появился ли ролик в аккаунте на самом деле."""
+    w, it = W.ws_get(wid), W.item_get(wid, x["iid"])
+    r = W.ig_seen(w, it, x) if w and it else {"seen": None, "gone": True}
+
+    def put(rest):
+        with W.LOCK:
+            cur = (state(wid).get("instagram") or {}).get("watch") or []
+            _set(wid, "instagram", watch=[y for y in cur if (y["iid"], y["k"]) != (x["iid"], x["k"])] + rest)
+    if r.get("gone"):
+        put([])
+        if (state(wid).get("instagram") or {}).get("can") == "wait":
+            _set(wid, "instagram", can="", next="")
+        return
+    if r.get("seen"):
+        put([])
+        _set(wid, "instagram", can="yes", msg="")
+
+        def ok(i):
+            v = (i.get("pub") or {}).get(x["k"])
+            if v:
+                v.pop("check", None)
+                v["msg"] = f"instagram.com/reel/{r['code']}" if r.get("code") else v["msg"]
+        R.edit(wid, x["iid"], ok)
+        return
+    if x["n"] < (8 if r.get("seen") is None else 2):        # нет связи — ждём дольше; ролика нет — ещё пара проверок
+        put([dict(x, n=x["n"] + 1, next=_iso(_now() + dt.timedelta(minutes=30)))])
+        return
+    put([])
+    if r.get("seen") is None:                               # посмотреть так и не вышло — ничего не утверждаем
+        if (state(wid).get("instagram") or {}).get("can") == "wait":
+            _set(wid, "instagram", can="no", next=_tomorrow(), msg="не получилось проверить")
+        return
+    _set(wid, "instagram", can="no", next=_tomorrow(), msg="запланированный ролик не вышел")
+    miss = "Instagram принял ролик, но в назначенное время он не появился"
+
+    def lost(i):
+        v = (i.get("pub") or {}).get(x["k"])
+        if v:
+            v.update(ok=False, msg=miss)
+            v.pop("sched", None)
+        if i.get("status") in ("done", "ready"):
+            i.setdefault("more", {})["instagram"] = {"at": x["slot"], "state": "check", "msg": miss}
+    R.edit(wid, x["iid"], lost)
+    W._notify(f"❓ {w['name']}: «{it.get('title') or 'ролик'}» — {miss}. Открой ролик и нажми «Уже там» или «Сейчас».")
+
+
+def login_ok(wid: str, plat: str):
+    if (state(wid).get(plat) or {}).get("pause"):
+        _set(wid, plat, pause="")

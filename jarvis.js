@@ -7,7 +7,7 @@
   const api = async (u, body) => (await fetch(u, body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {cache:'no-store'})).json();
   let log = []; try { log = JSON.parse(sessionStorage.getItem('jrv_log') || '[]'); } catch { /* пусто */ }
   let INFO = null, busy = false, isOpen = false, audio = null, gen = 0;
-  let live = false, speaking = false, nextText = '', lastTalk = 0, lang = 'ru';      // живой разговор: микрофон открыт, можно перебивать
+  let live = false, speaking = false, nextText = '', lastTalk = 0, lang = window.UIL === 'uk' ? 'uk' : 'ru';      // живой разговор: микрофон открыт, можно перебивать
   let hands = LS('hands') === '1', voiceOn = LS('voice') !== '0';
 
   const host = document.createElement('div');
@@ -107,6 +107,7 @@
     .then(async r => (r.headers.get('Content-Type') || '').startsWith('audio') ? r.blob() : null).catch(() => null);
   async function say(text){
     hush(); if (!voiceOn || !text) return;
+    if (lang === 'uk' && window.T) text = window.T(text);
     const my = gen, ps = parts(text); let next = voice(ps[0]);
     for (let i = 0; i < ps.length; i++) {
       const b = await next; if (my !== gen) return;

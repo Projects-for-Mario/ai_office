@@ -18,6 +18,7 @@ import uuid
 from pathlib import Path
 
 import ai_engines as AI
+import i18n
 import studio_ws
 
 O: dict = {}                      # функции офиса (передаёт office.py при старте)
@@ -115,7 +116,7 @@ for line in sys.stdin:
                 if not tts.st_ready():
                     raise RuntimeError("голос Microsoft не ответил, а студийные голоса не установлены" if not v.startswith("st_") else "студийные голоса не установлены") from e
                 with contextlib.redirect_stdout(sys.stderr):
-                    tts.say(j["text"], v if v.startswith("st_") else "st_2" if any(x in v for x in ("Svetlana", "Ava", "Polina")) else "st_6", j["out"], rate="+5%")
+                    tts.say(j["text"], v if v.startswith("st_") else "st_2" if any(x in v for x in ("Svetlana", "Ava", "Polina")) else "st_6", j["out"], lang=j.get("lang") or "ru", rate="+5%")
     except Exception as e:
         r = {"id": j.get("id"), "ok": False, "err": f"{type(e).__name__}: {e}"[:300]}
     print(json.dumps(r, ensure_ascii=False), flush=True)
@@ -210,7 +211,7 @@ def listen(wav: bytes) -> dict:
     try:
         src.write_bytes(wav)
         names = ", ".join([w["name"] for w in studio_ws.ws_list()][:12] + [a["name"] for a in O["load_agents"]()][:8])
-        r = EARS.call(900 if first else 90, op="stt", src=str(src), lang=lang_id(), last=LAST["lang"],
+        r = EARS.call(900 if first else 90, op="stt", src=str(src), lang=lang_id(), last=last_lang(),
                       hint={"ru": f"Джарвис, открой цех, поставь ролик, включи автопубликацию. {names}.",
                             "uk": f"Джарвісе, відкрий цех, постав ролик, увімкни автопублікацію. {names}."})
     finally:
@@ -228,7 +229,18 @@ def listen(wav: bytes) -> dict:
     return {"ok": True, "text": t, "lang": r.get("lang") or ""}
 
 
-LAST = {"lang": "ru"}
+LAST = {"lang": ""}
+RU_RX = re.compile(r"[ыэъё]|\b(что|как|сейчас|если|нет|мне|работе|сколько|открой|включи|выключи|сделай|поставь|останови|привет|здравствуй|спасибо|пожалуйста|неделю|месяц|настройки|задачу|с|и)\b", re.I)
+
+
+def last_lang() -> str:
+    """Язык разговора: последняя фраза, а в начале — язык офиса."""
+    return LAST["lang"] or i18n.ui_lang()
+
+
+def heard_uk(text: str) -> bool:
+    """На каком языке отвечать: по буквам фразы; нейтральные («статус», «стоп») — на языке разговора."""
+    return is_uk(text) or (last_lang() == "uk" and len(str(text)) < 25 and not RU_RX.search(str(text)))
 
 
 def lang_id() -> str:
@@ -255,7 +267,7 @@ def speak(text: str, lang: str = "") -> bytes | None:
     out = Path(tempfile.gettempdir()) / f"jarvis_{uuid.uuid4().hex}.mp3"
     try:
         v = voice_id()
-        r = MOUTH.call(25, op="tts", text=text, voice=UK_VOICE.get(v, v) if lang == "uk" or (not lang and is_uk(text)) else v, out=str(out))
+        r = MOUTH.call(25, op="tts", text=text, lang="uk" if lang == "uk" or (not lang and is_uk(text)) else "ru", voice=UK_VOICE.get(v, v) if lang == "uk" or (not lang and is_uk(text)) else v, out=str(out))
         return out.read_bytes() if r.get("ok") and out.exists() and out.stat().st_size > 500 else None
     finally:
         out.unlink(missing_ok=True)
@@ -611,11 +623,27 @@ def _uk2ru(t: str) -> str:
 
 
 def quick(text: str) -> dict | None:
+    """Простые команды без ИИ — на обоих языках: фразы у офиса русские, украинский ответ берётся из словаря."""
+    r = _quick(text)
+    if r and heard_uk(text):
+        tr = i18n.to_uk
+        r["say"] = tr(r.get("say", ""))
+        for k in ("show", "done"):
+            if r.get(k):
+                r[k] = [tr(x) for x in r[k]]
+        if r.get("cards"):
+            r["cards"] = [[tr(a), tr(b) if isinstance(b, str) else b] for a, b in r["cards"]]
+        for x in r.get("links") or []:
+            x["label"] = tr(x["label"])
+    return r
+
+
+def _quick(text: str) -> dict | None:
     """Частые команды — сразу, без ИИ: ответ за доли секунды и ни копейки лимита."""
     t = _norm(text)
     if not t:
         return {"say": "Слушаю."}
-    uk = is_uk(text)
+    uk = heard_uk(text)
     if CONFIRM["a"] and time.time() - CONFIRM["at"] < 180:          # ждём «да» на публикацию или удаление
         if re.fullmatch(r"(да|так|ага|угу|подтверждаю|підтверджую|конечно|звісно|давай|публикуй|публікуй|удаляй|видаляй|точно)( да| так| давай| конечно| подтверждаю| джарвис)*", t):
             a, CONFIRM["a"] = CONFIRM["a"], None
@@ -631,8 +659,6 @@ def quick(text: str) -> dict | None:
             return {"say": "Привіт! Слухаю тебе."}
         if re.fullmatch(r"(дякую|молодець|чудово|зрозумі\w+)( джарвіс\w*)?", t):
             return {"say": "Прошу!"}
-        if AI.ready():
-            return None
         t = _uk2ru(t)
     if re.fullmatch(r"(привет|здравствуй\w*|добр\w+ \w+|ты тут|слышишь меня|алло)( джарвис)?", t):
         return {"say": "Привет! " + now_state()["say"]}
@@ -671,7 +697,7 @@ def quick(text: str) -> dict | None:
                 if w or ag:
                     m_, _ = act({"do": wd if w else ad, "target": (w or ag)["id"]})
                     return {"say": m_}
-        m = re.match(r"(?:запиши|добавь|создай|поставь)( мне)? задачу[ :,-]*(.+)", text.strip(), re.I)
+        m = re.match(r"(?:запиши|добавь|создай|поставь|додай|створи|постав)( мне| мені)? (?:задачу|завдання)[ :,-]*(.+)", text.strip(), re.I)
         if m and len(m.group(2)) > 3:
             m_, _ = act({"do": "task", "text": m.group(2).strip()})
             return {"say": "Записал.", "done": [m_]}
@@ -732,7 +758,7 @@ HELP = """ГДЕ ЧТО: новый ролик — цех → «Новый ро�
 
 def think(text: str, history: list, page: str) -> dict:
     talk = "\n".join(f"{'Владелец' if h.get('who') == 'me' else 'Джарвис'}: {str(h.get('text', ''))[:300]}" for h in history[-8:] if isinstance(h, dict))
-    uk = is_uk(text) if len(text) > 3 else LAST["lang"] == "uk"
+    uk = heard_uk(text)
     LAST["lang"] = "uk" if uk else "ru"
     prompt = f"""Ты — Джарвис, голосовой помощник ИИ-офиса, который делает и публикует короткие ролики. Собеседник — владелец, на «ты».
 Отвечай {'УКРАИНСКОЙ мовою (поля say и show — українською, без русизмов)' if uk else 'по-русски'}, спокойно, живо, по делу. Ответ произносится вслух: 1–3 коротких предложения, числа округляй, без списков, ссылок и разметки.
@@ -820,8 +846,11 @@ def ask(text: str, history: list, page: str) -> dict:
         r = quick(text) or think(text, history if isinstance(history, list) else [], str(page))
     except Exception as e:
         O["log"](f"🎙 Джарвис: {str(e)[:200]}")
-        r = {"say": "Не получилось ответить.", "show": ["⚠️ " + str(e)[:300]]}
-    r["lang"] = "uk" if is_uk(r.get("say", "")) else "ru"
+        r = {"say": "Не вдалося відповісти." if heard_uk(text) else "Не получилось ответить.", "show": ["⚠️ " + str(e)[:300]]}
+    r["lang"] = "uk" if is_uk(r.get("say", "")) or (heard_uk(text) and not re.search(r"[ыэъё]", r.get("say", ""), re.I)) else "ru"
+    LAST["lang"] = r["lang"]
+    if r["lang"] == "uk" and r.get("done"):
+        r["done"] = [i18n.to_uk(x) for x in r["done"]]
     r["ms"] = int((time.time() - t0) * 1000)
     return r
 
@@ -834,8 +863,10 @@ def warm():
 
 def state() -> dict:
     s = now_state()
+    if i18n.ui_lang() == "uk":
+        s["say"] = i18n.to_uk(s["say"])
     warm()
-    return {"voices": VOICES, "voice": voice_id(), "langs": LANGS, "lang": lang_id(), "ears": studio_ws.studio_py().exists(), "first": _first_run(),
+    return {"ui": i18n.ui_lang(), "voices": VOICES, "voice": voice_id(), "langs": LANGS, "lang": lang_id(), "ears": studio_ws.studio_py().exists(), "first": _first_run(),
             "ai": AI.ready(), "say": s["say"], "cards": s["cards"], "links": s["links"], "at": f"{dt.datetime.now():%H:%M}"}
 
 

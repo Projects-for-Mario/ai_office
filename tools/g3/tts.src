@@ -28,6 +28,18 @@ NOWIN = 0x08000000 if os.name == "nt" else 0
 ST = [("Алиса", "ж", "звонкая, бойкая"), ("Вика", "ж", "высокая, юная"), ("Соня", "ж", "мягкая, тёплая"), ("Лара", "ж", "яркая, уверенная"), ("Марта", "ж", "низкая, спокойная"),
       ("Лёва", "м", "лёгкий, молодой"), ("Борис", "м", "низкий, уверенный"), ("Глеб", "м", "ровный, дикторский"), ("Тимур", "м", "живой, разговорный"), ("Захар", "м", "бас, солидный")]
 EDGE_M, EDGE_F = "ru-RU-DmitryNeural", "ru-RU-SvetlanaNeural"
+UK_EDGE = {"м": "uk-UA-OstapNeural", "ж": "uk-UA-PolinaNeural"}
+
+
+def lang_of(text, given=""):
+    """Язык реплик: указан явно или виден по буквам (і, ї, є, ґ — украинский)"""
+    if given and given != "auto":
+        return "uk" if given.lower().startswith(("uk", "ua", "укр")) else "ru" if given.lower().startswith(("ru", "рус")) else given.lower()[:2]
+    return "uk" if re.search(r"[іїєґ]", text, re.I) else "ru"
+
+
+def edge_for(g, lang="ru"):
+    return UK_EDGE[g] if lang == "uk" else (EDGE_F, EDGE_M)[g == "м"]
 # эмоция: сила 0..1, темп, полутоны, громкость дБ, вздох/смех перед фразой (понимают студийные голоса)
 EMO = {"neutral": (.45, 1.0, 0, 0, ""), "happy": (.65, 1.05, .5, 0, ""), "laugh": (.85, 1.05, .6, 1, "<laugh>"), "angry": (.8, 1.08, .3, 2, ""), "furious": (.95, 1.13, .6, 3, ""),
        "surprised": (.75, 1.04, .9, 1, ""), "shock": (.85, 1.02, 1.0, 1, "<breath>"), "scared": (.85, 1.12, 1.0, 1, "<breath>"), "sad": (.5, .90, -.5, -1, "<sigh>"), "cry": (.8, .92, .3, 0, "<breath>"),
@@ -56,6 +68,31 @@ def plural(n, one, few, many):
     return many if 10 < n < 20 else {1: one, 2: few, 3: few, 4: few}.get(n % 10, many)
 
 
+_UE = "нуль один два три чотири п'ять шість сім вісім дев'ять десять одинадцять дванадцять тринадцять чотирнадцять п'ятнадцять шістнадцять сімнадцять вісімнадцять дев'ятнадцять".split()
+_UD = "0 1 двадцять тридцять сорок п'ятдесят шістдесят сімдесят вісімдесят дев'яносто".split()
+_US = "0 сто двісті триста чотириста п'ятсот шістсот сімсот вісімсот дев'ятсот".split()
+
+
+def words_uk(n, fem=False):
+    if n == 0:
+        return _UE[0]
+    out = []
+    for k, f, forms in ((10 ** 9, False, ("мільярд", "мільярди", "мільярдів")), (10 ** 6, False, ("мільйон", "мільйони", "мільйонів")), (1000, True, ("тисяча", "тисячі", "тисяч")), (1, fem, None)):
+        q, n = divmod(n, k) if k > 1 else (n, 0)
+        if not q:
+            continue
+        if q >= 100:
+            out.append(_US[q // 100])
+        r = q % 100
+        if r >= 20:
+            out.append(_UD[r // 10]); r %= 10
+        if r and not (k > 1 and q == 1):
+            out.append({1: "одна", 2: "дві"}[r] if f and r < 3 else _UE[r])
+        if forms:
+            out.append(plural(q, *forms))
+    return " ".join(out)
+
+
 def words(n, fem=False):
     if n == 0:
         return _E[0]
@@ -80,17 +117,22 @@ _UNIT = {"₽": ("рубль", "рубля", "рублей"), "руб": ("руб
          "кг": ("килограмм", "килограмма", "килограммов"), "км": ("километр", "километра", "километров"), "см": ("сантиметр", "сантиметра", "сантиметров"), "мин": ("минута", "минуты", "минут"), "№": ("номер",) * 3}
 
 
-def spoken(t):
+_UNIT_UK = {"₴": ("гривня", "гривні", "гривень"), "грн": ("гривня", "гривні", "гривень"), "₽": ("рубль", "рублі", "рублів"), "$": ("долар", "долари", "доларів"), "€": ("євро",) * 3, "%": ("відсоток", "відсотки", "відсотків"),
+            "кг": ("кілограм", "кілограми", "кілограмів"), "км": ("кілометр", "кілометри", "кілометрів"), "см": ("сантиметр", "сантиметри", "сантиметрів"), "хв": ("хвилина", "хвилини", "хвилин")}
+
+
+def spoken(t, lang="ru"):
+    uk = lang == "uk"; units, say_n = (_UNIT_UK, words_uk) if uk else (_UNIT, words); t = t.replace("’", "'").replace("ʼ", "'") if uk else t
     t = re.sub(r"(?<=\d)[ \u00a0](?=\d{3}\b)", "", t)
-    t = re.sub(r"[$€№](\s?)(\d+)", lambda m: ("номер " + m[2]) if m[0][0] == "№" else m[2] + " " + m[0][0], t)
+    t = re.sub(r"[$€₴№](\s?)(\d+)", lambda m: ("номер " + m[2]) if m[0][0] == "№" else m[2] + " " + m[0][0], t)
 
     def num(m):
         a, frac, u = int(m[1]), m[2], (m[3] or "").strip(" .")
-        w = words(a, u == "мин") if a < 10 ** 12 else m[1]
+        w = say_n(a, u in ("мин", "хв", "грн", "₴")) if a < 10 ** 12 else m[1]
         if frac:
-            w += " с половиной" if frac == "5" else " и " + words(int(frac))
-        return w + (" " + _UNIT[u][1 if frac else (0 if plural(a, 0, 1, 2) == 0 else plural(a, 0, 1, 2))] if u in _UNIT else (m[3] or ""))
-    t = re.sub(r"(\d+)(?:[.,](\d+))?(\s?(?:₽|руб\.?|\$|€|%|кг|км|см|мин)(?![а-яё]))?", num, t)
+            w += (" з половиною" if uk else " с половиной") if frac == "5" else (" і " if uk else " и ") + say_n(int(frac))
+        return w + (" " + units[u][1 if frac else (0 if plural(a, 0, 1, 2) == 0 else plural(a, 0, 1, 2))] if u in units else (m[3] or ""))
+    t = re.sub(r"(\d+)(?:[.,](\d+))?(\s?(?:₽|₴|руб\.?|грн\.?|\$|€|%|кг|км|см|мин|хв)(?![а-яёіїєґ]))?", num, t)
     t = t.replace("—", ", ").replace("–", ", ").replace("…", "...")
     t = re.sub(r"[«»\"“”*_#|<>\[\](){}]", " ", t); t = re.sub(r"\s+", " ", re.sub(r"\s+(?=[,.!?])", "", t)).strip()
     return t if re.search(r"[.!?]$", t) else t + "."
@@ -120,7 +162,7 @@ def say_st(text, voice, e, tmp, lang="ru", rate=1.0):
     if not st_ready():
         raise RuntimeError("студийные голоса не скачаны (Склад → Озвучка → Установить)")
     so, t = st_engine(); g = so.GenerationConfig(); g.sid = int(voice[3:]) % len(ST); g.num_steps = 16; g.speed = (1.0 if len(text) > 14 else .92) * e[1] * rate; g.extra["lang"] = lang
-    a = t.generate((e[4] + " " if e[4] else "") + (spoken(text) if lang == "ru" else text), g); x = np.asarray(a.samples, np.float32)
+    a = t.generate((e[4] + " " if e[4] else "") + (spoken(text, lang) if lang in ("ru", "uk") else text), g); x = np.asarray(a.samples, np.float32)
     if len(x) < 800:
         raise RuntimeError("пустой звук")
     x = np.concatenate([x, np.zeros(int(.12 * a.sample_rate), np.float32)]); f = tmp.with_suffix(".wav")
@@ -170,12 +212,12 @@ RU_EMO = {"happy": "радостно, с улыбкой", "laugh": "смеясь
           "disgust": "с отвращением", "shy": "смущённо, тихо", "dead": "без сил, еле-еле"}
 
 
-def say_openai(text, voice, e, tmp, name=""):
+def say_openai(text, voice, e, tmp, name="", lang="ru"):
     key = os.environ.get("OPENAI_TTS_KEY", "")
     if not key:
         raise RuntimeError("нет ключа OpenAI (ввести: Голоса цеха → OpenAI)")
     return _post("https://api.openai.com/v1/audio/speech", {"model": os.environ.get("OPENAI_TTS_MODEL", "gpt-4o-mini-tts"), "voice": voice, "input": text, "response_format": "mp3",
-                 "instructions": f"Озвучь реплику персонажа мультфильма по-русски, как актёр: {RU_EMO.get(name, 'живо и естественно, с эмоцией по смыслу')}. Не как диктор."},
+                 "instructions": f"Озвучь реплику персонажа мультфильма {'по-украински, с чистым украинским произношением' if lang == 'uk' else 'по-русски' if lang == 'ru' else 'на языке реплики'}, как актёр: {RU_EMO.get(name, 'живо и естественно, с эмоцией по смыслу')}. Не как диктор."},
                  {"Authorization": "Bearer " + key}, tmp.with_suffix(".mp3"), "OpenAI TTS")
 
 
@@ -234,7 +276,7 @@ def master(src, out, tone=0.0, gain=0.0):
 def gender(voice):
     if voice.startswith("st_"):
         return ST[int(voice[3:]) % len(ST)][1]
-    return "ж" if re.search(r"Svetlana|Dariya|Ava|Emma|Jenny|coral|nova|sage|shimmer", voice) else "м"
+    return "ж" if re.search(r"Svetlana|Dariya|Polina|Ava|Emma|Jenny|coral|nova|sage|shimmer", voice) else "м"
 
 
 def say(text, voice, out, emotion="neutral", tone=0.0, ref=None, lang="ru", rate="+0%", pitch="+0Hz", stability=None, raw=False):
@@ -244,15 +286,19 @@ def say(text, voice, out, emotion="neutral", tone=0.0, ref=None, lang="ru", rate
         if voice.startswith("st_"):
             f = say_st(text, voice, e, tmp, lang, 1 + int(re.sub(r"[^\d+-]", "", rate) or 0) / 100)
         elif voice.startswith("cb_") or voice == "chatterbox":
+            if lang == "uk":
+                raise RuntimeError("Chatterbox не говорит по-украински")
             f = say_cb(text, ref, e, tmp, lang)
         elif voice.startswith("el_"):
             f = say_eleven(text, voice[3:], e, tmp, stability)
         elif voice.startswith("oa_"):
-            f = say_openai(text, voice[3:], e, tmp, name)
+            f = say_openai(text, voice[3:], e, tmp, name, lang)
         else:
+            if lang == "uk" and voice.startswith("ru-"):       # русский голос украинский текст читает с ошибками
+                voice = used = UK_EDGE[gender(voice)]
             f = say_edge(text, voice, e, tmp, rate, pitch)
     except Exception as x:
-        g = gender(voice); alt = [v for v in ((f"st_{(1, 6)[g == 'м']}" if st_ready() else ""), (EDGE_F, EDGE_M)[g == "м"]) if v and v != voice]; f = None
+        g = gender(voice); alt = [v for v in ((f"st_{(1, 6)[g == 'м']}" if st_ready() else ""), edge_for(g, lang)) if v and v != voice]; f = None
         for v in alt:
             try:
                 f = say_st(text, v, e, tmp, lang) if v.startswith("st_") else say_edge(text, v, e, tmp, rate, pitch); used = v
@@ -271,11 +317,11 @@ def say(text, voice, out, emotion="neutral", tone=0.0, ref=None, lang="ru", rate
 
 
 # ───────────────────────────── весь мультик сразу
-def cast(chars):
+def cast(chars, lang="ru"):
     """Голос тем, кому не назначен: по виду персонажа, без повторов"""
     used = {c.get("voice") for c in chars.values() if c.get("voice")}; local = st_ready()
-    F = ["st_3", "st_0", "st_2", "st_1", "st_4"] if local else [EDGE_F, "en-US-AvaMultilingualNeural", "en-US-EmmaMultilingualNeural"]
-    M = ["st_8", "st_6", "st_7", "st_5", "st_9"] if local else [EDGE_M, "en-US-BrianMultilingualNeural", "en-US-AndrewMultilingualNeural"]
+    F = ["st_3", "st_0", "st_2", "st_1", "st_4"] if local else [edge_for("ж", lang), "en-US-AvaMultilingualNeural", "en-US-EmmaMultilingualNeural"]
+    M = ["st_8", "st_6", "st_7", "st_5", "st_9"] if local else [edge_for("м", lang), "en-US-BrianMultilingualNeural", "en-US-AndrewMultilingualNeural"]
     for n, c in sorted(chars.items(), key=lambda q: len(q[0])):
         if c.get("voice"):
             continue
@@ -283,7 +329,7 @@ def cast(chars):
         if base:                                           # «Жора спит» — тот же Жора: голос общий
             c["voice"] = chars[base]["voice"]; c.setdefault("tone", chars[base].get("tone", 0))
             continue
-        fem = bool(c.get("lashes")) or c.get("hair") in ("long", "bob", "bun", "ponytail") or "bow" in (c.get("acc") or []) or n[-1:].lower() in "ая" and c.get("kind", "human") == "human" and n.lower() not in ("миша", "саша", "паша", "дядя", "лёша", "никита", "вова", "дима", "илья", "петя", "вася", "коля")
+        fem = bool(c.get("lashes")) or c.get("hair") in ("long", "bob", "bun", "ponytail") or "bow" in (c.get("acc") or []) or n[-1:].lower() in "ая" and c.get("kind", "human") == "human" and n.lower() not in ("микола", "ілля", "сашко", "миша", "саша", "паша", "дядя", "лёша", "никита", "вова", "дима", "илья", "петя", "вася", "коля")
         fem = {"ж": True, "f": True, "м": False, "m": False}.get(str(c.get("sex", ""))[:1].lower(), fem); kid = c.get("build") == "kid"; old = c.get("hair") == "grandpa" or c.get("hair") == "bun" and "glasses" in (c.get("acc") or [])
         pool = (F if fem or kid else M); pool = (["st_4"] if fem else ["st_9"]) + pool if (old or c.get("build") == "strong") and local else pool
         c["voice"] = next((v for v in pool if v not in used), pool[len(used) % len(pool)]); used.add(c["voice"])
@@ -292,20 +338,20 @@ def cast(chars):
 
 
 def movie(path, force=False, refs=None):
-    p = Path(path).resolve(); m = json.loads(p.read_text(encoding="utf-8-sig")); chars = m.get("chars") or {}; cast(chars); vd = p.parent / "voice"; vd.mkdir(exist_ok=True); i = 0; made = 0
+    p = Path(path).resolve(); m = json.loads(p.read_text(encoding="utf-8-sig")); chars = m.get("chars") or {}; lang = lang_of(" ".join(str(q.get("say") or q.get("text") or "") for z in m.get("scenes") or [] for q in z.get("lines") or []), m.get("lang") or ""); cast(chars, lang); vd = p.parent / "voice"; vd.mkdir(exist_ok=True); i = 0; made = 0
     for s in m.get("scenes") or []:
         for ln in s.get("lines") or []:
             i += 1; who = ln.get("who") or "?"; c = chars.get(who) or {}; text = (ln.get("say") or ln.get("text") or "").strip()
             if not text or ln.get("silent"):
                 continue
-            voice = ln.get("voice") or c.get("voice") or (m.get("narrator") or ("st_7" if st_ready() else EDGE_M)); tone = float(ln.get("tone", c.get("tone", 0)))
+            voice = ln.get("voice") or c.get("voice") or (m.get("narrator") or ("st_7" if st_ready() else edge_for("м", lang))); tone = float(ln.get("tone", c.get("tone", 0)))
             em = ln.get("emotion") or "neutral"; sig = hashlib.sha1(json.dumps([text, voice, tone, em, ln.get("rate", c.get("rate", "+0%"))], ensure_ascii=False).encode()).hexdigest()[:8]
-            f = vd / f"{i:02d}_{re.sub(r'[^0-9A-Za-zА-Яа-яЁё]+', '_', who)}_{sig}.mp3"
+            f = vd / f"{i:02d}_{re.sub(r'[^0-9A-Za-zА-Яа-яЁёІіЇїЄєҐґ]+', '_', who)}_{sig}.mp3"
             if force or not f.exists():
                 for old in vd.glob(f"{i:02d}_*.mp3"):
                     old.unlink(missing_ok=True)
                 ref = (Path(refs) if refs else HERE.parent / "voices") / f"{voice[3:]}.mp3" if voice.startswith("cb_") else None
-                u = say(text, voice, f, em, max(-5, min(5, tone)), ref=str(ref) if ref and ref.exists() else None, rate=ln.get("rate", c.get("rate", "+0%"))); made += 1
+                u = say(text, voice, f, em, max(-5, min(5, tone)), ref=str(ref) if ref and ref.exists() else None, lang=lang, rate=ln.get("rate", c.get("rate", "+0%"))); made += 1
                 print(f"{i:02d} {who} [{u}{f' {tone:+g}' if tone else ''}, {em}]: {text}", flush=True)
             ln["audio"] = f"voice/{f.name}"
     p.write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -320,21 +366,22 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("cmd", nargs="?", choices=["movie", "list"]); p.add_argument("path", nargs="?")
     p.add_argument("--text"); p.add_argument("--text-file"); p.add_argument("--out"); p.add_argument("--voice", default=""); p.add_argument("--rate", default="+0%"); p.add_argument("--pitch", default="+0Hz")
-    p.add_argument("--engine", default=""); p.add_argument("--ref"); p.add_argument("--refs"); p.add_argument("--lang", default="ru"); p.add_argument("--emotion", default="neutral"); p.add_argument("--tone", type=float, default=0)
+    p.add_argument("--engine", default=""); p.add_argument("--ref"); p.add_argument("--refs"); p.add_argument("--lang", default=""); p.add_argument("--emotion", default="neutral"); p.add_argument("--tone", type=float, default=0)
     p.add_argument("--raw", action="store_true"); p.add_argument("--force", action="store_true"); p.add_argument("--stability", type=float)
     a = p.parse_args()
     if a.cmd == "list":
         print("Студийные (без интернета)" + ("" if st_ready() else " — не установлены") + ":"); print("\n".join(f"  st_{i} — {n}, {g}, {d}" for i, (n, g, d) in enumerate(ST)))
-        print("Microsoft (нужен интернет): ru-RU-DmitryNeural, ru-RU-SvetlanaNeural, en-US-Andrew/Brian/Ava/EmmaMultilingualNeural"); return print("Эмоции:", ", ".join(EMO))
+        print("Microsoft (нужен интернет): ru-RU-DmitryNeural, ru-RU-SvetlanaNeural; українські uk-UA-OstapNeural, uk-UA-PolinaNeural; en-US-Andrew/Brian/Ava/EmmaMultilingualNeural"); return print("Эмоции:", ", ".join(EMO))
     if a.cmd == "movie":
         return movie(a.path or "movie.json", a.force, a.refs)
     if not a.out or not (a.text or a.text_file):
         p.error("нужны --text (или --text-file) и --out")
     text = (a.text or Path(a.text_file).read_text(encoding="utf-8")).strip()
-    v = a.voice or (("st_7" if st_ready() else EDGE_M) if a.engine in ("", "st") else EDGE_M)
+    lang = lang_of(text, a.lang)
+    v = a.voice or (("st_7" if st_ready() else edge_for("м", lang)) if a.engine in ("", "st") else edge_for("м", lang))
     if a.engine in ("eleven", "openai", "chatterbox"):     # прежний вид команд цехов
         v = {"eleven": "el_", "openai": "oa_", "chatterbox": "cb_"}[a.engine] + v.removeprefix("el_").removeprefix("oa_").removeprefix("cb_")
-    u = say(text, v, a.out, a.emotion, max(-5, min(5, a.tone)), a.ref, a.lang, a.rate, a.pitch, a.stability, a.raw)
+    u = say(text, v, a.out, a.emotion, max(-5, min(5, a.tone)), a.ref, lang, a.rate, a.pitch, a.stability, a.raw)
     print("ok", a.out, u)
 
 

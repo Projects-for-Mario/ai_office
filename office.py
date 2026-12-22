@@ -6026,6 +6026,8 @@ class Handler(BaseHTTPRequestHandler):
                     st_["server"] = {"error": str(e)}
             return self._json(st_)
         if not license_ok():               # копия без ключа — только экран активации
+            if u.path == "/i18n.js":
+                return self._js(i18n.js(i18n.ui_lang()))
             if u.path.startswith("/api/"):
                 return self._json({"locked": True, "msg": "офис не активирован"}, 403)
             body = (BASE / "activate.html").read_bytes()
@@ -6037,14 +6039,9 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         if u.path in ("/jarvis.js", "/qrcode.js"):
-            body = (BASE / u.path[1:]).read_bytes()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/javascript; charset=utf-8")
-            self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
+            return self._js((BASE / u.path[1:]).read_bytes())
+        if u.path == "/i18n.js":
+            return self._js(i18n.js(i18n.ui_lang()))
         if u.path in ("/classic", "/index.html"):           # панель каналов — внутри студии (?embed=1)
             body = (BASE / "index.html").read_bytes()
             self.send_response(200)
@@ -6313,6 +6310,14 @@ class Handler(BaseHTTPRequestHandler):
                     break
                 left -= len(chunk)
 
+    def _js(self, body: bytes):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/javascript; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_POST(self):
         if not self._guard(True):
             return
@@ -6320,6 +6325,11 @@ class Handler(BaseHTTPRequestHandler):
         if u.path.startswith("/api/license/"):
             r_ = license_api(u.path, self._body())
             return self._json(r_ if r_ is not None else {"msg": "?"})
+        if u.path == "/api/ui_lang":
+            lang_ = "uk" if self._body().get("lang") == "uk" else "ru"
+            settings_set_office("UI_LANG", lang_)
+            log(f"язык офиса: {'украинский' if lang_ == 'uk' else 'русский'}")
+            return self._json({"ok": True, "lang": lang_})
         if not license_ok():
             return self._json({"locked": True, "msg": "офис не активирован"}, 403)
         if u.path == "/api/jarvis/listen":      # фраза с микрофона (WAV) → текст
@@ -6996,7 +7006,7 @@ def kill_office_procs() -> int:
         p_ = parent.get(p_, 0)
     for pid, cmd in rows:
         c = cmd.lower()
-        if not c.strip() or pid in mine or "launcher.pyw" in c or "app_window" in c or "\\data\\window" in c or not any(r in c for r in roots):
+        if not c.strip() or pid in mine or "launcher.pyw" in c or "cloudflared" in c or "app_window" in c or "\\data\\window" in c or not any(r in c for r in roots):
             continue
         subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=0x08000000)   # вместе с детьми (ffmpeg, claude, браузер)
         n += 1
@@ -7009,8 +7019,8 @@ def _kill_tray(windows: bool = False):
         return
     ps = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*launcher.pyw*' -and "
           "$_.CommandLine -like '*--tray*' } | ForEach-Object { $_.ProcessId }")
-    if windows:             # выключение: закрываем и окно офиса (launcher.pyw + его WebView2), не только значок
-        ps = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*launcher.pyw*' -or "
+    if windows:             # выключение: закрываем окно офиса (launcher.pyw + его WebView2); значок остаётся — через него и с телефона офис включают
+        ps = ("Get-CimInstance Win32_Process | Where-Object { ($_.CommandLine -like '*launcher.pyw*' -and $_.CommandLine -notlike '*--tray*') -or "
               "$_.CommandLine -like '*app_window*' } | ForEach-Object { $_.ProcessId }")
     try:
         out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
@@ -7018,7 +7028,7 @@ def _kill_tray(windows: bool = False):
         for line in out.splitlines():
             pid = line.strip()
             if pid.isdigit():
-                subprocess.run(["taskkill", "/PID", pid, "/T", "/F"], capture_output=True, creationflags=0x08000000)
+                subprocess.run(["taskkill", "/PID", pid, "/F"], capture_output=True, creationflags=0x08000000)     # без /T: его «дети» — офис и значок
     except Exception as e:
         log(f"выключение значка: {e}")
 
@@ -8629,6 +8639,7 @@ AI.CFG["read"] = lambda: read_settings(SETTINGS)
 AI.CFG["write"] = settings_set_office
 import office_dist  # noqa: E402
 import office_license  # noqa: E402
+import i18n
 import jarvis  # noqa: E402
 import phone_link  # noqa: E402
 import chan_stats  # noqa: E402
@@ -8971,6 +8982,7 @@ OFFICE_OPTS = [
     ("WS_PAUSE_ALL", "Пауза для всех цехов", "новые этапы не начинаются; то, что уже делается, доработает", "bool", "0"),
     ("WS_PARALLEL", "Роликов одновременно", "больше — быстрее, но сильнее нагружает ПК и лимиты ИИ", "1-3", "1"),
     ("WS_CLEAN", "Автоочистка", "ролик опубликован — кадры, черновики и скачанные исходники удаляются; готовое видео, обложка, тексты и твои файлы остаются", "bool", "1"),
+    ("AUTOSTART_PC", "Запускать вместе с Windows", "офис сам включается в фоне после входа в Windows, без окна: открыть — значок у часов", "bool", "1"),
     ("AUTOSTART_AGENTS", "Запускать каналы вместе с офисом", "каналы-нарезчики включаются сами при старте", "bool", "1"),
     ("AUTORESTART_AGENTS", "Поднимать упавшие каналы", "если канал неожиданно остановился, офис запустит его снова", "bool", "1"),
     ("TIKTOK_SMART_CAPTIONS", "Умные подписи TikTok", "ИИ пишет подпись по содержанию ролика", "bool", "1"),
@@ -9439,6 +9451,10 @@ def ensure_tray():
     if not IS_WIN or not (BASE / "launcher.pyw").exists():
         return
     try:
+        mark = BASE / "runtime" / "tray.ver"           # значок прошлой версии не умеет сторожить офис для телефона — меняем его
+        if not mark.exists():
+            _kill_tray()
+            time.sleep(1)
         exe = Path(sys.executable)
         pw = exe.with_name("pythonw.exe") if exe.with_name("pythonw.exe").exists() else exe
         subprocess.Popen([str(pw), str(BASE / "launcher.pyw"), "--tray"], cwd=str(BASE), stdin=subprocess.DEVNULL,
@@ -9457,6 +9473,13 @@ def main():
         STOP_FLAG.unlink(missing_ok=True)
     except Exception:
         pass
+    try:                       # язык, выбранный в установщике
+        lf = BASE / "runtime" / "install_lang.txt"
+        if lf.exists():
+            settings_set_office("UI_LANG", "uk" if lf.read_text(encoding="utf-8-sig", errors="replace").strip() == "uk" else "ru")
+            lf.unlink()
+    except Exception as e:
+        log(f"язык из установщика: {e}")
     try:
         patch_agent_login()
     except Exception as e:

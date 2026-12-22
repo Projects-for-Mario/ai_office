@@ -12,6 +12,7 @@
 текущий; если его нет — новый адрес приходит в Telegram. По желанию — ещё и напрямую по домашнему Wi-Fi.
 По умолчанию всё выключено."""
 import datetime as dt
+import gzip
 import hashlib
 import hmac
 import json
@@ -30,16 +31,31 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import i18n
+
 BASE = Path(__file__).resolve().parent
 CONF = BASE / "data" / "phone.json"
 TUN = BASE / "data" / "phone_tunnel.json"
 TUN_LOG = BASE / "data" / "phone_tunnel.log"
 IS_WIN = os.name == "nt"
-PORT = int(os.environ.get("OFFICE_PORT") or 8765) + 25
+
+
+def _office_port() -> int:
+    """Порт офиса. Офис и сторож у часов должны посчитать его одинаково — иначе туннель вёл бы не туда."""
+    try:
+        m = re.search(r"(?m)^\s*OFFICE_PORT\s*=\s*(\d{4,5})", (BASE / "settings.txt").read_text(encoding="utf-8-sig", errors="replace"))
+        return int(m[1]) if m else int(os.environ.get("OFFICE_PORT") or 8765)
+    except Exception:
+        return int(os.environ.get("OFFICE_PORT") or 8765)
+
+
+PORT = _office_port() + 25
 O: dict = {}                                   # функции офиса (globals office.py)
 LOCK = threading.RLock()
 ST = {"started": False, "srv": None, "bind": "", "msg": "", "url": "", "stable": "", "stable_at": 0.0, "bad": 0,
       "ok_at": 0.0, "ses": "", "tries": 0}
+GUARD: dict = {}                               # заполнен, если модуль работает в «стороже» (значок у часов), пока сам офис выключен
+SRV_LOCK = threading.RLock()
 CODES: dict[str, dict] = {}                    # одноразовые коды привязки: код → {"till", "kind"}
 FAILS = {"n": 0}
 
@@ -95,6 +111,10 @@ def new_code(kind: str = "qr") -> str:
             CODES.pop(k, None)
         code = "".join(secrets.choice(ALPH) for _ in range(8)) if kind == "qr" else secrets.token_urlsafe(24)
         CODES[code] = {"till": t + {"qr": 600, "app": 1800, "tg": 86400}[kind], "kind": kind}
+        if kind != "qr":                          # длинные коды переживают перезапуск офиса и работают, когда отвечает сторож
+            c = conf()
+            c["codes"] = {k: v for k, v in (c.get("codes") or {}).items() if v > t} | {_h(code): CODES[code]["till"]}
+            save(c)
         if kind == "qr":
             FAILS["n"] = 0
         return code
@@ -107,13 +127,17 @@ def pair(code: str, name: str) -> str | None:
     with LOCK:
         key = raw if raw in CODES else short if short in CODES else None
         x = CODES.pop(key, None) if key else None
+        c = conf()
+        till = (c.get("codes") or {}).pop(_h(raw), 0)
+        if till:
+            save(c)
+            x = x or {"till": till, "kind": "app"}
         if not x or x["till"] < time.time():
             FAILS["n"] += 1
             if FAILS["n"] >= 20:
                 for k in [k for k, v in CODES.items() if v["kind"] == "qr"]:
                     CODES.pop(k, None)
             return None
-        c = conf()
         tok, did = secrets.token_urlsafe(32), secrets.token_hex(4)
         name = re.sub(r"[^\w .,()\-]", "", str(name or ""))[:40].strip() or "Телефон"
         c["devices"] = (c["devices"] + [{"id": did, "name": name, "hash": _h(tok), "created": now(), "last": now()}])[-20:]
@@ -392,6 +416,8 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         for k, v in (extra or {}).items():
             self.send_header(k, v)
+        if GUARD:                                # туннель держит соединения открытыми — иначе и после запуска офиса отвечал бы сторож
+            self.send_header("Connection", "close")
         self.end_headers()
 
     def _json(self, obj, code=200):
@@ -447,20 +473,26 @@ class H(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         if u.path == "/":
             shell = _server() or "'none'"
-            page = (BASE / "phone.html").read_text(encoding="utf-8").replace("__SHELL__", _server())
+            page = (BASE / "phone.html").read_text(encoding="utf-8").replace("__SHELL__", _server()).replace("__LANG__", i18n.ui_lang()).replace("__I18N__", i18n.stamp())
             b = page.encode()
             return self._head_body(b, "text/html; charset=utf-8", {
                 "Cache-Control": "no-store",
                 "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
                 "img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; "
                 f"frame-ancestors {shell}"})
+        if u.path == "/i18n.js":
+            js = i18n.js(q.get("l", ""))
+            ex = {"Cache-Control": "private, max-age=86400" if q.get("v") else "no-store"}
+            if "gzip" in (self.headers.get("Accept-Encoding") or ""):
+                js, ex["Content-Encoding"] = gzip.compress(js, 6), "gzip"
+            return self._head_body(js, "text/javascript; charset=utf-8", ex)
         if u.path == "/icon.png":
             return self._file(BASE / "office_icon.png", "image/png", 86400)
         if u.path == "/manifest.json":
             return self._head_body(json.dumps(manifest("/"), ensure_ascii=False).encode(), "application/manifest+json", {"Cache-Control": "no-store"})
         if u.path == "/ping":                    # офис проверяет, что по адресу туннеля отвечает именно он
             return self._json({"ok": True, "ses": _h(ST["ses"] + str(q.get("n", ""))[:40])[:24]})
-        if u.path in ("/m", "/mh", "/mv", "/ma"):       # файлы ролика, картинки героя, пробы голосов, ролики каналов
+        if u.path in ("/m", "/mh", "/mv", "/ma") and not GUARD:       # файлы ролика, картинки героя, пробы голосов, ролики каналов
             if not media_ok(q.get("t", "")):
                 return self._json({"msg": "нет доступа"}, 401)
             W, ws, f = O["studio_ws"], q.get("ws", ""), q.get("f", "")
@@ -501,6 +533,10 @@ class H(BaseHTTPRequestHandler):
         d = device((self.headers.get("Authorization") or "").removeprefix("Bearer ").strip())
         if not d:
             return self._drop({"msg": "Телефон не привязан", "auth": False}, 401)
+        if GUARD:                                # офис выключен: телефон видит это и может его запустить
+            if u.path == "/api/office_start":
+                GUARD["start"]()
+            return self._drop(dict(GUARD["state"](), off=True), 200)
         if not O["license_ok"]():
             return self._drop({"msg": "Офис не активирован"}, 403)
         if u.path == "/api/upload":
@@ -587,6 +623,11 @@ def manifest(start: str) -> dict:
 
 
 def serve(on: bool):
+    with SRV_LOCK:
+        _serve(on and (not GUARD or GUARD["active"]))
+
+
+def _serve(on: bool):
     want = ("0.0.0.0" if conf()["lan"] else "127.0.0.1") if on else ""
     if ST["bind"] == want:
         return
@@ -596,7 +637,7 @@ def serve(on: bool):
         ST.update(srv=None, bind="")
     if not want:
         return
-    for _ in range(12):                          # после перезапуска офиса старый ещё закрывается
+    for _ in range(1 if GUARD else 12):          # после перезапуска офиса старый ещё закрывается
         try:
             s = Srv((want, PORT), H)
             break
@@ -697,6 +738,9 @@ def tunnel_start() -> bool:
     TUN.write_text(json.dumps({"pid": p.pid, "url": ""}), encoding="utf-8")
     for _ in range(45):
         time.sleep(1)
+        if GUARD and not GUARD["active"]:                # офис поднялся сам и открывает туннель — свой убираем
+            p.kill()
+            return False
         m = re.search(r"https://(?!api\.)[a-z0-9\-]+\.trycloudflare\.com", TUN_LOG.read_text(encoding="utf-8", errors="replace"))
         if m:
             TUN.write_text(json.dumps({"pid": p.pid, "url": m[0]}), encoding="utf-8")
@@ -801,7 +845,12 @@ WAKE = threading.Event()
 def _loop():
     while True:
         try:
-            w = _step()
+            if GUARD and not GUARD["active"]:
+                serve(False)
+                ST.update(url="", ok_at=0.0, bad=0, tries=0)
+                w = 3600
+            else:
+                w = _step()
         except Exception as e:
             ST["msg"] = f"ошибка: {str(e)[:120]}"
             log(ST["msg"])
@@ -818,6 +867,25 @@ def start(ns: dict):
         return
     ST.update(started=True, ses=secrets.token_hex(16))
     threading.Thread(target=_loop, daemon=True, name="phone_link").start()
+
+
+def guard_start(ns: dict, state, start):
+    """Сторож у часов: пока офис выключен, на том же порту и через тот же туннель отвечает он — чтобы офис можно было
+    запустить с телефона. Из офиса ему нужны только журнал, проверка процессов, интернет и отправка нового адреса."""
+    O.update(ns)
+    GUARD.update(state=state, start=start, active=False)
+    ST.update(started=True, ses=secrets.token_hex(16))
+    threading.Thread(target=_loop, daemon=True, name="phone_guard").start()
+
+
+def guard_active(on: bool):
+    if GUARD["active"] == on:
+        return
+    GUARD["active"] = on
+    if not on:
+        serve(False)                             # офис поднимается — порт нужен ему сразу
+        _awake(False)
+    WAKE.set()
 
 
 # ---------------------------------------------------------------- управление на ПК (только из окна офиса)

@@ -23,6 +23,7 @@ O: dict = {}                    # глобальные имена office.py (log
 BASE = Path(__file__).resolve().parent
 WS = BASE / "workshops"
 TOOLS = WS / "_tools"
+import i18n
 import pack_loader as PACK          # зашифрованный пакет ролей и навыков (pk/bundle.bin)
 P5B = (BASE / "tools" / "g1") if (BASE / "tools" / "g1").exists() else (BASE / "tools" / "p5brush")          # p5.brush: рисунок «от руки» → PNG/MP4
 CSK = BASE / "tools" / "contentskills"   # ContentSkills (blotato): видеоредактор для агентов, темы, эффекты, субтитры
@@ -494,7 +495,7 @@ def builtin_tools() -> list[dict]:
                  "глубина резкости, губы по голосу. Режиссура, звук и субтитры — автоматически",
          "how": f'"{sp}" "{TOOLS / "film3d.py"}" docs — инструкция; check | chars | sheet | render (в фоне) | wait movie.json --out final.mp4'},
         {"id": "voice", "emoji": "🎙", "name": "Озвучка (живые голоса)", "ok": sp.exists() and (TOOLS / "voices" / "supertonic3" / "voice.bin").exists(),
-         "what": "10 студийных голосов без интернета (st_0…st_9) с эмоциями, голоса Microsoft (ru-RU-DmitryNeural, ru-RU-SvetlanaNeural, en-US-AndrewMultilingualNeural…), "
+         "what": "10 студийных голосов без интернета (st_0…st_9) с эмоциями, голоса Microsoft (ru-RU-DmitryNeural, ru-RU-SvetlanaNeural, украинские uk-UA-OstapNeural, uk-UA-PolinaNeural, en-US-AndrewMultilingualNeural…), "
                  "ElevenLabs и OpenAI по ключу владельца. Целый мультик озвучивается одной командой, мультяшный тембр — --tone",
          "how": f'весь мультик: "{sp}" "{TOOLS / "tts.py"}" movie movie.json; одна фраза: "{sp}" "{TOOLS / "tts.py"}" --text-file реплика.txt --voice st_6 --emotion happy --out реплика.mp3; '
                 f'список голосов и эмоций: "{sp}" "{TOOLS / "tts.py"}" list'},
@@ -507,7 +508,7 @@ def builtin_tools() -> list[dict]:
          "how": f'"{tp}" "{TOOLS / "tts.py"}" --engine chatterbox --ref образец.wav --text-file t.txt --out t.wav'},
         {"id": "subs", "emoji": "💬", "name": "Распознавание речи (субтитры)", "ok": sp.exists(),
          "what": "текст и тайминги слов из видео/аудио → .srt/.json (faster-whisper, модель small)",
-         "how": f'"{sp}" "{TOOLS / "transcribe.py"}" входное.mp4 --out subs.json --srt subs.srt --lang ru'},
+         "how": f'"{sp}" "{TOOLS / "transcribe.py"}" входное.mp4 --out subs.json --srt subs.srt --lang ru (украинская речь — uk, английская — en)'},
         {"id": "remotion", "emoji": "🎬", "name": "Remotion (анимация на React)", "ok": (rd / "node_modules").exists(),
          "what": "анимированная графика, 2D-сцены, титры; рендер в mp4",
          "how": f"Проект: {rd} (там есть node_modules). Свою композицию делай в отдельной папке ролика, не ломая проект студии: "
@@ -1063,10 +1064,10 @@ def ws_create(data: dict) -> dict:
     if not clean:
         raise ValueError("Нужен хотя бы один этап")
     wid = data.get("id") if data.get("id") and ID_RE.match(data["id"]) and not ws_dir(data["id"]).exists() else slug(data.get("name", ""))
-    w = {"id": wid, "name": (data.get("name") or "Новый цех").strip()[:40], "emoji": (data.get("emoji") or "🏭")[:4],
+    w = {"id": wid, "name": (i18n.to_uk(data.get("name") or "Новый цех") if i18n.ui_lang() == "uk" else data.get("name") or "Новый цех").strip()[:40], "emoji": (data.get("emoji") or "🏭")[:4],
          "kind": "pipeline", "goal": (data.get("goal") or "").strip()[:4000], "style": (data.get("style") or "").strip()[:3000],
          "format": data.get("format") or "9:16", "duration": data.get("duration") or "",
-         "lang": data.get("lang") or "ru", "auto_per_day": int(data.get("auto_per_day") or 0),
+         "lang": (data.get("lang") or i18n.ui_lang()).strip()[:20], "auto_per_day": int(data.get("auto_per_day") or 0),
          "backlog": int(data.get("backlog") or 2), "active": True, "stages": clean,
          "publish": dict({"tiktok": False, "youtube": False, "times": ["12:00", "19:00"], "hashtags": "", "auto": False},
                          **(data.get("publish") or {})),
@@ -1532,10 +1533,33 @@ def hero_prompt(w: dict) -> str:
 """
 
 
+# ======================================================================= язык роликов
+def lang_code(w: dict) -> str:
+    v = str(w.get("lang") or "").strip().lower()
+    return "ru" if not v or v.startswith(("ru", "рус", "рос")) else "uk" if v.startswith(("uk", "ua", "укр")) else v
+
+
+def lang_prompt(w: dict) -> str:
+    """Язык всего, что увидит и услышит зритель. Инструкции этапов написаны по-русски, поэтому другой язык называем прямо."""
+    v = lang_code(w)
+    if v == "ru":
+        return ""
+    name = {"uk": "украинский (українська)", "en": "английский", "pl": "польский", "de": "немецкий", "es": "испанский"}.get(v, v)
+    return f"""
+# ЯЗЫК РОЛИКОВ — {name.upper()}. Это важнее примеров на русском в инструкциях.
+Всё, что видит и слышит зритель, — только на этом языке: реплики и текст диктора, надписи в кадре, субтитры, текст обложки, название, описание, хэштеги, идеи.
+Пиши сразу на нём, как носитель, а не переводом с русского.""" + ("""
+Живой современный украинский: без русизмов и суржика, правильные кличні відмінки (Миколо, друже), буквы і ї є ґ и апостроф на месте. Ни одного русского слова в кадре и в озвучке.
+Голоса: студийные st_0…st_9 говорят по-украински; Microsoft — uk-UA-OstapNeural (мужской), uk-UA-PolinaNeural (женский). Русские голоса ru-RU-… и Chatterbox (cb_) для украинского не бери.
+Команды: tts.py — добавь --lang uk (в movie.json — "lang": "uk"), transcribe.py — --lang uk. Проверь, что шрифт надписей содержит і ї є ґ.""" if v == "uk" else f"""
+Команды: tts.py и transcribe.py — добавь --lang {v[:2]} (в movie.json — "lang": "{v[:2]}"); голос бери многоязычный (…MultilingualNeural) или студийный st_N.""") + "\n"
+
+
 # ======================================================================= голоса цеха (подбор на слух)
 VOICE_CANDIDATES = [
     ("ru-RU-DmitryNeural", "Дмитрий — мужской, русский"), ("ru-RU-SvetlanaNeural", "Светлана — женский, русский"),
     ("ru-RU-DariyaNeural", "Дарья — женский, русский"),
+    ("uk-UA-OstapNeural", "Остап — мужской, украинский"), ("uk-UA-PolinaNeural", "Полина — женский, украинский"),
     ("en-US-AndrewMultilingualNeural", "Эндрю — мужской, живой (многоязычный)"),
     ("en-US-BrianMultilingualNeural", "Брайан — мужской, молодой (многоязычный)"),
     ("de-DE-FlorianMultilingualNeural", "Флориан — мужской (многоязычный)"),
@@ -1701,7 +1725,8 @@ def voice_test(wid: str, text: str):
     for f in d.glob("*.mp3"):
         f.unlink()
     (d / "text.txt").write_text(text, encoding="utf-8")
-    cands = voice_candidates()
+    uk = bool(re.search(r"[іїєґ]", text, re.I))
+    cands = [c for c in voice_candidates() if not (uk and c[0].startswith(("cb_", "ru-")))]      # эти по-украински не говорят
     st = {"busy": True, "done": 0, "total": len(cands), "err": ""}
     wj(d / "state.json", st)
     for v, _ in cands:
@@ -1721,18 +1746,19 @@ def voice_test(wid: str, text: str):
     wj(d / "state.json", st)
 
 
-def voice_cmd(v: str, text_file: Path, out: Path, ref_dir: Path, rate: str = "+0%") -> list[str]:
+def voice_cmd(v: str, text_file: Path, out: Path, ref_dir: Path, rate: str = "+0%", lang: str = "") -> list[str]:
     """Команда озвучки для голоса v: st_N — студийные без интернета, edge (ru-RU-…Neural), cb_<edge> — Chatterbox с тембром этого голоса, el_<id> — ElevenLabs, oa_<voice> — OpenAI."""
     tts = str(TOOLS / "tts.py")
+    more = ["--lang", lang] if lang else []
     if v.startswith("cb_"):
         ref = ref_dir / f"{v[3:]}.mp3"
-        return [str(tts_py()), tts, "--engine", "chatterbox", "--ref", str(ref), "--emotion", "0.7", "--lang", "ru",
+        return [str(tts_py()), tts, "--engine", "chatterbox", "--ref", str(ref), "--emotion", "0.7", "--lang", lang or "ru",
                 "--text-file", str(text_file), "--out", str(out)]
     if v.startswith("el_"):
-        return [str(studio_py()), tts, "--engine", "eleven", "--voice", v[3:], "--text-file", str(text_file), "--out", str(out)]
+        return [str(studio_py()), tts, "--engine", "eleven", "--voice", v[3:], "--text-file", str(text_file), "--out", str(out), *more]
     if v.startswith("oa_"):
         return [str(studio_py()), tts, "--engine", "openai", "--voice", v[3:], "--text-file", str(text_file), "--out", str(out)]
-    return [str(studio_py()), tts, "--text-file", str(text_file), "--voice", v, "--rate", rate, "--out", str(out)]
+    return [str(studio_py()), tts, "--text-file", str(text_file), "--voice", v, "--rate", rate, "--out", str(out), *more]
 
 
 def voice_test_state(wid: str) -> dict:
@@ -1754,7 +1780,7 @@ def voices_prompt(w: dict) -> str:
         return ""
     def cmd(x):
         v = x["voice"]
-        c = voice_cmd(v, Path("реплика.txt"), Path("реплика.mp3"), ws_dir(w["id"]) / "voices", x.get("rate") or "+0%")
+        c = voice_cmd(v, Path("реплика.txt"), Path("реплика.mp3"), ws_dir(w["id"]) / "voices", x.get("rate") or "+0%", "" if lang_code(w) == "ru" else lang_code(w)[:2])
         return " ".join(f'"{a}"' if (" " in a or "\\" in a) else a for a in c)
     lines = "\n".join(f"- {who}: {cmd(x)}" for who, x in vs.items())
     ids = ", ".join(f'"{who}": "{x["voice"]}"' for who, x in vs.items())
@@ -1765,7 +1791,7 @@ def voices_prompt(w: dict) -> str:
 {lines}
 Студийные (st_) и мультики понимают --emotion именем: angry, happy, scared, sad, laugh, surprised, love, shy… Chatterbox (--engine chatterbox) — играет эмоции, --emotion 0.4 спокойно …
 0.9 крик/истерика: подбирай под эмоцию реплики. ElevenLabs (--engine eleven) — самый живой; --stability 0.25 для сильных эмоций. OpenAI (--engine openai) — живой, ровный.
-Если команда голоса упала (нет ключа, лимит, нет видеокарты) — озвучь эту реплику голосом st_6/st_1 или ru-RU-DmitryNeural/SvetlanaNeural
+Если команда голоса упала (нет ключа, лимит, нет видеокарты) — озвучь эту реплику голосом st_6/st_1 или {'uk-UA-OstapNeural/PolinaNeural' if lang_code(w) == 'uk' else 'ru-RU-DmitryNeural/SvetlanaNeural'}
 и напиши в отчёте, что случилось. Все команды сами чистят звук и выравнивают громкость. Мультяшный тембр — только --tone −4…+4 (или chars.<имя>.tone);
 эхо и свои фильтры не добавляй — от этого голос звучит роботом. Эмоцию передавай текстом: восклицания, многоточия, короткие фразы.
 """
@@ -1853,7 +1879,7 @@ def ideas_generate(wid: str, n: int = 5, hint: str = "") -> str:
     prompt = f"""Ты — идейщик цеха «{w['name']}». Придумай {n} идей для новых коротких роликов.
 Цель цеха: {w.get('goal') or '—'}
 Стиль: {w.get('style') or '—'}
-{hero_prompt(w)}
+{lang_prompt(w)}{hero_prompt(w)}
 Библия цеха (кратко): {bible(wid)[:2500] or '—'}
 Уже были или предложены (не повторяй темы):
 {have}
@@ -2021,7 +2047,7 @@ think love tired disgust shy dead — у соседних реплик одно�
 Она сама подберёт каждому герою свой голос, сыграет эмоцию из поля emotion, выровняет громкость и запишет voice/NN_кто.mp3 и поле audio в movie.json.
 1) Проверь movie.json прошлого этапа (нет — собери: chars и lines из voice.json, поля who, text, emotion). Голос героя — chars.<имя>.voice, пол — "sex": "ж"|"м",
 мультяшный тембр — "tone": от −4 (великан) до +4 (малыш). Голоса и эмоции: "{sp}" "{TOOLS / 'tts.py'}" list. Голоса владельца, если выбраны, обязательны.
-2) Перечитай реплики как актёр: у каждой своя эмоция, знаки «?!», «…» расставлены по игре, буква ё везде, аббревиатуры и английские слова записаны русскими буквами так, как звучат.
+2) Перечитай реплики как актёр: у каждой своя эмоция, знаки «?!», «…» расставлены по игре, {'буква ё везде, ' if lang_code(w) == 'ru' else ''}аббревиатуры и иностранные слова записаны {'русскими' if lang_code(w) == 'ru' else 'украинскими' if lang_code(w) == 'uk' else 'обычными'} буквами так, как звучат.
 3) Озвучь, проверь ffprobe: пустых и длиннее 6 секунд быть не должно (длинную реплику раздели на две). Не понравилась одна — поправь текст/эмоцию, удали её mp3 и запусти команду снова.
 4) timeline.json и сведение с музыкой не нужны: паузы, музыку, шаги, звуки и атмосферу места движок сводит сам."""
     elif kind == "voice":
@@ -2084,8 +2110,8 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 # Цех
 Цель: {w.get('goal') or '—'}
 Стиль и правила: {w.get('style') or '—'}
-Формат: {w.get('format', '9:16')}, длительность: {w.get('duration') or 'на твоё усмотрение'}, язык роликов: {w.get('lang', 'ru')}
-
+Формат: {w.get('format', '9:16')}, длительность: {w.get('duration') or 'на твоё усмотрение'}, язык роликов: {lang_code(w)}
+{lang_prompt(w)}
 # Библия цеха (персонажи, стиль, постоянные правила)
 {bible(w['id'])[-5000:] or 'пока пусто — если ты создаёшь что-то постоянное (персонажей, стиль), опиши это в bible_update.md'}
 
@@ -2125,7 +2151,7 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
   {{"title": "…", "description": "…", "hashtags": "#… #…"}} — если это твой этап.
 - Если узнал название ролика — запиши его одной строкой в title.txt.
 - Не ставь программы в систему; пакеты Python — только в Python студии.
-- В конце ответа: 3–6 строк по-русски — что сделал и какие файлы. Последней строкой «УРОК: …» — один вывод на будущее.
+- В конце ответа: 3–6 строк {i18n.answer()} — что сделал и какие файлы. Последней строкой «УРОК: …» — один вывод на будущее.
 """
 
 
@@ -2486,7 +2512,7 @@ def cover_generate(wid: str, iid: str, hint: str = "") -> str:
 Ролик: «{title}»
 О чём ролик: {rd('idea.md', 1200) or rd('script.md', 1500) or it.get('brief') or '—'}
 Стиль рисовки цеха: {p['name']} — {p['prompt']}
-{('Пожелание владельца по обложке: ' + hint) if hint.strip() else 'Сделай яркую обложку: крупный кадр героя/сцены плюс короткий цепляющий текст-крючок большими буквами.'}
+{lang_prompt(w)}{('Пожелание владельца по обложке: ' + hint) if hint.strip() else 'Сделай яркую обложку: крупный кадр героя/сцены плюс короткий цепляющий текст-крючок большими буквами.'}
 Как сделать: можно взять подходящий кадр из final.mp4 (ffmpeg -ss … -i final.mp4 -frames:v 1) и дорисовать крупный текст-крючок и акценты (Python: cairo или Pillow), либо нарисовать обложку целиком в стиле цеха. Текст — крупный, читаемый на телефоне, контрастный. Лицо/герой — крупно. Итог строго: cover.jpg, 1080×1920."""
     O["_claude"](prompt, ["Bash", "Read", "Write", "Edit"], d, 600, light=False)
     if not cov.exists():
@@ -2589,8 +2615,8 @@ def titles_generate(wid: str, iid: str, hint: str = "") -> dict:
     was = [publish_text(wid, iid).get("title") or it.get("title") or "", *titles_of(wid, iid)]
     prompt = f"""Ты — редактор канала «{w['name']}» (короткие вертикальные ролики: TikTok, YouTube Shorts, Instagram Reels).
 Цель канала: {w.get('goal') or '—'}
-Язык названий: {w.get('lang') or 'ru'}
-Сценарий / текст ролика:
+Язык названий: {lang_code(w)}
+{lang_prompt(w)}Сценарий / текст ролика:
 {rd('script.md', 3500) or rd('plan.md', 2500) or rd('moments.md', 2500) or '—'}
 Идея / тема:
 {rd('idea.md', 1500) or rd('topic.md', 1500) or it.get('brief') or '—'}
@@ -2642,8 +2668,8 @@ def desc_generate(wid: str, iid: str, hint: str = "", auto: bool = False) -> str
     old = publish_text(wid, iid)
     prompt = f"""Ты — SMM-редактор канала «{w['name']}» (короткие вертикальные ролики: TikTok, YouTube Shorts, Instagram Reels).
 Цель канала: {w.get('goal') or '—'}
-Язык: {w.get('lang') or 'ru'}
-Ролик: «{it.get('title') or old.get('title') or ''}»
+Язык: {lang_code(w)}
+{lang_prompt(w)}Ролик: «{it.get('title') or old.get('title') or ''}»
 Сценарий / текст ролика:
 {rd('script.md', 3500) or rd('plan.md', 2500) or rd('moments.md', 2500) or '—'}
 Идея / тема:
@@ -3387,7 +3413,7 @@ def _redesign(jid: str, text: str, w: dict):
 
 Ответь ТОЛЬКО JSON того же вида, что текущий цех (все поля, включая неизменённые), плюс
 "bible" (полная, если меняешь; иначе не указывай), "missing":[{{"name","why"}}] и
-"changes": ["коротко по-русски, что именно поменял — 1 строка на изменение"]."""
+"changes": ["коротко {i18n.answer()}, что именно поменял — 1 строка на изменение"]."""
     try:
         out = O["_claude"](prompt, ["WebSearch"], BASE, 600, light=False)
         data = O["_json_from"](out)
@@ -3435,6 +3461,9 @@ cover.jpg и publish.json). Этапы выполняет ИИ (Claude Code) н�
 ElevenLabs, OpenAI — выбранные голоса подставятся в этап сами). Если в роликах звучит речь (диктор, закадровый голос,
 персонажи говорят) — ОБЯЗАТЕЛЬНО отдельный этап озвучки: "name":"Озвучка", "who":"Актёр озвучки", "emoji":"🎙",
 в "do" — озвучить реплики через tts.py голосами цеха (каждому персонажу свой голос) и сложить файлы для монтажа.
+
+"lang" — язык роликов кодом: ru, uk (украинский), en… Владелец назвал язык — его; не назвал — "{i18n.ui_lang()}".
+Поля name, goal, style, bible, названия этапов и сотрудников и "do" пиши {i18n.answer()}.
 
 Пример формата (другой цех):
 {example}

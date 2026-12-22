@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="ru">
 <head>
+<script src="/i18n.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ИИ-офис</title>
@@ -258,6 +259,9 @@
         <p class="sub">Внешний вид, голосовой помощник, промпты и помощь.</p>
         <div class="sec"><span class="ic">🎨</span>Цветовая тема</div>
         <div class="themes" id="themes"></div>
+        <div class="sec"><span class="ic">🌍</span>Язык</div>
+        <div class="crow" id="lngBox"><button class="btn" data-l="uk">Українська</button><button class="btn" data-l="ru">Русский</button></div>
+        <div class="muted" style="margin:8px 0 18px">Язык всего офиса, новых цехов и ответов Джарвиса. На телефоне язык можно выбрать отдельно. У готовых цехов язык роликов меняется в настройках цеха.</div>
         <div class="sec"><span class="ic">📱</span>Телефон <small>управление цехами с iPhone и Android, пока ПК включён</small></div>
         <div class="card rem" id="remBox"><div class="muted">Загружаю…</div></div>
         <div class="sec"><span class="ic">🎛</span>Функции офиса</div>
@@ -352,7 +356,7 @@ $("#nav").addEventListener("click", e => {
 });
 $("#btnTheme").onclick = cycleTheme;
 $("#btnOff").onclick = async () => {
-  if (!confirm("Выключить офис? Остановятся агенты, загрузки и рендеры роликов.")) return;
+  if (!confirm("Выключить офис? Остановятся агенты, загрузки и рендеры роликов.\n\nВключить снова: ярлык, значок у часов или телефон.")) return;
   try { await post("/api/shutdown", {}); } catch(e) {}
   if (TIMER) clearInterval(TIMER);
   document.body.innerHTML = '<div style="color:var(--txt);font:17px system-ui;padding:60px;text-align:center">⏻ Офис выключается…<div style="color:var(--muted);font-size:14px;margin-top:10px">Можно закрыть это окно. Чтобы снова запустить — ярлык «ИИ-офис» на рабочем столе.</div></div>';
@@ -534,6 +538,9 @@ function renderShops(ws, agents){
   box.innerHTML = "";
   orderApply(items).forEach(it => box.appendChild(it.kind === "ws" ? wsCard(it.data, box) : agCard(it.data, box)));
 }
+
+/* ---------- Язык ---------- */
+document.querySelectorAll("#lngBox [data-l]").forEach(b => { b.classList.toggle("primary", b.dataset.l === (window.UIL || "ru")); b.onclick = async () => { await post("/api/ui_lang", {lang: b.dataset.l}); location.reload(); }; });
 
 /* ---------- Функции офиса ---------- */
 const swt = (on, act, dis) => `<label class="swt"><input type="checkbox" ${on ? "checked" : ""} ${dis ? "disabled" : ""} onchange="${act}"><i></i></label>`;
@@ -790,7 +797,7 @@ const HELP = {
 <div class="hrow">⚙️ <b>Настройки</b> — тема, Джарвис, промпты, «что выполняется», пульт каналов, помощь</div>
 <div class="hrow">🔄 <b>Обновления</b> — версия офиса, проверка обновлений, перезапуск</div>
 <p style="margin-top:10px">Внизу слева: <b>🎨 Тема</b> и <b>⏻ Выключить</b>.</p>
-<p style="color:var(--muted)">Закрыть окно крестиком — офис продолжает работать в фоне (значок у часов Windows). Выключить полностью — ⏻.</p>`],
+<p style="color:var(--muted)">Закрыть окно крестиком — офис продолжает работать в фоне (значок у часов Windows). Выключить — ⏻: значок останется, через него или с телефона офис можно включить снова.</p>`],
   ws: ['🏭 Цеха и ролики', `
 <p><b>Цех</b> — конвейер из этапов (идея → сценарий → озвучка → монтаж → проверка → публикация). На каждом этапе свой ИИ-сотрудник.</p>
 <div class="hrow">• <b>Новый ролик</b> — дай тему или загрузи своё видео и скажи, что с ним сделать</div>

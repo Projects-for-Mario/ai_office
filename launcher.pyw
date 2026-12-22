@@ -271,19 +271,205 @@ def start_tray():
         pass
 
 
-def tray():
-    """Значок офиса у часов Windows: открыть / выключить. Один на офис; сам закрывается, когда офис выключен."""
-    import ctypes
-    import threading
-    p = port()
-    ctypes.windll.kernel32.CreateMutexW(None, False, f"AIOffice_tray_{p}")
-    if ctypes.windll.kernel32.GetLastError() == 183:          # уже есть значок
+def setting(key: str, default: str = "") -> str:
+    try:
+        m = re.search(rf"(?m)^\s*{key}\s*=\s*(\S+)", (BASE / "settings.txt").read_text(encoding="utf-8-sig", errors="replace"))
+        return m.group(1) if m else default
+    except Exception:
+        return default
+
+
+UK = {"Открыть ИИ-офис": "Відкрити ШІ-офіс", "Выключить офис": "Вимкнути офіс", "Включить офис": "Увімкнути офіс", "Закрыть совсем": "Закрити зовсім",
+      "ИИ-офис": "ШІ-офіс", "ИИ-офис — работает": "ШІ-офіс — працює", "ИИ-офис — выключен": "ШІ-офіс — вимкнено",
+      "ИИ-офис — запускается…": "ШІ-офіс — запускається…", "ИИ-офис не запускается — открой ярлык «ИИ-офис»": "ШІ-офіс не запускається — відкрий ярлик «ИИ-офис»",
+      "Выключить ИИ-офис?\n\nАгенты и цеха остановятся. Включить снова — этот значок, ярлык «ИИ-офис» или телефон.":
+      "Вимкнути ШІ-офіс?\n\nАгенти та цехи зупиняться. Увімкнути знову — цей значок, ярлик «ИИ-офис» або телефон.",
+      "Закрыть ИИ-офис вместе со значком?\n\nС телефона его уже не включить — только ярлыком «ИИ-офис» на этом ПК.":
+      "Закрити ШІ-офіс разом зі значком?\n\nЗ телефону його вже не ввімкнути — лише ярликом «ИИ-офис» на цьому ПК.",
+      "ИИ-офис уже запущен.\n\nОкно офиса открыто (или открывается) — второй раз запускать не нужно. Если окна не видно, найди его на панели задач или открой через значок у часов.":
+      "ШІ-офіс уже запущено.\n\nВікно офісу відкрите (або відкривається) — вдруге запускати не потрібно. Якщо вікна не видно, знайди його на панелі завдань або відкрий через значок біля годинника."}
+
+
+def tr(t: str) -> str:
+    return UK.get(t, t) if setting("UI_LANG") == "uk" else t
+
+
+def set_autostart(on: bool):
+    """Запуск вместе с Windows: значок и офис в фоне, без окна. Запись только у этого пользователя Windows, прав администратора не нужно."""
+    if os.name != "nt":
         return
+    try:
+        import winreg
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as k:
+            if on:
+                winreg.SetValueEx(k, "AIOffice", 0, winreg.REG_SZ, f'"{pyw()}" "{BASE / "launcher.pyw"}" --tray --boot')
+            else:
+                try:
+                    winreg.DeleteValue(k, "AIOffice")
+                except FileNotFoundError:
+                    pass
+    except Exception as e:
+        _note(f"автозапуск с Windows не настроился: {e}")
+
+
+class Guard:
+    """Сторож офиса: отдельный лёгкий процесс со значком у часов. Поднимает упавший офис, а пока офис выключен — отвечает
+    телефону вместо него, чтобы офис можно было включить с телефона."""
+    WAIT, BOOT = 90, 150                           # сколько ждём, пока офис вернётся сам; сколько даём на запуск
+
+    def __init__(self, p: int, icon=None):
+        self.p, self.icon, self.state, self.phone = p, icon, "run", None
+        self.stop_flag = BASE / "runtime" / "stopped.flag"
+        self.down = self.started = 0.0
+        self.restarts: list[float] = []
+        self.want = threading.Event()              # попросили включить: телефон или меню значка
+        self.over, self.shown = False, ""
+
+    def info(self) -> dict:
+        s = "start" if self.want.is_set() else self.state
+        return {"state": s, "sec": int(time.time() - self.started) if s == "start" and self.started else 0}
+
+    def title(self, t: str):
+        if self.icon and self.icon.title != tr(t):
+            self.icon.title = tr(t)
+
+    def start_office(self, why: str):
+        _note(why)
+        self.state, self.started = "start", time.time()
+        self.title("ИИ-офис — запускается…")
+        self.stop_flag.unlink(missing_ok=True)
+        subprocess.Popen([pyw(), str(BASE / "office.py"), "--no-browser"], cwd=str(BASE), stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=os.name != "nt",
+                         creationflags=0x00000008 | NOWIN if os.name == "nt" else 0)
+
+    def phone_start(self):
+        """Часть «телефон» — тот же модуль, что и в офисе: те же привязанные телефоны, тот же порт и туннель."""
+        try:
+            os.environ["OFFICE_PORT"] = str(self.p)
+            sys.path.insert(0, str(BASE))
+            import office_dist
+            import office_license
+            import phone_link
+
+            class Procs:                           # от модуля цехов нужна только проверка «жив ли процесс»
+                @staticmethod
+                def pid_alive(pid):
+                    if os.name != "nt":
+                        try:
+                            os.kill(int(pid), 0)
+                            return True
+                        except OSError:
+                            return False
+                    import ctypes
+                    k = ctypes.windll.kernel32
+                    h = k.OpenProcess(0x1000, False, int(pid))
+                    if h:
+                        k.CloseHandle(h)
+                    return bool(h)
+
+            def online():
+                try:
+                    urllib.request.urlopen(urllib.request.Request("https://www.google.com/generate_204", headers={"User-Agent": "ai-office"}), timeout=6).close()
+                    return True
+                except Exception:
+                    return False
+
+            def call(path, body=None, timeout=20):
+                try:
+                    return office_dist._srv_post(path, dict(office_dist._creds(), **(body or {})), timeout=timeout) if office_license.server() else {}
+                except Exception as e:
+                    return {"ok": False, "msg": str(e)[:80]}
+            phone_link.guard_start({"log": _note, "studio_ws": Procs, "net_online": online, "notify_call": call, "office_license": office_license},
+                                   self.info, self.want.set)
+            self.phone = phone_link
+        except Exception as e:
+            _note(f"запуск с телефона недоступен: {type(e).__name__}: {str(e)[:160]}")
+
+    def step(self):
+        up = alive(self.p)
+        now_ = time.time()
+        if up:
+            self.want.clear()
+            self.state, self.down, self.started = "run", 0.0, 0.0
+            self.title("ИИ-офис — работает")
+        else:
+            self.down = self.down or now_
+            if self.state == "start":
+                if now_ - self.started > self.BOOT:
+                    self.state = "fail"
+                    self.want.clear()
+                    self.title("ИИ-офис не запускается — открой ярлык «ИИ-офис»")
+            elif self.want.is_set():
+                self.start_office("включаю офис по просьбе с телефона или из меню значка")
+            elif self.stop_flag.exists():          # выключили кнопкой — сам не поднимается, ждём просьбы
+                self.state = "off"
+                self.title("ИИ-офис — выключен")
+            elif now_ - self.down >= self.WAIT:    # пропал сам: вылет, зависание, обновление не поднялось (обычный перезапуск ~30 с)
+                self.restarts = [t for t in self.restarts if now_ - t < 900]
+                if len(self.restarts) < 3:         # 3 раза за 15 минут не поднялся — дальше не долбим
+                    self.restarts.append(now_)
+                    self.start_office("офис не отвечает и не поднялся сам — запускаю его заново (значок у часов)")
+                else:
+                    self.state = "fail"
+                    self.title("ИИ-офис не запускается — открой ярлык «ИИ-офис»")
+            elif self.state != "fail":
+                self.state = "down"
+        if self.icon and self.state != self.shown:
+            self.shown = self.state
+            self.icon.update_menu()                # «Включить» / «Выключить» — по тому, что сейчас с офисом
+        if self.phone:                             # пара секунд запаса: при обычном перезапуске порт занимает сам офис
+            self.phone.guard_active(not up and (self.state in ("off", "start", "fail") or now_ - self.down > 8))
+
+    def run(self, boot: bool = False):
+        files = [BASE / "launcher.pyw", BASE / "phone_link.py"]
+        stamp = lambda: [f.stat().st_mtime if f.exists() else 0 for f in files]      # noqa: E731
+        was, conf_was = stamp(), None
+        self.phone_start()
+        if boot and not alive(self.p) and not self.stop_flag.exists():
+            self.start_office("Windows запущен — включаю офис в фоне")
+        while not self.over:
+            try:
+                self.step()
+                if (a := setting("AUTOSTART_PC", "1")) != conf_was:
+                    conf_was = a
+                    set_autostart(a != "0")
+                if stamp() != was:                 # пришло обновление — сторож тоже должен стать новым
+                    time.sleep(8)
+                    if self.phone:
+                        self.phone.guard_active(False)
+                    subprocess.Popen([pyw(), str(BASE / "launcher.pyw"), "--tray", "--again"], cwd=str(BASE), creationflags=0x00000008 | NOWIN if os.name == "nt" else 0)
+                    break
+            except Exception as e:
+                _note(f"сторож: {type(e).__name__}: {str(e)[:120]}")
+            self.want.wait(3) if not self.want.is_set() else time.sleep(3)
+        if self.icon:
+            self.icon.stop()
+
+
+def tray():
+    """Значок офиса у часов Windows: открыть, включить, выключить. Один на офис; живёт и когда офис выключен — чтобы его
+    можно было включить отсюда и с телефона."""
+    p = port()
+    (BASE / "runtime").mkdir(exist_ok=True)
+    if os.name != "nt":                                       # без Windows — только сторож, без значка
+        return Guard(p).run("--boot" in sys.argv)
+    import ctypes
+    k32 = ctypes.windll.kernel32
+    for _ in range(20 if "--again" in sys.argv else 1):       # после обновления ждём, пока закроется прежний значок
+        h = k32.CreateMutexW(None, False, f"AIOffice_tray_{p}")
+        if k32.GetLastError() != 183:
+            break
+        k32.CloseHandle(h)
+        time.sleep(0.5)
+    else:                                                     # значок уже есть
+        return
+    (BASE / "runtime" / "tray.ver").write_text("2", encoding="utf-8")
+    g = Guard(p)
     try:
         import pystray
         from PIL import Image
     except Exception:
-        return
+        return g.run("--boot" in sys.argv)                    # значка нет, а сторож всё равно работает
     try:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("AIOffice.App")
     except Exception:
@@ -292,62 +478,40 @@ def tray():
     def do_open(icon=None, item=None):
         subprocess.Popen([pyw(), str(BASE / "launcher.pyw")], cwd=str(BASE), creationflags=NOWIN)
 
-    def do_stop(icon, item=None):
+    def shut():
+        try:
+            urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{p}/api/shutdown", data=b"{}", method="POST",
+                                                          headers={"Content-Type": "application/json"}), timeout=10).read()
+        except Exception:
+            pass
+
+    def ask(text: str, yes):
         # Диалог показываем в отдельном потоке: иначе он рисуется поверх ещё открытого
         # меню трея (у него свой модальный цикл) и не получает фокус — кнопки не нажимаются.
         def worker():
             # MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST
-            r = ctypes.windll.user32.MessageBoxW(None, "Выключить ИИ-офис?\n\nАгенты и цеха остановятся. Включить снова — ярлык «ИИ-офис».",
-                                                 "ИИ-офис", 0x4 | 0x20 | 0x10000 | 0x40000)
-            if r != 6:
-                return
-            try:
-                urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{p}/api/shutdown", data=b"{}", method="POST",
-                                                              headers={"Content-Type": "application/json"}), timeout=10).read()
-            except Exception:
-                pass
-            icon.stop()
+            if ctypes.windll.user32.MessageBoxW(None, tr(text), tr("ИИ-офис"), 0x4 | 0x20 | 0x10000 | 0x40000) == 6:
+                yes()
         threading.Thread(target=worker, daemon=True).start()
 
-    icon = pystray.Icon("AIOffice", Image.open(BASE / "office.ico"), "ИИ-офис — работает",
-                        menu=pystray.Menu(pystray.MenuItem("Открыть ИИ-офис", do_open, default=True),
-                                          pystray.MenuItem("Выключить офис", do_stop)))
+    def quit_all():
+        if alive(p):
+            shut()
+        g.over = True
+        if g.phone:
+            g.phone.guard_active(False)
+            g.phone.tunnel_stop()
+        g.want.set()                                          # не ждать очередного круга
 
-    stop_flag = BASE / "runtime" / "stopped.flag"
-
-    def start_office():
-        _note("офис не отвечает и не поднялся сам — запускаю его заново (значок у часов)")
-        subprocess.Popen([pyw(), str(BASE / "office.py"), "--no-browser"], cwd=str(BASE), stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x00000008 | NOWIN)
-
-    def watch():
-        """Значок — сторож офиса. Выключили кнопкой — значок уходит. Офис пропал сам (вылет, завис, обновление
-        не поднялось) — ждём до 1,5 мин (обычный перезапуск после обновления ~30 с), потом поднимаем его сами."""
-        down, restarts = 0.0, []
-        while True:
-            time.sleep(3)
-            if alive(p):
-                if down:
-                    icon.title = "ИИ-офис — работает"
-                down = 0.0
-                continue
-            if stop_flag.exists():             # выключили по кнопке
-                icon.stop()
-                return
-            if not down:
-                down = time.time()
-                icon.title = "ИИ-офис — перезапускается…"
-            if time.time() - down < 90:
-                continue
-            restarts = [t for t in restarts if time.time() - t < 900]
-            if len(restarts) >= 3:             # 3 раза за 15 минут не поднялся — дальше не долбим
-                icon.title = "ИИ-офис не запускается — открой ярлык «ИИ-офис»"
-                time.sleep(60)
-                continue
-            restarts.append(time.time())
-            start_office()
-            down = time.time() - 30            # следующая попытка не раньше чем через минуту
-    threading.Thread(target=watch, daemon=True).start()
+    run = lambda item: g.state == "run"                       # noqa: E731
+    icon = g.icon = pystray.Icon("AIOffice", Image.open(BASE / "office.ico"), tr("ИИ-офис"), menu=pystray.Menu(
+        pystray.MenuItem(lambda i: tr("Открыть ИИ-офис"), do_open, default=True),
+        pystray.MenuItem(lambda i: tr("Включить офис"), lambda ic, it: g.want.set(), visible=lambda i: g.state in ("off", "fail")),
+        pystray.MenuItem(lambda i: tr("Выключить офис"), lambda ic, it: ask(
+            "Выключить ИИ-офис?\n\nАгенты и цеха остановятся. Включить снова — этот значок, ярлык «ИИ-офис» или телефон.", shut), visible=run),
+        pystray.MenuItem(lambda i: tr("Закрыть совсем"), lambda ic, it: ask(
+            "Закрыть ИИ-офис вместе со значком?\n\nС телефона его уже не включить — только ярлыком «ИИ-офис» на этом ПК.", quit_all))))
+    threading.Thread(target=g.run, args=("--boot" in sys.argv,), daemon=True).start()
     icon.run()
 
 
@@ -374,9 +538,9 @@ def already_open_note():
     try:
         import ctypes
         # MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST
-        ctypes.windll.user32.MessageBoxW(None, "ИИ-офис уже запущен.\n\nОкно офиса открыто (или открывается) — второй раз запускать не нужно. "
-                                         "Если окна не видно, найди его на панели задач или открой через значок у часов.",
-                                         "ИИ-офис", 0x40 | 0x10000 | 0x40000)
+        ctypes.windll.user32.MessageBoxW(None, tr("ИИ-офис уже запущен.\n\nОкно офиса открыто (или открывается) — второй раз запускать не нужно. "
+                                                  "Если окна не видно, найди его на панели задач или открой через значок у часов."),
+                                         tr("ИИ-офис"), 0x40 | 0x10000 | 0x40000)
     except Exception:
         pass
 
@@ -430,8 +594,7 @@ def main():
             time.sleep(0.5)
             if alive(p):
                 break
-    if alive(p):
-        start_tray()
+    start_tray()
     open_window(f"http://localhost:{p}/")
 
 

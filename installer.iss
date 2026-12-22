@@ -32,9 +32,13 @@ DirExistsWarning=no
 CloseApplications=no
 ; всегда проходим страницу выбора папки, иначе путь установки не показывается (а при обновлении Inno её скрывал)
 DisableDirPage=no
+; язык установщика и самого офиса: первым окном — выбор (предложен язык Windows)
+ShowLanguageDialog=yes
+UsePreviousLanguage=no
 
 [Languages]
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
+Name: "uk"; MessagesFile: "compiler:Languages\Ukrainian.isl"
 
 [LangOptions]
 DialogFontName=Segoe UI
@@ -43,11 +47,55 @@ WelcomeFontName=Segoe UI Semibold
 WelcomeFontSize=16
 
 [Messages]
-WelcomeLabel1=Добро пожаловать в ИИ-офис
-WelcomeLabel2=Твоя ИИ-студия видео: агенты, цеха, монтаж и публикация — всё в одном месте.%n%nУстановка займёт пару минут. Ничего настраивать не нужно — ИИ и каналы подключишь в мастере при первом запуске.
-FinishedHeadingLabel=ИИ-офис установлен
-FinishedLabel=Всё готово. Офис откроется в отдельном окне, ярлык — на рабочем столе.
+ru.WelcomeLabel1=Добро пожаловать в ИИ-офис
+uk.WelcomeLabel1=Ласкаво просимо до ШІ-офісу
+ru.WelcomeLabel2=Твоя ИИ-студия видео: агенты, цеха, монтаж и публикация — всё в одном месте.%n%nУстановка займёт пару минут. Ничего настраивать не нужно — ИИ и каналы подключишь в мастере при первом запуске.
+uk.WelcomeLabel2=Твоя ШІ-студія відео: агенти, цехи, монтаж і публікація — усе в одному місці.%n%nВстановлення займе кілька хвилин. Нічого налаштовувати не потрібно — ШІ та канали підключиш у майстрі під час першого запуску.
+ru.FinishedHeadingLabel=ИИ-офис установлен
+uk.FinishedHeadingLabel=ШІ-офіс встановлено
+ru.FinishedLabel=Всё готово. Офис откроется в отдельном окне, ярлык — на рабочем столе.
+uk.FinishedLabel=Усе готово. Офіс відкриється в окремому вікні, ярлик — на робочому столі.
 
+
+[CustomMessages]
+ru.StWebView=Готовлю окно программы (WebView2)…
+uk.StWebView=Готую вікно програми (WebView2)…
+ru.StFfmpeg=Ставлю ffmpeg (монтаж видео)…
+uk.StFfmpeg=Встановлюю ffmpeg (монтаж відео)…
+ru.StNode=Ставлю Node.js (анимация)…
+uk.StNode=Встановлюю Node.js (анімація)…
+ru.StGit=Ставлю Git (без него ИИ-сотрудники цехов не могут запускать скрипты)…
+uk.StGit=Встановлюю Git (без нього ШІ-співробітники цехів не можуть запускати скрипти)…
+ru.Free=свободно %1 ГБ на %2
+uk.Free=вільно %1 ГБ на %2
+ru.Where=Куда установить ИИ-офис?
+uk.Where=Куди встановити ШІ-офіс?
+ru.Prep=Готовлюсь…
+uk.Prep=Готуюся…
+ru.Copy=Копирую файлы…
+uk.Copy=Копіюю файли…
+ru.PyTry=Ставлю Python для офиса (попытка %1)…
+uk.PyTry=Встановлюю Python для офісу (спроба %1)…
+ru.Py=Ставлю Python для офиса… (1–2 минуты)
+uk.Py=Встановлюю Python для офісу… (1–2 хвилини)
+ru.Env=Готовлю окружение…
+uk.Env=Готую середовище…
+ru.Win=Ставлю окно программы…
+uk.Win=Встановлюю вікно програми…
+ru.PyFail=Не получилось поставить Python для офиса.%nПодробности: %1%nПроверь интернет и запусти установщик ещё раз.
+uk.PyFail=Не вдалося встановити Python для офісу.%nПодробиці: %1%nПеревір інтернет і запусти встановлювач ще раз.
+ru.MissF=• ffmpeg (ffmpeg.org) — для монтажа видео
+uk.MissF=• ffmpeg (ffmpeg.org) — для монтажу відео
+ru.MissN=• Node.js LTS (nodejs.org) — для анимации и редактора
+uk.MissN=• Node.js LTS (nodejs.org) — для анімації та редактора
+ru.MissG=• Git (git-scm.com) — без него ИИ-сотрудники цехов не могут запускать скрипты (озвучка, монтаж)
+uk.MissG=• Git (git-scm.com) — без нього ШІ-співробітники цехів не можуть запускати скрипти (озвучення, монтаж)
+ru.Miss=ИИ-офис установлен и будет работать. Но на этом компьютере нет winget (встроенного установщика Windows), поэтому поставь, пожалуйста, вручную:%n%n%1%nБез них базовая работа идёт, но часть функций (видеомонтаж, анимация) будет недоступна.
+uk.Miss=ШІ-офіс встановлено, і він працюватиме. Але на цьому комп’ютері немає winget (вбудованого встановлювача Windows), тому встанови, будь ласка, вручну:%n%n%1%nБез них базова робота йде, але частина функцій (відеомонтаж, анімація) буде недоступна.
+ru.Done=Готово
+uk.Done=Готово
+ru.Wipe=Удалить также твои цеха, ролики, агентов и настройки?%n«Нет» — оставить их в папке %1 (пригодятся при переустановке).
+uk.Wipe=Видалити також твої цехи, ролики, агентів і налаштування?%n«Ні» — залишити їх у папці %1 (стануть у пригоді під час перевстановлення).
 
 [Files]
 ; код программы — обновляется всегда
@@ -80,12 +128,16 @@ Name: "{app}\tools"; Attribs: hidden
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\runtime\venv\Scripts\pythonw.exe"; Parameters: """{app}\launcher.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\office.ico"; AppUserModelID: "AIOffice.App"; Check: WantStart
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\runtime\venv\Scripts\pythonw.exe"; Parameters: """{app}\launcher.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\office.ico"; AppUserModelID: "AIOffice.App"; Check: WantDesktop
 
+[Registry]
+; автозапуск с Windows включает сам офис (Настройки → Функции офиса); при удалении программы запись убираем
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "AIOffice"; ValueType: none; Flags: uninsdeletevalue dontcreatekey
+
 [Run]
 ; свой Python 3.11 ставится в [Code] (ssPostInstall) с логом и повтором
-Filename: "{cmd}"; Parameters: "/c winget install --id Microsoft.EdgeWebView2Runtime -e --silent --accept-package-agreements --accept-source-agreements"; StatusMsg: "Готовлю окно программы (WebView2)…"; Flags: runhidden waituntilterminated; Check: NeedWebView2
-Filename: "{cmd}"; Parameters: "/c winget install --id Gyan.FFmpeg -e --silent --accept-package-agreements --accept-source-agreements"; StatusMsg: "Ставлю ffmpeg (монтаж видео)…"; Flags: runhidden waituntilterminated; Check: NeedFfmpeg
-Filename: "{cmd}"; Parameters: "/c winget install --id OpenJS.NodeJS.LTS -e --silent --accept-package-agreements --accept-source-agreements"; StatusMsg: "Ставлю Node.js (анимация)…"; Flags: runhidden waituntilterminated; Check: NeedNode
-Filename: "{cmd}"; Parameters: "/c winget install --id Git.Git -e --silent --accept-package-agreements --accept-source-agreements"; StatusMsg: "Ставлю Git (без него ИИ-сотрудники цехов не могут запускать скрипты)…"; Flags: runhidden waituntilterminated; Check: NeedGit
+Filename: "{cmd}"; Parameters: "/c winget install --id Microsoft.EdgeWebView2Runtime -e --silent --accept-package-agreements --accept-source-agreements"; StatusMsg: "{cm:StWebView}"; Flags: runhidden waituntilterminated; Check: NeedWebView2
+Filename: "{cmd}"; Parameters: "/c winget install --id Gyan.FFmpeg -e --silent --accept-package-agreements --accept-source-agreements"; StatusMsg: "{cm:StFfmpeg}"; Flags: runhidden waituntilterminated; Check: NeedFfmpeg
+Filename: "{cmd}"; Parameters: "/c winget install --id OpenJS.NodeJS.LTS -e --silent --accept-package-agreements --accept-source-agreements"; StatusMsg: "{cm:StNode}"; Flags: runhidden waituntilterminated; Check: NeedNode
+Filename: "{cmd}"; Parameters: "/c winget install --id Git.Git -e --silent --accept-package-agreements --accept-source-agreements"; StatusMsg: "{cm:StGit}"; Flags: runhidden waituntilterminated; Check: NeedGit
 ; ИИ (Claude, ChatGPT, Gemini…) выбирается и подключается в мастере при первом запуске
 ; запуск — кнопкой «Открыть ИИ-офис» в окне установщика
 
@@ -178,6 +230,12 @@ function DwmSetWindowAttribute(hwnd: HWND; attr: DWORD; var val: Integer; size: 
 function WantDesktop(): Boolean; begin Result := Desk; end;
 function WantStart(): Boolean; begin Result := StartM; end;
 
+{ на картинках окна есть надписи — у каждого языка свои: r1.bmp / r1_uk.bmp }
+function Pic(Name: String): String;
+begin
+  if ActiveLanguage() = 'uk' then Result := Name + '_uk.bmp' else Result := Name + '.bmp';
+end;
+
 function Img(Name: String; X, Y, W, H: Integer): TBitmapImage;
 begin
   Result := TBitmapImage.Create(WizardForm);
@@ -216,7 +274,7 @@ begin
   if Length(Sh) > 30 then Sh := Copy(Sh, 1, 3) + '…' + Copy(Sh, Length(Sh) - 25, 26);
   if LblPath <> nil then LblPath.Caption := Sh;
   if (LblFree <> nil) and (Length(D) >= 2) and (D[2] = ':') and GetSpaceOnDisk64(ExtractFileDrive(D) + '\', Fr, Tt) then
-    LblFree.Caption := 'свободно ' + IntToStr(Fr div 1073741824) + ' ГБ на ' + ExtractFileDrive(D)
+    LblFree.Caption := FmtMessage(CustomMessage('Free'), [IntToStr(Fr div 1073741824), ExtractFileDrive(D)])
   else if LblFree <> nil then LblFree.Caption := '';
 end;
 
@@ -224,7 +282,7 @@ procedure ChangeClick(Sender: TObject);
 var D: String;
 begin
   D := WizardForm.DirEdit.Text;
-  if BrowseForFolder('Куда установить ИИ-офис?', D, True) then
+  if BrowseForFolder(CustomMessage('Where'), D, True) then
   begin
     if (not FileExists(AddBackslash(D) + 'office.py')) and (CompareText(ExtractFileName(RemoveBackslash(D)), 'AIOffice') <> 0) then
       D := AddBackslash(D) + 'AIOffice';
@@ -267,13 +325,13 @@ procedure SetStage(S: Integer);
 var B1: Boolean;
 begin
   Stage := S;
-  ImgRight.Bitmap.LoadFromFile(ExpandConstant('{tmp}\r' + IntToStr(S) + '.bmp'));
+  ImgRight.Bitmap.LoadFromFile(ExpandConstant('{tmp}\' + Pic('r' + IntToStr(S))));
   B1 := (S = 1);
   LblPath.Visible := B1; LblFree.Visible := B1; BtnChange.Visible := B1; Chk1.Visible := B1; Chk2.Visible := B1;
   Hit1.Visible := B1; Hit2.Visible := B1;
   LblStatus.Visible := (S = 2); LblPct.Visible := (S = 2); BarBg.Visible := (S = 2); BarFg.Visible := (S = 2);
   BtnMain.Visible := (S <> 2);
-  if S = 3 then BtnMain.Bitmap.LoadFromFile(ExpandConstant('{tmp}\btn_open.bmp'));
+  if S = 3 then BtnMain.Bitmap.LoadFromFile(ExpandConstant('{tmp}\' + Pic('btn_open')));
   BtnMin.Visible := True; BtnClose.Visible := (S <> 2);
 end;
 
@@ -292,13 +350,13 @@ end;
 procedure InitializeWizard();
 var Pref: Integer;
 begin
-  ExtractTemporaryFile('left.bmp');
-  ExtractTemporaryFile('r1.bmp');
-  ExtractTemporaryFile('r2.bmp');
-  ExtractTemporaryFile('r3.bmp');
-  ExtractTemporaryFile('btn_install.bmp');
-  ExtractTemporaryFile('btn_open.bmp');
-  ExtractTemporaryFile('btn_change.bmp');
+  ExtractTemporaryFile(Pic('left'));
+  ExtractTemporaryFile(Pic('r1'));
+  ExtractTemporaryFile(Pic('r2'));
+  ExtractTemporaryFile(Pic('r3'));
+  ExtractTemporaryFile(Pic('btn_install'));
+  ExtractTemporaryFile(Pic('btn_open'));
+  ExtractTemporaryFile(Pic('btn_change'));
   ExtractTemporaryFile('chk_on.bmp');
   ExtractTemporaryFile('chk_off.bmp');
   ExtractTemporaryFile('w_close.bmp');
@@ -321,8 +379,8 @@ begin
   except
   end;
 
-  ImgLeft := Img('left.bmp', 0, 0, 436, 544);
-  ImgRight := Img('r1.bmp', 436, 0, 444, 544);
+  ImgLeft := Img(Pic('left'), 0, 0, 436, 544);
+  ImgRight := Img(Pic('r1'), 436, 0, 444, 544);
   DragL := Lbl(0, 0, 790, 50, 9, False, clWhite);
   DragL.OnMouseDown := @DragDown;
   BtnMin := Img('w_min.bmp', 800, 14, 32, 32); BtnMin.OnClick := @MinClick; BtnMin.Cursor := crHand;
@@ -331,7 +389,7 @@ begin
   LblFree := Lbl(600, 220, 240, 18, 9, False, $AE92A0);
   LblFree.Alignment := taRightJustify;
   LblPath := Lbl(522, 257, 214, 22, 10, True, clWhite);
-  BtnChange := Img('btn_change.bmp', 740, 251, 96, 34); BtnChange.OnClick := @ChangeClick; BtnChange.Cursor := crHand;
+  BtnChange := Img(Pic('btn_change'), 740, 251, 96, 34); BtnChange.OnClick := @ChangeClick; BtnChange.Cursor := crHand;
   Chk1 := Img('chk_on.bmp', 476, 309, 22, 22); Chk1.OnClick := @Chk1Click; Chk1.Cursor := crHand;
   Chk2 := Img('chk_on.bmp', 688, 309, 22, 22); Chk2.OnClick := @Chk2Click; Chk2.Cursor := crHand;
   Hit1 := Lbl(500, 308, 170, 24, 9, False, clWhite); Hit1.OnClick := @Chk1Click; Hit1.Cursor := crHand;
@@ -342,9 +400,9 @@ begin
   BarFg := Img('bar_fg.bmp', 496, 300, 324, 12);
   LblPct := Lbl(496, 320, 324, 20, 9, False, $AE92A0);
 
-  BtnMain := Img('btn_install.bmp', 476, 452, 364, 56); BtnMain.OnClick := @MainClick; BtnMain.Cursor := crHand;
+  BtnMain := Img(Pic('btn_install'), 476, 452, 364, 56); BtnMain.OnClick := @MainClick; BtnMain.Cursor := crHand;
   SetStage(1);
-  SetProgress(2, 'Готовлюсь…');
+  SetProgress(2, CustomMessage('Prep'));
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
@@ -357,7 +415,7 @@ end;
 
 procedure CurInstallProgressChanged(CurProgress, MaxProgress: Integer);
 begin
-  if MaxProgress > 0 then SetProgress(CurProgress * 80 div MaxProgress, 'Копирую файлы…');
+  if MaxProgress > 0 then SetProgress(CurProgress * 80 div MaxProgress, CustomMessage('Copy'));
 end;
 
 { Ярлык создаём и из кода — гарантированно, уже на рабочий pythonw. Перезаписывает тот же путь, что и [Icons], без дублей. }
@@ -385,8 +443,8 @@ begin
   for N := 1 to 3 do
   begin
     if Py <> '' then Break;
-    WizardForm.StatusLabel.Caption := 'Ставлю Python для офиса (попытка ' + IntToStr(N) + ')…';
-    SetProgress(82 + N * 4, 'Ставлю Python для офиса… (1–2 минуты)');
+    WizardForm.StatusLabel.Caption := FmtMessage(CustomMessage('PyTry'), [IntToStr(N)]);
+    SetProgress(82 + N * 4, CustomMessage('Py'));
     RunLogged('python install 3.11 --no-bin', True);
     Py := RealPython();
   end;
@@ -394,7 +452,7 @@ begin
        пересобираем штатным python -m venv: он кладёт настоящий python.exe без трамплина и работает везде. }
   if (Py <> '') and not VenvWorks() then
   begin
-    SetProgress(92, 'Готовлю окружение…');
+    SetProgress(92, CustomMessage('Env'));
     RunLogged('venv --seed --python "' + Py + '" "' + ExpandConstant('{app}\runtime\venv') + '"', True);
     if not VenvWorks() then
     begin
@@ -409,7 +467,7 @@ begin
   { 3) окно программы }
   if VenvWorks() and not DirExists(ExpandConstant('{app}\runtime\venv\Lib\site-packages\webview')) then
   begin
-    SetProgress(95, 'Ставлю окно программы…');
+    SetProgress(95, CustomMessage('Win'));
     RunLogged('pip install --python "' + ExpandConstant('{app}\runtime\venv\Scripts\python.exe') + '" pywebview pystray pillow', True);
   end;
   { 4) ярлыки — гарантированно, уже на рабочий Python }
@@ -420,9 +478,7 @@ begin
     if WantDesktop() then MakeLnk(ExpandConstant('{autodesktop}\{#AppName}.lnk'));
   end;
   if not VenvWorks() then
-    MsgBox('Не получилось поставить Python для офиса.' + #13#10 +
-           'Подробности: ' + ExpandConstant('{app}\runtime\setup.log') + #13#10 +
-           'Проверь интернет и запусти установщик ещё раз.', mbError, MB_OK);
+    MsgBox(FmtMessage(CustomMessage('PyFail'), [ExpandConstant('{app}\runtime\setup.log')]), mbError, MB_OK);
 end;
 
 function NotFound(Exe: String): Boolean;
@@ -456,13 +512,11 @@ procedure CheckDeps();
 var miss: String;
 begin
   miss := '';
-  if NotFound('ffmpeg') and not HasWinget() then miss := miss + '• ffmpeg (ffmpeg.org) — для монтажа видео' + #13#10;
-  if NotFound('node') and not HasWinget() then miss := miss + '• Node.js LTS (nodejs.org) — для анимации, Джарвиса и редактора' + #13#10;
-  if NotFound('git') and not HasWinget() then miss := miss + '• Git (git-scm.com) — без него ИИ-сотрудники цехов не могут запускать скрипты (озвучка, монтаж)' + #13#10;
+  if NotFound('ffmpeg') and not HasWinget() then miss := miss + CustomMessage('MissF') + #13#10;
+  if NotFound('node') and not HasWinget() then miss := miss + CustomMessage('MissN') + #13#10;
+  if NotFound('git') and not HasWinget() then miss := miss + CustomMessage('MissG') + #13#10;
   if miss <> '' then
-    MsgBox('ИИ-офис установлен и будет работать. Но на этом компьютере нет winget (встроенного установщика Windows), '
-      + 'поэтому поставь, пожалуйста, вручную:' + #13#10#13#10 + miss + #13#10
-      + 'Без них базовая работа идёт, но часть функций (видео-монтаж, анимация, голосовой помощник) будет недоступна.', mbInformation, MB_OK);
+    MsgBox(FmtMessage(CustomMessage('Miss'), [miss]), mbInformation, MB_OK);
 end;
 
 procedure HideClutter;
@@ -479,14 +533,13 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if CurStep = ssPostInstall then begin SetupRuntime(); CheckDeps(); HideClutter(); SetProgress(100, 'Готово'); end;
+  if CurStep = ssPostInstall then begin SaveStringToFile(ExpandConstant('{app}\runtime\install_lang.txt'), ActiveLanguage(), False); SetupRuntime(); CheckDeps(); HideClutter(); SetProgress(100, CustomMessage('Done')); end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usPostUninstall then
-    if MsgBox('Удалить также твои цеха, ролики, агентов и настройки?' + #13#10 +
-              '«Нет» — оставить их в папке ' + ExpandConstant('{app}') + ' (пригодятся при переустановке).',
+    if MsgBox(FmtMessage(CustomMessage('Wipe'), [ExpandConstant('{app}')]),
               mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
       DelTree(ExpandConstant('{app}'), True, True, True);
 end;

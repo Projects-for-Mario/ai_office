@@ -21,6 +21,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+import i18n
+
 IS_WIN = os.name == "nt"
 NOWIN = 0x08000000 if IS_WIN else 0
 HOME = Path.home()
@@ -407,10 +409,10 @@ def agent_cmd(eid: str, tools: list[str] | None, cwd: Path, edit: bool, model: s
             args += ["-m", model]
         if effort in EFFORTS:
             args += ["-c", f"model_reasoning_effort={'xhigh' if effort == 'max' else effort}"]
-        args += ["Выполни задание из входных данных (stdin). Отвечай по-русски."]
+        args += [f"Выполни задание из входных данных (stdin). Отвечай {i18n.answer()}, если в задании не указан другой язык."]
         return _wrap(exe) + args, f"file:{of}", env
     if eid in ("gemini", "qwen"):
-        args = ["-p", "Выполни задание из входных данных выше. Отвечай по-русски.", "--output-format", "json"]
+        args = ["-p", f"Выполни задание из входных данных выше. Отвечай {i18n.answer()}, если в задании не указан другой язык.", "--output-format", "json"]
         if edit or (tools and any(t in tools for t in ("Bash", "Write", "Edit"))):
             args += ["--yolo"]
         if add_dirs:

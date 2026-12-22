@@ -104,13 +104,13 @@ def _h(t: str) -> str:
 
 
 def new_code(kind: str = "qr") -> str:
-    """qr — короткий код с экрана ПК (10 минут, его можно набрать руками); app — длинный, для значка и Telegram."""
+    """qr — короткий код с экрана ПК (10 минут, его можно набрать руками); app — длинный, для значка на экране «Домой»."""
     with LOCK:
         t = time.time()
         for k in [k for k, v in CODES.items() if v["till"] < t or (kind == "qr" and v["kind"] == "qr")]:
             CODES.pop(k, None)
         code = "".join(secrets.choice(ALPH) for _ in range(8)) if kind == "qr" else secrets.token_hex(16)      # только буквы и цифры: «-» в конце ссылки мессенджер может отрезать
-        CODES[code] = {"till": t + {"qr": 600, "app": 1800, "tg": 86400}[kind], "kind": kind}
+        CODES[code] = {"till": t + {"qr": 600, "app": 1800}[kind], "kind": kind}
         if kind != "qr":                          # длинные коды переживают перезапуск офиса и работают, когда отвечает сторож
             c = conf()
             c["codes"] = {k: v for k, v in (c.get("codes") or {}).items() if v > t} | {_h(code): CODES[code]["till"]}
@@ -120,8 +120,23 @@ def new_code(kind: str = "qr") -> str:
         return code
 
 
+LINK_DAYS = 30
+
+
+def new_link() -> str:
+    """Код для ссылки в Telegram: многоразовый, живёт 30 дней после последнего входа. На диске — только его отпечаток.
+    Помним последние 5; «Отключить» телефон или выключить доступ на ПК — все такие ссылки перестают действовать."""
+    code = secrets.token_hex(16)
+    with LOCK:
+        c, t = conf(), time.time()
+        live = sorted(((k, v) for k, v in (c.get("links") or {}).items() if v > t), key=lambda x: x[1])[-4:]
+        c["links"] = dict(live) | {_h(code): t + LINK_DAYS * 86400}
+        save(c)
+    return code
+
+
 def pair(code: str, name: str) -> str | None:
-    """Код → токен устройства. Код одноразовый; после 20 неверных попыток короткий код сгорает."""
+    """Код → токен устройства. Код с экрана ПК одноразовый (после 20 неверных попыток сгорает), ссылка из Telegram — многоразовая."""
     raw = str(code or "").strip()
     short = re.sub(r"[^0-9A-Z]", "", raw.upper())
     with LOCK:
@@ -132,6 +147,9 @@ def pair(code: str, name: str) -> str | None:
         if till:
             save(c)
             x = x or {"till": till, "kind": "app"}
+        if not x and (c.get("links") or {}).get(_h(raw), 0) > time.time():
+            c["links"][_h(raw)] = time.time() + LINK_DAYS * 86400          # ссылкой пользуются — продлеваем
+            x = {"till": c["links"][_h(raw)], "kind": "tg"}
         if not x or x["till"] < time.time():
             FAILS["n"] += 1
             if FAILS["n"] >= 20:
@@ -706,10 +724,10 @@ def _is_cf(pid: int) -> bool:
         if IS_WIN:
             out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True, errors="replace",
                                  timeout=20, creationflags=0x08000000).stdout
-            return "cloudflared" in out.lower()
+            return "cloudflared" in out.lower() or not out.strip()       # tasklist промолчал (ПК перегружен) — процесс-то жив
         return "cloudflared" in Path(f"/proc/{pid}/cmdline").read_text(errors="replace")
     except Exception:
-        return False
+        return IS_WIN                            # не ответил tasklist — не повод бросать рабочий адрес
 
 
 def tunnel_stop():
@@ -780,7 +798,7 @@ LINK = {"at": 0.0, "day": "", "n": 0}
 
 def _link_text(head: str) -> dict:
     url = ST["stable"] or ST["url"]
-    return {"text": f"📱 <b>{head}</b>\n{url}/#{new_code('tg')}\n\nСсылка одноразовая: входит тот браузер, который откроет её первым (действует сутки)."}
+    return {"text": f"📱 <b>{head}</b>\n{url}/#{new_link()}\n\nСсылка многоразовая, работает, пока у офиса этот адрес. Никому её не пересылай: по ней входят в твой офис."}
 
 
 def send_link() -> str:
@@ -846,6 +864,11 @@ def _step():
     if not ST["url"] and t.get("url") and _is_cf(int(t.get("pid") or 0)):
         ST["url"] = t["url"]                     # офис перезапускался, туннель работает дальше
     if not ST["url"] or not _is_cf(int(t.get("pid") or 0)):
+        if t.get("url") and ping(t["url"]):      # по прежнему адресу отвечает этот офис — менять его незачем
+            ST.update(url=t["url"], bad=0, ok_at=time.time(), msg="")
+            return 45
+        if t.get("url"):
+            log(f"прежний адрес для телефона не отвечает (туннель {t.get('pid')}: {'работает' if _is_cf(int(t.get('pid') or 0)) else 'закрыт'}) — открываю новый")
         ST["url"] = ""
         ST["tries"] += 1
         if not tunnel_start():
@@ -931,6 +954,7 @@ def revoke(did: str) -> bool:
         c = conf()
         n = len(c["devices"])
         c["devices"] = [d for d in c["devices"] if d["id"] != did]
+        c["links"] = {}                          # иначе отключённый телефон вошёл бы снова по старой ссылке
         save(c)
         return len(c["devices"]) < n
 
@@ -949,6 +973,8 @@ def post(op: str, b: dict) -> dict:
         c = conf()
         if op == "on":
             c["on"] = bool(b.get("on"))
+            if not c["on"]:
+                c["links"] = {}
             save(c)
             msg = "Включаю доступ с телефона…" if c["on"] else "Доступ с телефона выключен"
         elif op in ("lan", "awake"):

@@ -1,7 +1,7 @@
 """Статистика каналов для карточек цехов: подписчики и просмотры последних роликов по площадкам.
 
 Считаем в фоне и редко (раз в несколько часов), карточки читают готовый файл — страница офиса от этого не тормозит.
-YouTube — открытая страница канала и лента RSS (без браузера), TikTok — свой профиль в уже выполненном входе,
+YouTube — открытая страница канала и лента RSS (без браузера), а точные числа — из YouTube Studio канала; TikTok — свой профиль в уже выполненном входе,
 Instagram — сохранённая сессия. У каналов с агентом берём то, что агент уже собрал в свою базу."""
 import datetime as dt
 import json
@@ -15,11 +15,12 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 O: dict = {}
-EVERY = {"youtube": 4, "tiktok": 12, "instagram": 12}          # часов между обновлениями
+EVERY = {"youtube": 4, "yt_studio": 12, "tiktok": 12, "instagram": 12}          # часов между обновлениями
 AGAIN = 2                                                      # через сколько часов повторить, если не получилось
 NAMES = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram"}
 BUSY: set[str] = set()
 CACHE: dict = {}
+SAVE = threading.Lock()
 
 
 def num(t) -> int | None:
@@ -53,6 +54,11 @@ def load(kind: str, xid: str) -> dict:
 
 
 def save(kind: str, xid: str, net: str, data: dict):
+    with SAVE:                                                   # соцсети одного цеха собираются в разных потоках, а файл у них общий
+        _save(kind, xid, net, data)
+
+
+def _save(kind: str, xid: str, net: str, data: dict):
     s = json.loads(json.dumps(load(kind, xid) or {}))
     old = s.setdefault("nets", {}).get(net) or {}
     if data.get("err") and old.get("at"):                        # не получилось — прошлые числа остаются
@@ -72,7 +78,16 @@ def _get(url: str) -> str:
         return x.read(6_000_000).decode("utf-8", "replace")
 
 
+def yt_head(page: str) -> str:
+    """Шапка канала. Ниже на странице бывают чужие каналы со своими подписчиками — их числа брать нельзя."""
+    for k in ('"pageHeaderRenderer"', '"c4TabbedHeaderRenderer"'):
+        if (i := page.find(k)) >= 0:
+            return page[i:i + 30000]
+    return page
+
+
 def yt_parse(rss: str, page: str = "") -> dict:
+    page = yt_head(page)
     ns = {"a": "http://www.w3.org/2005/Atom", "m": "http://search.yahoo.com/mrss/", "yt": "http://www.youtube.com/xml/schemas/2015"}
     vids = []
     for e in ET.fromstring(rss).findall("a:entry", ns):
@@ -89,14 +104,68 @@ def _youtube(xid: str) -> dict:
     cid = lg.get("channel") or ""
     if not re.fullmatch(r"UC[\w-]{20,24}", cid):
         raise RuntimeError("нет номера канала")
+    page, rss, err = "", "", None
     try:
         page = _get(f"https://www.youtube.com/channel/{cid}?hl=en")
-    except Exception:
-        page = ""
-    r = yt_parse(_get(f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}"), page)
-    if r["followers"] is None and lg.get("subs"):
+    except Exception as e:
+        err = e
+    try:
+        rss = _get(f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}")
+    except Exception as e:                                       # у нового канала без роликов ленты нет — это не повод терять подписчиков
+        err = e
+    if not page and not rss:
+        raise err or RuntimeError("YouTube не ответил")
+    r = yt_parse(rss or "<feed/>", page)
+    if r["followers"] is None and lg.get("subs") is not None:
         r["followers"] = num(lg["subs"])
     return dict(r, name=lg.get("name") or "")
+
+
+def _yt_studio(xid: str) -> dict:
+    """Точные подписчики и просмотры — из YouTube Studio канала (вход уже выполнен). На открытой странице подписчиков может не
+    быть вовсе (скрыты, ноль), а лента RSS отдаёт просмотры с опозданием: у новых роликов часами стоит ноль."""
+    if not O["TT_LOCK"].acquire(timeout=1800):
+        raise Busy
+    try:
+        r = O["yt_run"](["stats", xid], 420)
+    finally:
+        O["TT_LOCK"].release()
+    if not r.get("ok"):
+        raise RuntimeError(str(r.get("msg"))[:160])
+    return studio_row(r)
+
+
+def studio_row(r: dict) -> dict:
+    return {"followers": num(r["subs"]) if r.get("subs") is not None else None,
+            "videos": [{"title": v.get("title", ""), "views": v.get("views"), "at": v.get("at", ""), "url": f"https://youtu.be/{v['id']}"} for v in r.get("videos") or [] if v.get("id")]}
+
+
+def put_studio(xid: str, r: dict):
+    """Сразу после входа в YouTube: проверка входа уже была в Студии и принесла числа."""
+    if r.get("subs") is None and not r.get("videos"):
+        return
+    at = dt.datetime.now().isoformat(timespec="minutes")
+    save("ws" if O["studio_ws"].ws_get(xid) else "ag", xid, "yt_studio", dict(studio_row(r), at=at, tried=at))
+    AG.pop(xid, None)
+    CONN.pop(xid, None)
+
+
+def yt_merge(nets: dict) -> dict:
+    """Открытые данные + Студия. Подписчики — из Студии, просмотры ролика — где больше (одни обновляются чаще, другие точнее)."""
+    a, b = nets.get("youtube") or {}, nets.get("yt_studio") or {}
+    if not b.get("at"):
+        return dict(a, err=a.get("err") or b["err"]) if b.get("err") else a      # почему прочерк — видно в подсказке
+    vids: dict = {}
+    for v in (a.get("videos") or []) + (b.get("videos") or []):
+        k = v.get("url") or v.get("title")
+        o = vids.get(k)
+        vids[k] = dict(v, views=max((x["views"] for x in (o, v) if x.get("views") is not None), default=None)) if o else v
+    old = b["at"] < (dt.datetime.now() - dt.timedelta(hours=48)).isoformat(timespec="minutes")
+    subs = [x for x in ((a, b) if old else (b, a)) if x.get("followers") is not None]
+    r = dict(b if not a.get("at") else a, followers=subs[0]["followers"] if subs else None,
+             videos=sorted(vids.values(), key=lambda v: v.get("at") or "", reverse=True)[:12], at=max(a.get("at") or "", b["at"]))
+    r.pop("err", None)
+    return r
 
 
 class Busy(Exception):
@@ -134,7 +203,7 @@ def _tiktok(xid: str) -> dict:
         raise RuntimeError(str(r.get("msg"))[:160])
     vids = [{"title": (x.get("desc") or "")[:90], "views": int(x.get("views") or 0), "url": "",
              "at": dt.datetime.fromtimestamp(x.get("created") or int(x["id"]) >> 32).isoformat(timespec="minutes")}
-            for x in r.get("items", []) if str(x.get("id", "")).isdigit()]
+            for x in r.get("items", []) if str(x.get("id", "")).isdigit() and not x.get("hidden") and (x.get("created") or 0) <= time.time()]
     return {"followers": num(r.get("followers")), "name": r.get("user") or "", "videos": sorted(vids, key=lambda v: v["at"], reverse=True)[:12]}
 
 
@@ -152,7 +221,7 @@ def _instagram(xid: str) -> dict:
     return {"followers": js.get("followers"), "name": js.get("username") or "", "videos": js.get("videos") or []}
 
 
-FETCH = {"youtube": _youtube, "tiktok": _tiktok, "instagram": _instagram}
+FETCH = {"youtube": _youtube, "yt_studio": _yt_studio, "tiktok": _tiktok, "instagram": _instagram}
 
 
 CONN: dict = {}
@@ -174,24 +243,25 @@ def connected(w: dict) -> list[str]:
     return out
 
 
-def refresh(xid: str, net: str):
+def refresh(xid: str, net: str, kind: str = "ws"):
     key = f"{xid}:{net}"
     if key in BUSY:
         return
     BUSY.add(key)
     at = dt.datetime.now().isoformat(timespec="minutes")
     try:
-        save("ws", xid, net, dict(FETCH[net](xid), at=at, tried=at))
+        save(kind, xid, net, dict(FETCH[net](xid), at=at, tried=at))
+        AG.pop(xid, None)
     except Busy:
         pass
     except Exception as e:
-        save("ws", xid, net, {"tried": at, "err": f"{str(e)[:160]}"})
+        save(kind, xid, net, {"tried": at, "err": f"{str(e)[:160]}"})
     finally:
         BUSY.discard(key)
 
 
-def due(xid: str, net: str) -> bool:
-    n = (load("ws", xid).get("nets") or {}).get(net) or {}
+def due(xid: str, net: str, kind: str = "ws") -> bool:
+    n = (load(kind, xid).get("nets") or {}).get(net) or {}
     try:
         return dt.datetime.now() - dt.datetime.fromisoformat(n["tried"]) > dt.timedelta(hours=AGAIN if n.get("err") else EVERY[net])
     except (KeyError, ValueError):
@@ -199,18 +269,31 @@ def due(xid: str, net: str) -> bool:
 
 
 def loop(lane: tuple):
-    """TikTok ждёт свободный браузер отдельно — YouTube и Instagram из-за него не стоят."""
+    """TikTok и YouTube Studio ждут свободный браузер отдельно — остальные из-за них не стоят."""
     time.sleep(90)                                             # даём офису спокойно запуститься
     while True:
         try:
             if not (O.get("NET") or {}).get("off"):
                 for w in O["studio_ws"].ws_list():
-                    for net in connected(w):
+                    on = connected(w)
+                    for net in on + (["yt_studio"] if "youtube" in on else []):
                         if net in lane and due(w["id"], net):
                             refresh(w["id"], net)
+                if "yt_studio" in lane:
+                    for a in O["load_agents"]():
+                        if O["yt_logged"](a["id"]) and due(a["id"], "yt_studio", "ag"):
+                            refresh(a["id"], "yt_studio", "ag")
         except Exception as e:
             O["log"](f"статистика каналов: {str(e)[:150]}")
         time.sleep(900)
+
+
+def fresh(v: dict) -> bool:
+    """Ролик только вышел и просмотров ещё нет — это не «0 просмотров у канала»."""
+    try:
+        return not v.get("views") and dt.datetime.now() - dt.datetime.fromisoformat(str(v.get("at"))[:16]) < dt.timedelta(hours=24)
+    except ValueError:
+        return False
 
 
 def card(nets: dict, on: list[str]) -> dict | None:
@@ -218,12 +301,19 @@ def card(nets: dict, on: list[str]) -> dict | None:
     Чисел ещё нет — строка всё равно есть и говорит почему."""
     rows = []
     for k in on:
-        n = nets.get(k) or {}
+        n = yt_merge(nets) if k == "youtube" else nets.get(k) or {}
         vids = n.get("videos") or []
-        last = (vids or [{}])[0]
-        rows.append({"net": k, "name": NAMES[k], "followers": n.get("followers"), "last": last.get("views"), "title": last.get("title", ""), "at": n.get("at", ""),
-                     "bars": [v.get("views") or 0 for v in reversed(vids[:12])],
-                     "st": "" if n.get("followers") is not None or vids else "err" if n.get("err") else "none" if n.get("at") else "wait", "err": str(n.get("err") or "")[:160]})
+        known = [v for v in vids if v.get("views") is not None]            # счётчик неизвестен — это не ноль
+        new = 0
+        while new < len(known) and fresh(known[new]):
+            new += 1
+        if new == len(known):                                              # все ролики сегодняшние — показываем как есть
+            new = 0
+        known = known[new:]
+        last = (known or [{}])[0]
+        rows.append({"net": k, "name": NAMES[k], "followers": n.get("followers"), "last": last.get("views"), "title": last.get("title", ""), "at": n.get("at", ""), "new": new,
+                     "bars": [v["views"] for v in reversed(known[:12])],
+                     "st": "" if n.get("followers") is not None or vids else "login" if re.search(r"вход в \w+ устарел|не выполнен вход|login_required|LoginRequired", str(n.get("err") or "")) else "err" if n.get("err") else "none" if n.get("at") else "wait", "err": str(n.get("err") or "")[:160]})
     if not rows:
         return None
     return {"nets": rows, "followers": sum(r["followers"] or 0 for r in rows) if any(r["followers"] is not None for r in rows) else None}
@@ -245,9 +335,10 @@ def of_agent(a: dict) -> dict | None:
     try:
         fol = {x["key"]: x["value"] for x in q(a, "SELECT key, value FROM meta WHERE key IN ('followers','growth_followers')")}
         f = num(fol.get("followers") or fol.get("growth_followers"))
-        ig = q(a, "SELECT plays, taken_at FROM ig_stats ORDER BY taken_at DESC LIMIT 12")
+        ig = q(a, "SELECT plays, likes, taken_at FROM ig_stats ORDER BY taken_at DESC LIMIT 12")
         nets["instagram"] = {"followers": f, "at": day,
-                             "videos": [{"views": int(x["plays"] or 0), "at": str(x["taken_at"] or "")[:16]} for x in ig]}
+                             # лайки есть, а просмотров ноль — Instagram не отдал счётчик
+                             "videos": [{"views": int(x["plays"] or 0) or (None if x["likes"] else 0), "at": str(x["taken_at"] or "")[:16]} for x in ig]}
     except Exception:
         pass
     try:
@@ -260,7 +351,9 @@ def of_agent(a: dict) -> dict | None:
     try:
         y = O["yt_logged"](a["id"])
         if y:
-            y2 = (load("ag", a["id"]).get("nets") or {}).get("youtube") or {}
+            both = load("ag", a["id"]).get("nets") or {}
+            y2 = both.get("youtube") or {}
+            nets["yt_studio"] = both.get("yt_studio") or {}
             nets["youtube"] = dict(y2, followers=y2.get("followers") if y2.get("followers") is not None else num(y.get("subs")))
             t = y2.get("tried", "")
             if t < (dt.datetime.now() - dt.timedelta(hours=EVERY["youtube"])).isoformat(timespec="minutes") and f"ag:{a['id']}" not in BUSY:
@@ -286,5 +379,5 @@ def _ag_youtube(aid: str):
 
 def start(g: dict):
     O.update(g)
-    for lane in (("youtube", "instagram"), ("tiktok",)):
+    for lane in (("youtube", "instagram"), ("tiktok", "yt_studio")):
         threading.Thread(target=loop, args=(lane,), daemon=True).start()

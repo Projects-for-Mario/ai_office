@@ -405,7 +405,7 @@ function orderApply(items){
   });
 }
 function orderSaveFromDom(box){
-  const ids = [...box.querySelectorAll(".card[data-id]")].map(c => c.dataset.id);
+  const ids = [...new Set([...box.querySelectorAll(".card[data-id]")].map(c => c.dataset.id))];
   try { localStorage.setItem("aio_order", JSON.stringify(ids)); } catch(e){}
 }
 // Перетаскивание на pointer-событиях — надёжно в окне офиса (WebView2), в отличие от HTML5 drag.
@@ -416,10 +416,12 @@ function dragify(card, box){
     if (e.button !== 0 || e.target.closest("button")) return;
     const sx = e.clientX, sy = e.clientY;
     let dragging = false;
+    DRAGGING = true;      // уже с нажатия: список, перерисованный до первого движения, оставлял вторую такую же карточку
     const onMove = ev => {
+      if (!ev.buttons) return onUp();      // кнопку отпустили за окном
       if (!dragging){
         if (Math.abs(ev.clientX - sx) < 6 && Math.abs(ev.clientY - sy) < 6) return;
-        dragging = true; DRAGGING = true; card.style.opacity = "0.5"; card.style.cursor = "grabbing";
+        dragging = true; card.style.opacity = "0.5"; card.style.cursor = "grabbing";
         try { window.getSelection().removeAllRanges(); } catch(e){}
       }
       const tgt = (document.elementFromPoint(ev.clientX, ev.clientY) || {}).closest
@@ -436,8 +438,8 @@ function dragify(card, box){
       document.removeEventListener("pointerup", onUp);
       document.removeEventListener("pointercancel", onUp);
       card.style.opacity = ""; card.style.cursor = "pointer";
+      DRAGGING = false;
       if (dragging){
-        DRAGGING = false;
         orderSaveFromDom(box);
         suppressClick = true; setTimeout(() => { suppressClick = false; }, 60);
       }
@@ -450,7 +452,7 @@ function dragify(card, box){
 /* Статистика канала: по каждой подключённой соцсети своя строка — подписчики, последний ролик, столбики последних роликов */
 const short = n => n == null ? "—" : n >= 1e6 ? (n / 1e6).toFixed(1).replace(".0", "").replace(".", ",") + " млн" : n >= 1e4 ? Math.round(n / 1e3) + " тыс." : String(n).replace(/\B(?=(\d{3})+$)/g, " ");
 const NET_IC = {tiktok:"🎵", youtube:"▶️", instagram:"📸"};
-const netWhy = n => ({wait: "собираю данные…", err: "пока не получил данные, повторю сам", none: "роликов пока нет"})[n.st] || "";
+const netWhy = n => ({wait: "собираю данные…", err: "пока не получил данные, повторю сам", login: "нужен вход заново", none: "роликов пока нет"})[n.st] || "";
 function netBars(b){
   if (!b || b.length < 2) return "";
   const mx = Math.max(1, ...b), bw = 100 / 12;
@@ -459,7 +461,7 @@ function netBars(b){
 }
 function chanHtml(c){
   if (!c || !c.nets || !c.nets.length) return "";
-  const tip = n => [n.name, n.title ? "последний ролик: " + n.title : "", n.followers == null && !n.st ? "число подписчиков соцсеть не показывает: оно скрыто или их ещё нет" : "",
+  const tip = n => [n.name, n.title ? "последний ролик: " + n.title : "", n.new ? "есть новые ролики, у них просмотров пока нет" : "", n.followers == null && !n.st ? "число подписчиков соцсеть не показывает: оно скрыто или их ещё нет" : "",
     n.at && !n.st ? "обновлено " + n.at.replace("T", " ") : "", n.err].filter(Boolean).join(" · ");
   return `<div class="cstat">${c.nets.some(n => !n.st) ? "<i></i><em>подписчики</em><em>последний ролик</em><em></em>" : ""}${c.nets.map(n => `<span title="${esc(tip(n))}">${NET_IC[n.net] || ""} ${esc(n.name)}</span>${
     n.st ? `<u>${esc(netWhy(n))}</u>` : `<b>${short(n.followers)}</b><b>${n.last != null ? short(n.last) + " <small>просм.</small>" : "—"}</b><i class="nb">${netBars(n.bars)}</i>`}`).join("")}</div>`;
@@ -532,6 +534,7 @@ function agCard(a, box){
 let SHOPS_SIG = "";
 function renderShops(ws, agents){
   const box = $("#shops");
+  if (DRAGGING) return;      // карточку держат мышкой: перерисуем, когда отпустят, иначе она задвоится
   // рисуем заново, только если карточки изменились: без лишней работы и мигания каждые 5 секунд
   const sig = JSON.stringify([(ws||[]).map(w => [w.id, w.name, w.emoji, w.color, w.active, shopBadge(w), shopDesc(w), w.chan]),
                               (agents||[]).map(a => [a.id, a.name, a.color, a.running, a.instagram, agentBadge(a), a.stats && a.stats.ready, a.chan]), localStorage.getItem("aio_order")]);

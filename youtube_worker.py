@@ -4,6 +4,7 @@ YouTube Shorts для ИИ-офиса: вход (ты сам входишь в G
 
     python youtube_worker.py login  <канал>
     python youtube_worker.py check  <канал>
+    python youtube_worker.py stats  <канал>          (подписчики и просмотры роликов — из YouTube Studio)
     python youtube_worker.py upload <канал> <видео.mp4> <meta.json> <когда: местное время ISO или now>
 
 meta.json: {"title": "...", "description": "..."}.  Последняя строка вывода — JSON {"ok": ..., "msg": ...}.
@@ -170,6 +171,140 @@ def cmd_login(ch: str, url: str = ""):
     cmd_check(ch)
 
 
+# весь видимый текст страницы вместе с теневыми деревьями: Студия рисует почти всё в них
+DEEP_TEXT = """() => { const o = []; const walk = n => { if (n.nodeType === 3) { const t = n.nodeValue.trim(); if (t) o.push(t); return; }
+  if (n.nodeType !== 1 && n.nodeType !== 11) return; if (['SCRIPT', 'STYLE', 'TEMPLATE'].includes(n.nodeName)) return;
+  if (n.shadowRoot) walk(n.shadowRoot); for (let c = n.firstChild; c; c = c.nextSibling) walk(c); }; walk(document.body); return o.join('\\n'); }"""
+SUBS_WORD = r"subscriber|подписчик|підписник|abonn|suscriptor|iscritt|inscrit|subskryb|abone|odběratel|abonat"
+NOW_WORD = r"current|текущ|поточн|aktuell|actual|actuel|attual|atua|obecn|bieżąc|mevcut|şu an|aktuáln|huidig"
+
+
+def _own_subs(node, cid: str, mine: bool = False):
+    """Подписчики именно этого канала: в ответах Студии бывают и чужие каналы (новые подписчики со своими счётчиками)."""
+    if isinstance(node, dict):
+        c = node.get("channelId") or node.get("externalChannelId")
+        if isinstance(c, str) and c.startswith("UC"):
+            mine = c == cid
+        if mine:
+            for k, v in node.items():
+                if k.lower() in ("subscribercount", "subscriberscount", "currentsubscribercount") and str(v).isdigit():
+                    return int(v)
+        node = list(node.values())
+    if isinstance(node, list):
+        for x in node:
+            r = _own_subs(x, cid, mine)
+            if r is not None:
+                return r
+    return None
+
+
+def _studio_video(v: dict) -> dict | None:
+    """Строка списка «Контент» → вышедший ролик. Черновики, закрытые и отложенные не считаются."""
+    m, now = v.get("metrics") or {}, time.time()
+    at = str(v.get("timePublishedSeconds") or "")
+    if not v.get("videoId") or not at.isdigit() or not 0 < int(at) <= now:
+        return None
+    if "PUBLIC" not in str(v.get("privacy") or v.get("visibility") or "PUBLIC").upper() or (v.get("scheduledPublishingDetails") or {}).get("scheduledPublishings"):
+        return None
+    if str(m.get("viewCount", "")).isdigit():
+        n = int(m["viewCount"])
+    else:
+        n = None                                 # счётчика в ответе нет — это не ноль
+    return {"id": v["videoId"], "title": str(v.get("title") or "")[:90], "views": n,
+            "at": dt.datetime.fromtimestamp(int(at), dt.timezone.utc).isoformat()[:16]}
+
+
+def _text_subs(txt: str) -> str:
+    """«Текущее число подписчиков / 1 234» с главной страницы Студии — на любом из языков."""
+    rows = [x.strip() for x in txt.splitlines() if x.strip()]
+    for i, x in enumerate(rows[:-1]):
+        if re.search(SUBS_WORD, x, re.I) and re.search(NOW_WORD, x, re.I) and len(x) < 60 and re.fullmatch(r"\d[\d.,\s\u00a0\u202f]*(?:тыс\.?|тис\.?|млн\.?|K|M|Tsd\.?|Mio\.?)?", rows[i + 1], re.I):
+            return rows[i + 1]
+    return ""
+
+
+def _collect_stats(page, ch: str, cid: str) -> dict:
+    """Подписчики и ролики канала из YouTube Studio. Берём готовые данные, которыми Студия рисует свои страницы: в них точные
+    числа, и они не зависят от языка аккаунта и от того, скрыт ли счётчик подписчиков на канале."""
+    got = {"subs": None, "how": "", "vids": {}, "urls": [], "lists": 0}
+
+    def on_resp(r):
+        if "/youtubei/" not in r.url:
+            return
+        try:
+            d = r.json()
+        except Exception:
+            return
+        got["urls"].append(r.url.split("?")[0].rsplit("/", 1)[-1])
+        if got["subs"] is None and (n := _own_subs(d, cid)) is not None:
+            got.update(subs=n, how="данные Студии")
+        if isinstance(d, dict) and isinstance(d.get("videos"), list) and "video" in r.url:
+            got["lists"] += 1
+            for v in d["videos"]:
+                if isinstance(v, dict) and (x := _studio_video(v)):
+                    got["vids"][x["id"]] = x
+    page.on("response", on_resp)
+    text = ""
+    try:
+        for tab in ("", "/videos/upload", "/videos/short"):
+            seen = got["lists"]
+            try:
+                page.goto(f"https://studio.youtube.com/channel/{cid}{tab}", wait_until="domcontentloaded", timeout=90000)
+            except Exception:
+                continue
+            for i in range(20):
+                page.wait_for_timeout(1000)      # не time.sleep: во время него Playwright не раздаёт ответы страницы
+                if tab and got["lists"] > seen:
+                    break
+                if not tab and i >= 4:
+                    try:
+                        text = page.evaluate(DEEP_TEXT)[:60000]
+                    except Exception:
+                        pass
+                    if got["subs"] is None and (t := _text_subs(text)):
+                        got.update(subs=t, how="главная страница Студии")
+                    if got["subs"] is not None:
+                        break
+        if got["subs"] is None:                  # запасной путь: страница канала глазами вошедшего владельца
+            try:
+                page.goto(f"https://www.youtube.com/channel/{cid}?hl=en", wait_until="domcontentloaded", timeout=60000)
+                h = page.content()
+                i = max(h.find('"pageHeaderRenderer"'), h.find('"c4TabbedHeaderRenderer"'))
+                h = h[i:i + 30000] if i >= 0 else h      # только шапка: ниже бывают чужие каналы со своими подписчиками
+                m = re.search(r'"([\d.,]+\s?[KMB]?) subscribers?"', h)
+                if m:
+                    got.update(subs=m.group(1), how="страница канала")
+            except Exception:
+                pass
+    finally:
+        try:
+            page.remove_listener("response", on_resp)
+        except Exception:
+            pass
+    vids = sorted(got["vids"].values(), key=lambda v: v["at"], reverse=True)[:20]
+    try:      # для разбора, если чисел не будет: что ответила Студия (без паролей и ключей)
+        (chan_dir(ch) / "last_stats.txt").write_text(
+            f"{dt.datetime.now():%Y-%m-%d %H:%M}\nподписчики: {got['subs']} ({got['how'] or 'не нашёл'})\nроликов: {len(vids)}, списков: {got['lists']}\n"
+            f"ответы: {', '.join(sorted(set(got['urls'])))}\n\n{text[:3000]}", encoding="utf-8")
+    except OSError:
+        pass
+    return {"subs": got["subs"], "videos": vids}
+
+
+def cmd_stats(ch: str):
+    pw, ctx, page = open_ctx(ch)
+    try:
+        cid = studio_channel(page)
+        if not cid:
+            out(False, "вход в YouTube устарел — нужно «Войти в YouTube» заново")
+        r = _collect_stats(page, ch, cid)
+    finally:
+        close_ctx(pw, ctx)
+    if r["subs"] is None and not r["videos"]:
+        out(False, "YouTube Studio не отдала статистику")
+    out(True, f"роликов: {len(r['videos'])}", channel=cid, **r)
+
+
 def cmd_check(ch: str):
     pw, ctx, page = open_ctx(ch)
     try:
@@ -180,19 +315,14 @@ def cmd_check(ch: str):
                                                        encoding="utf-8")
         except Exception:
             pass
-        name, subs = "", None
+        name, st = "", {"subs": None, "videos": []}
         if cid:
             try:
                 name = page.locator("#entity-name").first.inner_text(timeout=8000).strip()
             except Exception:
                 pass
-            try:                 # число подписчиков — с публичной страницы канала
-                page.goto(f"https://www.youtube.com/channel/{cid}", wait_until="domcontentloaded", timeout=60000)
-                time.sleep(3)
-                txt = page.inner_text("body")[:20000]
-                m = re.search(r"([\d.,]+\s*(?:тыс|млн|K|M|B)?)\s*(?:subscriber|подписчик)", txt, re.I)
-                if m:
-                    subs = m.group(1).strip()
+            try:                 # заодно подписчики и просмотры: карточка цеха покажет их сразу после входа
+                st = _collect_stats(page, ch, cid)
             except Exception:
                 pass
     finally:
@@ -200,9 +330,9 @@ def cmd_check(ch: str):
     if not cid:
         out(False, "вход не найден: войди в Google, дождись страницы YouTube Studio и только потом закрой окно (у аккаунта должен быть канал)")
     (chan_dir(ch) / "login.json").write_text(json.dumps({"at": dt.datetime.now().isoformat(timespec="minutes"),
-                                                         "channel": cid, "name": name, "subs": subs}, ensure_ascii=False),
+                                                         "channel": cid, "name": name, "subs": st["subs"]}, ensure_ascii=False),
                                             encoding="utf-8")
-    out(True, f"вход выполнен: {name or cid}", channel=cid, name=name, subs=subs)
+    out(True, f"вход выполнен: {name or cid}", channel=cid, name=name, subs=st["subs"], videos=st["videos"])
 
 
 def cmd_cookies(ch: str, dst: str):
@@ -709,6 +839,8 @@ if __name__ == "__main__":
             cmd_login(ch, sys.argv[3] if len(sys.argv) > 3 else "")
         elif c == "check":
             cmd_check(ch)
+        elif c == "stats":
+            cmd_stats(ch)
         elif c == "cookies" and len(sys.argv) >= 4:
             cmd_cookies(ch, sys.argv[3])
         elif c == "edit" and len(sys.argv) >= 4:

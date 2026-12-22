@@ -239,7 +239,7 @@ async function quick(ws, id, a, b) { b.disabled = true; const r = await act(ws, 
 const vid = x => `<button class="vid" onclick="${open_(x)}"><div class="pic ${wideX(x) ? "wd" : ""}" style="${cover(x)}">${x.cv ? "" : esc(shopOf(x.ws).emoji)}<span class="pl">▶</span></div><div class="t cl" style="font-size:14.5px;margin-top:7px">${esc(x.title || "Ролик")}</div><div class="m" style="font-size:13px">${esc(shopOf(x.ws).name)}</div></button>`;
 // ---------- каналы-нарезчики: Рехаб, СМЕХОТЕРАПИЯ и другие
 const num = n => n == null ? "—" : n >= 1e6 ? (n / 1e6).toFixed(1).replace(".0", "").replace(".", ",") + " млн" : n >= 1e4 ? Math.round(n / 1e3) + " тыс." : String(n).replace(/\B(?=(\d{3})+$)/g, " ");
-const NIC = { tiktok: "🎵", youtube: "▶️", instagram: "📸" }, NWHY = { wait: "собираю данные…", err: "пока не получил данные, повторю сам", none: "роликов пока нет" };
+const NIC = { tiktok: "🎵", youtube: "▶️", instagram: "📸" }, NWHY = { wait: "собираю данные…", err: "пока не получил данные, повторю сам", login: "нужен вход заново", none: "роликов пока нет" };
 const stat = c => c && c.nets && c.nets.length ? `<div class="cst">${c.nets.some(n => !n.st) ? "<i></i><em>подписчики</em><em>последний ролик</em>" : ""}${c.nets.map(n => `<span>${NIC[n.net] || ""} ${esc(n.name)}</span>${
   n.st ? `<u>${esc(NWHY[n.st] || "")}</u>` : `<b>${num(n.followers)}</b><b>${n.last != null ? num(n.last) + " <small>просм.</small>" : "—"}</b>`}`).join("")}</div>` : "";
 const curl = (x, more) => `/ma?a=${encodeURIComponent(x.a)}&f=${encodeURIComponent(x.name)}&t=${MT}&v=${Math.round(x.ts)}${more || ""}`;

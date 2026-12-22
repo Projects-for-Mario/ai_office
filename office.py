@@ -4233,6 +4233,11 @@ def youtube_login(aid: str, url: str = ""):
         except Exception as e:
             res = {"ok": False, "msg": str(e)[:200]}
     YT_STATE["login"][aid] = ("✅ " if res["ok"] else "⚠️ ") + soc_human(res["msg"])
+    if res["ok"]:
+        try:
+            chan_stats.put_studio(aid, res)
+        except Exception as e:
+            log(f"статистика YouTube после входа: {str(e)[:120]}")
     soc_first_login("youtube", aid, was, bool(res["ok"]))
     YT_STATE["fails"][aid] = 0
     YT_STATE["pause_until"][aid] = 0

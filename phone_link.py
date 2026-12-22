@@ -141,12 +141,17 @@ def _sig(b: dict) -> str:
     return re.sub(r"[^\w.x|-]", "", str(b.get("sig") or ""))[:60]
 
 
+OLD = "old"
+
+
 def phones(devs: list[dict]) -> list[dict]:
     """Телефоны для списка на ПК. У одного телефона бывает несколько входов: браузер, окно Telegram, значок на экране «Домой»."""
     out: dict[str, dict] = {}
+    many = sum("host" not in d for d in devs) > 1
     for d in devs:
-        k = d.get("phone") or d["id"]
-        x = out.setdefault(k, {"id": k, "name": d["name"], "created": d["created"], "last": "", "n": 0, "now": False})
+        old = many and "host" not in d           # входы сделаны до 1.1.10 и с тех пор не открывались: чьи они, уже не узнать
+        k = OLD if old else d.get("phone") or d["id"]
+        x = out.setdefault(k, {"id": k, "name": "Прежние входы" if old else d["name"], "old": old, "created": d["created"], "last": "", "n": 0, "now": False})
         x["n"] += 1
         x["now"] = x["now"] or time.time() - SEEN.get(d["id"], 0) < 90
         x["last"], x["created"] = max(x["last"], d.get("last") or ""), min(x["created"], d["created"])
@@ -1027,7 +1032,7 @@ def revoke(did: str, one: bool = False) -> bool:
     with LOCK:
         c = conf()
         n = len(c["devices"])
-        c["devices"] = [d for d in c["devices"] if d["id"] != did and (one or d.get("phone") != did)]
+        c["devices"] = [d for d in c["devices"] if d["id"] != did and (one or d.get("phone") != did) and (did != OLD or "host" in d)]
         c["links"] = {}                          # иначе отключённый телефон вошёл бы снова по старой ссылке
         save(c)
         return len(c["devices"]) < n

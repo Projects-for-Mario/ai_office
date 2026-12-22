@@ -26,6 +26,7 @@
     let first = "";
     if (!CY.test(t)) return t;
     if (exact.has(t)) return exact.get(t);
+    const mark = /^([^\p{L}\d«(]+)([\s\S]+)$/u.exec(t); if (mark && exact.has(mark[2])) return mark[1] + exact.get(mark[2]);      // «• пункт списка» целиком есть в словаре
     if (t.length < 1200) {
       const seen = new Set(), list = [];
       for (const w of t.toLowerCase().match(W) || []) if (!seen.has(w)) { seen.add(w); const l = byWord.get(w); if (l) list.push(...l); }

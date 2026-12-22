@@ -448,7 +448,7 @@ function dragify(card, box){
   });
 }
 /* Статистика канала: по каждой подключённой соцсети своя строка — подписчики, последний ролик, столбики последних роликов */
-const short = n => n == null ? "—" : n >= 1e6 ? (n / 1e6).toFixed(1).replace(".0", "") + " млн" : n >= 1e4 ? Math.round(n / 1e3) + " тыс." : String(n).replace(/\B(?=(\d{3})+$)/g, " ");
+const short = n => n == null ? "—" : n >= 1e6 ? (n / 1e6).toFixed(1).replace(".0", "").replace(".", ",") + " млн" : n >= 1e4 ? Math.round(n / 1e3) + " тыс." : String(n).replace(/\B(?=(\d{3})+$)/g, " ");
 const NET_IC = {tiktok:"🎵", youtube:"▶️", instagram:"📸"};
 const netWhy = n => ({wait: "собираю данные…", err: "пока не получил данные, повторю сам", none: "роликов пока нет"})[n.st] || "";
 function netBars(b){
@@ -575,7 +575,7 @@ function remDraw(){
   ${remPair ? `<div class="rpair"><div class="qr">${remPair.svg}</div><div><b>Наведи камеру телефона на код</b><span>Откроется страница офиса — телефон привяжется сам. Код действует 10 минут и только один раз.</span>
      <span>Не сканируется? Открой на телефоне <a href="#" onclick="navigator.clipboard.writeText(remPair.link).then(()=>toastAI('Ссылка скопирована'));return false">ссылку (скопировать)</a> или введи код:</span><div class="rcode">${esc(remPair.code)}</div>
      <span>📌 Чтобы офис был как приложение: iPhone — «Поделиться» → «На экран „Домой“», Android — меню ⋮ → «Добавить на главный экран».</span></div></div>` : ""}
-  ${dev.map(d => `<div class="orow"><div><b>📱 ${esc(d.name || "Телефон")}</b><span>${esc(d.now ? "сейчас на связи" : remAgo(d.last))}${d.n > 1 ? " · входов с него: " + d.n : ""}</span></div><button class="btn" onclick="remDel('${esc(d.id)}')">Отключить</button></div>`).join("") || '<div class="muted" style="margin:10px 0">Телефонов пока нет.</div>'}
+  ${dev.map(d => `<div class="orow"><div><b>📱 ${esc(d.name || "Телефон")}</b><span>${esc(d.now ? "сейчас на связи" : remAgo(d.last))}${d.old ? " · по старым ссылкам: " + d.n : d.n > 1 ? " · входов с него: " + d.n : ""}</span></div><button class="btn" onclick="remDel('${esc(d.id)}')">Отключить</button></div>`).join("") || '<div class="muted" style="margin:10px 0">Телефонов пока нет.</div>'}
   ${r.live && !r.stable && dev.length ? '<div class="muted" style="margin:10px 0;font-size:13px">После перезагрузки ПК адрес для телефона меняется. Новая ссылка придёт в Telegram, если он подключён к офису: открой её, и телефон войдёт сам.</div>' : ""}
   <div class="orow"><div><b>Не усыплять ПК</b><span>пока доступ включён, компьютер не уходит в сон — иначе с телефона его не достать (экран гаснет как обычно)</span></div>${swt(r.awake, "remSet('awake',this.checked)")}</div>
   <div class="orow"><div><b>Доступ по домашнему Wi-Fi</b><span>запасной путь, когда нет интернета; Windows может спросить разрешение сети</span></div>${swt(r.lan, "remSet('lan',this.checked)")}</div>` : ""}`;

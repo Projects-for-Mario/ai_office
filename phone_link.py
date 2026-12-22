@@ -270,6 +270,45 @@ def channel_do(b: dict) -> dict:
     return {"msg": str(msg)}
 
 
+# ---- сам офис: версия, обновление, перезапуск
+BOOT = int(time.time())                          # меняется при каждом запуске — телефон видит, что офис поднялся заново
+
+
+def view_office() -> dict:
+    D = O["office_dist"]
+    i, up = D.info(), D.STATE["update"] or {}
+    return {"boot": BOOT, "version": i["version"].get("display", ""), "self": i["self"], "auto": i["auto"], "busy": i["busy"],
+            "update": D.ver_str(up["version"]) if up.get("version") else "", "notes": str(up.get("notes") or "")[:400],
+            "msg": str(i["msg"] or "")[:300], "pending": bool(O["RELOAD"].get("pending"))}
+
+
+def office_do(b: dict) -> dict:
+    act, D = b.get("action"), O["office_dist"]
+    if act == "restart":
+        if O["TT_LOCK"].locked() and not b.get("force"):      # перезапуск оборвал бы публикацию на середине
+            return {"ask": "Сейчас идёт работа с соцсетью: загрузка ролика или вход. Перезапуск её оборвёт."}
+        log("перезапуск офиса с телефона")
+        threading.Timer(1.0, O["respawn"]).start()            # сначала ответ телефону, потом перезапуск
+        return {"ok": True, "boot": BOOT}
+    if act not in ("check", "update"):
+        return {"msg": "С телефона это недоступно — открой офис на ПК"}
+    if D.cfg().get("UPDATE_SOURCE") == "self":
+        return {"msg": "Этот офис сам раздаёт обновления — ему обновляться неоткуда"}
+    if D.STATE["busy"]:
+        return {"ok": True, "msg": "Обновление уже ставится"}
+    if act == "update" and D.STATE["update"]:
+        O["bg"](D.apply)
+        return {"ok": True, "msg": "Ставлю обновление"}
+    r = D.check(force=True)                                   # при автообновлении проверка сама запускает установку
+    if not r.get("ok"):
+        return {"msg": str(r.get("msg") or "Не получилось проверить")[:200]}
+    if not r.get("update"):
+        return {"ok": True, "msg": "Стоит последняя версия"}
+    if act == "update" and D.cfg().get("UPDATE_AUTO", "1") != "1":
+        O["bg"](D.apply)
+    return {"ok": True, "msg": "Нашлась новая версия" + (" — ставлю" if act == "update" or D.cfg().get("UPDATE_AUTO", "1") == "1" else "")}
+
+
 def view_shop(ws: str) -> dict:
     W = O["studio_ws"]
     w = W.ws_get(ws)
@@ -310,6 +349,10 @@ def call(op: str, b: dict) -> dict:
         return view_item(str(b.get("ws", "")), str(b.get("id", "")))
     if op == "channel":
         return view_channel(str(b.get("a", "")))
+    if op == "office":
+        return view_office()
+    if op == "office_do":
+        return office_do(b)
     if op == "channel_do":
         return channel_do(b)
     if op == "ai":
@@ -767,7 +810,8 @@ def _loop():
 
 def start(ns: dict):
     O.update({k: ns[k] for k in ("log", "studio_ws", "ws_post", "AI", "office_dist", "office_license", "license_ok", "notify_call", "net_online", "NET", "load_agents", "agent_pids",
-                                 "videos_all", "prepared_file", "video_thumb", "start_agent", "stop_agent", "caption_save", "publish_now", "chan_of")})
+                                 "videos_all", "prepared_file", "video_thumb", "start_agent", "stop_agent", "caption_save", "publish_now", "chan_of",
+                                 "respawn", "bg", "RELOAD", "TT_LOCK")})
     if ST["started"]:
         return
     ST.update(started=True, ses=secrets.token_hex(16))

@@ -165,7 +165,7 @@ async function draw(first) {
   if (first && !(HOME && ROOT.includes(p))) put('<div class="empty">Загружаю…</div>', true);
   if (ROOT.includes(p) || p === "make") {
     if (first && HOME) PAGE[p](first);
-    if (!first || !HOME || p !== "make") { const h = await api("home", {}, !first); if (!h || !h.shops || key !== JSON.stringify(CUR)) return; const had = HOME; HOME = h; badge(); if (["new", "more", "make"].includes(p)) { if (!had) PAGE[p](true); } else PAGE[p](!had); }
+    if (!first || !HOME || p !== "make") { const h = await api("home", {}, !first); if (!h || !h.shops || key !== JSON.stringify(CUR)) return; const had = HOME; if (had && had.version !== h.version && p !== "new" && p !== "make" && !busy()) return location.reload(); HOME = h; badge(); if (["new", "more", "make"].includes(p)) { if (!had) PAGE[p](true); } else PAGE[p](!had); }
   } else {
     if (!first && busy()) return;
     const d = await api(p, { ws: CUR.ws, id: CUR.id, a: CUR.a }, !first); if (!d || key !== JSON.stringify(CUR)) return;
@@ -211,6 +211,24 @@ function clipOpen(k) {
     ${x.queue ? `<label class="f">Подпись</label><textarea id="ccap" style="min-height:120px">${esc(x.caption)}</textarea><div class="two" style="margin-top:10px"><button class="btn" onclick="chDo('caption',$('#ccap').value)">Сохранить подпись</button><button class="btn p" onclick="ask('Опубликовать сейчас?','Канал выложит этот ролик в Instagram в ближайшую минуту.','Опубликовать',()=>chDo('publish'))">Опубликовать</button></div>` : x.caption ? `<p class="m" style="white-space:pre-wrap">${esc(x.caption)}</p>` : ""}<button class="btn w" style="margin-top:10px" onclick="shut()">Закрыть</button>`);
 }
 async function chDo(action, text) { const x = CLIPS.on, a = x ? x.a : CUR.a; const r = await api("channel_do", { a, action, name: x ? x.name : "", text: text || "" }); if (!r) return; shut(); toast(r.msg); draw(false); }
+// ---------- офис на ПК: версия, обновление, перезапуск
+let OFC = null, OFW = null, OFT;                 // OFW — ждём, пока офис поднимется заново
+function offDraw() {
+  const e = $("#ofc"), o = OFC; if (!e || !o) return;
+  const wait = OFW ? "🔄 Офис перезапускается — обычно до минуты. Страница оживёт сама." : o.busy ? "⬇️ Ставлю обновление…" : o.pending ? "Обновление скачано. Офис перезапустится, когда закончит текущую работу, самое позднее минут через 20. Или нажми «Перезапустить» сейчас." : "";
+  e.innerHTML = `<div class="t">Версия ${esc(o.version || "—")}</div><div class="m">${o.self ? "Этот офис сам раздаёт обновления другим." : o.update ? `🔔 Есть новая версия ${esc(o.update)}. ${esc(o.notes)}` : o.auto ? "Новые версии ставятся сами в течение 10 минут." : "Обновления ставятся по кнопке."}</div>
+    ${wait ? `<p style="margin:10px 0 0">${wait}</p>` : o.msg && o.msg.startsWith("⚠️") ? `<p style="color:var(--bad);margin:10px 0 0;overflow-wrap:anywhere">${esc(o.msg)}</p>` : ""}
+    <div class="${o.self ? "" : "two"}" style="margin-top:12px">${o.self ? "" : `<button class="btn ${o.update ? "p" : ""}" ${OFW || o.busy || o.pending ? "disabled" : ""} onclick="offUp(this)">${o.update ? "Обновить" : "Проверить обновления"}</button>`}<button class="btn ${o.self ? "w" : ""}" ${OFW || o.busy ? "disabled" : ""} onclick="ask('Перезапустить офис?','Офис на ПК закроется и сам откроется снова, обычно до минуты. Цеха и каналы продолжат работу.','Перезапустить',()=>offRe())">Перезапустить</button></div>`;
+}
+async function offLoad() {
+  clearTimeout(OFT); if (!$("#ofc")) return;
+  const o = await api("office", {}, true); if (!$("#ofc")) return;
+  if (o && o.boot) { if (OFW && o.boot !== OFW.boot) { OFW = null; toast("✅ Офис перезапущен"); } OFC = o; }
+  if (OFW && Date.now() - OFW.at > 180000) { OFW = null; toast("Офис долго не отвечает — загляни на ПК"); }
+  offDraw(); clearTimeout(OFT); OFT = setTimeout(offLoad, OFW || (OFC && (OFC.busy || OFC.pending)) ? 3000 : 20000);
+}
+async function offUp(b) { b.disabled = true; const r = await api("office_do", { action: OFC.update ? "update" : "check" }); if (r) toast(r.msg); offLoad(); }
+async function offRe(force) { const r = await api("office_do", { action: "restart", force: !!force }); if (!r) return; if (r.ask) return ask("Всё равно перезапустить?", r.ask, "Перезапустить", () => offRe(true), "bad"); if (!r.ok) return toast(r.msg); OFW = { boot: r.boot, at: Date.now() }; offDraw(); clearTimeout(OFT); OFT = setTimeout(offLoad, 4000); }
 const PAGE = {
   channel(f, d) {
     const s = d.shop; $("#ti").textContent = s.name;
@@ -234,9 +252,10 @@ const PAGE = {
   ready(f) { const c = HOME.clips || []; put(HOME.ready.length + c.length ? `${HOME.ready.length ? `<div class="grid">${HOME.ready.map(vid).join("")}</div>` : ""}${c.length ? `<h2>Каналы — ждут публикации</h2><div class="grid">${c.map(clip).join("")}</div>` : ""}` : '<div class="empty">Готовых роликов пока нет</div>', f); },
   more(f) {
     put(`<div class="card"><button class="sw" onclick="homeScreen()">📲 <span>Значок на экран «Домой»</span></button><button class="sw" onclick="go('make')">🏭 <span>Новый цех по описанию</span></button><button class="sw" onclick="showAi()">🧠 <span>Какие ИИ подключены</span></button></div>
+    <h2>Офис на ПК</h2><div class="card" id="ofc"><div class="m">Загружаю…</div></div>
     <h2>Цвет</h2><div class="chips">${[["", "Фиолетовый"], ["red", "Красный"], ["ocean", "Синий"], ["emerald", "Зелёный"], ["graphite", "Графит"], ["yb_aqua", "Жёлто-синий, бирюза"], ["yb_coral", "Жёлто-синий, коралл"], ["yk_orange", "Жёлто-чёрный, оранжевый"], ["yk_cyan", "Жёлто-чёрный, голубой"]].map(([k, n]) => `<button class="chip ${theme() === k ? "on" : ""}" onclick="setTheme('${k}')">${n}</button>`).join("")}</div>
     <h2>Этот телефон</h2><div class="card"><div class="m">Подключён к ПК «${esc(HOME.pc)}», офис ${esc(HOME.version)}. Входы в соцсети, ключи ИИ и установка программ — только на самом ПК.</div>
-    <button class="btn bad w" style="margin-top:12px" onclick="ask('Отвязать телефон?','Чтобы зайти снова, понадобится новый код с экрана ПК.','Отвязать',async()=>{await api('unpair');saveTok('');gate(true,'Телефон отвязан')},'bad')">Отвязать этот телефон</button></div>`, f);
+    <button class="btn bad w" style="margin-top:12px" onclick="ask('Отвязать телефон?','Чтобы зайти снова, понадобится новый код с экрана ПК.','Отвязать',async()=>{await api('unpair');saveTok('');gate(true,'Телефон отвязан')},'bad')">Отвязать этот телефон</button></div>`, f); offLoad();
   },
   new(f) {
     if (!f) return; const id = CUR.ws || (HOME.shops[0] || {}).id; if (!id) return put('<div class="empty">Сначала создай цех<br><button class="btn p" style="margin-top:12px" onclick="go(\'make\')">＋ Новый цех</button></div>', true);

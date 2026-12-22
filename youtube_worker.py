@@ -117,20 +117,54 @@ def studio_channel(page) -> str:
     return ""
 
 
+def _stage(ch: str, name: str):
+    try:
+        (chan_dir(ch) / "stage.txt").write_text(name, encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _profile_busy(prof: Path) -> bool:
+    """Профиль держит открытый Chrome (Windows не даёт удалить его файл-замок)."""
+    try:
+        (prof / "lockfile").unlink()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return True
+    return False
+
+
 def cmd_login(ch: str, url: str = ""):
     """Обычное окно Chrome (не автоматизированное — Google иначе не пускает) с профилем канала.
     Владелец входит в Google, открывает YouTube Studio своего канала и закрывает окно."""
     exe, _ = browser_exe()
     if not exe:
-        out(False, "не нашёл Chrome или Edge")
+        out(False, "не нашёл Google Chrome или Edge — установи Chrome (google.com/chrome) и нажми ещё раз")
+    import tiktok_worker as W
     prof = chan_dir(ch) / "profile"
-    p = subprocess.Popen([exe, f"--user-data-dir={prof}", "--no-first-run", "--new-window",
-                          url or "https://studio.youtube.com/"])
-    t0 = time.time()
-    while p.poll() is None and time.time() - t0 < 1500:
+    _stage(ch, "wait")
+    before = W._browser_windows()
+    W.raise_new_window(before)
+    p = subprocess.Popen([exe, f"--user-data-dir={prof}", "--no-first-run", "--no-default-browser-check", "--disable-background-mode",
+                          "--new-window", url or "https://studio.youtube.com/"])
+    t0, seen, gone = time.time(), False, 0.0
+    while time.time() - t0 < 1500:
         time.sleep(2)
-    if p.poll() is None:
+        if p.poll() is not None and not _profile_busy(prof):
+            break
+        if os.name == "nt" and p.poll() is None:      # окно закрыли, а Chrome остался в фоне — дальше ждать нечего
+            mine = [h for h, pid in W._browser_windows().items() if pid == p.pid]
+            seen = seen or bool(mine)
+            gone = 0.0 if mine or not seen else gone or time.time()
+            if gone and time.time() - gone > 6:
+                p.terminate()
+                break
+    else:
         out(False, "окно входа открыто дольше 25 минут — закрой его и нажми «Войти» ещё раз")
+    if time.time() - t0 < 5 and p.returncode not in (0, None):
+        out(False, f"браузер не запустился (код {p.returncode}) — перезагрузи ПК или переустанови Chrome")
+    _stage(ch, "check")
     time.sleep(3)
     cmd_check(ch)
 
@@ -163,7 +197,7 @@ def cmd_check(ch: str):
     finally:
         close_ctx(pw, ctx)
     if not cid:
-        out(False, "вход в YouTube не выполнен (или у аккаунта нет канала)")
+        out(False, "вход не найден: войди в Google, дождись страницы YouTube Studio и только потом закрой окно (у аккаунта должен быть канал)")
     (chan_dir(ch) / "login.json").write_text(json.dumps({"at": dt.datetime.now().isoformat(timespec="minutes"),
                                                          "channel": cid, "name": name, "subs": subs}, ensure_ascii=False),
                                             encoding="utf-8")

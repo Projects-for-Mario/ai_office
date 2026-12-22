@@ -50,9 +50,55 @@ def browser_name() -> str:
     return "edge"
 
 
+def _browser_windows() -> dict:
+    """Видимые окна Chrome/Edge: {окно: id процесса} (только Windows)."""
+    if os.name != "nt":
+        return {}
+    import ctypes
+    from ctypes import wintypes
+    u, res = ctypes.windll.user32, {}
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(h, _):
+        name = ctypes.create_unicode_buffer(64)
+        u.GetClassNameW(h, name, 64)
+        if name.value.startswith("Chrome_WidgetWin") and u.IsWindowVisible(h) and u.GetWindowTextLengthW(h):
+            pid = wintypes.DWORD()
+            u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+            res[int(h)] = pid.value
+        return True
+    u.EnumWindows(each, 0)
+    return res
+
+
+def raise_new_window(before: dict, secs: int = 25):
+    """Окно входа — поверх развёрнутого окна офиса: иначе Windows открывает его сзади, и кажется, что ничего не произошло."""
+    if os.name != "nt":
+        return
+
+    def go():
+        import ctypes
+        from ctypes import wintypes
+        u, t0, done = ctypes.windll.user32, time.time(), set()
+        u.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+        while time.time() - t0 < secs:
+            for h in _browser_windows():
+                if h in before or h in done:
+                    continue
+                done.add(h)
+                u.ShowWindow(h, 5)
+                for top in (-1, -2):              # поверх всех и сразу обратно — окно остаётся впереди, но не «прилипает»
+                    u.SetWindowPos(h, wintypes.HWND(top), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
+                u.SetForegroundWindow(h)
+            time.sleep(0.5)
+    import threading
+    threading.Thread(target=go, daemon=True).start()
+
+
 def open_login_browser(ch: str):
     """Обычное окно Chrome/Edge со своим профилем для канала — в нём владелец сам входит в TikTok."""
     from playwright.sync_api import sync_playwright
+    raise_new_window(_browser_windows())
     pw = sync_playwright().start()
     kw = dict(channel="chrome" if browser_name() == "chrome" else "msedge", headless=False,
               args=[], locale="ru-RU", no_viewport=True)

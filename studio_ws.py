@@ -2534,16 +2534,16 @@ def publish_item(w: dict, it: dict):
             if p.get("instagram") and not (pub.get(f"instagram:{n}") or {}).get("ok"):
                 own = p.get("instagram_agent") == "self"            # свой аккаунт цеха (вход в настройках цеха)
                 ag = next((a for a in _agents() if a.get("id") == p.get("instagram_agent")), None)
-                if own:                                              # python с instagrapi берём у любого агента
-                    ag = next((a for a in _agents() if (Path(a["folder"]) / "venv").exists()), None)
                 fld = Path(ag["folder"]) if ag else None
-                py = fld / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python") if fld else None
+                py = O["ig_python"]() if own or fld else None
                 sess = (ws_dir(w["id"]) / "instagram_session.json") if own else (fld / "data" / "instagram_session.json" if fld else None)
                 sid = O["ws_ig_sessionid"](w["id"]) if own else ""
                 if own and not sid and not sess.exists():
-                    r = {"ok": False, "msg": "нет входа в Instagram цеха: настройки цеха → «🔑 Войти в Instagram»"}
-                elif not ag or not py or not py.exists() or not (sess.exists() or sid):
-                    r = {"ok": False, "msg": "не выбран аккаунт Instagram: в настройках цеха выбери агента, у которого уже есть вход в Instagram"}
+                    r = {"ok": False, "msg": "нет входа в Instagram цеха: настройки цеха → «Куда публиковать» → Instagram → «Подключить»"}
+                elif not own and (not ag or not sess.exists()):
+                    r = {"ok": False, "msg": "не выбран аккаунт Instagram: настройки цеха → «Куда публиковать» → Instagram → «Подключить»"}
+                elif not py:
+                    r = {"ok": False, "msg": "модуль Instagram не скачался — проверь интернет, офис повторит сам"}
                 else:
                     cf = jd / f"ig_caption_{n}.txt"
                     cf.write_text(meta["caption"], encoding="utf-8")

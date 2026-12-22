@@ -116,6 +116,9 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite'];var c=
   .drop.on { border-color:var(--accent2); background:#6c5ce71a; }
   .tpl { text-align:left; }
   .tpl.sel { border-color:var(--accent2); box-shadow:0 0 0 2px var(--accent2) inset; }
+  .soc { display:flex; align-items:center; gap:12px; margin-top:8px; padding:10px 12px; border:1px solid var(--line); border-radius:12px; background:var(--card2); }
+  .soc .em { font-size:20px; width:26px; text-align:center; flex:none; } .soc .t { flex:1; min-width:0; } .soc .t b { display:block; } .soc .t span { display:block; font-size:13px; color:var(--muted); overflow-wrap:anywhere; }
+  .soc .btn { flex:none; } .soc.ok { border-color:color-mix(in srgb, var(--ok, #2ecc71) 55%, transparent); } .soc.bad { border-color:color-mix(in srgb, var(--bad, #ff6b6b) 60%, transparent); } .soc.busy { border-color:var(--accent); }
   .toast { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); background:var(--card2); color:#fff; padding:11px 18px; border-radius:11px; z-index:50; display:none; max-width:90vw; box-shadow:0 10px 30px #0008; }
   .tool { display:flex; gap:10px; align-items:flex-start; } .tool .em { font-size:22px; }
   .tst { overflow-wrap:anywhere; font-size:12.5px; margin:2px 0 4px; } .tool > div { min-width:0; flex:1; } .tool b { overflow-wrap:anywhere; } .bad-dot { color:#e5484d; font-weight:800; } .work-dot { color:var(--accent); font-weight:800; } .ok-dot { color:var(--ok); font-weight:800; } .no-dot { color:var(--warn); font-weight:800; }
@@ -420,7 +423,7 @@ async function viewWs(id){
   const flowF = f == null ? flow : flow.filter(x => x.stage === f);
   const attnF = f == null ? attn : attn.filter(x => x.stage === f);
   const fixB = x => { const c = (x.comments || []).filter(c => FXS[c.state] && c.state !== 'done').pop(); return c ? `<div style="color:${FXS[c.state][2]};font-size:12px;margin-top:3px">${FXS[c.state][0]} замечание: ${FXS[c.state][1]}</div>` : ''; };
-  const why = x => x.status === 'needs_login' ? `🔑 ${esc(x.error || 'нужен вход в соцсеть')} — войди в «Настройки и соцсети» и нажми «Опубликовать сейчас»` : x.status === 'failed' ? friendlyErr(x.error) : x.status === 'owner' ? `✋ Твой шаг: ${esc(stg(x).name)}` : `👀 Проверь результат этапа «${esc(stg(x).name)}»`;
+  const why = x => x.status === 'needs_login' ? `🔑 ${esc(x.error || 'нужен вход в соцсеть')} — подключи в «⚙ Настройки → Куда публиковать», ролик выйдет сам` : x.status === 'failed' ? friendlyErr(x.error) : x.status === 'owner' ? `✋ Твой шаг: ${esc(stg(x).name)}` : `👀 Проверь результат этапа «${esc(stg(x).name)}»`;
   const stTxt = x => {
     if (x.status === 'working') return `⚙️ ${esc(stg(x).who || 'сотрудник')} работает · ${ago(x.updated)}`;
     if (x.status === 'queued' && x.retry_at) return friendlyErr(x.error || 'ИИ упёрся в лимит');
@@ -443,7 +446,7 @@ async function viewWs(id){
       <div class="kpi"><b>${flow.filter(x => x.status !== 'working').length}</b><span>в очереди</span></div>
       <div class="kpi ok"><b>${done.length}</b><span>готово</span></div>
     </div>
-    <div id="newBox"></div>
+    <div id="socWarn"></div><div id="newBox"></div>
     <div id="ideasBox">${hasIdeas(w) ? IDEAS_HTML[id] || '' : ''}</div><div id="heroBox">${HERO_HTML[id] || ''}</div>
     ${(inp.watch || (w.watch && w.watch.length)) ? `<details class="card" style="margin:8px 0" ${(w.watch && w.watch.length) ? 'open' : ''}>
       <summary style="cursor:pointer"><b>👀 Отслеживаемые каналы YouTube</b> — новый выпуск цех сам нарежет и опубликует</summary>
@@ -476,6 +479,7 @@ async function viewWs(id){
       : '<div class="empty">Готовых роликов пока нет.</div>'}`;
   const V = $('#view');                     // ничего не поменялось — не перерисовываем страницу (раньше всё мигало раз в 10 с)
   if (V.dataset.v !== 'ws/' + id || V._html !== VH) { V.innerHTML = VH; V._html = VH; V.dataset.v = 'ws/' + id; }
+  socWarn(w);
   ideasBox(id);
   clearInterval(timer); timer = setInterval(() => { if (location.hash === '#ws/' + id && !document.querySelector('.modal.open') && !$('#newBox').innerHTML && !ideasBusy()) viewWs(id); }, 10000);
 }
@@ -1189,9 +1193,9 @@ function wsForm(w, bible){
     <div class="row"><label style="margin:0"><input type="checkbox" id="f_tt"${p.tiktok ? ' checked' : ''}> TikTok</label>
       <label style="margin:0"><input type="checkbox" id="f_yt"${p.youtube ? ' checked' : ''}> YouTube</label>
       <label style="margin:0"><input type="checkbox" id="f_ig"${p.instagram ? ' checked' : ''}> Instagram Reels</label></div>
-    <div class="two"><div><label>Аккаунт Instagram (тот, где уже выполнен вход у агента)</label>
+    <div class="two"><div><label>Аккаунт Instagram</label>
       <select id="f_ig_agent"><option value="">— не выбран —</option><option value="self"${p.instagram_agent === 'self' ? ' selected' : ''}>📸 Свой аккаунт цеха (вход в настройках цеха)</option>${((S && S.agents) || []).filter(a => a.instagram).map(a => `<option value="${esc(a.id)}"${p.instagram_agent === a.id ? ' selected' : ''}>${esc(a.name)} · @${esc(a.instagram)}</option>`).join('')}</select></div>
-      <div class="muted" style="align-self:end">Вход в Instagram делает агент (его настройки → Instagram). Цех публикует через этот же аккаунт.</div></div>
+      <div class="muted" style="align-self:end">«Свой аккаунт цеха» подключается в карточке «Куда публиковать». Или выбери аккаунт канала, где вход уже выполнен.</div></div>
     <div class="two"><div><label>Время публикаций (через запятую)</label><input type="text" id="f_times" value="${esc((p.times || ['12:00', '19:00']).join(', '))}"></div>
       <div><label>Хэштеги всегда</label><input type="text" id="f_tags" value="${esc(p.hashtags || '')}"></div></div>
     ${(isCartoon(w)) ? styleForm(w) : ''}
@@ -1214,7 +1218,37 @@ function readForm(){
     hero: { on: $('#f_hero_on').checked, name: $('#f_hero_name').value, desc: $('#f_hero_desc').value, img: HERO_IMG || '' },
     stages: readStages(), bible: $('#f_bible').value, ai: aiRead('f_ai') };
 }
-async function login(ws, platform){ const r = await post('/api/ws/login', { ws, platform }); toast(r.msg); setTimeout(() => viewSettings(ws), 1500); }
+async function login(ws, platform){ const r = await post('/api/ws/login', { ws, platform }); toast(r.msg); socLoad(ws); }
+// публикация включена, а входа нет — говорим об этом сразу на странице цеха, а не после готового ролика
+let SOCW = {};
+async function socWarn(w){
+  const p = w.publish || {}, need = Object.keys(SOC_IC).filter(k => p[k] && !(k === 'instagram' && p.instagram_agent !== 'self' && p.instagram_agent));
+  if (!need.length) return;
+  const put = h => { const b = $('#socWarn'); if (b && CURWS === w.id) b.innerHTML = h; };
+  if (SOCW[w.id]) put(SOCW[w.id].h);
+  if (SOCW[w.id] && Date.now() - SOCW[w.id].t < 30000) return;
+  let d; try { d = await api('/api/social?id=' + encodeURIComponent(w.id)); } catch (e) { return; }
+  const no = d.nets.filter(n => need.includes(n.id) && !n.ok);
+  const h = no.length ? `<div class="soc bad" style="margin:0 0 12px"><span class="em">📤</span><div class="t"><b>${no.map(n => n.name).join(', ')}: нужно войти</b><span>Публикация включена, но аккаунт ещё не подключён — готовые ролики будут ждать.</span></div><button class="btn go" onclick="go('ws/${w.id}/settings')">Подключить</button></div>` : '';
+  SOCW[w.id] = { t: Date.now(), h }; put(h);
+}
+// ── Соцсети цеха: что подключено, что происходит сейчас, что делать ──
+const SOC_IC = { tiktok:'🎵', youtube:'▶️', instagram:'📸' };
+let SOC_T = null;
+function socBox(id){ setTimeout(() => socLoad(id), 0); return `<div id="socBox" data-id="${esc(id)}"><p class="muted">Проверяю подключения…</p></div>`; }
+async function socLoad(id){
+  clearTimeout(SOC_T);
+  const box = $('#socBox'); if (!box || box.dataset.id !== id) return;
+  let d; try { d = await api('/api/social?id=' + encodeURIComponent(id)); } catch (e) { SOC_T = setTimeout(() => socLoad(id), 5000); return; }
+  if (!$('#socBox')) return;
+  const html = (d.browser ? '' : `<div class="soc bad"><span class="em">🌐</span><div class="t"><b>Нужен браузер</b><span>На этом ПК нет Google Chrome. Через него ты входишь в соцсети, а офис публикует ролики.</span></div><a class="btn go" style="text-decoration:none" href="https://www.google.com/chrome/" target="_blank">⬇ Скачать Chrome</a></div>`)
+    + d.nets.map(n => `<div class="soc ${n.busy ? 'busy' : n.bad ? 'bad' : n.ok ? 'ok' : ''}"><span class="em">${SOC_IC[n.id]}</span>
+      <div class="t"><b>${n.name}</b><span>${esc(n.msg || 'не подключён')}</span></div>
+      <button class="btn ${n.ok || n.busy ? '' : 'go'}" ${n.busy ? 'disabled' : ''} onclick="login('${esc(id)}','${n.id}')">${n.busy ? '⏳ Идёт…' : n.bad ? '↻ Ещё раз' : n.ok ? 'Сменить аккаунт' : 'Подключить'}</button></div>`).join('')
+    + (d.module ? '' : '<p class="muted" style="margin:8px 0 0">При первом подключении офис сам поставит модуль соцсетей (1–5 минут) и сразу откроет окно входа. Больше ничего ставить не нужно.</p>');
+  if (box._h !== html) { box._h = html; box.innerHTML = html; }
+  SOC_T = setTimeout(() => socLoad(id), d.nets.some(n => n.busy) ? 1500 : 10000);
+}
 
 async function viewSettings(id){
   const d = await api('/api/ws/workshop?ws=' + id);
@@ -1230,12 +1264,9 @@ async function viewSettings(id){
         ${isCartoon(d.ws) ? `<button class="btn" onclick="go('ws/${id}/look')" title="Выбрать стиль рисовки мультиков">🎨 Стиль рисовки</button>` : ''}
         <button class="btn" onclick="const e=$('#f_ai_eng');if(e){e.scrollIntoView({block:'center'});e.focus();}" title="Какой ИИ (Claude, ChatGPT, Gemini, Qwen) и какая модель делают этапы этого цеха">🧠 ИИ цеха: ${esc(aiLabel(d.ws.ai) || 'как в офисе')}</button>
       </div></div>
-    <div class="card" style="margin-bottom:12px;border-color:var(--ok, #2ecc71)"><b>🔑 Вход в соцсети цеха</b>
-      <div class="muted">Войди в аккаунт, на который цех публикует ролики. Логин и пароль вводишь сам в открывшемся окне — офис их не видит.</div>
-      <div class="row" style="margin-top:8px"><button class="btn" onclick="login('${id}','tiktok')" title="${d.tt_ok ? 'Вход уже выполнен — нажми, только если нужно войти в другой аккаунт или сессия истекла' : ''}">${d.tt_ok ? '✅ TikTok подключён · перевойти' : '🔑 Войти в TikTok'}</button><button class="btn" onclick="login('${id}','youtube')" title="${d.yt_ok ? 'Вход уже выполнен — нажми, только если нужно войти в другой канал или сессия истекла' : ''}">${d.yt_ok ? '✅ YouTube подключён · перевойти' : '🔑 Войти в YouTube'}</button><button class="btn" onclick="login('${id}','instagram')" title="${d.ig_own ? 'Вход уже выполнен — нажми, только если нужно войти в другой аккаунт или сессия истекла' : ''}">${d.ig_own ? '✅ Instagram подключён · перевойти' : '🔑 Войти в Instagram'}</button></div>
-      <div class="muted" style="margin-top:8px;white-space:pre-wrap">TikTok: ${esc(d.tt || 'ещё не входил')}
-YouTube: ${esc(d.yt || 'ещё не входил')}
-Instagram: ${d.ig_own ? '✅ свой аккаунт цеха подключён' + (d.ws.publish && d.ws.publish.instagram && d.ws.publish.instagram_agent === 'self' ? ' — публикация включена' : ' — включи Instagram Reels и выбери «Свой аккаунт цеха» в блоке «Публикация»') : esc(d.ig || 'свой аккаунт ещё не подключён — нажми «Войти в Instagram» (или выбери аккаунт агента ниже)')}</div></div>
+    <div class="card" id="socCard" style="margin-bottom:12px"><b>📤 Куда публиковать</b>
+      <div class="muted">Нажми «Подключить» — откроется обычное окно браузера, войди в аккаунт сам. Пароль офис не видит. После входа цех сразу публикует туда одобренные ролики.</div>
+      ${socBox(id)}</div>
     <div class="card" style="margin-bottom:12px"><b style="font-size:16px">🔔 Уведомления в Telegram</b>
       <div class="muted" style="margin:4px 0 10px">Ролик ждёт твоей проверки — бот <b>@new_ai_officebot</b> пришлёт его название и этап с кнопками «✅ Одобрить» и «🔁 Переделать». Решаешь с телефона, не подходя к ПК.</div>
       <div id="tgState" style="font-size:15px;font-weight:700;margin-bottom:10px">⏳ Проверяю, подключён ли Telegram…</div>

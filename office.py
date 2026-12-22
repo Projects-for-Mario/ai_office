@@ -1842,29 +1842,143 @@ def tt_auto(a: dict) -> bool:
     return mode == "auto" and tt_ready() and tt_logged(a["id"])
 
 
-def tiktok_install():
+def tiktok_install() -> bool:
+    """Модуль соцсетей (вход и публикация через браузер): один на TikTok, YouTube и Instagram. Ставится сам при первом входе."""
     if TT_STATE["installing"]:
-        return
-    TT_STATE.update(installing=True, msg="создаю окружение для TikTok…")
+        return False
+    TT_STATE.update(installing=True, msg="⏳ Ставлю модуль соцсетей: готовлю Python…")
     TT_DIR.mkdir(exist_ok=True)
+    lg = TT_DIR / "install.log"
+    env = dict(os.environ, UV_PYTHON_INSTALL_DIR=str(BASE / "tts" / "python"), UV_CACHE_DIR=str(BASE / "tts" / "uv_cache"), PYTHONIOENCODING="utf-8")
+    kw = dict(stdin=subprocess.DEVNULL, creationflags=0x08000000 if IS_WIN else 0, env=env)
+    n = "uv.exe" if IS_WIN else "uv"
+    uv = next((p for p in [BASE / "runtime" / "uv" / n, *(BASE / "tts" / "uvpkg").rglob(n)] if p.is_file()), None) or shutil.which("uv")
     try:
-        with open(TT_DIR / "install.log", "w", encoding="utf-8") as lf:
-            if not tt_python().exists():
-                subprocess.run([str(office_python()), "-m", "venv", str(TT_DIR / "venv")], stdout=lf, stderr=lf,
-                               stdin=subprocess.DEVNULL, timeout=600, creationflags=0x08000000 if IS_WIN else 0, check=True)
-            TT_STATE["msg"] = "ставлю загрузчик (tiktok-uploader, selenium)…"
-            r = subprocess.run([str(tt_python()), "-m", "pip", "install", "--upgrade", "tiktok-uploader"], stdout=lf,
-                               stderr=lf, stdin=subprocess.DEVNULL, timeout=1500, creationflags=0x08000000 if IS_WIN else 0)
-        if r.returncode != 0:
-            raise RuntimeError(f"pip не смог поставить tiktok-uploader — смотри {BASE / 'tiktok' / 'install.log'}")
+        with open(lg, "w", encoding="utf-8") as lf:
+            def run(cmd, timeout):
+                lf.write("$ " + " ".join(map(str, cmd)) + "\n")
+                lf.flush()
+                try:
+                    return subprocess.run([str(c) for c in cmd], stdout=lf, stderr=lf, timeout=timeout, **kw).returncode == 0
+                except (OSError, subprocess.TimeoutExpired) as e:
+                    lf.write(f"{e}\n")
+                    return False
+
+            def works():
+                return tt_python().exists() and run([tt_python(), "-c", "import sys"], 60)
+            if not works():                      # два способа: на части ПК один из них даёт нерабочий Python
+                shutil.rmtree(TT_DIR / "venv", ignore_errors=True)
+                ok = run([office_python(), "-m", "venv", TT_DIR / "venv"], 600) and works()
+                if not ok and uv:
+                    shutil.rmtree(TT_DIR / "venv", ignore_errors=True)
+                    ok = run([uv, "venv", "--seed", "--python", "3.11", TT_DIR / "venv"], 900) and works()
+                if not ok:
+                    raise RuntimeError("не получилось подготовить Python для модуля")
+            TT_STATE["msg"] = "⏳ Ставлю модуль соцсетей: скачиваю (~100 МБ, 1–5 минут)…"
+            ok = run([tt_python(), "-m", "pip", "install", "--upgrade", "tiktok-uploader", "instagrapi", "pillow"], 1500)
+            if not ok and uv:
+                ok = run([uv, "pip", "install", "--python", tt_python(), "--upgrade", "tiktok-uploader", "instagrapi", "pillow"], 1500)
+            TT_STATE["msg"] = "⏳ Ставлю модуль соцсетей: проверяю…"
+            if not ok or not run([tt_python(), "-c", "import playwright.sync_api, tiktok_uploader"], 120):
+                raise RuntimeError("модуль не скачался — проверь интернет (или включи VPN) и нажми ещё раз")
         (TT_DIR / "installed.ok").write_text(dt.datetime.now().isoformat(timespec="minutes"), encoding="utf-8")
-        TT_STATE["msg"] = "✅ загрузчик TikTok установлен — теперь «Войти в TikTok»"
-        log("TikTok: загрузчик установлен")
+        TT_STATE["msg"] = "✅ модуль соцсетей установлен"
+        log("Соцсети: модуль установлен")
+        return True
     except Exception as e:
-        TT_STATE["msg"] = f"⚠️ не получилось: {str(e)[:200]}"
-        log(f"TikTok установка: {e}")
+        TT_STATE["msg"] = f"⚠️ Модуль соцсетей не поставился: {str(e)[:200]}. Подробности: {lg}"
+        log(f"Соцсети, установка модуля: {e}")
+        return False
     finally:
         TT_STATE["installing"] = False
+
+
+SOC_NAMES = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram"}
+SOC_BUSY: set[str] = set()                      # «платформа:id», для которых вход идёт прямо сейчас
+
+
+def browser_found() -> str:
+    """Chrome или Edge на этом ПК: в нём владелец входит в соцсети и через него офис публикует."""
+    if not IS_WIN:
+        return next((x for x in ("google-chrome", "chrome", "chromium") if shutil.which(x)), "")
+    roots = [os.environ.get(k) for k in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")]
+    for nm, rel in (("Chrome", r"Google\Chrome\Application\chrome.exe"), ("Edge", r"Microsoft\Edge\Application\msedge.exe")):
+        if any(r and (Path(r) / rel).is_file() for r in roots) or (nm == "Chrome" and shutil.which("chrome")):
+            return nm
+    return ""
+
+
+def soc_msg(platform: str, aid: str, msg: str):
+    if platform == "instagram":
+        IG_LOGIN_MSG[("ws:" + aid) if studio_ws.ws_get(aid) else aid] = msg
+    else:
+        (TT_STATE if platform == "tiktok" else YT_STATE)["login"][aid] = msg
+
+
+def soc_human(msg: str) -> str:
+    """Ответ браузера — человеческими словами, без простыни журналов."""
+    if re.search(r"has been closed|Target (page|closed)|existing browser session|launch_persistent_context", str(msg)):
+        return "браузер закрылся раньше времени. Закрой все окна входа, подожди 10 секунд и нажми «Ещё раз»"
+    if re.search(r"ERR_(INTERNET|NAME|CONNECTION|TIMED|PROXY)|Timeout \d+ms", str(msg)):
+        return "страница не открылась — проверь интернет (или VPN) и нажми «Ещё раз»"
+    return (str(msg).strip().splitlines() or ["не получилось"])[0][:260]
+
+
+def social_login(platform: str, aid: str, fn) -> str:
+    """Вход одной кнопкой: нет модуля — ставим сами и сразу открываем окно входа. Ход и причина отказа видны в карточке."""
+    key, name = f"{platform}:{aid}", SOC_NAMES[platform]
+    if key in SOC_BUSY:
+        return f"Вход в {name} уже идёт — смотри открытое окно браузера (оно могло оказаться за окном офиса)"
+    if not browser_found():
+        soc_msg(platform, aid, "⚠️ На этом ПК нет Google Chrome и Microsoft Edge. Установи Chrome (google.com/chrome) и нажми «Войти» ещё раз")
+        return "Нужен браузер Google Chrome — установи его и нажми ещё раз"
+    SOC_BUSY.add(key)
+    first = not tt_ready()
+    soc_msg(platform, aid, "⏳ Ставлю модуль соцсетей (один раз)…" if first else "⏳ Открываю окно браузера…")
+
+    def go():
+        try:
+            if first:
+                if not TT_STATE["installing"]:
+                    tiktok_install()
+                t0 = time.time()
+                while TT_STATE["installing"] and time.time() - t0 < 2700:   # уже ставит другой вход — ждём его
+                    time.sleep(1)
+                if not tt_ready():
+                    soc_msg(platform, aid, TT_STATE["msg"] if TT_STATE["msg"].startswith("⚠️") else "⚠️ Модуль соцсетей не поставился — нажми ещё раз")
+                    return
+            fn(aid)
+        except Exception as e:
+            soc_msg(platform, aid, f"⚠️ вход не получился: {str(e)[:200]}")
+            log(f"{name} вход ({aid}): {e}")
+        finally:
+            SOC_BUSY.discard(key)
+    bg(go)
+    return ("Сначала сам поставлю модуль соцсетей (1–5 минут), потом открою окно " + name + ". Ход видно в карточке"
+            if first else f"Открываю окно {name} — войди в аккаунт")
+
+
+def social_state(aid: str) -> dict:
+    """Карточка «Соцсети»: по каждой сети — подключена ли, что происходит сейчас и что делать."""
+    out, w_ = [], studio_ws.ws_get(aid)
+    for p, name in SOC_NAMES.items():
+        busy = f"{p}:{aid}" in SOC_BUSY
+        if p == "instagram":
+            ok = bool(w_ and ws_ig_sessionid(aid))
+            msg = IG_LOGIN_MSG.get("ws:" + aid, "") or ("✅ аккаунт подключён" if ok else "")
+        else:
+            ok, msg = login_status(p, aid)
+        if busy and TT_STATE["installing"]:
+            msg = TT_STATE["msg"]
+        elif busy and p == "youtube":
+            try:
+                if (YT_DIR / aid / "stage.txt").read_text(encoding="utf-8").strip() == "check":
+                    msg = "🔎 Окно закрыто — проверяю вход (до минуты)…"
+            except OSError:
+                pass
+        out.append({"id": p, "name": name, "ok": ok, "busy": busy, "msg": "" if msg == "ещё не входил" else msg,
+                    "bad": not busy and msg.startswith("⚠️")})
+    return {"nets": out, "module": tt_ready(), "browser": browser_found()}
 
 
 def tt_run(args: list[str], timeout: int, cover: str = "") -> dict:
@@ -1893,17 +2007,59 @@ def tt_run(args: list[str], timeout: int, cover: str = "") -> dict:
     return {"ok": False, "msg": ((r.stderr or r.stdout or "нет ответа").strip().splitlines() or ["?"])[-1][:300]}
 
 
+def soc_first_login(platform: str, aid: str, was: bool, ok: bool):
+    """Первый вход цеха в соцсеть — сразу включаем туда публикацию: иначе «подключено, но ничего не выходит».
+    Ролики, которые ждали только входа, публикуются сами."""
+    w_ = studio_ws.ws_get(aid)
+    if not ok or not w_:
+        return
+    if not was and not (w_.get("publish") or {}).get(platform):
+        studio_ws.ws_update(aid, {"publish": {platform: True}})
+    for it in studio_ws.items(aid):
+        if it.get("status") == "needs_login" and f"{platform}:" in str(it.get("error", "")):
+            it.update(status="pub_wait", pub_at=dt.datetime.now().isoformat(timespec="minutes"), tries=0, error="")
+            studio_ws.item_save(aid, it)
+
+
+IG_PY_LOCK = threading.Lock()
+
+
+def ig_python() -> Path | None:
+    """Python с instagrapi для публикации Reels: из модуля соцсетей; нет — доставляем туда (раньше брали только у агентов,
+    и у нового пользователя без агентов Instagram не работал вовсе)."""
+    with IG_PY_LOCK:
+        flags = 0x08000000 if IS_WIN else 0
+
+        def has(py):
+            try:
+                return py.exists() and subprocess.run([str(py), "-c", "import instagrapi"], capture_output=True, timeout=90, creationflags=flags).returncode == 0
+            except (OSError, subprocess.TimeoutExpired):
+                return False
+        for a in load_agents():
+            py = Path(a["folder"]) / "venv" / ("Scripts/python.exe" if IS_WIN else "bin/python")
+            if has(py):
+                return py
+        if not tt_ready() or has(tt_python()):
+            return tt_python() if tt_ready() else None
+        with open(TT_DIR / "install.log", "a", encoding="utf-8") as lf:
+            subprocess.run([str(tt_python()), "-m", "pip", "install", "instagrapi", "pillow"], stdout=lf, stderr=lf, stdin=subprocess.DEVNULL,
+                           timeout=900, creationflags=flags)
+        return tt_python() if has(tt_python()) else None
+
+
 def tiktok_login(aid: str):
     """Открывает окно браузера с TikTok — владелец сам вводит логин, пароль, код. Офис только сохраняет сессию."""
+    was = tt_logged(aid)
     if TT_LOCK.locked():
-        TT_STATE["login"][aid] = "⏳ жду, пока закончится загрузка роликов (браузер занят)…"
+        TT_STATE["login"][aid] = "⏳ браузер сейчас занят загрузкой или другим входом — открою окно сразу после…"
     with TT_LOCK:      # один профиль браузера — вход и загрузка не могут идти одновременно
-        TT_STATE["login"][aid] = "🔑 открыл окно TikTok — войди в аккаунт (до 15 минут)…"
+        TT_STATE["login"][aid] = "🔑 Окно TikTok открыто — войди в аккаунт, оно закроется само (до 15 минут). Не видно окна — оно за окном офиса"
         try:
             res = tt_run(["login", aid], 1000)
         except Exception as e:
             res = {"ok": False, "msg": str(e)[:200]}
-    TT_STATE["login"][aid] = ("✅ " if res["ok"] else "⚠️ ") + res["msg"]
+    TT_STATE["login"][aid] = ("✅ " if res["ok"] else "⚠️ ") + soc_human(res["msg"])
+    soc_first_login("tiktok", aid, was, bool(res["ok"]))
     TT_STATE["fails"][aid] = 0
     TT_STATE["pause_until"][aid] = 0
     log(f"TikTok вход ({aid}): {res['msg']}")
@@ -1914,7 +2070,7 @@ def ws_ig_login(wid: str):
     f = studio_ws.ws_dir(wid) / "ig_settings.txt"
     if not f.exists():
         f.write_text("IG_SESSIONID=\n", encoding="utf-8")
-    IG_LOGIN_MSG["ws:" + wid] = "🔑 открыл окно Instagram — войди в аккаунт мультиков сам (до 15 минут)…"
+    IG_LOGIN_MSG["ws:" + wid] = "🔑 Окно Instagram открыто — войди в аккаунт, оно закроется само (до 15 минут). Не видно окна — оно за окном офиса"
     with TT_LOCK:
         try:
             subprocess.run([str(tt_python()), str(BASE / "ig_login.py"), str(f), "ws_" + wid], cwd=str(BASE), timeout=1000,
@@ -1932,6 +2088,9 @@ def ws_ig_login(wid: str):
             studio_ws.ws_update(wid, {"publish": {"instagram": True, "instagram_agent": "self"}})
     IG_LOGIN_MSG["ws:" + wid] = "✅ вход в Instagram выполнен — цех публикует Reels в этот аккаунт" if sid else "⚠️ вход не выполнен — попробуй ещё раз"
     log(f"Instagram цеха {wid}: {'вход выполнен' if sid else 'вход не выполнен'}")
+    if sid:
+        soc_first_login("instagram", wid, True, True)
+        ig_python()                                    # заранее готовим публикацию, чтобы первый ролик не ждал
 
 
 def ws_ig_sessionid(wid: str) -> str:
@@ -4043,17 +4202,19 @@ def yt_run(args: list[str], timeout: int) -> dict:
 
 def youtube_login(aid: str, url: str = ""):
     """Обычное окно Chrome с профилем канала: владелец сам входит в Google и закрывает окно — офис проверяет вход."""
+    was = bool(yt_logged(aid))
     if TT_LOCK.locked():
-        YT_STATE["login"][aid] = "⏳ жду, пока закончится загрузка роликов (браузер занят)…"
+        YT_STATE["login"][aid] = "⏳ браузер сейчас занят загрузкой или другим входом — открою окно сразу после…"
     with TT_LOCK:
         YT_STATE["login"][aid] = ("📱 открыл окно Chrome с проверкой канала — подтверди по телефону и закрой окно (до 25 минут)…"
-                                  if url else "🔑 открыл окно Chrome — войди в Google, открой YouTube Studio нужного канала "
-                                  "и закрой окно (до 25 минут)…")
+                                  if url else "🔑 Окно открыто: 1) войди в Google, 2) дождись страницы YouTube Studio своего "
+                                  "канала, 3) закрой это окно — офис сам проверит вход. Не видно окна — оно за окном офиса")
         try:
             res = yt_run(["login", aid] + ([url] if url else []), 1700)
         except Exception as e:
             res = {"ok": False, "msg": str(e)[:200]}
-    YT_STATE["login"][aid] = ("✅ " if res["ok"] else "⚠️ ") + res["msg"]
+    YT_STATE["login"][aid] = ("✅ " if res["ok"] else "⚠️ ") + soc_human(res["msg"])
+    soc_first_login("youtube", aid, was, bool(res["ok"]))
     YT_STATE["fails"][aid] = 0
     YT_STATE["pause_until"][aid] = 0
     log(f"YouTube вход ({aid}): {res['msg']}")
@@ -5967,6 +6128,8 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             self._json(dict(office_dist.info(), migrate=mlog))
+        elif u.path == "/api/social":
+            self._json(social_state(q.get("id", [""])[0]))
         elif u.path == "/api/ws/design":
             self._json(studio_ws.design_status(q.get("job", [""])[0]))
         elif u.path == "/api/ws/workshop":
@@ -6307,9 +6470,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"msg": "Ставлю загрузчик TikTok (~100 МБ, несколько минут)"})
         if u.path == "/api/youtube/login":
             a = agent_by_id(b.get("agent", ""))
-            if not a or not tt_ready():
-                return self._json({"msg": "Сначала нужен загрузчик TikTok (он же нужен для YouTube)"})
-            bg(youtube_login, a["id"])
+            if a:
+                return self._json({"msg": social_login("youtube", a["id"], youtube_login)})
             return self._json({"msg": "Открываю окно Chrome — войди в Google и открой YouTube Studio канала, потом закрой окно"})
         if u.path == "/api/youtube/verify":
             a = agent_by_id(b.get("agent", ""))
@@ -6356,10 +6518,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"msg": "сохранено"})
         if u.path == "/api/tiktok/login":
             a = agent_by_id(b.get("agent", ""))
-            if not a or not tt_ready():
-                return self._json({"msg": "Сначала «Установить загрузчик TikTok»"})
-            bg(tiktok_login, a["id"])
-            return self._json({"msg": "Открываю окно TikTok — войди в аккаунт сам"})
+            return self._json({"msg": social_login("tiktok", a["id"], tiktok_login) if a else "Канал не найден"})
         if u.path == "/api/tiktok/run":
             a = agent_by_id(b.get("agent", ""))
             if not a or not tt_auto(a):
@@ -8962,19 +9121,8 @@ def ws_post(path: str, b: dict) -> dict:
             wid = b.get("ws", "")
             if not W.ws_get(wid):
                 return {"msg": "Нет такого цеха"}
-            if b.get("platform") == "tiktok":
-                if not tt_ready():
-                    return {"msg": "TikTok-модуль ещё не установлен — установи его в пульте (🎛 → TikTok)"}
-                bg(tiktok_login, wid)
-                return {"msg": "Открываю окно TikTok на этом ПК — войди в аккаунт сам (до 15 минут)"}
-            if b.get("platform") == "instagram":
-                if not tt_ready():
-                    return {"msg": "Модуль браузера ещё не установлен — установи его в пульте (🎛 → TikTok), он же нужен для входа в Instagram"}
-                bg(ws_ig_login, wid)
-                return {"msg": "Открываю окно Instagram на этом ПК — войди в аккаунт мультиков сам (до 15 минут)"}
-            if b.get("platform") == "youtube":
-                bg(youtube_login, wid)
-                return {"msg": "Открываю окно Chrome — войди в Google и YouTube Studio нужного канала, потом закрой окно"}
+            fn = {"tiktok": tiktok_login, "youtube": youtube_login, "instagram": ws_ig_login}.get(str(b.get("platform")))
+            return {"msg": social_login(b["platform"], wid, fn)} if fn else {"msg": "Неизвестная соцсеть"}
         return {"msg": "?"}
     except Exception as e:
         return {"msg": f"Ошибка: {e}"}

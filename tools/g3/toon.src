@@ -29,8 +29,26 @@ import sound
 
 SFX, MOODS = sound.SFX, sound.MOODS
 
-W, H = 1080, 1920
+W, H = 1080, 1920          # размер кадра; у горизонтального и квадратного ролика его меняет frame_size()
 GROUND = 1560
+SIZES = {"9:16": (1080, 1920), "16:9": (1920, 1080), "1:1": (1080, 1080)}
+
+
+def frame_size(movie):
+    """Формат ролика: выбирает офис (VIDEO_W/VIDEO_H), без него — поле format в movie.json. Мир и рост героев те же, меняется кадр камеры."""
+    global W, H
+    try:
+        q = (int(os.environ["VIDEO_W"]), int(os.environ["VIDEO_H"]))
+    except (KeyError, ValueError):
+        q = SIZES.get(str(movie.get("format") or "9:16"), SIZES["9:16"])
+    W, H = q if q in SIZES.values() else SIZES["9:16"]
+
+
+def low():
+    """Кадр ниже вертикального: 16:9 или квадрат"""
+    return H < 1500
+
+
 NOWIN = 0x08000000 if os.name == "nt" else 0
 
 
@@ -1432,6 +1450,15 @@ def draw_fx(c, b, f, t, dur, ax=540, ay=700):
         text_out(c, f.get("text", "БАМ!"), 0, 44, 150, "#ffffff", 22); c.restore()
 
 
+def screen_fx(c, b, f, t, dur):
+    """Эффект на весь экран: рисовался под вертикальный кадр — в другом переносим его центр и масштаб."""
+    if not low() or f["type"] in ("confetti", "rain", "snow", "flash"):
+        return draw_fx(c, b, f, t, dur)
+    k = .8 if f["type"] != "speedlines" else 1.15
+    c.save(); c.translate(W / 2, H * (.40 if f["type"] == "boom" else .5)); c.scale(k, k); c.translate(-540, -(420 if f["type"] == "boom" else 860))
+    draw_fx(c, b, f, t, dur); c.restore()
+
+
 FONT: dict = {}
 
 
@@ -1501,7 +1528,7 @@ def build(movie, root):
     """Раскладывает фильм по времени: реплики, позы, планы камеры. Всё, чего нет в файле, режиссёр ставит сам."""
     fps = int(movie.get("fps", 30))
     chars = movie.get("chars") or {}
-    T, out, audio = 0.0, [], []
+    T, out, audio, hist = 0.0, [], [], []
     for si, sc in enumerate(movie.get("scenes") or []):
         lines, t = [], float(sc.get("lead", .45 if si else .25))
         for ln in sc.get("lines") or []:
@@ -1526,10 +1553,19 @@ def build(movie, root):
         acts = [dict(a) for a in (sc.get("actors") or [])]
         n = len(acts)
         for i, a in enumerate(acts):
-            a.setdefault("x", {1: [540], 2: [310, 770], 3: [220, 540, 860]}.get(n, [160 + 760 * j / max(1, n - 1) for j in range(n)])[i])
+            wide = W > H                                  # в широком кадре герои стоят просторнее
+            a.setdefault("x", {1: [540], 2: [200, 880] if wide else [310, 770], 3: [0, 540, 1080] if wide else [220, 540, 860]}.get(n, [(-160 if wide else 160) + (1400 if wide else 760) * j / max(1, n - 1) for j in range(n)])[i])
             a.setdefault("face", 1 if a["x"] <= 540 or n == 1 else -1)
             a.setdefault("keys", [])
-        shots = sc.get("shots") or auto_shots(sc, lines, acts, dur, si, chars)
+        still = sorted((a for a in acts if not a.get("touch") and not a.get("y") and .6 <= float(a.get("scale", 1)) and not any(k.get("x") is not None or k.get("y") or k.get("scale") for k in a["keys"])), key=lambda a: a["x"])
+        for _ in range(4):                                # стоят вплотную — лица перекрывают друг друга; раздвигаем (нужны вместе — "touch": true)
+            for p, q in zip(still, still[1:]):
+                need = 330 * (float(p.get("scale", 1)) + float(q.get("scale", 1))) / 2 - (q["x"] - p["x"])
+                if 0 < need < 330 * .8:
+                    p["x"] -= need / 2 * (.4 if p["x"] < 200 else 1); q["x"] += need / 2
+        shots = [dict(q) for q in sc.get("shots") or []] or auto_shots(sc, lines, acts, dur, si, chars, hist)
+        shots = sorted(shots, key=lambda q: q["t"]) if sc.get("shots") else shots
+        shots = vary([q for q in shots if q["t"] < dur - .2] or shots[:1], lines, dur, hist)
         for i, s in enumerate(shots):
             s["end"] = shots[i + 1]["t"] if i + 1 < len(shots) else dur
         out.append(dict(sc, i=si, t0=T, dur=dur, L=lines, A=acts, S=shots))
@@ -1537,34 +1573,101 @@ def build(movie, root):
     return dict(fps=fps, scenes=out, total=T, audio=audio, chars=chars, style=movie.get("style", "classic"), subs=movie.get("subs", True), hook=movie.get("hook"))
 
 
-def auto_shots(sc, lines, acts, dur, si, chars):
-    """Режиссёр: общий план — показать место, дальше говорящий крупнее, на сильной эмоции — крупный план; без долгих статичных кадров."""
+STRONG = ("furious", "cry", "scared", "surprised", "laugh", "love", "disgust")
+# Приёмы оператора. zm — крупность, orbit/high — обход и высота камеры (видны в 3D), tilt — завал, pull — отъезд
+LOOKS = {
+    "calm": [dict(shot="medium", orbit=9, push=.06), dict(shot="over", push=.05), dict(shot="two", push=.05, orbit=-10), dict(shot="medium", zm=.88, orbit=-20, pull=1, push=.05),
+             dict(shot="close", zm=.9, orbit=16, push=.05), dict(shot="medium", zm=1.12, orbit=24, high=.5, push=.05), dict(shot="over", zm=1.14, high=.45, push=.06)],
+    "strong": [dict(shot="close", orbit=12, push=.10), dict(shot="close", zm=1.22, orbit=-7, push=.05), dict(shot="medium", zm=1.06, orbit=-22, high=-.25, tilt=3, push=.09),
+               dict(shot="close", zm=.92, orbit=-22, tilt=-3, push=.08), dict(shot="over", zm=1.2, push=.08)],
+    "react": [dict(shot="close", zm=.92, orbit=-14, push=.05), dict(shot="medium", orbit=18, push=.06), dict(shot="close", zm=1.12, orbit=8, push=.07), dict(shot="medium", zm=1.12, orbit=-24, high=.1, push=.04)],
+    "place": [dict(shot="wide", push=.05), dict(shot="wide", push=.05, pull=1, orbit=9, high=.8), dict(shot="wide", pan=70, push=.02, orbit=-9), dict(shot="two", zm=.94, push=.05, high=.6)]}
+
+
+def _sig(s):
+    return s.get("shot", "wide"), s.get("who"), round(float(s.get("zm", 1)) * 8), (s.get("orbit") or 0) > 0
+
+
+def pick(kind, who, hist, rnd, alone=False):
+    """Самый непохожий на последние планы приём: одинаковые кадры подряд — главная причина скуки"""
+    def bad(v):
+        q = dict(v, who=who); n = -rnd.random()
+        for k, h in enumerate(reversed(hist[-7:])):
+            near = (6 - k) if k < 6 else 0
+            n += near * (3 * (_sig(h) == _sig(q)) + 1.6 * (h.get("shot") == q["shot"] and h.get("who") == who) + .8 * (h.get("shot") == q["shot"]))
+        return n
+    return dict(min([v for v in LOOKS[kind] if not (alone and v["shot"] in ("two", "over"))], key=bad))
+
+
+def auto_shots(sc, lines, acts, dur, si, chars, hist=None):
+    """Режиссёр: место действия, говорящий, реакция слушателя, через плечо, крупно на сильной эмоции. Планы не повторяются по всему ролику."""
+    hist = list(hist or []); rnd = random.Random(f"{si}|{sc.get('bg')}|" + "|".join(str(l.get("text")) for l in lines))
     if not acts:
         return [dict(t=0, shot="wide", push=.07)]
-    shots, last = [], -9
-    alone = len(acts) == 1
+    names = [a["who"] for a in acts]; alone = len(acts) == 1; shots = []
+
+    def cut(t, kind, who=None):
+        q = pick(kind, who, hist, rnd, alone); q["t"] = max(0.0, t)
+        if who:
+            q["who"] = who
+        shots.append(q); hist.append(q)
+    moves = [(float(p["t"]), float(q["t"])) for a in acts for p, q in zip(*(lambda k: (k, k[1:]))([dict(t=0, x=a["x"])] + [z for z in a["keys"] if z.get("x") is not None])) if abs(float(q["x"]) - float(p["x"])) > 150]
+    walking = lambda t: any(p - .1 <= t < q - .15 for p, q in moves)
     if not lines:
-        shots = [dict(t=0, shot="wide", push=.05)]
-        if dur > 2.6:
-            shots.append(dict(t=dur * .52, shot="medium", who=acts[-1]["who"], push=.06))
+        cut(0, "place")
+        if dur > 2.4:
+            cut(dur * .5, "react", names[-1])
+        if dur > 5.5:
+            cut(dur * .78, "react" if len(names) > 1 else "strong", names[0])
         return shots
-    if lines[0]["start"] > .7 or (si == 0 and not alone) or si % 2 == 0 and not alone:
-        shots.append(dict(t=0, shot="wide", push=.05)); last = 0
+    first = lines[0]
+    cold = si % 3 == 1 and not walking(0) and first["start"] < .8 and first["who"] in names and not alone      # сцена начинается с лица, место покажем следом
+    if not cold and (not alone or first["start"] > .7 or moves):
+        cut(0, "place")
+    since = 0
     for j, l in enumerate(lines):
-        strong = l.get("emotion") in ("furious", "cry", "scared", "surprised", "laugh", "love", "disgust")
-        kind = "close" if strong or j % 3 == 2 or j == len(lines) - 1 else "medium"
-        t = max(0, l["start"] - .10)
-        if not shots:
-            t = 0
-        if t - last < .9 and shots and not (strong and t - last > .55):
+        strong = l.get("emotion") in STRONG; t = 0 if not shots else max(0, l["start"] - .08); d = l["end"] - t; last = shots[-1]["t"] if shots else -9
+        who = l["who"] if l["who"] in names else None; others = [n for n in names if n != who]; end = j == len(lines) - 1
+        if walking(t):
+            if not shots or t - last > 1.2 and shots[-1]["shot"] != "wide":
+                cut(t, "place")
             continue
-        shots.append(dict(t=t, shot=kind, who=l["who"], push=.07 if kind == "medium" else .10)); last = t
-        d = l["end"] - l["start"]
-        if d > 3.4:                                       # длинная реплика — перебивка на слушателя или смена крупности
-            other = [a["who"] for a in acts if a["who"] != l["who"]]
-            mid = l["start"] + d * .5
-            shots.append(dict(t=mid, shot="medium" if other and j % 2 else ("close" if kind == "medium" else "medium"), who=other[0] if other and j % 2 else l["who"], push=.08)); last = mid
+        if shots and t - last < (.55 if strong else .9):
+            continue
+        since += 1
+        if cold and j == 1 or since >= 5 and not strong and not end:
+            cut(t, "place"); since = 0
+        elif who:
+            cut(t, "strong" if strong or end else "calm", who)
+        else:
+            cut(t, "react", names[j % len(names)])                                 # голос за кадром — смотрим на того, кто слушает
+        if d > 2.5 and others:                                                      # длинная реплика: посмотреть, как её слушают
+            o = others[0] if len(others) == 1 else others[j % len(others)]; cut(t + d * .55, "react", o)
+            if d > 5:
+                cut(t + d * .8, "strong" if strong else "calm", who or o)
+        elif d > 3.2:
+            cut(t + d * .5, "strong" if strong else "calm", who or names[0])
+        nxt = lines[j + 1]["start"] if not end else dur
+        if others and strong and nxt - l["end"] > .75:                              # пауза после удара — реакция
+            cut(l["end"] + .12, "react", others[-1])
     return shots
+
+
+def vary(shots, lines, dur, hist):
+    """Последняя проверка планов, и поставленных вручную тоже: повтор получает другой ракурс, застывший план делится"""
+    out = []
+    for i, q in enumerate(shots):
+        q = dict(q); end = shots[i + 1]["t"] if i + 1 < len(shots) else dur; same = [h for h in (hist + out)[-3:] if _sig(h)[:2] == _sig(q)[:2]]
+        if same and "zoom" not in q and "zm" not in q:
+            h = same[-1]; q["zm"] = .86 if float(h.get("zm", 1)) >= 1 else 1.16
+            q.setdefault("orbit", -18 if (h.get("orbit") or 1) > 0 else 18); q.setdefault("pull", 0 if h.get("pull") else 1)
+        out.append(q)
+        if end - q["t"] > 5.2 and not q.get("hold"):
+            k = q.get("shot", "wide"); t = q["t"] + (end - q["t"]) * .5
+            b = next((l["start"] for l in lines if q["t"] + 1.5 < l["start"] < end - 1.5), t)
+            out.append(dict(t=b, shot={"wide": "two", "two": "medium", "medium": "close", "close": "medium", "over": "close"}.get(k, "medium"), push=.05, orbit=-(q.get("orbit") or 12), **({"who": q["who"]} if q.get("who") else {})))
+    hist += out
+    return out
 
 
 def key_at(keys, t, f, d):
@@ -1573,6 +1676,10 @@ def key_at(keys, t, f, d):
         if float(k.get("t", 0)) <= t and f in k:
             v = k[f]
     return v
+
+
+REACT = {"furious": ("scared", "surprised"), "angry": ("surprised", "think"), "scared": ("surprised", "scared"), "surprised": ("smug", "think"), "laugh": ("happy", "think"), "cry": ("sad", "shy"),
+         "sad": ("sad", "think"), "smug": ("think", "angry"), "disgust": ("shy", "surprised"), "love": ("shy", "love"), "happy": ("happy", "think"), "dead": ("scared", "sad")}
 
 
 def actor_state(sc, a, t, fps, seed):
@@ -1590,6 +1697,11 @@ def actor_state(sc, a, t, fps, seed):
         le = (ln or (prev[-1] if prev else None))
         if le and le.get("emotion") and (em is None or not ks or le["start"] - .12 >= ks[-1]):
             em = le["emotion"]
+        if em is None or le and em == le.get("emotion") and not ln:                       # молчит — живо отзывается на чужие слова
+            sp = next((l for l in sc["L"] if l["who"] != a["who"] and l["start"] + .35 <= u < l["end"] + .5), None)
+            fixed = any("emotion" in k for k in keys)
+            if sp and not fixed and sp.get("emotion") in REACT and a.get("react", True):
+                em = REACT[sp["emotion"]][(seed + sc["L"].index(sp)) % 2]
         em = em or a.get("emotion") or "neutral"
         ps = key_at(keys, u, "pose", None)
         kp = [float(k.get("t", 0)) for k in keys if "pose" in k and float(k.get("t", 0)) <= u]
@@ -1662,13 +1774,61 @@ def head_xy(spec, a):
     return a["x"], GROUND + a.get("y", 0) - (235 * bh + 300 * (.72 + .28 * bh) + 160) * k, k
 
 
+HEAD = 165                  # половина ширины головы с волосами и ушами
+
+
+def x_at(a, t):
+    """Где стоит герой в секунду t (без покачиваний)"""
+    p = [(0.0, float(a["x"]))] + [(float(k["t"]), float(k["x"])) for k in a["keys"] if k.get("x") is not None]
+    for (t0, x0), (t1, x1) in zip(p, p[1:]):
+        if t < t1:
+            return lerp(x0, x1, ease((t - t0) / max(.01, t1 - t0))) if t >= t0 else x0
+    return p[-1][1]
+
+
+ORBIT = 0.0                                               # 3D: насколько камера обходит героя (film3d ставит свою долю угла)
+
+
+def framing(film, sc, who, s, kind, z, dx):
+    """Соседи в кадре либо целиком, либо никак: разрезанное краем лицо выглядит ошибкой. Ищем такой сдвиг и крупность один раз на план — камера не дёргается."""
+    key = f"_fr_{W}x{H}"
+    if key in s:
+        return s[key]
+    t = s["t"] + (s["end"] - s["t"]) * .55; pos = []
+    for a in sc["A"]:
+        if not key_at(sorted(a["keys"], key=lambda k: float(k.get("t", 0))), t, "hidden", a.get("hidden", False)):
+            k = head_xy(film["chars"].get(a["who"], {}), dict(x=0, scale=float(key_at(a["keys"], t, "scale", a.get("scale", 1)))))[2]; pos.append((x_at(a, t), HEAD * k, a["who"]))
+    me = next((p for p in pos if p[2] == who), None)
+    if ORBIT and me:                                      # при обходе соседи съезжаются к герою, а объёмные причёски шире нарисованных
+        c = math.cos(math.radians(abs(float(s.get("orbit") or 0)) * ORBIT)); pos = [(me[0] + (p[0] - me[0]) * c, p[1] * 1.1, p[2]) for p in pos]; me = next(p for p in pos if p[2] == who)
+    others = [p for p in pos if p[2] != who and me and abs(p[0] - me[0]) > 60]; best = (z, dx)
+    if others:
+        near = min(others, key=lambda p: abs(p[0] - me[0])); both = kind in ("over", "two"); low_ = 9e9; turn = sum(q["t"] < s["t"] and q.get("who") == who for q in sc["S"]) % 2; solo = not both and (kind == "close" or turn); full = W / 2 / z      # через раз герой остаётся в кадре один: иначе подряд идут близнецы
+        for i in range(-8, 17 if solo else 9):
+            f = 1 + i * .045; hf = full / f; lim = hf - me[1] - 16
+            if lim < 0:
+                continue
+            for q in range(-6, 7):
+                d = lim * q / 6; cost = abs(math.log(f)) * (.9 if solo and f > 1 else 3.2) + abs(d - (dx if not both else (near[0] - me[0]) / 2)) / full * 1.1
+                for p in others:
+                    a, b = p[0] - p[1] - me[0], p[0] + p[1] - me[0]; v = clamp((min(b, d + hf) - max(a, d - hf)) / (b - a), 0, 1)
+                    cost += (1.6 + 4 * min(v, 1 - v)) if (.09 if solo else .02) < v < .97 else (0 if v < .5 or both else .5 if solo else .12)
+                    cost += 2.6 if both and p is near and v < .97 else 0
+                if cost < low_:
+                    low_, best = cost, (z * f, d)
+    s[key] = best
+    return best
+
+
 def camera(film, sc, t, st):
     s = [q for q in sc["S"] if q["t"] <= t + 1e-6]
     s = s[-1] if s else sc["S"][0]
     k = clamp((t - s["t"]) / max(.3, s["end"] - s["t"]))
-    kind = s.get("shot", "wide")
+    kind, lo, wide = s.get("shot", "wide"), low(), W > H
     who = s.get("who")
     names = [a["who"] for a in sc["A"]]
+    if who in st and st[who]["hidden"]:
+        who = None
     if who in names:
         hx, hy, sc_ = head_xy(film["chars"].get(who, {}), st[who])
     else:
@@ -1676,26 +1836,36 @@ def camera(film, sc, t, st):
         hx, hy, sc_ = sum(h[0] for h in hs) / len(hs), min(h[1] for h in hs), 1
     face = st[who]["face"] if who in st else 0
     if kind == "close":
-        z, x, y = 1.92 / max(.8, sc_), hx + face * 26, hy + 70
+        z, x, y = (1.42 if lo else 1.92) / max(.8, sc_), hx + face * (150 if wide else 26), hy + 70
     elif kind == "medium":
-        z, x, y = 1.34 / max(.8, sc_), hx + face * 40, hy + 210
+        z, x, y = (1.08 if lo else 1.34) / max(.8, sc_), hx + face * (170 if wide else 40), hy + (170 if lo else 210)
+    elif kind == "over" and who in names:                   # разговор: говорящий и плечо собеседника
+        z, x, y = (1.14 if lo else 1.42) / max(.8, sc_), hx, hy + (160 if lo else 200)
     elif kind == "two":
-        z, x, y = 1.1, hx, hy + 330
+        z, x, y = (.94, hx, hy + 260) if lo else (1.1, hx, hy + 330)
     else:
-        xs = [st[n]["x"] for n in names if not st[n]["hidden"] and -100 < st[n]["x"] < 1180] or [540]
-        z = clamp(920 / (max(xs) - min(xs) + 340), 1.0, 1.2)
-        x, y = 540 if z < 1.02 else lerp(540, (max(xs) + min(xs)) / 2, .8), lerp(960, 1040, (z - 1) / .2)
-    if kind in ("close", "medium") and who in names and len(names) > 1:      # не резать соседа краем кадра пополам
-        o = min((st[n]["x"] - hx for n in names if n != who and not st[n]["hidden"]), key=abs, default=None)
-        if o is not None:
-            gap = W / 2 / z - (abs(o) - 175)
-            if 0 < gap:
-                x = hx - math.copysign(min(gap, 170), o)
+        xs = [st[n]["x"] for n in names if not st[n]["hidden"] and (-420 if wide else -100) < st[n]["x"] < (1500 if wide else 1180)] or [540]
+        if lo:
+            z = clamp((1640 if wide else 920) / (max(xs) - min(xs) + 340), .80, .94)
+            x, y = (max(xs) + min(xs)) / 2, GROUND + 90 - H / 2 / z
+        else:
+            z = clamp(980 / (max(xs) - min(xs) + 340), .80, 1.2)
+            x, y = lerp(540, (max(xs) + min(xs)) / 2, .9), lerp(960, 1040, clamp((z - 1) / .2))
+    z *= float(s.get("zm", 1))
+    if kind != "wide" and who in names and len(names) > 1 and "zoom" not in s:
+        z, x = framing(film, sc, who, s, kind, z, x - hx); x += hx
     z = float(s.get("zoom", z)) * (1 + float(s.get("push", .05)) * ease(k) * (-1 if s.get("pull") else 1))
     x += float(s.get("pan", 0)) * (ease(k) - .5) + s.get("dx", 0)
     y += s.get("dy", 0)
     hh = H / 2 / z
+    if who in names and kind != "wide" and not s.get("dy"):  # макушка, уши и шляпа не режутся верхним краем
+        y = min(y, hy - (215 if kind == "close" else 250) * sc_ + hh)
+        for n in names:                                      # и у соседа, который повыше
+            if n != who and not st[n]["hidden"] and abs(st[n]["x"] - x) < W / 2 / z:
+                q = head_xy(film["chars"].get(n, {}), st[n]); y = max(min(y, q[1] - 225 * q[2] + hh), hy + 230 * sc_ - hh)
     y = min(y, 2150 - hh)
+    if wide:                                               # не заглядывать за край декорации
+        x = clamp(x, X0 + W / 2 / z + 40, X1 - W / 2 / z - 40)
     dt = t - s["t"]
     rot = float(s.get("tilt", 0))
     if s.get("shake"):
@@ -1704,7 +1874,7 @@ def camera(film, sc, t, st):
         if f["type"] in ("shake", "boom") and f.get("t", 0) <= t < f.get("t", 0) + f.get("dur", .5):
             q = (1 - (t - f.get("t", 0)) / f.get("dur", .5)) * 24
             x += math.sin(t * 90) * q; y += math.cos(t * 77) * q
-    if kind in ("close", "medium") and dt < .13:             # лёгкий «наезд» на склейке — монтаж живее
+    if kind in ("close", "medium", "over") and dt < .13:             # лёгкий «наезд» на склейке — монтаж живее
         z *= 1 + .045 * (1 - dt / .13)
     return x, y, z, rot, kind
 
@@ -1775,8 +1945,8 @@ class Painter:
                 img = self.soft(sc, li, img, blur)
             r = skia.Rect.MakeLTRB(X0, Y0, X1, Y1)
             if how == "img":
-                k = max(1500 / img.width(), 2500 / img.height())
-                r = skia.Rect.MakeXYWH(540 - img.width() * k / 2, 960 - img.height() * k / 2, img.width() * k, img.height() * k)
+                k = max((2700 if W > H else 1500) / img.width(), (1700 if low() else 2500) / img.height())
+                r = skia.Rect.MakeXYWH(540 - img.width() * k / 2, (1080 if low() else 960) - img.height() * k / 2, img.width() * k, img.height() * k)
             c.drawImageRect(img, r, smp, p)
             c.restore()
         c.save(); c.translate(W / 2, H / 2); c.rotate(rot); c.scale(z, z); c.translate(-x, -y)
@@ -1809,7 +1979,7 @@ class Painter:
         for g in sc.get("fx") or []:
             u = t - g.get("t", 0)
             if g not in world and g["type"] != "shake" and 0 <= u < g.get("dur", 1.4):
-                draw_fx(c, b, g, u, g.get("dur", 1.4))
+                screen_fx(c, b, g, u, g.get("dur", 1.4))
         if style not in ("flat", "doodle", "cutout", "stickman"):
             c.drawRect(skia.Rect.MakeWH(W, H), rgrad(W / 2, H * .46, H * .72, ["#140a28", "#140a28", "#140a28"], [0, 0, .42]))
         # переход между сценами
@@ -1869,16 +2039,17 @@ class Painter:
 
     def titles(self, c, sc, t, T):
         f = self.f
+        lo, wmax = low(), W - 120
         if f.get("hook") and T < 2.2:
             k = back(clamp(T * 5)) * (1 - clamp((T - 1.95) * 5))
             words, rows, cur = str(f["hook"]).upper().split(), [], ""
             for w in words:
-                if cur and text_w(cur + " " + w, 92) > 900:
+                if cur and text_w(cur + " " + w, 92) > (1300 if W > H else 900):
                     rows.append(cur); cur = w
                 else:
                     cur = (cur + " " + w).strip()
             rows.append(cur)
-            c.save(); c.translate(W / 2, 300); c.scale(max(.01, k), max(.01, k)); c.rotate(-3)
+            c.save(); c.translate(W / 2, 170 if lo else 300); c.scale(max(.01, k), max(.01, k)); c.rotate(-3)
             for i, r in enumerate(rows[:3]):
                 w = text_w(r, 92) + 64
                 c.drawPath(rrect(-w / 2, i * 124 - 92, w, 122, 24), fill("#ffd23f")); text_out(c, r, 0, i * 124, 92, "#1a1022", 0)
@@ -1904,12 +2075,12 @@ class Painter:
         for ch in chunks:
             n = sum(len(w) + 1.6 for w in ch)
             if u < acc + n or ch is chunks[-1]:
-                size = 88
+                size = 74 if lo else 88
                 txt = " ".join(ch).upper()
-                while text_w(txt, size) > 960 and size > 50:
+                while text_w(txt, size) > wmax and size > 50:
                     size -= 4
                 k = lerp(.86, 1, back(clamp((u - acc) / max(1, tot) * (l["end"] - l["start"]) / .13)))
-                c.save(); c.translate(W / 2, 1500); c.scale(k, k)
+                c.save(); c.translate(W / 2, H - 96 if lo else 1500); c.scale(k, k)
                 x, a2 = -text_w(txt, size) / 2, acc
                 for w in ch:
                     on = a2 <= u < a2 + len(w) + 1.6
@@ -1933,6 +2104,46 @@ def add(buf, s, t, g=1.0, pan=0.0):
 
 
 FX_SFX = {"boom": "boom", "exclaim": "pop", "question": "pop", "shake": "thud", "flash": "whoosh", "hearts": "magic", "sparkles": "magic", "confetti": "tada", "speedlines": "swish", "stars": "ding", "anger": "thud"}
+
+
+def mood_of(sc):
+    """Какая музыка просится сцене: по эмоциям героев, времени суток и темпу"""
+    e = [l.get("emotion") or "" for l in sc["L"]] + [k["emotion"] for a in sc["A"] for k in a["keys"] if k.get("emotion")]; c = lambda *q: sum(x in q for x in e); n = max(1, len(e))
+    run = any(abs(float(q["x"]) - float(p["x"])) / max(.1, float(q["t"]) - float(p["t"])) > 900 for a in sc["A"] for p, q in (lambda k: zip(k, k[1:]))([z for z in a["keys"] if z.get("x") is not None]))
+    if run:
+        return "chase"
+    if c("sad", "cry") / n > .45:
+        return "sad"
+    if c("scared") / n > .4 or sc.get("time") == "night" and c("scared"):
+        return "tense"
+    if c("smug", "think") / n >= .5:
+        return "sneaky"
+    if c("love", "shy") / n >= .5:
+        return "fairy"
+    return "fun" if c("neutral", "tired", "") / n < .6 else "chill"
+
+
+def music_plan(film, movie):
+    """[(секунда, настроение, громкость)]. У сцены может быть своя "music"; "auto" — по эмоциям; перед ударной репликой музыка на миг замолкает"""
+    base, plan = movie.get("music", "auto") or "none", []
+    for sc in film["scenes"]:
+        m = sc.get("music", base) or "none"; m = mood_of(sc) if m == "auto" else m; v = float(sc.get("music_volume", 1))
+        if m == "auto" or plan and plan[-1][1] == "none" and m == "none":
+            continue
+        plan.append((sc["t0"], m, v))
+        for k in sc.get("music_cues") or []:                                   # {"t": 3.2, "music": "none"} — сменить или остановить посреди сцены
+            plan.append((sc["t0"] + float(k.get("t", 0)), k.get("music") or "none", float(k.get("volume", v))))
+        if m != "none" and not sc.get("music_cues"):
+            for p, l in zip(sc["L"], sc["L"][1:]):
+                if float(l.get("pause", 0)) >= .45 and l["start"] - p["end"] >= .45 and l is sc["L"][-1]:
+                    plan += [(sc["t0"] + p["end"] + .05, "none", v)] + ([(sc["t0"] + l["end"] + .1, m, v)] if film["total"] - sc["t0"] - l["end"] > 2.5 else [])
+    if base == "auto" and len(plan) > 1:                                      # настроение не мечется: короткий кусок продолжает прошлую музыку
+        out = [plan[0]]
+        for i, q in enumerate(plan[1:], 1):
+            e = plan[i + 1][0] if i + 1 < len(plan) else film["total"]
+            out.append((q[0], out[-1][1], q[2]) if q[1] != "none" and out[-1][1] != "none" and e - q[0] < 6 else q)
+        plan = out
+    return plan
 
 
 def mix_audio(film, movie, root, out):
@@ -1963,20 +2174,8 @@ def mix_audio(film, movie, root, out):
         place = sc.get("ambience", "" if movie.get("ambience", True) in (False, "none") else sc.get("bg", "room"))
         if place and place != "none":
             add(fxb, sound.ambience(str(place), sc["dur"], sc["i"] + 1), sc["t0"], .055 * float(sc.get("ambience_volume", 1)))
-    mus = movie.get("music", "fun")
-    if mus and mus != "none":
-        a = sound.music(mus, film["total"], int(movie.get("music_seed", len(film["scenes"]) + len(film["audio"])))) if mus in MOODS else load_audio(root / mus, SR).astype(np.float64)
-        if len(a):
-            a = a if a.ndim == 2 else np.repeat(a[:, None], 2, 1)
-            a = np.tile(a, (n // len(a) + 1, 1))[:n] if len(a) < n * .97 else np.pad(a, ((0, max(0, n - len(a))), (0, 0)))[:n]
-            hop = 1024                                    # музыка сама приглушается под голосом
-            env = np.array([np.sqrt(np.mean(voice[i:i + hop] ** 2)) for i in range(0, n, hop)])
-            d = np.where(env > .012, .34, 1.0); q = np.ones(len(d)); v = 1.0
-            for i in range(len(d)):
-                v += (d[i] - v) * (.5 if d[i] < v else .05); q[i] = v
-            g = np.interp(np.arange(n), np.arange(len(q)) * hop, q)[:, None]
-            sp = np.fft.rfft(a, axis=0); w = np.fft.rfftfreq(n, 1 / SR); sp *= (1 - .45 * np.exp(-(np.log2(np.maximum(w, 20) / 2200) / .9) ** 2))[:, None]    # окно под разборчивость речи
-            a = np.fft.irfft(sp, n, axis=0); voice = voice + a / (np.sqrt(np.mean(a ** 2)) + 1e-9) * .058 * g * float(movie.get("music_volume", 1))
+    a = sound.bed(music_plan(film, movie), film["total"], int(movie.get("music_seed", len(film["scenes"]) + len(film["audio"]))), lambda f: load_audio(root / f, SR).astype(np.float64))
+    voice = voice + sound.under(a, voice)[:n] * .45 * float(movie.get("music_volume", 1))
     s = np.tanh((voice + fxb) * 1.15)
     raw = out.with_suffix(".f32")
     s.astype(np.float32).tofile(raw)
@@ -1992,6 +2191,7 @@ def load(path):
     p = Path(path).resolve()
     ROOT = p.parent
     movie = json.loads(p.read_text(encoding="utf-8-sig"))
+    frame_size(movie)
     e = ROOT / "ext.py"
     if e.exists():
         sp = importlib.util.spec_from_file_location("movie_ext", e)
@@ -2066,7 +2266,8 @@ def save_png(surf, out, scale=1.0):
 def sheet(film, out):
     ts = [sc["t0"] + min(s["end"] - .05, s["t"] + min(.75, (s["end"] - s["t"]) * .55)) for sc in film["scenes"] for s in sc["S"]][:40]
     cols = min(6, max(3, math.ceil(math.sqrt(len(ts) * 1.8)))); rows = math.ceil(len(ts) / cols)
-    w, h = 300, 533
+    w = 480 if W > H else 300; h = w * H // W
+    cols = min(cols, 4) if W > H else cols; rows = math.ceil(len(ts) / cols)
     s = skia.Surface(cols * (w + 8), rows * (h + 34)); c = s.getCanvas(); c.clear(C4("#17131f"))
     pt = Painter(film)
     for i, t in enumerate(ts):
@@ -2087,18 +2288,18 @@ def cover(film, t, text, out):
 
 
 def cover_text(c, text):
-    rows, cur, size = [], "", 190
+    rows, cur, size, wmax = [], "", 170 if low() else 190, 1500 if W > H else 960
     words = (text or "").upper().split()
-    while words and size > 90 and max(text_w(w, size) for w in words) > 960:
+    while words and size > 90 and max(text_w(w, size) for w in words) > wmax:
         size -= 6
     for w in words:
-        if cur and text_w(cur + " " + w, size) > 960:
+        if cur and text_w(cur + " " + w, size) > wmax:
             rows.append(cur); cur = w
         else:
             cur = (cur + " " + w).strip()
     rows = (rows + [cur])[:3] if words else []
     if rows:
-        top = 1920 - 330 - size * 1.02 * (len(rows) - 1)
+        top = H - (90 if low() else 330) - size * 1.02 * (len(rows) - 1)
         c.drawRect(skia.Rect.MakeLTRB(0, top - size * 1.6, W, H), skia.Paint(Shader=skia.GradientShader.MakeLinear(
             [skia.Point(0, top - size * 1.6), skia.Point(0, top + size)], [C4("#0c0618", 0), C4("#0c0618", .62)])))
         for i, q in enumerate(rows):
@@ -2125,8 +2326,9 @@ def check(movie, root):
     ch = movie.get("chars") or {}
     if movie.get("style", "classic") not in STYLES:
         er.append(f"style: нет «{movie.get('style')}», есть: {', '.join(STYLES)}")
-    if movie.get("music", "fun") not in MOODS + ("none", None) and not (root / str(movie.get("music"))).exists():
-        er.append(f"music: файла нет; встроенная: {', '.join(MOODS)}")
+    for q in [movie, *(movie.get("scenes") or []), *(k for z in movie.get("scenes") or [] for k in z.get("music_cues") or [])]:
+        if q.get("music", "auto") not in MOODS + ("none", "auto", None) and not (root / str(q.get("music"))).exists():
+            er.append(f"music: «{q.get('music')}» нет; встроенная: {', '.join(MOODS)}, auto, none")
     for n, s in ch.items():
         for k, ok in (("kind", KINDS), ("hair", HAIR), ("build", tuple(BUILD))):
             if s.get(k) and s[k] not in ok:
@@ -2192,11 +2394,12 @@ def check(movie, root):
     return er, tip
 
 
-DOCS = f"""# movie.json — весь мультик в одном файле (время — секунды от начала СЦЕНЫ; экран 1080×1920)
+DOCS = f"""# movie.json — весь мультик в одном файле (время — секунды от начала СЦЕНЫ; экран 1080×1920, в горизонтальном ролике 1920×1080)
 {{
+ "format": "9:16 | 16:9 | 1:1",   ← формат из задания; координаты мира те же, в 16:9 камера сама видит шире: ставь героев x от −300 до 1380 (вход/уход: −750 и 1830), на общих планах показывай место
  "style": "{' | '.join(STYLES)}",
  "hook": "короткая фраза-крючок на экране в первые 2 секунды (по желанию)",
- "music": "{' | '.join(MOODS)} | none | файл.mp3",   "music_volume": 1, "ambience": true, "subs": true,
+ "music": "auto | {' | '.join(MOODS)} | none | файл.mp3",   "music_volume": 1, "ambience": true, "subs": true,
  "chars": {{ "Имя": {{
      "kind": "{' | '.join(KINDS)}",
      "build": "{' | '.join(BUILD)}",
@@ -2209,17 +2412,23 @@ DOCS = f"""# movie.json — весь мультик в одном файле (в
      "actors": [ {{ "who": "Имя", "x": 310, "face": 1, "scale": 1, "emotion": "neutral", "pose": "idle", "hold": "phone|cup|money|book|box|sword|flower|gift|pizza|ball|картинка.png",
                    "keys": [ {{"t": 0, "x": -250}}, {{"t": 0.9, "x": 310, "pose": "hips", "emotion": "smug"}} ] }} ],
      "lines": [ {{ "who": "Имя", "text": "Реплика", "audio": "voice/01.mp3", "emotion": "angry", "pose": "point", "pause": 0.3 }} ],
-     "shots": [ {{ "t": 0, "shot": "wide|two|medium|close", "who": "Имя", "push": 0.08, "tilt": 0, "shake": 0 }} ],
+     "shots": [ {{ "t": 0, "shot": "wide|two|over|medium|close", "who": "Имя", "push": 0.08, "tilt": 0, "shake": 0 }} ],
      "props": [ {{ "type": "box", "x": 800, "y": 40, "scale": 1.6 }} ],
      "fx": [ {{ "type": "exclaim", "t": 1.2, "dur": 1, "who": "Имя" }}, {{ "type": "boom", "t": 3, "text": "БАБАХ!" }} ],
      "sfx": [ {{ "name": "boing", "t": 1.2, "who": "Имя", "volume": 1 }} ],   "ambience": "по фону сам | {' | '.join(sound.AMB)} | none",
-     "dur": 0, "tail": 0.55, "transition": "cut | wipe" }} ]
+     "dur": 0, "tail": 0.55, "transition": "cut | wipe",
+     "music": "своя музыка этой сцены (нет — как у ролика)",   "music_cues": [ {{ "t": 4.2, "music": "none" }}, {{ "t": 5.6, "music": "tense" }} ] }} ]
 }}
 эмоции: {', '.join(EMO)}
 позы: {', '.join(POSES)}
 эффекты fx: {', '.join(FX)} (с who — у головы персонажа, без who — на весь экран; звук к ним ставится сам)
 музыка music: {'; '.join(f'{k} — {v}' for k, v in sound.MOOD_RU.items())}
 звуки sfx: {'; '.join(f'{k} — {v[0]}' for k, v in sound.FXS.items())}; или файл
+
+МУЗЫКА служит истории. "auto" сам подбирает настроение каждой сцены по эмоциям и замолкает на паузе перед последней репликой (pause ≥ 0.45). Точнее — руками: в сцене "music", посреди сцены music_cues.
+Тишина — тоже приём: перед панчлайном, в неловкой паузе, в страшном месте. Ролику музыка мешает (тихий разговор, документальность) — "none", останутся голоса, шаги и атмосфера места.
+ПЛАНЫ (shots) лучше не писать: режиссёр сам чередует общий, двойной, через плечо (over), средний, крупный, реакции слушателей и ракурсы и не повторяет соседние кадры. Пиши shots, только если нужен особый кадр; "zm" — крупнее/мельче (1.2/0.85).
+Герои стоят не ближе 300 друг от друга (иначе лица перекроются — движок раздвинет; нарочно обнимаются — "touch": true). Молчащий сам реагирует на чужие реплики; другая реакция — keys с emotion.
 
 ОЗВУЧКА ВСЕГО МУЛЬТИКА — одной командой: tts.py movie movie.json (голос из chars.<имя>.voice, эмоция из реплики; поле audio запишется само).
 Поменял реплику — запусти ещё раз: переозвучится только она. "say" у реплики — как произносить, если написано иначе («ЧЁ?!» → "say": "Чо?!").

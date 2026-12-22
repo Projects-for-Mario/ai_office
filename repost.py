@@ -45,6 +45,12 @@ def missing(w: dict, it: dict, plat: str) -> list[int]:
     return [n for n in range(len(W.finals(w["id"], it["id"]))) if not (pub.get(f"{plat}:{n}") or {}).get("ok")]
 
 
+def fits(w: dict, it: dict, plat: str) -> bool:
+    """Владелец мог оставить соцсеть только для вертикальных или только для горизонтальных."""
+    v = ((w.get("publish") or {}).get("only") or {}).get(plat)
+    return v not in ("tall", "wide") or (v == "wide") == (W.fmt(w, it) == "16:9")
+
+
 def can(it: dict) -> bool:
     return it.get("status") in ("done", "ready") and not it.get("draft")
 
@@ -74,8 +80,9 @@ def _drop(plat: str):
 
 
 def taken(w: dict, plat: str, skip: str = "") -> list[dt.datetime]:
-    out, on = [], (w.get("publish") or {}).get(plat)
+    out = []
     for it in W.items(w["id"]):
+        on = (W.ws_for(w, it).get("publish") or {}).get(plat)
         m = (it.get("more") or {}).get(plat) or {}
         for v in ([m.get("at")] if m.get("state") in ("wait", "busy") and it["id"] != skip else []) \
                 + ([it.get("pub_at")] if on and it.get("status") == "pub_wait" else []) \
@@ -127,7 +134,7 @@ def view(wid: str) -> dict:
         rows, have = [], 0
         for it in sorted(its, key=_order):
             m, fs = (it.get("more") or {}).get(plat), W.finals(wid, it["id"])
-            if not fs:
+            if not fs or not m and not fits(w, it, plat) and missing(w, it, plat):
                 continue
             if not missing(w, it, plat):
                 v = next((x for k, x in (it.get("pub") or {}).items() if k.startswith(plat + ":") and ahead.future(x)), None)
@@ -157,7 +164,7 @@ def plan(wid: str, plat: str, ids=None, per_day: int = 2, times=None, order: str
     per_day = max(1, min(MAX_DAY, int(per_day or 2)))
     tt = clean_times(times) or good_times(plat, per_day)
     with W.LOCK:
-        its = [i for i in sorted(W.items(wid), key=_order, reverse=order == "new") if can(i) and missing(w, i, plat)
+        its = [i for i in sorted(W.items(wid), key=_order, reverse=order == "new") if can(i) and missing(w, i, plat) and fits(w, i, plat)
                and ((i.get("more") or {}).get(plat) or {}).get("state") not in ("wait", "busy") and (not ids or i["id"] in ids)]
         # «непонятно, вышел ли» в общую пачку не берём: можно выложить второй раз
         its = [i for i in its if ids or ((i.get("more") or {}).get(plat) or {}).get("state") != "check"]
@@ -273,7 +280,7 @@ def _run(wid: str, iid: str, plat: str, lane: str):
         if not w or not it or plat not in (it.get("more") or {}):
             return
         edit(wid, iid, _put(plat, state="busy", msg="выкладываю…"))
-        W.desc_auto(wid, iid)
+        W.desc_auto(wid, iid, plat)
         it = W.item_get(wid, iid) or it
         fs, bad = W.finals(wid, iid), None
         for n in missing(w, it, plat):

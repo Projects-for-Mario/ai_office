@@ -47,6 +47,7 @@ h2{font-size:17px;margin:24px 2px 10px}h2:first-child{margin-top:0}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:14px;margin-bottom:12px}
 .row{display:flex;gap:10px;align-items:center}.row.top{align-items:flex-start}.wrap{flex-wrap:wrap}.g1{flex:1;min-width:0}
 .t{font-weight:700;overflow-wrap:anywhere}.m{color:var(--muted);font-size:14px;overflow-wrap:anywhere}.cl{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.th.wd{width:104px;height:62px}.vid .pic.wd{background-size:contain;background-repeat:no-repeat;background-color:#000}
 .th{width:62px;height:104px;border-radius:12px;background:var(--panel2) center/cover;flex:none;display:grid;place-items:center;font-size:26px;border:0;padding:0}
 .btn{min-height:48px;border-radius:14px;border:1px solid var(--line);background:var(--panel2);padding:10px 16px;font-weight:650;text-align:center;text-decoration:none;color:var(--txt);display:inline-flex;align-items:center;justify-content:center;gap:7px}
 .btn.p{background:var(--accent);border-color:var(--accent);color:var(--on)}.btn.ok{background:#12875f;border-color:#12875f;color:#fff}.btn.bad{color:var(--bad)}
@@ -170,8 +171,11 @@ function offShow(j) {
   OFFT = setTimeout(() => api("home", {}, true), 3000);
 }
 async function offStart(b) { b.disabled = true; await api("office_start", {}); b.disabled = false; }
-const act = (ws, id, action, text, ai, style, first) => api("action", { ws, id, action, text: text || "", ...(ai ? { ai } : {}), ...(style ? { style } : {}), ...(first ? { first } : {}) });
+const act = (ws, id, action, text, ai, style, first, format) => api("action", { ...(format ? { format } : {}), ws, id, action, text: text || "", ...(ai ? { ai } : {}), ...(style ? { style } : {}), ...(first ? { first } : {}) });
 const url = (ws, id, f, x) => `/m?ws=${encodeURIComponent(ws)}&id=${encodeURIComponent(id)}&f=${encodeURIComponent(f)}&t=${MT}${x || ""}`;
+const wideX = x => x && x.format === "16:9", FMT = [["9:16", "📱 Вертикальное"], ["16:9", "🖥 Горизонтальное"]], fmtName = f => f === "1:1" ? "⬛ Квадратное" : FMT[wideX({ format: f }) ? 1 : 0][1];
+const fmtChips = (cur, js) => `<div class="chips fmt">${FMT.map(([k, n]) => `<button class="chip ${k === cur ? "on" : ""}" data-f="${k}" onclick="${js}">${n}</button>`).join("")}</div>`;
+const chipOn = b => b.parentNode.querySelectorAll(".chip").forEach(c => c.classList.toggle("on", c === b));
 const cover = x => x.cv ? `background-image:url('${esc(url(x.ws, x.id, "cover.jpg", "&v=" + x.cv))}')` : "";
 let TT; function toast(m) { if (!m) return; const t = $("#toast"); t.textContent = m; t.classList.add("on"); clearTimeout(TT); TT = setTimeout(() => t.classList.remove("on"), 3600); }
 function sheet(h) { $("#shb").innerHTML = h; $("#sh").classList.add("on"); $("#shb").scrollTop = 0; }
@@ -220,13 +224,13 @@ function progress(s, x) {
 }
 function waitCard(x) {
   const s = shopOf(x.ws), w = WAIT.includes(x.status);
-  return `<div class="card"><div class="row top"><button class="th" style="${cover(x)}" onclick="${open_(x)}" aria-label="Открыть ролик">${x.cv ? "" : esc(s.emoji)}</button><div class="g1"><span class="pill ${x.status}">${ST[x.status]}</span>
+  return `<div class="card"><div class="row top"><button class="th ${wideX(x) ? "wd" : ""}" style="${cover(x)}" onclick="${open_(x)}" aria-label="Открыть ролик">${x.cv ? "" : esc(s.emoji)}</button><div class="g1"><span class="pill ${x.status}">${ST[x.status]}</span>
     <div class="t cl" style="margin-top:6px">${esc(x.title || x.brief || "Новый ролик")}</div><div class="m">${esc(s.name)} · ${esc(stageOf(s, x).name)}</div>${!w && x.error ? `<div class="m cl" style="color:var(--bad)">${esc(x.error)}</div>` : ""}</div></div>
     <div class="two" style="margin-top:12px"><button class="btn" onclick="${open_(x)}">${x.finals.length ? "▶ Смотреть" : "Открыть"}</button>
     ${w ? `<button class="btn ok" onclick="quick('${esc(x.ws)}','${esc(x.id)}','approve',this)">✅ Одобрить</button>` : `<button class="btn p" onclick="quick('${esc(x.ws)}','${esc(x.id)}','retry',this)">🔁 Повторить</button>`}</div></div>`;
 }
 async function quick(ws, id, a, b) { b.disabled = true; const r = await act(ws, id, a); b.disabled = false; if (r) toast(r.msg); LAST = ""; draw(false); }
-const vid = x => `<button class="vid" onclick="${open_(x)}"><div class="pic" style="${cover(x)}">${x.cv ? "" : esc(shopOf(x.ws).emoji)}<span class="pl">▶</span></div><div class="t cl" style="font-size:14.5px;margin-top:7px">${esc(x.title || "Ролик")}</div><div class="m" style="font-size:13px">${esc(shopOf(x.ws).name)}</div></button>`;
+const vid = x => `<button class="vid" onclick="${open_(x)}"><div class="pic ${wideX(x) ? "wd" : ""}" style="${cover(x)}">${x.cv ? "" : esc(shopOf(x.ws).emoji)}<span class="pl">▶</span></div><div class="t cl" style="font-size:14.5px;margin-top:7px">${esc(x.title || "Ролик")}</div><div class="m" style="font-size:13px">${esc(shopOf(x.ws).name)}</div></button>`;
 // ---------- каналы-нарезчики: Рехаб, СМЕХОТЕРАПИЯ и другие
 const num = n => n == null ? "—" : n >= 1e6 ? (n / 1e6).toFixed(1).replace(".0", "") + " млн" : n >= 1e4 ? Math.round(n / 1e3) + " тыс." : String(n);
 const stat = c => c && c.nets && c.nets.length ? c.nets.map(n => `<div class="m" style="font-size:13px">${({ tiktok: "🎵", youtube: "▶️", instagram: "📸" })[n.net] || ""} ${[n.followers != null ? `<b style="color:var(--txt)">${num(n.followers)}</b> подп.` : "", n.last != null ? `<b style="color:var(--txt)">${num(n.last)}</b> просм. у последнего` : ""].filter(Boolean).join(" · ")}</div>`).join("") : "";
@@ -295,7 +299,7 @@ const PAGE = {
     put(`<h2>Цех</h2><div class="chips" id="nsh">${HOME.shops.map(s => `<button class="chip ${s.id === id ? "on" : ""}" data-id="${esc(s.id)}" onclick="CUR.ws=this.dataset.id;document.querySelectorAll('#nsh .chip').forEach(c=>c.classList.toggle('on',c===this));nStyle()">${esc(s.emoji)} ${esc(s.name)}</button>`).join("")}</div>
     <h2>Что снять?</h2><textarea id="nb" style="min-height:150px" placeholder="Например: кот-курьер впервые везёт пиццу, а лифт сломан. Или вставь ссылку на видео."></textarea>
     <label class="btn w" style="margin-top:12px">📎 Добавить фото или видео<input type="file" id="nf" multiple accept="image/*,video/*,audio/*" hidden onchange="addFiles(this)"></label><div id="fl"></div>
-    <div id="nst"></div>
+    <div id="nfm"></div><div id="nst"></div>
     <details class="card" style="margin-top:12px" ontoggle="if(this.open)aiBox('#nai',{})"><summary>🧠 Какой ИИ делает ролик</summary><div id="nai" style="margin-top:8px"></div></details>
     <div class="card" style="padding:2px 14px"><button class="sw" id="nf1" role="switch" aria-checked="false" onclick="const o=this.classList.toggle('on');this.setAttribute('aria-checked',o)"><span>⚡ Вне очереди</span><i></i></button></div><button class="btn p w" id="ngo" onclick="create()">🎬 В работу</button><p class="m" style="text-align:center">Оставишь пустым — цех придумает ролик сам.</p>`, true); nStyle();
   },
@@ -339,7 +343,9 @@ const inQ = (a, b) => (b.status === "working") - (a.status === "working") || (b.
 const TAB = {
   items(d) {
     const g = (n, st, by) => { const l = d.items.filter(x => st.includes(x.status)); if (by) l.sort(by); return l.length ? `<h2>${n} · ${l.length}</h2>` + l.map(x => ["review", "owner", "failed", "needs_login"].includes(x.status) ? waitCard(x) : ["done", "ready", "pub_wait"].includes(x.status) ? doneRow(x) : progress(d.shop, x)).join("") : ""; };
-    return moreBtn(d) + g("Ждут тебя", ["review", "owner", "failed", "needs_login"]) + g("В работе", ["working", "queued"], inQ) + g("Остановлены", ["paused"]) + g("Готовые", ["done", "ready", "pub_wait"]) || '<div class="empty">Роликов пока нет</div>';
+    const dn = ["done", "ready", "pub_wait"], two = d.items.some(x => dn.includes(x.status) && wideX(x));
+    const gd = (n, w) => { const l = d.items.filter(x => dn.includes(x.status) && wideX(x) === w); return l.length ? `<h2>${n} · ${l.length}</h2>` + l.map(doneRow).join("") : ""; };
+    return moreBtn(d) + g("Ждут тебя", ["review", "owner", "failed", "needs_login"]) + g("В работе", ["working", "queued"], inQ) + g("Остановлены", ["paused"]) + (two ? gd("📱 Готовые вертикальные", false) + gd("🖥 Готовые горизонтальные", true) : g("Готовые", dn)) || '<div class="empty">Роликов пока нет</div>';
   },
   ideas(d) {
     const l = d.ideas.slice().reverse(), row = x => `<div class="card"><div class="t">${esc(x.title)}</div><div class="m" style="margin-top:4px">${esc(x.pitch)}</div><div class="row wrap" style="margin-top:12px">
@@ -347,15 +353,17 @@ const TAB = {
     const a = l.filter(x => x.status === "proposed"), b = d.ideas.filter(x => x.status === "approved").sort((a, b) => (b.top || 0) - (a.top || 0) || (b.by === "owner") - (a.by === "owner") || String(a.created || "").localeCompare(String(b.created || "")));
     return `<input type="text" id="ih" placeholder="О чём придумать (необязательно)"><button class="btn w" style="margin:10px 0 4px" onclick="ideasGen(this)">💡 Придумать 5 идей</button>
       <h2>Предложены</h2>${a.map(row).join("") || '<div class="empty">Новых идей нет</div>'}${b.length ? "<h2>Одобрены</h2>" + b.map(row).join("") : ""}
-      <h2>Своя идея</h2><input type="text" id="it" placeholder="Название"><textarea id="ip" style="margin-top:8px" placeholder="Коротко, о чём ролик"></textarea><button class="btn w" style="margin-top:10px" onclick="ideaAdd()">Добавить в очередь</button>`;
+      <h2>Своя идея</h2><input type="text" id="it" placeholder="Название"><textarea id="ip" style="margin-top:8px" placeholder="Коротко, о чём ролик"></textarea><select id="ifm" style="margin-top:8px" aria-label="Формат видео"><option value="">${d.ws.both ? "📱🖥 Любой формат" : "Формат как в цехе"}</option>${FMT.map(([k, n]) => `<option value="${k}">${n}</option>`).join("")}</select><button class="btn w" style="margin-top:10px" onclick="ideaAdd()">Добавить в очередь</button>`;
   },
   set(d) {
     const w = d.ws, sw = (on, n, js) => `<button class="sw ${on ? "on" : ""}" role="switch" aria-checked="${!!on}" onclick="${js}"><span>${n}</span><i></i></button>`, p = w.publish || {};
-    return `<h2>Сколько и откуда</h2><div class="card"><label class="f" style="margin-top:0">Роликов в день цех начинает сам</label><div class="chips">${[0, 1, 2, 3, 5].map(n => `<button class="chip ${w.auto_per_day === n ? "on" : ""}" onclick="patch({auto_per_day:${n}})">${n || "только по заданию"}</button>`).join("")}</div>
+    return `<h2>Формат видео</h2><div class="card"><div class="chips" style="flex-wrap:wrap">${[["9:16", "📱 Вертикальные"], ["16:9", "🖥 Горизонтальные"], ["both", "📱🖥 И те, и другие"]].map(([k, n]) => `<button class="chip ${(w.both ? "both" : w.format) === k ? "on" : ""}" onclick="patch({format:'${k}'})">${n}</button>`).join("")}</div>${w.both ? `<label class="f">Горизонтальных в день цех начинает сам</label><div class="chips">${[0, 1, 2, 3, 5].map(n => `<button class="chip ${(w.auto_wide || 0) === n ? "on" : ""}" onclick="patch({auto_wide:${n}})">${n || "только по заданию"}</button>`).join("")}</div>` : ""}</div>
+    <h2>Сколько и откуда</h2><div class="card"><label class="f" style="margin-top:0">${w.both ? "Вертикальных в день цех начинает сам" : "Роликов в день цех начинает сам"}</label><div class="chips">${[0, 1, 2, 3, 5].map(n => `<button class="chip ${w.auto_per_day === n ? "on" : ""}" onclick="patch({auto_per_day:${n}})">${n || "только по заданию"}</button>`).join("")}</div>
       <label class="f">Идеи роликов</label><div class="chips">${[["auto", "Цех сам"], ["approve", "Предлагает — одобряю"], ["mine", "Только мои"], ["off", "Не нужны"]].map(([k, n]) => `<button class="chip ${w.ideas_mode === k ? "on" : ""}" onclick="patch({ideas_mode:'${k}'})">${n}</button>`).join("")}</div></div>
     ${d.presets.length ? `<h2>Стиль мультиков</h2><div class="card"><div class="chips">${d.presets.map(x => `<button class="chip ${w.style_preset === x.id ? "on" : ""}" onclick="patch({style_preset:'${esc(x.id)}'})">${esc(x.emoji)} ${esc(x.name)}</button>`).join("")}</div><div class="m" style="margin-top:8px">${esc((d.presets.find(x => x.id === w.style_preset) || {}).desc)}</div></div>` : ""}
     <h2>Одобрение этапов</h2><div class="card">${w.stages.map((s, i) => s.type === "ai" ? sw(s.approve, esc(s.emoji + " " + s.name), `stageAp(${i})`) : "").join("")}<div class="m">Включено — цех остановится и дождётся тебя.</div></div>
     <h2>Публикация</h2><div class="card">${sw(p.auto, "Публиковать самому", `patch({publish:{auto:${!p.auto}}})`)}${[["tiktok", "TikTok"], ["youtube", "YouTube"], ["instagram", "Instagram"]].map(([k, n]) => sw(p[k], n, `patch({publish:{${k}:${!p[k]}}})`)).join("")}${sw(p.ahead !== false, "🗓 Ставить в расписание соцсети заранее", `patch({publish:{ahead:${p.ahead === false}}})`)}
+      ${[["tiktok", "TikTok"], ["youtube", "YouTube"], ["instagram", "Instagram"]].filter(([k]) => p[k]).map(([k, n]) => `<label class="f">${n}: какие видео</label><select onchange="patch({publish:{only:{${k}:this.value}}})">${[["", "Все видео"], ["tall", "📱 Только вертикальные"], ["wide", "🖥 Только горизонтальные"]].map(([v, t]) => `<option value="${v}"${((p.only || {})[k] || "") === v ? " selected" : ""}>${t}</option>`).join("")}</select>`).join("")}
       <label class="f">Время выхода, через запятую</label><input type="text" id="ptm" inputmode="numeric" value="${esc((p.times || []).join(", "))}"><label class="f">Хэштеги</label><input type="text" id="pht" value="${esc(p.hashtags || "")}">
       <button class="btn w" style="margin-top:12px" onclick="patch({publish:{times:$('#ptm').value,hashtags:$('#pht').value}})">Сохранить</button></div>
     ${banCard(w)}
@@ -365,14 +373,14 @@ const TAB = {
     <h2>Описать изменения</h2><div class="card"><textarea id="tune" placeholder="Например: сделай ролики короче, вставляй мой баннер между фрагментами"></textarea><button class="btn w" style="margin-top:10px" id="mkb" onclick="design('${esc(w.id)}')">🧠 Предложить изменения</button><div id="mkr" style="margin-top:12px"></div></div>`;
   }
 };
-const doneRow = x => `<button class="card row" style="width:100%;text-align:left" onclick="${open_(x)}"><div class="th" style="width:48px;height:80px;${cover(x)}">${x.cv ? "" : "🎬"}</div><div class="g1"><div class="t cl">${esc(x.title || "Ролик")}</div><div class="m">${x.status === "pub_wait" && x.pub_at ? "выйдет " + esc(String(x.pub_at).slice(5, 16).replace("T", " в ")) : esc(String(x.done_at || x.updated || "").slice(0, 10))}</div></div><span class="pill ${x.status}">${ST[x.status]}</span></button>`;
+const doneRow = x => `<button class="card row" style="width:100%;text-align:left" onclick="${open_(x)}"><div class="th" style="${wideX(x) ? "width:80px;height:48px" : "width:48px;height:80px"};${cover(x)}">${x.cv ? "" : "🎬"}</div><div class="g1"><div class="t cl">${esc(x.title || "Ролик")}</div><div class="m">${x.status === "pub_wait" && x.pub_at ? "выйдет " + esc(String(x.pub_at).slice(5, 16).replace("T", " в ")) : esc(String(x.done_at || x.updated || "").slice(0, 10))}</div></div><span class="pill ${x.status}">${ST[x.status]}</span></button>`;
 async function refresh(r) { if (r) toast(r.msg); LAST = ""; const d = await api(CUR.p, { ws: CUR.ws, id: CUR.id }, true); if (d && d.shop) { const y = $("#v").scrollTop; PAGE[CUR.p](true, d); $("#v").scrollTop = y; } }
 const patch = async p => refresh(await api("update", { ws: CUR.ws, patch: p }));
 const shopAct = async a => refresh(await act(CUR.ws, "", a));
 function stageAp(i) { const st = SHOP.ws.stages.map(s => ({ ...s })); st[i].approve = !st[i].approve; patch({ stages: st }); }
 const idea = async (id, status) => refresh(await api("idea_set", { ws: CUR.ws, id, status }));
 async function ideasGen(b) { b.disabled = true; const r = await api("ideas_gen", { ws: CUR.ws, n: 5, hint: $("#ih").value }); $("#ih").value = ""; b.textContent = "💡 Придумывают… (минута)"; if (r) toast(r.msg); }
-async function ideaAdd() { const title = $("#it").value.trim(); if (!title) return toast("Напиши название"); refresh(await api("idea_add", { ws: CUR.ws, title, pitch: $("#ip").value })); }
+async function ideaAdd() { const title = $("#it").value.trim(); if (!title) return toast("Напиши название"); refresh(await api("idea_add", { ws: CUR.ws, title, pitch: $("#ip").value, format: $("#ifm").value })); }
 
 // ---------- ИИ
 async function aiGet() { return AI || (AI = await api("ai")); }
@@ -387,16 +395,16 @@ function aiRead(sel) { const b = $(sel); if (!b || !b.querySelector(".ae")) retu
 async function showAi() { AI = null; if (!await aiGet()) return; sheet(`<h3>Подключённые ИИ</h3>${AI.engines.filter(e => e.installed).map(e => `<div class="card"><div class="t">${esc(e.emoji)} ${esc(e.name)}${e.id === AI.current ? " · основной" : ""}</div><div class="m">${e.logged ? "вход есть" : "вход не выполнен"}${e.model ? " · " + esc(e.model) : ""}${e.msg ? "<br>" + esc(e.msg) : ""}</div></div>`).join("") || '<p class="m">Ни один ИИ не установлен.</p>'}<p class="m">Подключать и входить — на ПК.</p><button class="btn w" onclick="shut()">Закрыть</button>`); }
 
 // ---------- новый ролик
-function nStyle() { const l = shopOf(CUR.ws).styles || []; $("#nst").innerHTML = l.length ? `<h2>Стиль этого ролика</h2><select id="nsty" aria-label="Стиль ролика"><option value="">🎨 Как в настройках цеха</option>${l.map(([k, n]) => `<option value="${esc(k)}">${esc(n)}</option>`).join("")}</select>` : ""; }
+function nStyle() { const l = shopOf(CUR.ws).styles || [], f0 = shopOf(CUR.ws).format; $("#nfm").innerHTML = `<h2>Формат видео</h2>${fmtChips(f0 === "1:1" ? "" : f0 || "9:16", "chipOn(this)")}`; $("#nst").innerHTML = l.length ? `<h2>Стиль этого ролика</h2><select id="nsty" aria-label="Стиль ролика"><option value="">🎨 Как в настройках цеха</option>${l.map(([k, n]) => `<option value="${esc(k)}">${esc(n)}</option>`).join("")}</select>` : ""; }
 function addFiles(inp) { for (const f of inp.files) f.size > 95e6 ? toast(`«${f.name}» больше 95 МБ — загрузи его на ПК`) : FILES.push(f); inp.value = ""; $("#fl").innerHTML = FILES.map((f, i) => `<div class="card row" style="margin:10px 0 0;padding:10px 14px"><span class="g1 m cl">${esc(f.name)} · ${(f.size / 1048576).toFixed(1)} МБ</span><button class="btn s" onclick="FILES.splice(${i},1);addFiles({files:[]})" aria-label="Убрать">✕</button></div>`).join(""); }
 function send(ws, id, f, on, ban) { return new Promise(ok => { const x = new XMLHttpRequest(); x.open("POST", `/api/upload?ws=${encodeURIComponent(ws)}&id=${encodeURIComponent(id)}&name=${encodeURIComponent(f.name)}${ban ? "&banner=" + ban : ""}`); x.setRequestHeader("Authorization", "Bearer " + TOK); x.upload.onprogress = e => on(Math.round(e.loaded / e.total * 100)); x.onload = () => { let r = {}; try { r = JSON.parse(x.responseText); } catch {} ok(r.ok ? "" : r.msg || "ошибка " + x.status); }; x.onerror = () => ok("связь оборвалась"); x.send(f); }); }
 async function create() {
-  const b = $("#ngo"), ws = CUR.ws, text = $("#nb").value.trim(), ai = aiRead("#nai"), fs = FILES.slice(), sty = ($("#nsty") || {}).value || "", f1 = $("#nf1").classList.contains("on"); b.disabled = true; let r;
+  const b = $("#ngo"), ws = CUR.ws, text = $("#nb").value.trim(), ai = aiRead("#nai"), fs = FILES.slice(), sty = ($("#nsty") || {}).value || "", f1 = $("#nf1").classList.contains("on"), fm = ($("#nfm .chip.on") || { dataset: {} }).dataset.f || ""; b.disabled = true; let r;
   if (fs.length) {
     const n = await api("new_item", { ws, text }); if (!n || !n.id) { b.disabled = false; return toast((n || {}).msg); }
     for (let i = 0; i < fs.length; i++) { let e = ""; for (let k = 0; k < 3; k++) { e = await send(ws, n.id, fs[i], p => b.textContent = `Загружаю ${i + 1} из ${fs.length}: ${p}%`); if (!e) break; } if (e) { act(ws, n.id, "delete"); b.disabled = false; b.textContent = "🎬 В работу"; return toast(`«${fs[i].name}»: ${e}`); } }
-    r = await act(ws, n.id, "start", text || "Обработай загруженные файлы в духе цеха", ai, sty, f1);
-  } else r = await act(ws, "", "new", text, ai, sty, f1);
+    r = await act(ws, n.id, "start", text || "Обработай загруженные файлы в духе цеха", ai, sty, f1, fm);
+  } else r = await act(ws, "", "new", text, ai, sty, f1, fm);
   b.disabled = false; b.textContent = "🎬 В работу"; if (!r) return; toast(r.msg); FILES = []; $("#nb").value = ""; navigator.vibrate && navigator.vibrate(30); go("home", {}, true);
 }
 
@@ -438,8 +446,9 @@ function itemPage(f, d) {
     ${V.length && !pub ? `<details class="card" ontoggle="if(this.open)pubLoad()"><summary>🏷 Название перед публикацией</summary><p class="m">Выбери вариант или впиши своё. Не выберешь — ИИ придумает сам перед публикацией.</p><input type="text" id="p1" aria-label="Название"><button class="btn w s" style="margin-top:8px" onclick="ttSet($('#p1').value)">Сохранить своё</button>${TTB}</details>` : ""}${V.length || pub ? `<details class="card"><summary>🖼 Обложка</summary><div class="row top" style="margin-top:10px">${cv ? `<img src="${esc(src(cv))}" alt="Обложка" style="width:92px;border-radius:12px">` : ""}<div class="g1"><input type="text" id="ch" placeholder="Какую нарисовать"><button class="btn w s" style="margin-top:8px" onclick="cov('cover_gen',{hint:$('#ch').value},this)">🧠 Нарисовать</button><label class="btn w s" style="margin-top:8px">Своя картинка<input type="file" accept="image/*" hidden onchange="covUp(this)"></label>${it.cover_owner ? `<button class="btn w s" style="margin-top:8px" onclick="cov('cover_reset',{},this)">Вернуть обложку цеха</button>` : ""}</div></div></details>` : ""}
     ${pub ? `<details class="card" ontoggle="if(this.open)pubLoad()"><summary>📤 Публикация${it.pub_at && st === "pub_wait" ? " · " + esc(it.pub_at.slice(5, 16).replace("T", " в ")) : ""}</summary><div class="two" style="margin-top:10px"><input type="date" id="pd" value="${esc((it.pub_at || "").slice(0, 10))}" aria-label="Дата"><input type="time" id="pt" value="${esc((it.pub_at || "").slice(11, 16) || "19:00")}" aria-label="Время"></div>
       <div class="two" style="margin-top:8px"><button class="btn s" onclick="pubTime()">Поставить время</button><button class="btn s p" onclick="ask('Опубликовать сейчас?','Ролик выйдет в подключённых соцсетях цеха в ближайшую минуту.','Опубликовать',()=>doIt('publish_now'))">Сейчас</button></div>
-      <label class="f">Название</label><input type="text" id="p1">${TTB}<label class="f">Описание</label><textarea id="p2"></textarea><label class="f">Хэштеги</label><input type="text" id="p3"><div class="two" style="margin-top:10px"><button class="btn s" onclick="pubGen(this)">🧠 Написать ИИ</button><button class="btn s p" onclick="pubSave()">Сохранить</button></div>${Object.entries(it.pub || {}).map(([k, v]) => `<div class="m" style="margin-top:8px">${v.ok ? "✅" : "⚠️"} ${esc(k)}: ${esc(v.msg)}</div>`).join("")}</details>` : ""}
+      <label class="f">Название</label><input type="text" id="p1">${TTB}<div id="pnets"></div><div class="two" style="margin-top:10px"><button class="btn s" onclick="pubGen(this)">🧠 Написать ИИ</button><button class="btn s p" onclick="pubSave()">Сохранить</button></div>${Object.entries(it.pub || {}).map(([k, v]) => `<div class="m" style="margin-top:8px">${v.ok ? "✅" : "⚠️"} ${esc(k)}: ${esc(v.msg)}</div>`).join("")}</details>` : ""}
     ${itemNets(it, ws)}${V.length && st !== "working" && d.banners ? `<div class="card"><div class="m">🪧 ${it.ad && it.ad.n && !it.ad_off ? "Баннеры в ролике есть" : "Баннеров в этом ролике нет"}</div><div class="two" style="margin-top:10px"><button class="btn s" onclick="api('banner_item',{ws:CUR.ws,id:CUR.id,act:'on'}).then(refresh)">Поставить</button><button class="btn s" onclick="api('banner_item',{ws:CUR.ws,id:CUR.id,act:'off'}).then(refresh)">Убрать</button></div></div>` : ""}
+    ${pub || st === "working" || Object.values(it.pub || {}).some(v => v.ok) ? "" : `<div class="card"><div class="m" style="margin-bottom:9px">Формат видео</div>${fmtChips(it.format, `itFmt(this,${V.length > 0})`)}</div>`}
     <details class="card" ontoggle="if(this.open)aiBox('#iai',ITEM.item.ai||{},async a=>refresh(await act(CUR.ws,CUR.id,'ai',JSON.stringify(a))))"><summary>🧠 ИИ этого ролика: ${esc(it.ai && it.ai.engine ? aiName(it.ai) : "как в цехе")}</summary><div id="iai" style="margin-top:10px"></div></details>
     ${it.brief ? `<details class="card"><summary>📝 Задание</summary><p class="m" style="white-space:pre-wrap">${esc(it.brief)}</p></details>` : ""}${D.map(x => `<details class="card" ontoggle="if(this.open)textLoad(this,'${esc(x.f)}')"><summary>📄 ${x.f === "script.md" ? "Сценарий" : "Идея"}</summary><div class="m" style="white-space:pre-wrap;margin-top:8px">Загружаю…</div></details>`).join("")}
     ${I.length || A.length ? `<details class="card"><summary>🎛 Кадры и звук · ${I.length + A.length}</summary><div class="imgs">${I.map(x => `<img loading="lazy" src="${esc(src(x))}" alt="${esc(x.f)}">`).join("")}</div>${A.map(x => `<div class="m" style="margin-top:10px">${esc(x.f)}</div><audio controls preload="none" src="${esc(src(x))}"></audio>`).join("")}</details>` : ""}
@@ -447,6 +456,7 @@ function itemPage(f, d) {
 }
 async function doIt(a, text) { stopMedia(); if ($("#cm")) $("#cm").value = a === "approve" ? $("#cm").value : ""; const t = text !== undefined ? text : a === "approve" ? $("#cm").value : ""; const r = await act(CUR.ws, CUR.id, a, t); navigator.vibrate && r && navigator.vibrate(30); if (a === "delete") { if (r) toast(r.msg); return history.back(); } if (r) refresh(r); }
 function redo() { const t = $("#cm").value.trim(); if (!t) return toast("Напиши, что поправить"); doIt("redo", t); }
+function itFmt(b, made) { if (b.classList.contains("on")) return; const go_ = async () => refresh(await act(CUR.ws, CUR.id, "format", "", null, "", 0, b.dataset.f)); made ? ask("Сменить формат?", "Видео соберут заново в другом формате. Сценарий и озвучка останутся.", "Сменить", go_) : go_(); }
 const topBtn = pre => `<button class="btn w" style="margin-bottom:12px" onclick="${pre || ""}doIt('${ITEM.item.top ? "first_off" : "first"}')">${ITEM.item.top ? "⚡ Вне очереди — вернуть в общую" : "⚡ Сделать первым в очереди"}</button>`;
 function acts() {
   const st = ITEM.item.status, b = (n, js, c) => `<button class="btn w ${c || ""}" onclick="shut();${js}">${n}</button>`;
@@ -477,8 +487,10 @@ async function ttGen() {
 }
 async function ttSet(title) { title = title.trim(); const r = await api("pub_title_set", { ws: CUR.ws, id: CUR.id, title }); if (!r) return; toast(r.msg); if (title && $("#p1")) { $("#p1").value = $("#p1").defaultValue = title; ttShow(TTL); } }
 let TTL = [];
-async function pubLoad() { const d = await api("pub_text", { ws: CUR.ws, id: CUR.id }); TTL = (d && d.titles) || []; if (d && $("#p1")) [["p1", d.title], ["p2", d.description], ["p3", d.hashtags]].forEach(([k, v]) => { const e = $("#" + k); if (e) e.value = e.defaultValue = v || ""; }); ttShow(TTL); }
-async function pubSave() { const r = await api("pub_text_set", { ws: CUR.ws, id: CUR.id, data: { title: $("#p1").value, description: $("#p2").value, hashtags: $("#p3").value } }); if (r) { toast(r.msg); pubLoad(); } }
+async function pubLoad() { const d = await api("pub_text", { ws: CUR.ws, id: CUR.id }); TTL = (d && d.titles) || []; if (d && $("#p1")) [["p1", d.title]].forEach(([k, v]) => { const e = $("#" + k); if (e) e.value = e.defaultValue = v || ""; });
+  if (d && $("#pnets")) { const N = d.net_texts || []; $("#pnets").innerHTML = N.length ? `<p class="m">У каждой соцсети свой текст. Здесь ровно то, что в неё уйдёт.</p>` + N.map(n => `<div class="pubnet" data-n="${n.id}"><div class="t" style="margin-top:12px">${n.name}</div><label class="f">${n.id === "youtube" ? "Описание под видео" : "Подпись к видео"}</label><textarea class="nt">${esc(n.text)}</textarea><label class="f">Хэштеги — до ${n.max}</label><input type="text" class="nh" value="${esc(n.hashtags)}"></div>`).join("") : `<label class="f">Описание</label><textarea id="p2">${esc(d.description || "")}</textarea><label class="f">Хэштеги</label><input type="text" id="p3" value="${esc(d.hashtags || "")}">`; }
+  ttShow(TTL); }
+async function pubSave() { const r = await api("pub_text_set", { ws: CUR.ws, id: CUR.id, data: { title: $("#p1").value, ...($("#p2") ? { description: $("#p2").value, hashtags: $("#p3").value } : {}), nets: Object.fromEntries([...document.querySelectorAll("#pnets .pubnet")].map(e => [e.dataset.n, { text: e.querySelector(".nt").value, hashtags: e.querySelector(".nh").value }])) } }); if (r) { toast(r.msg); pubLoad(); } }
 async function pubGen(b) { b.disabled = true; b.textContent = "Пишет…"; const r = await api("pub_text_gen", { ws: CUR.ws, id: CUR.id }); b.disabled = false; b.textContent = "🧠 Написать ИИ"; if (r) toast(r.msg); pubLoad(); }
 async function pubTime() { const t = $("#pt").value; if (!t) return toast("Выбери время"); refresh(await act(CUR.ws, CUR.id, "pub_time", ($("#pd").value ? $("#pd").value + "T" : "") + t)); }
 async function textLoad(el, f) { const b = el.lastElementChild; try { const r = await fetch(url(CUR.ws, CUR.id, f)); b.textContent = r.ok ? (await r.text()).slice(0, 30000) : "Файла нет"; } catch { b.textContent = "Нет связи с ПК"; } }

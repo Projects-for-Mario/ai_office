@@ -636,23 +636,31 @@ def _patch_library():
     U._set_cover = my_cover
     def set_desc(page, d):
         """Подпись вставляем целиком одним куском (родной способ библиотеки печатает по словам и путает текст)."""
+        import re as _re
         _install_handlers(page)
         _dismiss(page)
         box = page.locator("xpath=//div[@contenteditable='true']").first
         box.wait_for(state="visible", timeout=60000)
-        box.click()
-        page.keyboard.press("Control+A")
-        page.keyboard.press("Delete")
-        time.sleep(0.5)
-        lines = d.split("\n")
-        for i, line in enumerate(lines):
-            if line:
-                page.keyboard.insert_text(line)
-            if i < len(lines) - 1:
-                page.keyboard.press("Shift+Enter")
-        time.sleep(1)
-        page.keyboard.press("Escape")     # закрыть подсказки хэштегов
-        time.sleep(0.5)
+        flat = lambda s: _re.sub(r"[\s\u200b\ufeff]+", "", s or "")
+        lines, got = d.split("\n"), ""
+        for n in range(3):                # TikTok сам подставляет имя файла, иногда уже после нас — сверяем и пишем заново
+            box.click()
+            page.keyboard.press("Control+A")
+            page.keyboard.press("Delete")
+            time.sleep(0.5 + n)
+            for i, line in enumerate(lines):
+                if line:
+                    page.keyboard.insert_text(line)
+                if i < len(lines) - 1:
+                    page.keyboard.press("Shift+Enter")
+            time.sleep(1)
+            page.keyboard.press("Escape")     # закрыть подсказки хэштегов
+            time.sleep(1.5)
+            got = box.inner_text()
+            if flat(got) == flat(d):
+                break
+        else:
+            print(f"подпись в TikTok отличается: {got[:300]!r}")
     U._set_description = set_desc
 
 
@@ -667,6 +675,11 @@ def cmd_upload(ch: str, video: str, cap_file: str, when: str):
     if not cookies.exists():
         out(False, "не выполнен вход в TikTok")
     desc = Path(cap_file).read_text(encoding="utf-8").strip()
+    import re as _re
+    tags = _re.findall(r"(?<!\w)#\w+", desc)
+    for t in tags[5:]:                        # больше пяти хэштегов TikTok не принимает — лишние убираем с конца
+        i = desc.rfind(t)
+        desc = (desc[:i].rstrip(" ") + desc[i + len(t):]).strip()
     sched = None
     if when and when != "now":
         sched = dt.datetime.fromisoformat(when).replace(tzinfo=dt.timezone.utc)   # библиотеке нужно время с поясом

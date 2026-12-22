@@ -82,8 +82,9 @@ def info(w: dict) -> dict:
 
 def _pending(w: dict) -> list[tuple]:
     """(время, соцсеть, ролик, откуда) — всё, что ждёт публикации: новые ролики и допубликация."""
-    p, out = w.get("publish") or {}, []
+    out = []
     for it in W.items(w["id"]):
+        p = W.ws_for(w, it).get("publish") or {}
         if it.get("status") == "pub_wait" and it.get("pub_at"):
             out += [(it["pub_at"], k, it, "new") for k in R.NETS if p.get(k) and R.missing(w, it, k)]
         for k, m in (it.get("more") or {}).items():
@@ -170,8 +171,8 @@ def _run(wid: str, iid: str, plat: str, src: str):
             R.edit(wid, iid, lambda x: (x.pop("ad_wait", None), x.update(ad=it.get("ad"))))
         if src == "more":
             R.edit(wid, iid, R._put(plat, state="busy", msg="ставлю в расписание соцсети…"))
-        if not it.get("desc_owner") and not it.get("desc_ai"):
-            W.desc_auto(wid, iid)
+        if not it.get("desc_owner"):
+            W.desc_auto(wid, iid, plat)
         it = W.item_get(wid, iid) or it
         fs, bad, when = W.finals(wid, iid), None, dt.datetime.fromisoformat(at)
         for n in R.missing(w, it, plat):

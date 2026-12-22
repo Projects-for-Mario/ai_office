@@ -390,12 +390,12 @@ def _agent(key: str) -> dict | None:
 
 
 # настройки цеха, которые можно менять голосом: имя → (как сказать вслух, проверка значения)
-WS_FIELDS = {"name": "название", "goal": "цель", "style": "правила стиля", "format": "формат", "duration": "длительность", "lang": "язык",
+WS_FIELDS = {"name": "название", "goal": "цель", "style": "правила стиля", "format": "формат", "auto_wide": "горизонтальных в день", "duration_wide": "длительность горизонтальных", "duration": "длительность", "lang": "язык",
              "auto_per_day": "роликов в день", "backlog": "запас роликов", "active": "работа цеха", "tg_notify": "уведомления в Telegram", "ideas_mode": "откуда идеи",
              "style_preset": "стиль рисовки", "publish": "публикация", "approve": "проверка этапов", "hero": "главный персонаж"}
 ITEM_ACTS = {"approve": "одобрить", "redo": "переделать", "back": "вернуть на этап назад", "retry": "повторить", "stop": "остановить", "start": "продолжить", "restart": "начать заново",
              "skip": "пропустить этап", "pub_time": "время публикации", "style": "сменить стиль", "publish_now": "опубликовать", "delete": "убрать в корзину",
-             "first": "поставить первым", "first_off": "вернуть в общую очередь"}
+             "format": "сменить формат", "first": "поставить первым", "first_off": "вернуть в общую очередь"}
 THEMES = {"purple": "фиолетовая", "red": "красно-чёрная", "ocean": "синяя", "emerald": "зелёная", "graphite": "графит", "yb_aqua": "жёлто-синяя с бирюзой",
           "yb_coral": "жёлто-синяя с кораллом", "yk_orange": "жёлто-чёрная с оранжевым", "yk_cyan": "жёлто-чёрная с голубым"}
 CONFIRM: dict = {"a": None, "at": 0.0}             # ждёт «да» от владельца: публикация и удаление
@@ -450,9 +450,13 @@ def _ws_set(w: dict, patch: dict) -> str:
             return {"auto": "сам придумывает", "approve": "предлагает тебе", "mine": "только твои", "off": "не нужны"}[v]
         if k == "style_preset":
             return studio_ws.style_name(v)
+        if k == "format":
+            f = studio_ws.fmt_clean(v)
+            return "вертикальные и горизонтальные" if f == "both" else f"{studio_ws.FORMATS[f][3]} {f}"
         if k == "publish":
             n = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram", "auto": "автопубликация", "ahead": "планирование заранее"}
-            return ", ".join([f"{n[x]} {'вкл' if y else 'выкл'}" for x, y in v.items() if x in n] + (["время " + ", ".join(map(str, v["times"]))] if isinstance(v.get("times"), list) else []))
+            return ", ".join([f"{n[x]} {'вкл' if y else 'выкл'}" for x, y in v.items() if x in n] + (["время " + ", ".join(map(str, v["times"]))] if isinstance(v.get("times"), list) else [])
+                             + [f"{n[x]} — {({'tall': 'только вертикальные', 'wide': 'только горизонтальные'}).get(y, 'все видео')}" for x, y in (v.get("only") if isinstance(v.get("only"), dict) else {}).items() if x in n])
         return ("вкл" if v else "выкл") if isinstance(v, bool) else str(v)[:60] if isinstance(v, (str, int, float)) else "изменён"
     done = [f"{WS_FIELDS[k]} — {val(k, v)}" for k, v in patch.items()]
     if patch:
@@ -487,7 +491,7 @@ def _design_job(text: str, w: dict | None, lang: str) -> str:
             data = r["data"]
             miss = ", ".join(str(m.get("name")) for m in data.get("missing") or [] if isinstance(m, dict))
             if w:
-                studio_ws.ws_update(w["id"], {k: v for k, v in data.items() if k in ("name", "emoji", "goal", "style", "format", "duration", "lang", "auto_per_day", "ideas_mode", "banners",
+                studio_ws.ws_update(w["id"], {k: v for k, v in data.items() if k in ("name", "emoji", "goal", "style", "format", "duration", "duration_wide", "lang", "auto_per_day", "auto_wide", "ideas_mode", "banners",
                                                                                      "stages", "publish", "inputs", "bible")})
                 ch = [str(c)[:200] for c in data.get("changes") or []][:8]
                 say, show, go = (f"Цех «{w['name']}» доработав." if lang == "uk" else f"Доработал цех «{w['name']}»."), ch, f"/studio#ws/{w['id']}"
@@ -534,7 +538,7 @@ def act(a: dict, lang: str = "ru") -> tuple[str, str]:
         nm = it.get("title") or "без названия"
         if act_ in ("publish_now", "delete") and not a.get("sure"):
             return _need_yes(dict(a, item=it["id"], target=w["id"]), ("Опубликовать сейчас" if act_ == "publish_now" else "Убрать в корзину") + f" ролик «{nm}»", lang == "uk")
-        kw = {"style": str(a.get("style", ""))} if act_ == "style" else {}
+        kw = {"style": str(a.get("style", ""))} if act_ == "style" else {"format": studio_ws.fmt_clean(a.get("format"))} if act_ == "format" else {}
         m = studio_ws.action(w["id"], it["id"], act_, text, src="jarvis", **kw)
         O["log"](f"🎙 Джарвис: «{nm}» — {ITEM_ACTS[act_]}: {m}")
         return f"🎬 «{nm}»: {m}", ""
@@ -569,7 +573,8 @@ def act(a: dict, lang: str = "ru") -> tuple[str, str]:
         w = _ws(target)
         if not w:
             return "Не нашёл такой цех", ""
-        r = O["ws_post"](do, {"ws": w["id"], "title": str(a.get("title") or text)[:120], "pitch": text if a.get("title") else "", "hint": text, "n": a.get("n") or 5})
+        r = O["ws_post"](do, {"ws": w["id"], "title": str(a.get("title") or text)[:120], "pitch": text if a.get("title") else "", "hint": text, "n": a.get("n") or 5,
+                              "format": studio_ws.fmt_clean(a["format"]) if a.get("format") else ""})
         return f"💡 «{w['name']}»: {r.get('msg', '')}", ""
     if do == "option":
         m = O["office_opt_set"](str(a.get("key", "")), a.get("value"))
@@ -596,6 +601,10 @@ def act(a: dict, lang: str = "ru") -> tuple[str, str]:
         it = studio_ws.item_new(w["id"], text, "jarvis")
         if a.get("style") in studio_ws.STYLE_IDS:
             it["style_preset"] = a["style"]
+            studio_ws.item_save(w["id"], it)
+        f = studio_ws.fmt_clean(a["format"]) if a.get("format") else ""
+        if f in studio_ws.FORMATS:
+            it["format"] = f
             studio_ws.item_save(w["id"], it)
         O["log"](f"🎙 Джарвис: новый ролик в «{w['name']}» — {it['title'] or 'тему придумает цех'}")
         return f"🎬 Новый ролик в очереди цеха «{w['name']}»" + (f": {it['title']}" if it["title"] else ""), ""
@@ -719,7 +728,8 @@ def _ws_details(w: dict) -> str:
     c = O["chan_of"](w) or {}
     soc = ", ".join(f"{n}: публикация {'вкл' if p.get(k) else 'выкл'}, вход {'есть' if k in O['chan_stats'].connected(w) else 'не выполнен'}"
                     for k, n in (("tiktok", "TikTok"), ("youtube", "YouTube"), ("instagram", "Instagram")))
-    d = {k: w.get(k) for k in ("goal", "style", "format", "duration", "lang", "auto_per_day", "backlog", "ideas_mode", "tg_notify")}
+    d = {k: w.get(k) for k in ("goal", "style", "duration", "duration_wide", "lang", "auto_per_day", "auto_wide", "backlog", "ideas_mode", "tg_notify")}
+    d["format"] = "both" if w.get("both") else studio_ws.fmt(w)
     out = [f"НАСТРОЙКИ ЦЕХА id={w['id']} «{w['name']}»: {json.dumps(d, ensure_ascii=False)[:1200]}",
            f"  соцсети: {soc}; автопубликация auto={bool(p.get('auto'))}, заранее в расписание соцсети ahead={bool(p.get('ahead', True))}, время {p.get('times')}, хэштеги {str(p.get('hashtags') or '')[:120]}",
            "  этапы: " + "; ".join(f"{s['key']}=«{s['name']}»{' (ждёт проверки владельца)' if s.get('approve') else ''}" for s in w["stages"])]
@@ -789,17 +799,17 @@ def think(text: str, history: list, page: str) -> dict:
 Владелец: {text[:1500]}
 
 ДЕЙСТВИЯ. Просит что-то сделать — добавь в actions, только из этого списка (target — id цеха из данных):
-{{"do":"new_video","target":"…","text":"подробное задание словами владельца; нет темы — пусто","style":"id стиля, только если назван"}}
-{{"do":"item","target":"…","item":"id ролика","act":"{'|'.join(ITEM_ACTS)}","text":"замечание для redo/back; время HH:MM для pub_time","style":"для act=style"}}
+{{"do":"new_video","target":"…","text":"подробное задание словами владельца; нет темы — пусто","style":"id стиля, только если назван","format":"9:16|16:9|1:1 — только если назван (вертикальное|горизонтальное|квадрат)"}}
+{{"do":"item","target":"…","item":"id ролика","act":"{'|'.join(ITEM_ACTS)}","text":"замечание для redo/back; время HH:MM для pub_time","style":"для act=style","format":"для act=format: 9:16|16:9|1:1"}}
   act first — сделать этот ролик вне очереди («срочно», «в первую очередь», «поставь первым»), first_off — вернуть в общую очередь
-{{"do":"ws_set","target":"…","patch":{{…}}}} — настройки цеха, в patch только то, что просят: name, goal, style (правила стиля), format ("9:16"|"16:9"|"1:1"), duration, lang,
-  auto_per_day (0–20 роликов в день сам), ideas_mode ("auto" сам придумывает|"approve" предлагает владельцу|"mine" только идеи владельца), tg_notify, active, style_preset,
-  hero {{"on":bool,"name","desc"}}, publish {{"tiktok":bool,"youtube":bool,"instagram":bool,"auto":bool,"ahead":bool (ставить ролики в расписание самой соцсети заранее — выйдут и при выключенном ПК),"times":["HH:MM"],"hashtags":"…"}}, approve {{"key этапа":bool}} (проверка владельцем после этапа)
+{{"do":"ws_set","target":"…","patch":{{…}}}} — настройки цеха, в patch только то, что просят: name, goal, style (правила стиля), format ("9:16" вертикальные|"16:9" горизонтальные|"1:1"|"both" цех делает и те, и другие), duration, duration_wide (для горизонтальных), lang,
+  auto_per_day (0–20 роликов в день сам; при format "both" — вертикальных), auto_wide (горизонтальных в день при "both"), ideas_mode ("auto" сам придумывает|"approve" предлагает владельцу|"mine" только идеи владельца), tg_notify, active, style_preset,
+  hero {{"on":bool,"name","desc"}}, publish {{"tiktok":bool,"youtube":bool,"instagram":bool,"auto":bool,"ahead":bool (ставить ролики в расписание самой соцсети заранее — выйдут и при выключенном ПК),"times":["HH:MM"],"hashtags":"…","only":{{"youtube":"wide"|"tall"|""}} (соцсеть только для горизонтальных|вертикальных|для всех)}}, approve {{"key этапа":bool}} (проверка владельцем после этапа)
 {{"do":"ws_create","text":"полное описание нового цеха"}} — собрать новый цех; {{"do":"ws_change","target":"…","text":"что изменить в этапах и сотрудниках"}} — сложная переделка
 {{"do":"ws_pause"|"ws_resume"|"ws_delete","target":"…"}}  {{"do":"agent_start"|"agent_stop","target":"id канала"}}
 {{"do":"repost","target":"…","net":"tiktok|youtube|instagram","n":сколько в день, если сказано}} — готовые ролики цеха, которых ещё нет в этой соцсети, поставить туда в расписание
   Баннеры, рекламные вставки в видео — это ws_change со словами владельца
-{{"do":"idea_add","target":"…","title":"название","text":"сюжет"}}  {{"do":"ideas_gen","target":"…","n":5,"text":"пожелание"}}
+{{"do":"idea_add","target":"…","title":"название","text":"сюжет","format":"9:16|16:9, если назван"}}  {{"do":"ideas_gen","target":"…","n":5,"text":"пожелание"}}
 {{"do":"option","key":"ключ НАСТРОЙКИ ОФИСА","value":true|false|число}}  {{"do":"phone","value":bool}} — доступ с телефона  {{"do":"clean"}} — почистить кэш опубликованных
 {{"do":"theme","target":"{'|'.join(THEMES)}"}} ({', '.join(f'{k} — {v}' for k, v in THEMES.items())})
 {{"do":"task","text":"новая задача"}}  {{"do":"task_done"|"task_delete","target":"id задачи"}}

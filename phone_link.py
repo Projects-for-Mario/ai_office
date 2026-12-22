@@ -200,10 +200,10 @@ def media_ok(t: str) -> bool:
 
 # ---------------------------------------------------------------- что может телефон
 WS_OPS = {"action", "ideas_gen", "idea_add", "idea_set", "pub_text", "pub_text_set", "pub_text_gen", "pub_titles", "pub_title_set", "cover_upload", "cover_gen",
-          "cover_reset", "hero_set", "hero_sketch", "hero_approve", "hero_redraw", "hero_look_del", "idea_style", "hero_off", "hero_upload", "hero_pin", "voice_test", "voice_state",
+          "cover_reset", "hero_set", "hero_sketch", "hero_approve", "hero_redraw", "hero_look_del", "idea_style", "idea_format", "hero_off", "hero_upload", "hero_pin", "voice_test", "voice_state",
           "watch_add", "watch_del", "new_item", "more", "more_plan", "more_act", "banners", "banners_set", "banner_del", "banner_item", "design", "create", "update", "style_presets"}
 ACTS = {"first", "first_off", "pause", "resume", "new", "approve", "redo", "back", "restart", "retry", "skip", "pub_time", "publish_now", "start", "stop",
-        "delete", "ai", "brief"}
+        "delete", "ai", "brief", "format"}
 SLOW = {"pub_text_gen", "pub_titles", "cover_gen"}             # до пары минут — туннель столько не ждёт, доделываем в фоне
 WAITING = ("review", "owner", "failed", "needs_login")
 UP_MAX = 95_000_000                              # через туннель больше 100 МБ за раз не проходит
@@ -212,7 +212,7 @@ UP_MAX = 95_000_000                              # через туннель б�
 def _shop(w: dict, its: list[dict]) -> dict:
     act = [i for i in its if i.get("status") not in ("done", "failed")]
     return {"id": w["id"], "name": w["name"], "emoji": w.get("emoji", "🏭"), "color": w.get("color", "#74b9ff"),
-            "active": w.get("active", True), "goal": (w.get("goal") or "")[:200],
+            "active": w.get("active", True), "goal": (w.get("goal") or "")[:200], "format": O["studio_ws"].fmt(w), "both": bool(w.get("both")),
             "styles": [[x["id"], f"{x['emoji']} {x['name']}"] for x in O["studio_ws"].STYLE_PRESETS] if O["studio_ws"]._is_cartoon(w) else [],
             "stages": [{"name": s["name"], "emoji": s.get("emoji", ""), "who": s["who"], "type": s.get("type", "ai"),
                         "approve": bool(s.get("approve"))} for s in w["stages"]],
@@ -358,7 +358,7 @@ def view_shop(ws: str) -> dict:
     w = W.ws_get(ws)
     if not w:
         return {"msg": "Цех не найден"}
-    keep = {k: w.get(k) for k in ("id", "name", "emoji", "goal", "style", "format", "duration", "auto_per_day", "backlog", "active",
+    keep = {k: w.get(k) for k in ("id", "name", "emoji", "goal", "style", "format", "duration", "both", "auto_per_day", "auto_wide", "duration_wide", "backlog", "active",
                                   "tg_notify", "publish", "inputs", "voices", "ai", "watch")}
     import adbanner
     import repost
@@ -376,7 +376,7 @@ def view_item(ws: str, iid: str) -> dict:
     if not w or not it:
         return {"msg": "Ролик не найден — возможно, его убрали"}
     fl = W.files_cut([f for f in W.files_of(ws, iid) if MEDIA.search(f["f"]) or f["f"] in ("script.md", "idea.md")], 400)
-    return {"item": {k: v for k, v in it.items() if k != "pid"}, "files": fl, "shop": _shop(w, W.items(ws)),
+    return {"item": dict({k: v for k, v in it.items() if k != "pid"}, format=W.fmt(w, it)), "files": fl, "shop": _shop(w, W.items(ws)),
             "banners": len(w.get("banners") or []), "needs_video": W.stage_needs_video(w, it["stage"]) if it["stage"] < len(w["stages"]) else False}
 
 

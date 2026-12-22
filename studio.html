@@ -26,7 +26,7 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite','yb_aqu
   .sidebar .brand { font-size:18px; font-weight:800; letter-spacing:.2px; padding:4px 6px 14px; display:flex; align-items:center; gap:6px; flex:none; }
   .sidebar .navg { display:flex; flex-direction:column; gap:4px; }
   .sidebar .brand .logo { display:flex; align-items:center; gap:8px; white-space:nowrap; }
-  .sidebar .brand .mark { width:34px; height:34px; border-radius:10px; display:grid; place-items:center; background:linear-gradient(135deg,var(--accent),var(--accent2)); color:var(--on-accent,#fff); font-size:17px; flex:none; }
+  .sidebar .brand .mark { width:34px; height:34px; flex:none; }
   .sidebar .ver { font-size:12px; font-weight:400; color:var(--accent2); border:1px solid var(--line); border-radius:999px; padding:2px 9px; background:var(--card); }
   .h1 { font-size:23px; font-weight:800; margin:2px 0 4px; color:var(--ink); }
   .h1 b, .h1 span { color:var(--accent2); }
@@ -161,7 +161,7 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite','yb_aqu
 </head>
 <body>
 <aside class="sidebar">
-  <div class="brand"><div class="logo"><span class="mark">▶</span>ИИ-офис</div><span class="ver" id="ver"></span></div>
+  <div class="brand"><div class="logo"><img class="mark" src="/logo.png?v=2" alt="">ИИ-офис</div><span class="ver" id="ver"></span></div>
   <nav class="navg">
   <button class="nav" data-nav="ws" onclick="location.href='/'"><span class="ic">🏭</span>Цеха</button>
   <button class="nav" data-nav="tools" onclick="go('tools')"><span class="ic">📦</span>Склад</button>

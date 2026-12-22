@@ -16,6 +16,7 @@ from pathlib import Path
 
 O: dict = {}
 EVERY = {"youtube": 4, "tiktok": 12, "instagram": 12}          # часов между обновлениями
+AGAIN = 2                                                      # через сколько часов повторить, если не получилось
 NAMES = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram"}
 BUSY: set[str] = set()
 CACHE: dict = {}
@@ -23,10 +24,10 @@ CACHE: dict = {}
 
 def num(t) -> int | None:
     """«1,2 тыс.», «12.5K», «1 234» → число"""
-    m = re.search(r"([\d][\d.,\s\u00a0\u202f]*)\s*(тыс|млн|млрд|K|M|B)?", str(t or ""), re.I)
+    m = re.search(r"([\d][\d.,\s\u00a0\u202f]*)\s*(тыс|тис|млн|млрд|K|M|B)?", str(t or ""), re.I)
     if not m:
         return None
-    k = {"тыс": 1e3, "k": 1e3, "млн": 1e6, "m": 1e6, "млрд": 1e9, "b": 1e9}.get((m.group(2) or "").lower())
+    k = {"тыс": 1e3, "тис": 1e3, "k": 1e3, "млн": 1e6, "m": 1e6, "млрд": 1e9, "b": 1e9}.get((m.group(2) or "").lower())
     s = re.sub(r"[\s\u00a0\u202f]", "", m.group(1)).strip(".,")
     try:
         return int(float(s.replace(",", ".")) * k) if k else int(re.sub(r"[.,]", "", s))
@@ -78,7 +79,8 @@ def yt_parse(rss: str, page: str = "") -> dict:
         st = e.find("m:group/m:community/m:statistics", ns)
         vids.append({"title": (e.findtext("a:title", "", ns) or "")[:90], "views": int(st.get("views") or 0) if st is not None else 0,
                      "at": (e.findtext("a:published", "", ns) or "")[:16], "url": "https://youtu.be/" + (e.findtext("yt:videoId", "", ns) or "")})
-    m = re.search(r'"([\d.,]+\s?[KMB]?) subscribers?"', page) or re.search(r'content":"([\d.,]+\s?[KMB]?) subscribers?', page)
+    m = re.search(r'"([\d.,]+\s?[KMB]?) subscribers?"', page) or re.search(r'content":"([\d.,]+\s?[KMB]?) subscribers?', page) \
+        or re.search(r'"([\d.,\s\u00a0]+(?:тыс\.?|тис\.?|млн)?)[\s\u00a0]*(?:подписчик|підписник|Abonnent)', page)
     return {"followers": num(m.group(1)) if m else None, "videos": sorted(vids, key=lambda v: v["at"], reverse=True)[:12]}
 
 
@@ -101,14 +103,34 @@ class Busy(Exception):
     """Браузер занят публикацией — попробуем на следующем круге, а не через полдня."""
 
 
+def _tt_public(xid: str) -> dict:
+    """Запасной путь без браузера: открытая страница профиля. Там есть подписчики, а списка роликов нет."""
+    user = ((load("ws", xid).get("nets") or {}).get("tiktok") or {}).get("name") or (O["read_settings"](O["SETTINGS"]).get(f"TIKTOK_USER_{xid.upper()}") or "").lstrip("@")
+    if not re.fullmatch(r"[\w.]{2,30}", user):
+        return {}
+    try:
+        m = re.search(r'"followerCount":\s*(\d+)', _get(f"https://www.tiktok.com/@{user}"))
+    except Exception:
+        return {}
+    old = ((load("ws", xid).get("nets") or {}).get("tiktok") or {}).get("videos") or []
+    return {"followers": int(m.group(1)), "name": user, "videos": old} if m else {}
+
+
 def _tiktok(xid: str) -> dict:
-    if not O["TT_LOCK"].acquire(timeout=5):
+    # браузер один на весь офис и часто занят публикациями каналов: встаём в очередь, а не пропускаем ход
+    if not O["TT_LOCK"].acquire(timeout=1800):
+        if d := _tt_public(xid):
+            return d
         raise Busy
     try:
         r = O["tt_run"](["stats", xid], 400)
+    except Exception as e:
+        r = {"ok": False, "msg": f"{type(e).__name__}: {e}"}
     finally:
         O["TT_LOCK"].release()
     if not r.get("ok"):
+        if d := _tt_public(xid):
+            return d
         raise RuntimeError(str(r.get("msg"))[:160])
     vids = [{"title": (x.get("desc") or "")[:90], "views": int(x.get("views") or 0), "url": "",
              "at": dt.datetime.fromtimestamp(x.get("created") or int(x["id"]) >> 32).isoformat(timespec="minutes")}
@@ -171,43 +193,44 @@ def refresh(xid: str, net: str):
 def due(xid: str, net: str) -> bool:
     n = (load("ws", xid).get("nets") or {}).get(net) or {}
     try:
-        return dt.datetime.now() - dt.datetime.fromisoformat(n["tried"]) > dt.timedelta(hours=EVERY[net])
+        return dt.datetime.now() - dt.datetime.fromisoformat(n["tried"]) > dt.timedelta(hours=AGAIN if n.get("err") else EVERY[net])
     except (KeyError, ValueError):
         return True
 
 
-def loop():
+def loop(lane: tuple):
+    """TikTok ждёт свободный браузер отдельно — YouTube и Instagram из-за него не стоят."""
     time.sleep(90)                                             # даём офису спокойно запуститься
     while True:
         try:
             if not (O.get("NET") or {}).get("off"):
                 for w in O["studio_ws"].ws_list():
                     for net in connected(w):
-                        if due(w["id"], net):
+                        if net in lane and due(w["id"], net):
                             refresh(w["id"], net)
         except Exception as e:
             O["log"](f"статистика каналов: {str(e)[:150]}")
         time.sleep(900)
 
 
-def card(nets: dict) -> dict | None:
-    """Короткая выжимка для карточки: подписчики всего, последний ролик, столбики просмотров."""
-    rows, vids = [], []
-    for k, n in nets.items():
-        if n.get("followers") is None and not n.get("videos"):
-            continue
-        last = (n.get("videos") or [{}])[0]
-        rows.append({"net": k, "name": NAMES[k], "followers": n.get("followers"), "last": last.get("views"), "title": last.get("title", ""), "at": n.get("at", "")})
-        vids += [(v.get("at") or "", v.get("views") or 0) for v in n.get("videos") or []]
+def card(nets: dict, on: list[str]) -> dict | None:
+    """Выжимка для карточки: своя строка у каждой подключённой соцсети — подписчики, последний ролик, просмотры последних.
+    Чисел ещё нет — строка всё равно есть и говорит почему."""
+    rows = []
+    for k in on:
+        n = nets.get(k) or {}
+        vids = n.get("videos") or []
+        last = (vids or [{}])[0]
+        rows.append({"net": k, "name": NAMES[k], "followers": n.get("followers"), "last": last.get("views"), "title": last.get("title", ""), "at": n.get("at", ""),
+                     "bars": [v.get("views") or 0 for v in reversed(vids[:12])],
+                     "st": "" if n.get("followers") is not None or vids else "err" if n.get("err") else "none" if n.get("at") else "wait", "err": str(n.get("err") or "")[:160]})
     if not rows:
         return None
-    vids = [v for _, v in sorted(vids)][-14:]
-    return {"nets": rows, "bars": vids, "followers": sum(r["followers"] or 0 for r in rows) if any(r["followers"] is not None for r in rows) else None}
+    return {"nets": rows, "followers": sum(r["followers"] or 0 for r in rows) if any(r["followers"] is not None for r in rows) else None}
 
 
 def of_ws(w: dict) -> dict | None:
-    on = connected(w)
-    return card({k: v for k, v in (load("ws", w["id"]).get("nets") or {}).items() if k in on}) if on else None
+    return card(load("ws", w["id"]).get("nets") or {}, connected(w))
 
 
 AG: dict = {}
@@ -218,32 +241,34 @@ def of_agent(a: dict) -> dict | None:
     c = AG.get(a["id"])
     if c and time.time() - c[0] < 300:
         return c[1]
-    nets, q = {}, O["db_query"]
+    nets, q, day = {}, O["db_query"], dt.datetime.now().isoformat(timespec="minutes")
     try:
         fol = {x["key"]: x["value"] for x in q(a, "SELECT key, value FROM meta WHERE key IN ('followers','growth_followers')")}
         f = num(fol.get("followers") or fol.get("growth_followers"))
         ig = q(a, "SELECT plays, taken_at FROM ig_stats ORDER BY taken_at DESC LIMIT 12")
-        nets["instagram"] = {"followers": f, "videos": [{"views": int(x["plays"] or 0), "at": str(x["taken_at"] or "")[:16]} for x in ig]}
+        nets["instagram"] = {"followers": f, "at": day,
+                             "videos": [{"views": int(x["plays"] or 0), "at": str(x["taken_at"] or "")[:16]} for x in ig]}
     except Exception:
         pass
     try:
         with O["olock"]:
             tt = O["odb"].execute("SELECT views, COALESCE(done_at, slot, sent_at, ''), caption FROM tiktok_posts WHERE agent=? AND status='done' AND views IS NOT NULL "
                                   "ORDER BY 2 DESC LIMIT 12", (a["id"],)).fetchall()
-        nets["tiktok"] = {"followers": num(O["ometa"](f"tt_fol:{a['id']}")), "videos": [{"views": int(r[0] or 0), "at": r[1][:16], "title": (r[2] or "")[:90]} for r in tt]}
+        nets["tiktok"] = {"followers": num(O["ometa"](f"tt_fol:{a['id']}")), "at": day, "videos": [{"views": int(r[0] or 0), "at": r[1][:16], "title": (r[2] or "")[:90]} for r in tt]}
     except Exception:
         pass
     try:
         y = O["yt_logged"](a["id"])
         if y:
             y2 = (load("ag", a["id"]).get("nets") or {}).get("youtube") or {}
-            nets["youtube"] = {"followers": y2.get("followers") if y2.get("followers") is not None else num(y.get("subs")), "videos": y2.get("videos") or []}
+            nets["youtube"] = dict(y2, followers=y2.get("followers") if y2.get("followers") is not None else num(y.get("subs")))
             t = y2.get("tried", "")
             if t < (dt.datetime.now() - dt.timedelta(hours=EVERY["youtube"])).isoformat(timespec="minutes") and f"ag:{a['id']}" not in BUSY:
                 threading.Thread(target=_ag_youtube, args=(a["id"],), daemon=True).start()
     except Exception:
         pass
-    r = card(nets)
+    has = lambda k: (nets.get(k) or {}).get("followers") is not None or (nets.get(k) or {}).get("videos")      # noqa: E731
+    r = card(nets, [k for k, on in (("tiktok", O["tt_logged"](a["id"])), ("youtube", "youtube" in nets), ("instagram", a.get("instagram"))) if on or has(k)])
     AG[a["id"]] = (time.time(), r)
     return r
 
@@ -261,4 +286,5 @@ def _ag_youtube(aid: str):
 
 def start(g: dict):
     O.update(g)
-    threading.Thread(target=loop, daemon=True).start()
+    for lane in (("youtube", "instagram"), ("tiktok",)):
+        threading.Thread(target=loop, args=(lane,), daemon=True).start()

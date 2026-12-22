@@ -8692,6 +8692,7 @@ import i18n
 import jarvis  # noqa: E402
 import phone_link  # noqa: E402
 import chan_stats  # noqa: E402
+import winicon  # noqa: E402
 import ahead  # noqa: E402
 import repost  # noqa: E402
 import adbanner as banners  # noqa: E402
@@ -9647,6 +9648,7 @@ def main():
     threading.Thread(target=code_watcher, daemon=True).start()
     threading.Thread(target=hang_watch, daemon=True, name="hang_watch").start()
     threading.Timer(5, ensure_tray).start()
+    threading.Timer(8, winicon.refresh, args=(log,)).start()       # новый знак — на ярлыки и открытое окно
     phone_link.start(globals())
     chan_stats.start(globals())
     start_channel_bots()

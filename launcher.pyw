@@ -1,4 +1,5 @@
 """Ярлык «ИИ-офис»: запускает офис (если ещё не запущен) и открывает его отдельным окном, как программу."""
+import io
 import json
 import os
 import re
@@ -87,16 +88,13 @@ def native_window(url: str) -> bool:
     def set_icon():
         try:
             import ctypes
-            u = ctypes.windll.user32
-            ico = str(BASE / "office.ico")
+            sys.path.insert(0, str(BASE))
+            import winicon
             for _ in range(50):
-                h = u.FindWindowW(None, title)
+                h = winicon.window(title)
                 if h:
-                    u.ShowWindow(h, 3)        # SW_MAXIMIZE — на весь экран, но обычным окном
-                    big = u.LoadImageW(None, ico, 1, 256, 256, 0x10)
-                    small = u.LoadImageW(None, ico, 1, 32, 32, 0x10)
-                    u.SendMessageW(h, 0x80, 1, big)
-                    u.SendMessageW(h, 0x80, 0, small)
+                    ctypes.windll.user32.ShowWindow(ctypes.c_void_p(h), 3)        # SW_MAXIMIZE — на весь экран, но обычным окном
+                    winicon.set_window_icon(h)
                     return
                 time.sleep(0.2)
         except Exception:
@@ -504,7 +502,8 @@ def tray():
         g.want.set()                                          # не ждать очередного круга
 
     run = lambda item: g.state == "run"                       # noqa: E731
-    icon = g.icon = pystray.Icon("AIOffice", Image.open(BASE / "office.ico"), tr("ИИ-офис"), menu=pystray.Menu(
+    picture = Image.open(io.BytesIO((BASE / "logo.ico").read_bytes()))      # из памяти: открытый файл не дал бы обновлению сменить знак
+    icon = g.icon = pystray.Icon("AIOffice", picture, tr("ИИ-офис"), menu=pystray.Menu(
         pystray.MenuItem(lambda i: tr("Открыть ИИ-офис"), do_open, default=True),
         pystray.MenuItem(lambda i: tr("Включить офис"), lambda ic, it: g.want.set(), visible=lambda i: g.state in ("off", "fail")),
         pystray.MenuItem(lambda i: tr("Выключить офис"), lambda ic, it: ask(
@@ -546,26 +545,11 @@ def already_open_note():
 
 
 def ensure_pin():
-    """Один раз проставляем ярлыку «ИИ-офис» нашу иконку и AppUserModelID, чтобы при закреплении на панели
-    задач показывались иконка и имя офиса, а не Python. Фоново, с защитой — на запуск офиса не влияет."""
+    """Ярлыкам «ИИ-офис» — нынешний знак и номер приложения, чтобы на панели задач был офис, а не Python (winicon.py)."""
     try:
-        if os.name != "nt":
-            return
-        marker = BASE / "runtime" / ".pinfix"
-        want = "v1"
-        if marker.exists() and marker.read_text(encoding="utf-8", errors="replace").strip() == want:
-            return
-        ps1 = BASE / "fix_pin.ps1"
-        if not ps1.exists():
-            return
-        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1)],
-                       cwd=str(BASE), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, creationflags=NOWIN, timeout=60)
-        try:
-            marker.parent.mkdir(parents=True, exist_ok=True)
-            marker.write_text(want, encoding="utf-8")
-        except Exception:
-            pass
+        sys.path.insert(0, str(BASE))
+        import winicon
+        winicon.refresh_links()
     except Exception:
         pass
 

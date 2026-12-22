@@ -58,6 +58,7 @@ GUARD: dict = {}                               # заполнен, если мо
 SRV_LOCK = threading.RLock()
 CODES: dict[str, dict] = {}                    # одноразовые коды привязки: код → {"till", "kind"}
 FAILS = {"n": 0}
+SEEN: dict[str, float] = {}                     # вход → когда был последний запрос (в памяти: для «сейчас на связи»)
 
 # cloudflared — официальная сборка Cloudflare, версия и контрольная сумма закреплены: чужой файл не запустится
 CF_VER = "2026.12.2"
@@ -103,14 +104,14 @@ def _h(t: str) -> str:
     return hashlib.sha256(t.encode()).hexdigest()
 
 
-def new_code(kind: str = "qr") -> str:
+def new_code(kind: str = "qr", by: str = "") -> str:
     """qr — короткий код с экрана ПК (10 минут, его можно набрать руками); app — длинный, для значка на экране «Домой»."""
     with LOCK:
         t = time.time()
         for k in [k for k, v in CODES.items() if v["till"] < t or (kind == "qr" and v["kind"] == "qr")]:
             CODES.pop(k, None)
         code = "".join(secrets.choice(ALPH) for _ in range(8)) if kind == "qr" else secrets.token_hex(16)      # только буквы и цифры: «-» в конце ссылки мессенджер может отрезать
-        CODES[code] = {"till": t + {"qr": 600, "app": 1800}[kind], "kind": kind}
+        CODES[code] = {"till": t + {"qr": 600, "app": 1800}[kind], "kind": kind, "by": by}
         if kind != "qr":                          # длинные коды переживают перезапуск офиса и работают, когда отвечает сторож
             c = conf()
             c["codes"] = {k: v for k, v in (c.get("codes") or {}).items() if v > t} | {_h(code): CODES[code]["till"]}
@@ -135,7 +136,51 @@ def new_link() -> str:
     return code
 
 
-def pair(code: str, name: str) -> str | None:
+def _sig(b: dict) -> str:
+    """Приметы телефона (модель, экран): по ним несколько входов с одного телефона показываем одной строкой."""
+    return re.sub(r"[^\w.x|-]", "", str(b.get("sig") or ""))[:60]
+
+
+def phones(devs: list[dict]) -> list[dict]:
+    """Телефоны для списка на ПК. У одного телефона бывает несколько входов: браузер, окно Telegram, значок на экране «Домой»."""
+    out: dict[str, dict] = {}
+    for d in devs:
+        k = d.get("phone") or d["id"]
+        x = out.setdefault(k, {"id": k, "name": d["name"], "created": d["created"], "last": "", "n": 0, "now": False})
+        x["n"] += 1
+        x["now"] = x["now"] or time.time() - SEEN.get(d["id"], 0) < 90
+        x["last"], x["created"] = max(x["last"], d.get("last") or ""), min(x["created"], d["created"])
+    return sorted(out.values(), key=lambda x: x["last"], reverse=True)
+
+
+def prune() -> int:
+    """Вход хранится в браузере телефона отдельно для каждого адреса. Адрес туннеля сменился — старые входы уже никто не
+    откроет, а в списке они выглядели как лишние телефоны. Входы через постоянный адрес и домашний Wi-Fi остаются."""
+    url = ST["url"].removeprefix("https://")
+    if not url:
+        return 0
+    try:
+        born = dt.datetime.fromtimestamp(TUN.stat().st_mtime - 900).isoformat(timespec="minutes")      # «last» пишется раз в 10 минут
+    except OSError:
+        born = ""
+    with LOCK:
+        c = conf()
+
+        def dead(d: dict) -> bool:
+            h = d.get("host")
+            if h is None:                        # привязан до 1.1.10, адрес не записан: судим по последнему заходу
+                return not ST["stable"] and not c["lan"] and bool(born) and (d.get("last") or "") < born
+            return h.endswith(".trycloudflare.com") and h != url
+        keep = [d for d in c["devices"] if not dead(d)]
+        n = len(c["devices"]) - len(keep)
+        if n:
+            c["devices"] = keep
+            save(c)
+            log(f"убрал входы по прежнему адресу: {n}")
+        return n
+
+
+def pair(code: str, name: str, b: dict | None = None, host: str = "") -> str | None:
     """Код → токен устройства. Код с экрана ПК одноразовый (после 20 неверных попыток сгорает), ссылка из Telegram — многоразовая."""
     raw = str(code or "").strip()
     short = re.sub(r"[^0-9A-Z]", "", raw.upper())
@@ -158,25 +203,38 @@ def pair(code: str, name: str) -> str | None:
             return None
         tok, did = secrets.token_urlsafe(32), secrets.token_hex(4)
         name = re.sub(r"[^\w .,()\-]", "", str(name or ""))[:40].strip() or "Телефон"
-        c["devices"] = (c["devices"] + [{"id": did, "name": name, "hash": _h(tok), "created": now(), "last": now()}])[-20:]
+        b = b or {}
+        pid, sig = re.sub(r"[^0-9a-f]", "", str(b.get("pid") or ""))[:32], _sig(b)
+        new = {"id": did, "name": name, "hash": _h(tok), "created": now(), "last": now(), "host": "shell" if b.get("shell") else host, "pid": pid, "sig": sig}
+        devs = [d for d in c["devices"] if not (pid and d.get("pid") == pid)]           # тот же браузер вошёл заново — запись прежняя, вход новый
+        same = [d for d in c["devices"] if (pid and d.get("pid") == pid) or (x.get("by") and d["id"] == x["by"]) or (sig and d.get("sig") == sig)]
+        new["phone"] = (same[0].get("phone") or same[0]["id"]) if same else did
+        c["devices"] = (devs + [new])[-20:]
         save(c)
     log(f"привязан телефон «{name}»")
     return f"{did}.{tok}"
 
 
-def device(token: str) -> dict | None:
+def device(token: str, host: str = "", sig: str = "") -> dict | None:
     did, _, tok = str(token or "").partition(".")
     if not tok:
         return None
     c = conf()
     for d in c["devices"]:
         if d["id"] == did and hmac.compare_digest(d["hash"], _h(tok)):
-            if d.get("last", "")[:15] != now()[:15]:                  # не чаще раза в 10 минут
+            SEEN[did] = time.time()
+            if d.get("host") == "shell":         # вход хранит постоянная страница — смена адреса туннеля ему не страшна
+                host = ""
+            if d.get("last", "")[:15] != now()[:15] or (host and d.get("host") != host) or (sig and not d.get("sig")):      # не чаще раза в 10 минут
                 with LOCK:
                     c = conf()
                     for y in c["devices"]:
                         if y["id"] == did:
                             y["last"] = now()
+                            y["host"] = host or y.get("host", "")
+                            if sig and not y.get("sig"):              # привязан старой версией — узнаём телефон по приметам
+                                y["sig"] = sig
+                                y["phone"] = next((z.get("phone") or z["id"] for z in c["devices"] if z is not y and z.get("sig") == sig), y.get("phone") or did)
                     save(c)
             return d
     return None
@@ -512,7 +570,7 @@ class H(BaseHTTPRequestHandler):
                 js, ex["Content-Encoding"] = gzip.compress(js, 6), "gzip"
             return self._head_body(js, "text/javascript; charset=utf-8", ex)
         if u.path == "/icon.png":
-            return self._file(BASE / "office_icon.png", "image/png", 86400)
+            return self._file(BASE / "phone_icon.png", "image/png", 3600)
         if u.path == "/manifest.json":
             return self._head_body(json.dumps(manifest("/"), ensure_ascii=False).encode(), "application/manifest+json", {"Cache-Control": "no-store"})
         if u.path == "/ping":                    # офис проверяет, что по адресу туннеля отвечает именно он
@@ -550,14 +608,14 @@ class H(BaseHTTPRequestHandler):
             if n > 2000:
                 return self._drop({"msg": "плохой запрос"}, 400)
             b = self._body(n)
-            tok = pair(b.get("code", ""), b.get("name", ""))
+            tok = pair(b.get("code", ""), b.get("name", ""), b, self._host())
             if not tok:
                 time.sleep(1)
                 return self._json({"msg": "Код не подошёл или устарел — возьми новый на ПК: Настройки → Телефон"}, 403)
             return self._json({"token": tok})
         if u.path == "/api/new_link":            # не у ПК и без кода: ссылка уходит только в Telegram владельца, сюда её не отдаём
             return self._drop({"msg": send_link()}, 200)
-        d = device((self.headers.get("Authorization") or "").removeprefix("Bearer ").strip())
+        d = device((self.headers.get("Authorization") or "").removeprefix("Bearer ").strip(), self._host(), _sig({"sig": self.headers.get("X-Phone")}))
         if not d:
             return self._drop({"msg": "Телефон не привязан", "auth": False}, 401)
         if GUARD:                                # офис выключен: телефон видит это и может его запустить
@@ -572,10 +630,10 @@ class H(BaseHTTPRequestHandler):
             return self._drop({"msg": "Слишком большой запрос"}, 413)
         b, op = self._body(n), u.path[5:]
         if op == "unpair":
-            revoke(d["id"])
+            revoke(d["id"], one=True)
             return self._json({"msg": "Телефон отвязан"})
         if op == "app_code":                     # значок на экране «Домой» у iPhone хранит вход отдельно от Safari
-            return self._json({"code": new_code("app")})
+            return self._json({"code": new_code("app", d["id"])})
         try:
             r = call(op, b)
         except Exception as e:
@@ -584,6 +642,10 @@ class H(BaseHTTPRequestHandler):
         if op in ("home", "shop", "item", "channel"):
             r["t"] = media_token(d["id"])
         self._json(r)
+
+    def _host(self) -> str:
+        """Где у телефона хранится вход: постоянный адрес (наша страница в рамке) или тот адрес, что открыт в браузере."""
+        return "shell" if self.headers.get("X-Shell") else re.sub(r"[^\w.:-]", "", self.headers.get("Host") or "")[:120].lower()
 
     def _body(self, n: int) -> dict:
         try:
@@ -648,7 +710,7 @@ class Srv(ThreadingHTTPServer):
 def manifest(start: str) -> dict:
     return {"name": "ИИ-офис", "short_name": "ИИ-офис", "start_url": start, "scope": start, "display": "standalone", "lang": "ru",
             "background_color": "#0e0c15", "theme_color": "#0e0c15",
-            "icons": [{"src": "/icon.png", "sizes": "256x256", "type": "image/png", "purpose": "any"}]}
+            "icons": [{"src": "/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}]}
 
 
 def serve(on: bool):
@@ -886,13 +948,15 @@ def _step():
     if ping(ST["url"]):
         ST.update(bad=0, ok_at=time.time(), msg="")
         stable_push(force=conf().get("told") != ST["url"] and time.time() - ST["stable_at"] > 60)
+        prune()
         return 45
     if not O["net_online"]():
         ST["msg"] = "нет интернета — жду"
         return 20
     ST["bad"] += 1
     ST["msg"] = "проверяю связь через туннель…"
-    if ST["bad"] >= 9:                           # ~2 минуты интернет есть, а адрес не отвечает
+    gone = re.search(r"(?i)tunnel not found", TUN_LOG.read_text(encoding="utf-8", errors="replace")[-20000:]) if TUN_LOG.exists() else None
+    if ST["bad"] >= (3 if gone else 20):         # новый адрес — это новый вход с телефона, поэтому не спешим: короткие сбои связи пережидаем (~5 минут)
         log("туннель перестал отвечать — открываю заново")
         tunnel_stop()
         return 2
@@ -958,11 +1022,12 @@ def lan_ip() -> str:
         return ""
 
 
-def revoke(did: str) -> bool:
+def revoke(did: str, one: bool = False) -> bool:
+    """Отключить телефон целиком (все его входы) или, если просит он сам, только этот вход."""
     with LOCK:
         c = conf()
         n = len(c["devices"])
-        c["devices"] = [d for d in c["devices"] if d["id"] != did]
+        c["devices"] = [d for d in c["devices"] if d["id"] != did and (one or d.get("phone") != did)]
         c["links"] = {}                          # иначе отключённый телефон вошёл бы снова по старой ссылке
         save(c)
         return len(c["devices"]) < n
@@ -974,7 +1039,7 @@ def state() -> dict:
     ip = lan_ip() if c["on"] and c["lan"] else ""
     return {"on": c["on"], "lan": c["lan"], "awake": c["awake"], "live": live, "msg": ST["msg"], "url": ST["url"] if live else "",
             "stable": ST["stable"] if live else "", "lan_url": f"http://{ip}:{PORT}" if ip else "",
-            "devices": [{k: d.get(k) for k in ("id", "name", "created", "last")} for d in c["devices"]]}
+            "devices": phones(c["devices"])}
 
 
 def post(op: str, b: dict) -> dict:

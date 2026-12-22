@@ -246,7 +246,7 @@ function phonePage(id) {
 <style>html,body{margin:0;height:100%;background:#0e0c15;color:#eceaf3;font:16px/1.5 system-ui,-apple-system,sans-serif;overflow:hidden}
 iframe{position:fixed;inset:0;width:100%;height:100%;border:0;display:none}#w{position:fixed;inset:0;display:grid;place-content:center;text-align:center;padding:30px;gap:12px}
 #w p{margin:0;color:#9a93b5}button{font:inherit;font-weight:700;color:#fff;background:#8b5cf6;border:0;border-radius:14px;padding:13px 22px}</style></head><body>
-<div id="w"><div style="font-size:44px">🏭</div><b id="t">Ищу офис…</b><p id="d"></p></div><script>
+<div id="w"><img src="/p/${id}/icon.png?v=2" alt="" width="72" height="72" style="border-radius:17px;justify-self:center"><b id="t">Ищу офис…</b><p id="d"></p></div><script>
 (function(){
 var ID=${JSON.stringify(id)},K="office:"+ID,F=null,O="",alive=0,code=location.hash.slice(1);
 var ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);

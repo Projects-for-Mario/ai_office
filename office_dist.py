@@ -32,7 +32,7 @@ CODE = ["office.py", "studio_ws.py", "sklad.py", "office_dist.py", "home.html", 
         "youtube_worker.py", "longvid.py", "tts_setup.py", "ig_login.py", "ig_probe.py", "ig_fetch.py", "ig_publish.py", "banner_dl.py",
         "bleep.py", "budget_check.py", "ext_prep.py", "start_office.bat", "stop_office_force.bat", "office_license.py",
         "activate.html", "license_public.txt", "contacts.json", "revoked.json", "migrate_helper.py", "launcher.pyw",
-        "office.ico", "office_icon.png", "setup.ico", "wizard_small.bmp", "wizard_big.bmp", "changelog.json", "ai_engines.py", "secure.py", "license_server.txt", "pack_loader.py", "pack_key.py", "fix_pin.ps1", "jarvis.py", "jarvis.js",
+        "office.ico", "logo.ico", "office_icon.png", "phone_icon.png", "winicon.py", "setup.ico", "wizard_small.bmp", "changelog.json", "ai_engines.py", "secure.py", "license_server.txt", "pack_loader.py", "pack_key.py", "jarvis.py", "jarvis.js",
         "phone_link.py", "phone.html", "qrcode.js", "chan_stats.py", "repost.py", "ahead.py", "adbanner.py", "i18n.py", "i18n.js", "uk.json"]
 CODE_DIRS = ["design/setup_ui", "pk", "tools/g1", "tools/g3"]
 # шаблоны агентов-нарезчиков: только код и нужные картинки, без settings/.env/data/venv
@@ -99,7 +99,7 @@ TEMPLATE_TYPES = {"comedy"}
 USER_FILES = {"settings.txt", "agents.json", "staff_roles.json", "start_office.bat"}
 # после перехода на защищённую поставку у человека удаляются старые открытые исходники ядра
 OBSOLETE = ["office_license.py", "studio_ws.py", "ai_engines.py", "office_dist.py", "secure.py", "installer.iss"]
-GONE = ["office3d.html", "office3d_theme.json"]          # убранные из офиса файлы — удаляются у всех
+GONE = ["office3d.html", "office3d_theme.json", "fix_pin.ps1", "wizard_big.bmp"]          # убранные из офиса файлы — удаляются у всех
 
 
 def _protect(out: Path) -> bool:
@@ -337,7 +337,7 @@ def dist_build(notes: str = "") -> str:
         z = DIST / f"ai_office_v{nv['version']}.zip"
         with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
             for f in OUT.rglob("*"):
-                if f.is_file():
+                if f.is_file() and "setup_ui" not in f.parts:            # картинки установщика в обновлении не нужны
                     zf.write(f, Path("ИИ-офис") / f.relative_to(OUT))
         STATE["msg"] = f"✅ Версия {ver_str(nv['version'])} собрана: {z} ({z.stat().st_size // 1024} КБ)"
         log(STATE["msg"])
@@ -593,11 +593,8 @@ def _cleanup_old():
         dst = f.with_name(f.name[:-len(".aio_new")])
         try:
             os.replace(f, dst)
-        except OSError:
-            try:
-                f.unlink()
-            except OSError:
-                pass
+        except OSError:                          # всё ещё занят — не выбрасываем новый файл, подложим при следующем запуске
+            pass
     for f in list(BASE.glob("*.aio_old")):
         try:
             f.unlink()

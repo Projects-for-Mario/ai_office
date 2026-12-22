@@ -636,7 +636,7 @@ async function restartOfficeTop(){
   setTimeout(wait, 2500);
 }
 async function shutdown(){
-  if(!confirm('Выключить офис и всех агентов?\n\nЗапустить снова — start_office.bat (агенты включатся вместе с офисом).')) return;
+  if(!confirm('Выключить офис и всех агентов?\n\nВключить снова: ярлык, значок у часов или телефон.')) return;
   const r = await post('/api/shutdown',{agents:true}); toast(r.msg);
   setTimeout(()=>document.body.innerHTML='<p style="padding:40px;font:16px Rubik">Офис выключен. Запустить снова — start_office.bat</p>',800);
 }

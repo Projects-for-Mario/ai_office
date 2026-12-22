@@ -6996,7 +6996,7 @@ def kill_office_procs() -> int:
         p_ = parent.get(p_, 0)
     for pid, cmd in rows:
         c = cmd.lower()
-        if not c.strip() or pid in mine or "launcher.pyw" in c or "app_window" in c or "\\data\\window" in c or not any(r in c for r in roots):
+        if not c.strip() or pid in mine or "launcher.pyw" in c or "cloudflared" in c or "app_window" in c or "\\data\\window" in c or not any(r in c for r in roots):
             continue
         subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=0x08000000)   # вместе с детьми (ffmpeg, claude, браузер)
         n += 1
@@ -7009,8 +7009,8 @@ def _kill_tray(windows: bool = False):
         return
     ps = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*launcher.pyw*' -and "
           "$_.CommandLine -like '*--tray*' } | ForEach-Object { $_.ProcessId }")
-    if windows:             # выключение: закрываем и окно офиса (launcher.pyw + его WebView2), не только значок
-        ps = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*launcher.pyw*' -or "
+    if windows:             # выключение: закрываем окно офиса (launcher.pyw + его WebView2); значок остаётся — через него и с телефона офис включают
+        ps = ("Get-CimInstance Win32_Process | Where-Object { ($_.CommandLine -like '*launcher.pyw*' -and $_.CommandLine -notlike '*--tray*') -or "
               "$_.CommandLine -like '*app_window*' } | ForEach-Object { $_.ProcessId }")
     try:
         out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
@@ -7018,7 +7018,7 @@ def _kill_tray(windows: bool = False):
         for line in out.splitlines():
             pid = line.strip()
             if pid.isdigit():
-                subprocess.run(["taskkill", "/PID", pid, "/T", "/F"], capture_output=True, creationflags=0x08000000)
+                subprocess.run(["taskkill", "/PID", pid, "/F"], capture_output=True, creationflags=0x08000000)     # без /T: его «дети» — офис и значок
     except Exception as e:
         log(f"выключение значка: {e}")
 
@@ -8971,6 +8971,7 @@ OFFICE_OPTS = [
     ("WS_PAUSE_ALL", "Пауза для всех цехов", "новые этапы не начинаются; то, что уже делается, доработает", "bool", "0"),
     ("WS_PARALLEL", "Роликов одновременно", "больше — быстрее, но сильнее нагружает ПК и лимиты ИИ", "1-3", "1"),
     ("WS_CLEAN", "Автоочистка", "ролик опубликован — кадры, черновики и скачанные исходники удаляются; готовое видео, обложка, тексты и твои файлы остаются", "bool", "1"),
+    ("AUTOSTART_PC", "Запускать вместе с Windows", "офис сам включается в фоне после входа в Windows, без окна: открыть — значок у часов", "bool", "1"),
     ("AUTOSTART_AGENTS", "Запускать каналы вместе с офисом", "каналы-нарезчики включаются сами при старте", "bool", "1"),
     ("AUTORESTART_AGENTS", "Поднимать упавшие каналы", "если канал неожиданно остановился, офис запустит его снова", "bool", "1"),
     ("TIKTOK_SMART_CAPTIONS", "Умные подписи TikTok", "ИИ пишет подпись по содержанию ролика", "bool", "1"),
@@ -9439,6 +9440,10 @@ def ensure_tray():
     if not IS_WIN or not (BASE / "launcher.pyw").exists():
         return
     try:
+        mark = BASE / "runtime" / "tray.ver"           # значок прошлой версии не умеет сторожить офис для телефона — меняем его
+        if not mark.exists():
+            _kill_tray()
+            time.sleep(1)
         exe = Path(sys.executable)
         pw = exe.with_name("pythonw.exe") if exe.with_name("pythonw.exe").exists() else exe
         subprocess.Popen([str(pw), str(BASE / "launcher.pyw"), "--tray"], cwd=str(BASE), stdin=subprocess.DEVNULL,

@@ -1676,7 +1676,7 @@ async function restartOffice(){
   setTimeout(tryReload, 3000);
 }
 async function shutdownOffice(){
-  if (!confirm('Выключить офис? Агенты, загрузки и рендеры остановятся.')) return;
+  if (!confirm('Выключить офис? Агенты, загрузки и рендеры остановятся.\n\nВключить снова: ярлык, значок у часов или телефон.')) return;
   try { await post('/api/shutdown', {}); document.body.innerHTML = '<div style="color:var(--ink);font:17px system-ui;padding:60px;text-align:center">⏻ Офис выключается…<div style="color:var(--muted);font-size:14px;margin-top:10px">Можно закрыть окно. Запустить снова — ярлык «ИИ-офис».</div></div>'; } catch(e){}
 }
 async function loadVer(){

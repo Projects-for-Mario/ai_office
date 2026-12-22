@@ -80,6 +80,10 @@ Name: "{app}\tools"; Attribs: hidden
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\runtime\venv\Scripts\pythonw.exe"; Parameters: """{app}\launcher.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\office.ico"; AppUserModelID: "AIOffice.App"; Check: WantStart
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\runtime\venv\Scripts\pythonw.exe"; Parameters: """{app}\launcher.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\office.ico"; AppUserModelID: "AIOffice.App"; Check: WantDesktop
 
+[Registry]
+; автозапуск с Windows включает сам офис (Настройки → Функции офиса); при удалении программы запись убираем
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "AIOffice"; ValueType: none; Flags: uninsdeletevalue dontcreatekey
+
 [Run]
 ; свой Python 3.11 ставится в [Code] (ssPostInstall) с логом и повтором
 Filename: "{cmd}"; Parameters: "/c winget install --id Microsoft.EdgeWebView2Runtime -e --silent --accept-package-agreements --accept-source-agreements"; StatusMsg: "Готовлю окно программы (WebView2)…"; Flags: runhidden waituntilterminated; Check: NeedWebView2

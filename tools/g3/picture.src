@@ -1,0 +1,364 @@
+"""Художник: рисует картинки ИИ по образцам — листы героев, пустые места, кадры мультика. Результат — готовый файл нужных пропорций.
+
+  picture.py ways                                    — чем можно рисовать на этом ПК
+  picture.py style  --what "…" --out style_1.png     — образец манеры: предметы без людей и текста (нужно два разных)
+  picture.py sheet  --who "описание героя" --out cast/Имя.png --ref style_1.png --ref style_2.png [--creature]
+                                                     — лист героя: анфас, три четверти, профиль; --creature — помощник без рта, рот двигает движок
+  picture.py place  --what "место, свет" --out art/place.png --ref style_1.png --ref style_2.png   (есть фото места — добавь его в --ref последним)
+  picture.py plan   --what "кто где сидит, что делает" --out art/plan.png --ref art/place.png --ref cast/А.png --ref cast/Б.png
+  picture.py frame  --shot medium --who "Имя" --what "поза, взгляд" --out art/a_medium.png --ref art/plan.png --ref cast/А.png
+                                                     — кадры: medium close react feel over back wide detail
+  picture.py fix    art/plan.png --what "одна правка" [--ref cast/А.png]     — исправить готовую картинку, остальное не трогать; прежняя — plan_v1.png
+  picture.py make   --what "любая картинка" --out x.png [--size 9:16] [--ref …]
+  picture.py batch  list.json                        — несколько картинок сразу: [{"cmd":"frame","shot":"close","who":"…","what":"…","out":"…","ref":["…"]}]
+  picture.py cut    in.png --out hero_cut.png        — убрать зелёный фон (#00ff00) и получить прозрачный: герой или предмет отдельным слоем
+
+Одна картинка рисуется 1–3 минуты: ставь команде таймаут 600000 мс. Одинаковый запрос второй раз не рисуется — берётся готовый файл.
+"""
+import argparse
+import base64
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+NOWIN = 0x08000000 if os.name == "nt" else 0
+SIZE = {"9:16": (1088, 1920), "16:9": (1920, 1088), "1:1": (1536, 1536)}
+MAX = int(os.environ.get("AIO_PIC_MAX") or 40)                        # картинок на один ролик: защита лимита и кошелька владельца
+CLEAN = "No text, letters, numbers, captions, labels, arrows, logos, signatures, watermarks, borders or frames anywhere in the picture."
+SHOTS = {
+    "medium": "waist-up shot of {who}, the main shot for dialogue: head and shoulders fill 55-65% of the frame height, body turned slightly, eyes looking at the partner next to the camera",
+    "close": "close-up of {who}: the face fills about half of the frame height, both eyes in sharp focus, background softly blurred",
+    "react": "silent reaction shot of {who}, waist-up: a clear readable pose and expression, listening to somebody outside the frame",
+    "feel": "very close shot of {who} at the most emotional moment: eyes and face fill 60% of the frame height, quiet strong feeling, very shallow depth of field",
+    "over": "over-the-shoulder shot: a dark soft shoulder and back of the partner in the near foreground at one side, {who} in focus facing us",
+    "back": "shot from behind {who}: back and head from the rear in the lower part, the place opens in front of them, plenty of calm free space above",
+    "wide": "wide shot of the whole place with {who}, full bodies visible, 60-70% of the frame height",
+    "detail": "insert shot: one important object fills the frame, no faces"}
+
+
+def say(*a):
+    print(*a, flush=True)
+
+
+# ─────────────────────────────────────────────────────────── что просим у художника
+def refs_text(roles):
+    return "Attached pictures, in order: " + "; ".join(f"picture {i + 1} — {r}" for i, r in enumerate(roles)) + "." if roles else ""
+
+
+def ask(cmd, a, refs, size):
+    """Задание художнику. Правила метода зашиты сюда: сотруднику остаётся описать героя, место и действие."""
+    look = f"Overall look: {a.get('look')}." if a.get("look") else ""
+    what, who, orient = (a.get("what") or "").strip(), (a.get("who") or "").strip(), {"9:16": "VERTICAL 9:16 portrait picture", "16:9": "HORIZONTAL 16:9 picture", "1:1": "SQUARE picture"}[size]
+    n, free = len(refs), "Keep the upper third of the frame calm, simple and free of faces and important objects. Keep everything important inside the central 80% of the width."
+    same = "Copy only the technique from the style pictures: materials, brushwork or surface texture, colour treatment and the way light falls. Do not copy their objects."
+    if cmd == "style":
+        return f"{orient}. Style sample for an original cartoon: {what}. A small still life of ordinary objects, no people, no animals, no faces. {look} Rich readable materials, one warm light source, soft shadows. {CLEAN}", []
+    if cmd == "sheet":
+        mouth = ("This character has NO mouth at all: smooth surface where a mouth would be, because the mouth is animated later." if a.get("creature") else "Mouth closed, calm neutral expression.")
+        return (f"{orient}. Character model sheet of ONE original character shown exactly three times side by side at the same size: front view, three-quarter view, side profile. "
+                f"Full body from head to toes, relaxed standing pose, feet on one line, equal gaps, nothing cropped. {mouth} Character: {who}. "
+                f"Face, hair, clothes, colours and proportions are identical in all three views. Plain warm-grey studio backdrop, soft even light. {look} {same if n else ''} {CLEAN} No extra characters, no props on the floor."), \
+            ["style sample (technique only)"] * n
+    if cmd == "place":
+        return (f"{orient}. EMPTY location for a cartoon scene: {what}. Nobody is here: no people, no animals, no characters. "
+                f"Camera at the eye level of a seated person, straight and stable. Soft cinematic light with ONE clear warm light source, the rest gently darker, shallow depth of field. "
+                f"Leave free space in the lower two thirds where characters will be placed later. {free} {look} {same if n else ''} If one of the pictures is a photo of a real place, keep its layout and objects but redraw it in the style of the samples. {CLEAN}"), \
+            ["style sample, or the photo of the place if it is the last picture"] * n
+    if cmd == "plan":
+        return (f"{orient}. Master shot of a cartoon scene. Put the characters from the sheets into the location from picture 1: {what}. "
+                f"The location, furniture, light and camera stay exactly as in picture 1. Each character matches the sheet exactly: same face, hair, clothes, colours, proportions. "
+                f"Characters are large: 55-70% of the frame height, faces clearly visible and lit, nobody cropped by the edges, they touch the ground or furniture with believable weight and soft contact shadows. "
+                f"All mouths closed. {free} {look} {CLEAN}"), \
+            ["the empty location, keep it unchanged"] + ["character sheet"] * (n - 1)
+    if cmd == "frame":
+        shot = SHOTS.get(a.get("shot") or "medium", SHOTS["medium"]).format(who=who or "the character")
+        return (f"{orient}. Next frame of the same cartoon scene. ONLY the camera moves; the place, light, colours, characters, clothes and their sizes relative to the furniture are the same as in picture 1 (the master shot). "
+                f"New framing: {shot}. {what} "
+                f"The character matches the sheet exactly. Mouth closed (or no mouth if the sheet has none). {free} {look} {CLEAN}"), \
+            ["the master shot of this scene"] + ["character sheet"] * (n - 1)
+    if cmd == "fix":
+        return (f"{orient}. Picture 1 is a finished frame. Change ONLY this: {what}. Everything else stays exactly the same: composition, camera, characters, faces, clothes, colours, light, style. {CLEAN}"), \
+            ["the frame to correct"] + ["reference for the correction"] * (n - 1)
+    return f"{orient}. {what}. {look} {CLEAN}", [a.get("role") or "reference"] * n
+
+
+# ─────────────────────────────────────────────────────────── чем рисуем
+def codex_exe():
+    p = os.environ.get("AIO_CODEX") or shutil.which("codex") or ""
+    return p if p and Path(p).exists() and (codex_home() / "auth.json").exists() else ""
+
+
+def codex_home():
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+
+
+def ways():
+    """Порядок: выбор владельца, иначе подписка ChatGPT. Ключи платные — ими рисуем, только если владелец выбрал их сам."""
+    want = os.environ.get("AIO_PIC", "")
+    have = {"codex": bool(codex_exe()), "openai": bool(os.environ.get("OPENAI_TTS_KEY") or os.environ.get("OPENAI_API_KEY")), "gemini": bool(os.environ.get("GEMINI_IMG_KEY"))}
+    return ([want] if have.get(want) else ["codex"] if have["codex"] and want in ("", "codex") else []), have
+
+
+class Limit(Exception):
+    pass
+
+
+LIMIT = re.compile(r"usage.?limit|limit reached|rate.?limit|too many requests|quota|out of credits|insufficient_quota|resource.exhausted|billing", re.I)
+
+
+def by_codex(text, roles, refs, size, tmp):
+    """Подписка ChatGPT: у Codex есть встроенный художник. Файл он кладёт к себе — забираем оттуда."""
+    exe, out = codex_exe(), tmp / "picture.png"
+    prompt = f"""Use your built-in image generation tool (image_gen) to produce EXACTLY ONE picture and nothing else. Do not draw with code, SVG, HTML or Python, do not search the web, do not ask questions.
+{refs_text(roles)}
+
+Picture:
+{text}
+
+After it is generated, copy the file to {out} (keep the format you got, any size is fine). Answer with one word: done.
+If the image generation tool is not available to you, answer with the single line NO_IMAGE_TOOL."""
+    cmd = (["cmd", "/c", exe] if exe.lower().endswith((".cmd", ".bat")) else [exe]) + ["exec", "--json", "--skip-git-repo-check", "--cd", str(tmp), "-o", str(tmp / "last.txt"), "--dangerously-bypass-approvals-and-sandbox",
+                                                                                      "-c", "model_reasoning_effort=low", "-c", "features.image_generation=true"]
+    for r in refs:
+        cmd += ["-i", str(r)]
+    t0 = time.time()
+    p = subprocess.run([*cmd, "-"], input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=560, cwd=str(tmp), creationflags=NOWIN)
+    logs = (p.stdout or "") + (p.stderr or "")
+    if not out.exists():
+        th = re.search(r'"thread_id"\s*:\s*"([\w-]+)"', p.stdout or "")
+        box = codex_home() / "generated_images"
+        dirs = [box / th[1]] if th and (box / th[1]).exists() else [box] if not JOBS["many"] else []
+        got = sorted((f for d in dirs if d.exists() for f in d.rglob("*") if f.suffix.lower() in (".png", ".webp", ".jpg", ".jpeg") and f.stat().st_mtime > t0), key=lambda f: f.stat().st_mtime)
+        if got:
+            shutil.copy2(got[-1], out)
+    if out.exists():
+        return out
+    last = (tmp / "last.txt").read_text(encoding="utf-8", errors="replace") if (tmp / "last.txt").exists() else ""
+    if LIMIT.search(last + logs[-4000:]):
+        raise Limit(re.sub(r"\s+", " ", (last or logs[-400:]))[:300])
+    if "NO_IMAGE_TOOL" in last:
+        raise RuntimeError("в этой версии Codex нет художника — владельцу: Настройки → Подключение ИИ → ChatGPT → «Обновить»")
+    raise RuntimeError("ChatGPT не отдал картинку: " + re.sub(r"\s+", " ", last or logs[-300:])[:300])
+
+
+def _http(url, data, headers, timeout=420):
+    try:
+        return json.loads(urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers), timeout=timeout).read())
+    except urllib.error.HTTPError as x:
+        t = x.read()[:600].decode("utf-8", "replace")
+        if x.code == 429 or LIMIT.search(t):
+            raise Limit(f"{x.code} {t[:240]}") from None
+        raise RuntimeError(f"{x.code}: {t[:300]}") from None
+    except OSError as x:
+        raise RuntimeError(f"нет связи: {str(x)[:160]}") from None
+
+
+def mime(f):
+    return {"jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"}.get(f.suffix.lower().lstrip("."), "image/png")
+
+
+def by_openai(text, roles, refs, size, tmp):
+    key, model, wh = os.environ.get("OPENAI_TTS_KEY") or os.environ.get("OPENAI_API_KEY"), os.environ.get("OPENAI_IMAGE_MODEL", "gpt-image-2"), "%dx%d" % SIZE[size]
+    f = {"model": model, "prompt": (refs_text(roles) + "\n" + text).strip(), "size": wh, "quality": os.environ.get("OPENAI_IMAGE_QUALITY", "medium")}
+    if refs:
+        b = "----aio" + hashlib.md5(text.encode()).hexdigest()
+        body = b"".join(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in f.items())
+        for i, r in enumerate(refs[:16]):
+            body += f'--{b}\r\nContent-Disposition: form-data; name="image[]"; filename="ref{i}{r.suffix}"\r\nContent-Type: {mime(r)}\r\n\r\n'.encode() + r.read_bytes() + b"\r\n"
+        d = _http("https://api.openai.com/v1/images/edits", body + f"--{b}--\r\n".encode(), {"Authorization": "Bearer " + key, "Content-Type": "multipart/form-data; boundary=" + b})
+    else:
+        d = _http("https://api.openai.com/v1/images/generations", json.dumps(f).encode(), {"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+    out = tmp / "picture.png"
+    out.write_bytes(base64.b64decode(d["data"][0]["b64_json"]))
+    return out
+
+
+def by_gemini(text, roles, refs, size, tmp):
+    parts = [{"inlineData": {"mimeType": mime(r), "data": base64.b64encode(r.read_bytes()).decode()}} for r in refs[:10]] + [{"text": (refs_text(roles) + "\n" + text).strip()}]
+    d = _http(f"https://generativelanguage.googleapis.com/v1beta/models/{os.environ.get('GEMINI_IMAGE_MODEL', 'gemini-2.5-flash-image')}:generateContent",
+              json.dumps({"contents": [{"role": "user", "parts": parts}], "generationConfig": {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": size}}}).encode(),
+              {"x-goog-api-key": os.environ["GEMINI_IMG_KEY"], "Content-Type": "application/json"})
+    for c in d.get("candidates") or []:
+        for p in (c.get("content") or {}).get("parts") or []:
+            q = p.get("inlineData") or p.get("inline_data")
+            if q:
+                out = tmp / "picture.png"
+                out.write_bytes(base64.b64decode(q["data"]))
+                return out
+    raise RuntimeError("Gemini не отдал картинку: " + json.dumps(d, ensure_ascii=False)[:240])
+
+
+BY = {"codex": by_codex, "openai": by_openai, "gemini": by_gemini}
+NAME = {"codex": "подписка ChatGPT", "openai": "ключ OpenAI", "gemini": "ключ Gemini"}
+JOBS, LOCK = {"many": False}, threading.Lock()
+
+
+# ─────────────────────────────────────────────────────────── одна картинка целиком
+def small(f, tmp, i):
+    """Образцы отправляем не больше 1600 пикселей: быстрее и дешевле, лицо остаётся чётким"""
+    from PIL import Image
+    im = Image.open(f)
+    if max(im.size) <= 1600 and f.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp") and f.stat().st_size < 6e6:
+        return f
+    im = im.convert("RGB"); im.thumbnail((1600, 1600)); q = tmp / f"ref_{i}.jpg"; im.save(q, quality=93)
+    return q
+
+
+def fit(src, out, size):
+    """Точные пропорции: немного не та форма — подрезаем по центру; совсем другая — рисуем заново"""
+    from PIL import Image
+    im = Image.open(src); im = im.convert("RGBA" if im.mode in ("RGBA", "LA") else "RGB"); w, h = im.size; W, H = SIZE[size]; k = (w / h) / (W / H)
+    if not .62 < k < 1.62:
+        return f"вышло {w}×{h}, а нужно {size}"
+    if abs(k - 1) > .004:
+        cw, ch = (round(h * W / H), h) if k > 1 else (w, round(w * H / W))
+        top = 0 if size == "9:16" else (h - ch) // 2                       # у вертикального сверху воздух для титров — его и подрезаем в последнюю очередь
+        im = im.crop(((w - cw) // 2, (h - ch) // 2 if size != "9:16" else min(top + (h - ch), h - ch), (w - cw) // 2 + cw, (h - ch) // 2 + ch if size != "9:16" else h))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    im.save(out)
+    return ""
+
+
+def book(folder):
+    f = folder / "pictures.json"
+    try:
+        return f, json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return f, {}
+
+
+def draw(cmd, a):
+    """Рисует и проверяет пропорции. Возвращает строку для отчёта, при неудаче — исключение"""
+    out = Path(a["out"]).resolve()
+    refs = [Path(r).resolve() for r in a.get("ref") or []]
+    miss = [str(r) for r in refs if not r.exists()]
+    if miss:
+        raise RuntimeError("нет образца: " + ", ".join(miss))
+    size = a.get("size") or ("16:9" if cmd in ("sheet", "style") else os.environ.get("AIO_PIC_SIZE") or fmt_now())
+    if size not in SIZE:
+        raise RuntimeError(f"--size: {', '.join(SIZE)}")
+    text, roles = ask(cmd, a, refs, size)
+    root = Path.cwd()
+    sig = hashlib.sha256((text + size + "".join(hashlib.sha256(r.read_bytes()).hexdigest() for r in refs)).encode()).hexdigest()[:20]
+    with LOCK:
+        f, bk = book(root)
+        old = (bk.get("done") or {}).get(sig)
+        if old and not a.get("force") and Path(old).exists():
+            if Path(old).resolve() != out:
+                out.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(old, out)
+            return f"готово (уже было нарисовано): {out}"
+        if bk.get("n", 0) >= MAX:
+            raise RuntimeError(f"на этот ролик уже нарисовано {MAX} картинок — это предел. Собирай из того, что есть")
+    use, have = ways()
+    if not use:
+        raise RuntimeError("рисовать нечем: владелец должен подключить ChatGPT (Настройки → Подключение ИИ) или выбрать там свой ключ для картинок")
+    err = ""
+    for turn in range(2):                                              # вторая попытка — если форма не та или сервис оступился
+        tmp = Path(tempfile.mkdtemp(prefix="pic_", dir=str(root)))
+        try:
+            got = BY[use[0]](("IMPORTANT: the previous result had the wrong shape. " if err.startswith("вышло") else "") + text, roles, [small(r, tmp, i) for i, r in enumerate(refs)], size, tmp)
+            with LOCK:
+                f, bk = book(root); bk["n"] = bk.get("n", 0) + 1; f.write_text(json.dumps(bk, ensure_ascii=False, indent=1), encoding="utf-8")
+            if cmd == "fix" and out.exists():
+                i = 1
+                while out.with_name(f"{out.stem}_v{i}{out.suffix}").exists():
+                    i += 1
+                shutil.copy2(out, out.with_name(f"{out.stem}_v{i}{out.suffix}"))
+            err = fit(got, out, size)
+            if not err:
+                with LOCK:
+                    f, bk = book(root); bk.setdefault("done", {})[sig] = str(out); f.write_text(json.dumps(bk, ensure_ascii=False, indent=1), encoding="utf-8")
+                return f"готово: {out}"
+        except Limit as x:
+            raise RuntimeError(f"лимит картинок ({NAME[use[0]]}), usage limit reached: {x}") from None
+        except subprocess.TimeoutExpired:
+            err = "художник не ответил за 9 минут"
+        except RuntimeError as x:
+            err = str(x)
+            if "нет художника" in err:
+                raise
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    raise RuntimeError(err)
+
+
+def fmt_now():
+    w, h = int(os.environ.get("VIDEO_W") or 1080), int(os.environ.get("VIDEO_H") or 1920)
+    return "16:9" if w > h * 1.2 else "9:16" if h > w * 1.2 else "1:1"
+
+
+def cut(src, out):
+    """Зелёный фон → прозрачный, без зелёной каймы"""
+    import numpy as np
+    from PIL import Image
+    a = np.asarray(Image.open(src).convert("RGB")).astype(np.float32) / 255
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    key = g - np.maximum(r, b)
+    al = 1 - np.clip((key - .10) / .28, 0, 1)
+    g2 = np.minimum(g, np.maximum(r, b) + .02 + .5 * np.clip(al - .98, 0, 1))
+    res = np.dstack([r, g2, b, al])
+    if (al < .05).mean() < .12:
+        raise RuntimeError("зелёного фона почти нет — перерисуй героя на ровном фоне #00ff00")
+    im = Image.fromarray((res * 255).round().astype(np.uint8), "RGBA")
+    im.crop(Image.fromarray((al * 255).astype(np.uint8)).point(lambda v: 255 if v > 24 else 0).getbbox()).save(out)
+    return f"готово: {out}"
+
+
+def main():
+    try:
+        sys.stdout.reconfigure(encoding="utf-8"); sys.stderr.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("cmd", choices=["ways", "style", "sheet", "place", "plan", "frame", "fix", "make", "batch", "cut"])
+    p.add_argument("file", nargs="?", default="")
+    for k in ("what", "who", "shot", "look", "size", "out", "what-file"):
+        p.add_argument("--" + k, default="")
+    p.add_argument("--ref", action="append", default=[]); p.add_argument("--creature", action="store_true"); p.add_argument("--force", action="store_true")
+    a = p.parse_args(); v = dict(vars(a))
+    if a.cmd == "ways":
+        use, have = ways()
+        for k in BY:
+            say(("✅" if have[k] else "—"), NAME[k], "← рисует" if k in use else "")
+        return 0 if use else sys.exit("ОШИБКА: рисовать нечем — подключи ChatGPT в «Настройки → Подключение ИИ»")
+    if a.what_file:
+        v["what"] = Path(a.what_file).read_text(encoding="utf-8-sig").strip()
+    try:
+        if a.cmd == "cut":
+            return say(cut(Path(a.file), Path(a.out or "cut.png")))
+        if a.cmd == "batch":
+            L = json.loads(Path(a.file).read_text(encoding="utf-8-sig")); JOBS["many"], bad = True, 0
+
+            def one(q):
+                try:
+                    return draw(q.get("cmd") or "frame", {**{"look": a.look}, **q, "ref": q.get("ref") or []})
+                except Exception as x:
+                    return f"ОШИБКА: {q.get('out')}: {x}"
+            with ThreadPoolExecutor(3) as ex:
+                for r in ex.map(one, L):
+                    say(r); bad += r.startswith("ОШИБКА")
+            return sys.exit(1) if bad else None
+        if a.cmd == "fix":
+            v["ref"], v["out"] = [a.file, *a.ref], a.out or a.file
+        if not v["out"]:
+            sys.exit("ОШИБКА: нужен --out")
+        if not (v["what"] or v["who"]):
+            sys.exit("ОШИБКА: опиши картинку: --what или --who")
+        say(draw(a.cmd, v))
+    except (RuntimeError, OSError, ValueError, KeyError) as x:
+        sys.exit(f"ОШИБКА: {x}")
+
+
+if __name__ == "__main__":
+    main()

@@ -289,9 +289,19 @@ def kill_tree(pid: int, only_kids: bool = False) -> int:
     return n
 
 
+def _alive_since(pid: int, f: Path) -> int:
+    """Номер процесса из файла — только если это тот самый процесс: Windows отдаёт номера закрытых программ новым.
+    Свой процесс родился раньше, чем записал о себе файл."""
+    if not pid or not IS_WIN:
+        return pid
+    born = usage(pid)[2]
+    return pid if born and born - 11644473600 <= f.stat().st_mtime + 2 else 0
+
+
 def _tray_pid() -> int:
+    f = BASE / "runtime" / "tray.pid"
     try:
-        return int((BASE / "runtime" / "tray.pid").read_text())
+        return _alive_since(int(f.read_text()), f)
     except (OSError, ValueError):
         return 0
 
@@ -465,8 +475,9 @@ def tree(roots, ps: dict) -> set:
 
 def _window_pids(ps: dict) -> set:
     try:
-        w = json.loads((BASE / "runtime" / "window.json").read_text(encoding="utf-8"))
-        return tree([int(w.get("pid") or 0)], ps) - {os.getpid()}
+        f = BASE / "runtime" / "window.json"
+        w = _alive_since(int(json.loads(f.read_text(encoding="utf-8")).get("pid") or 0), f)
+        return tree([w], ps) - {os.getpid()} if w else set()
     except Exception:
         return set()
 

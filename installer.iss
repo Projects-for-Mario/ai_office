@@ -133,7 +133,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: 
 
 [UninstallRun]
 ; сначала выключаем офис
-Filename: "powershell.exe"; Parameters: "-NoProfile -Command ""try {{ Invoke-WebRequest -UseBasicParsing -Method POST -TimeoutSec 5 http://127.0.0.1:8765/api/shutdown | Out-Null }} catch {{}}; Start-Sleep 3; Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -and $_.CommandLine.Contains('{app}') }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}"""; Flags: runhidden waituntilterminated; RunOnceId: "StopOffice"
+Filename: "powershell.exe"; Parameters: "-NoProfile -Command ""try {{ Invoke-WebRequest -UseBasicParsing -Method POST -TimeoutSec 5 http://127.0.0.1:8765/api/shutdown | Out-Null }} catch {{}}; Start-Sleep 3; Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -and $_.ProcessId -ne $PID -and $_.CommandLine.Contains('{app}') }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; Wait-Process -Id $_.ProcessId -Timeout 10 -ErrorAction SilentlyContinue }}; Start-Sleep 1"""; Flags: runhidden waituntilterminated; RunOnceId: "StopOffice"
 
 [UninstallDelete]
 Type: files; Name: "{app}\{#LinkName}.lnk"

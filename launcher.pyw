@@ -90,8 +90,7 @@ def native_window(url: str) -> bool:
     def set_icon():
         try:
             import ctypes
-            sys.path.insert(0, str(BASE))
-            import winicon
+            winicon = _winicon()
             for _ in range(50):
                 h = winicon.window(title)
                 if h:
@@ -216,6 +215,19 @@ class Api:
         self._dialog = time.time() if on else 0.0
 
 
+_IMP = threading.Lock()
+
+
+def _winicon():
+    """Модуль знака офиса — из любого потока. Python 3.11, когда два потока грузят один модуль сразу, может отдать его недогруженным:
+    тогда повторный щелчок по ярлыку не находил открытое окно."""
+    with _IMP:
+        if str(BASE) not in sys.path:
+            sys.path.insert(0, str(BASE))
+        import winicon
+        return winicon
+
+
 def _note(msg: str):
     try:
         with open(BASE / "office.log", "a", encoding="utf-8") as f:
@@ -252,9 +264,7 @@ def user_here() -> bool:
 def is_min() -> bool:
     try:
         import ctypes
-        sys.path.insert(0, str(BASE))
-        import winicon
-        h = winicon.window()
+        h = _winicon().window()
         return bool(h and ctypes.windll.user32.IsIconic(ctypes.c_void_p(h)))
     except Exception:
         return False
@@ -742,9 +752,7 @@ def show_open() -> bool:
     """Офис уже открыт — показываем его окно: разворачиваем, если свёрнуто, и выводим вперёд."""
     try:
         import ctypes
-        sys.path.insert(0, str(BASE))
-        import winicon
-        u = ctypes.windll.user32
+        winicon, u = _winicon(), ctypes.windll.user32
         for _ in range(20):                      # окно могло только начать открываться
             h = winicon.window()
             if h:
@@ -799,9 +807,7 @@ def crash_log():
 def ensure_pin():
     """Ярлыкам «ИИ-офис» — нынешний знак и номер приложения, чтобы на панели задач был офис, а не Python (winicon.py)."""
     try:
-        sys.path.insert(0, str(BASE))
-        import winicon
-        winicon.refresh_links()
+        _winicon().refresh_links()
     except Exception:
         pass
 

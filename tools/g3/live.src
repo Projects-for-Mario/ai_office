@@ -1,0 +1,668 @@
+"""Живые кадры: оживляет готовые картинки (picture.py) — губы по звуку, веки, взгляд, пружинное движение головы и тела, глубина, камера, свет, звук.
+
+  live.py docs                                  — как устроен movie.json
+  live.py zoom  art/plan.png --out z.png [--at x,y,r]   — картинка с сеткой координат: по ней снимают метки лица
+  live.py marks movie.json --out marks.png      — все кадры с нанесёнными метками: проверь, что рот и глаза попали на место
+  live.py faces movie.json --out faces.png      — каждый герой: рот закрыт, приоткрыт, широко открыт, моргнул, эмоции
+  live.py check | sheet | still --t 3 | cover --t 3 --text "…" | render movie.json --out final.mp4
+"""
+import argparse
+import json
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+import skia
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import toon  # noqa: E402
+from toon import C4, clamp, ease, fill, lerp, rrect, text_out, text_w  # noqa: E402
+
+load = toon.load
+CELL = 16                                                 # шаг сетки, за которую «тянем» картинку
+MOVES = ("push", "pull", "left", "right", "up", "down", "hold")
+ROLES = ("plan", "medium", "close", "react", "feel", "over", "back", "wide", "detail")
+# эмоция → брови (внутренний край, внешний край; + вниз), улыбка, прищур, наклон вперёд, энергия движений
+FACE = {"neutral": (0, 0, .05, 0, 0, 1), "happy": (-.10, -.12, .75, .25, .1, 1.25), "laugh": (-.16, -.12, 1.0, .5, -.15, 1.7), "love": (-.16, -.05, .7, .35, .1, .9), "smug": (.12, -.2, .55, .35, -.1, .8),
+        "angry": (.42, -.06, -.45, .22, .35, 1.35), "furious": (.55, -.12, -.6, .12, .5, 1.8), "disgust": (.3, .1, -.55, .4, -.25, 1), "sad": (-.34, .16, -.6, .28, .25, .6), "cry": (-.42, .2, -.75, .42, .3, .9),
+        "scared": (-.42, -.1, -.35, -.18, -.35, 1.3), "surprised": (-.42, -.38, 0, -.2, -.3, 1.3), "think": (.1, -.22, -.08, .18, 0, .7), "shy": (-.2, .05, .3, .25, .15, .7), "tired": (-.05, .18, -.15, .5, .25, .5), "dead": (0, .2, -.2, .9, .4, .1)}
+STRONG = ("furious", "cry", "scared", "surprised", "laugh")
+
+
+def sm(a, b, x):
+    k = np.clip((x - a) / (b - a), 0, 1)
+    return k * k * (3 - 2 * k)
+
+
+def blob(P, x, y, rx, ry, inner=.45):
+    """Мягкое пятно влияния: 1 в середине, 0 у края"""
+    return 1 - sm(inner, 1, np.hypot((P[:, 0] - x) / rx, (P[:, 1] - y) / ry))
+
+
+def marks(w, W, H):
+    """Метки героя в кадре: чего нет — выводим из того, что есть"""
+    m = dict(w)
+    if not m.get("head"):
+        return None
+    x, y, r = map(float, m["head"][:3])
+    m["head"], m["neck"] = (x, y, r), tuple(map(float, m.get("neck") or (x, y + r * 1.12)))
+    m["eyes"] = [tuple(map(float, e[:3])) for e in m.get("eyes") or []]
+    m["mouth"] = tuple(map(float, m["mouth"][:3])) if m.get("mouth") and m.get("mouth_kind") != "none" and not m.get("back") else None
+    m["limbs"] = [tuple(map(float, q[:5])) for q in m.get("limbs") or []]
+    return m
+
+
+def weights(m, P):
+    x, y, r = m["head"]; q = {}
+    q["head"] = 1 - sm(1.12, 1.95, np.hypot((P[:, 0] - x) / r, (P[:, 1] - y) / (r * 1.12)))
+    q["body"] = np.maximum(blob(P, x, y + r * 2.3, r * 2.5, r * 3.2, .5), q["head"])
+    if m["mouth"]:
+        mx, my, w = m["mouth"]
+        q["jaw"] = blob(P, mx, my + w * .42, w * .95, w * .95, .3) * np.clip((P[:, 1] - my) / (w * .22), 0, 1)
+        q["cor"] = [blob(P, mx + s * w * .5, my, w * .42, w * .42, .05) for s in (-1, 1)]
+    q["brow"], q["iris"] = [], []
+    for ex, ey, er in m["eyes"]:
+        s = 1 if ex < x else -1                             # куда смотрит внутренний край брови
+        if len(m["eyes"]) == 1:
+            s = 1
+        q["brow"].append((blob(P, ex + s * er * .62, ey - er * 1.6, er * 1.15, er * .95, .1), blob(P, ex - s * er * .7, ey - er * 1.55, er * 1.15, er * .95, .1), er))
+        q["iris"].append((blob(P, ex, ey, er * 1.02, er * .95, .35), er))
+    q["limb"] = []
+    for x0, y0, x1, y1, w in m["limbs"]:
+        d = np.array([x1 - x0, y1 - y0]); ln = max(1.0, float(np.hypot(*d))); v = P - (x0, y0); u = v @ d / ln ** 2; far = np.abs(v @ np.array([-d[1], d[0]])) / ln
+        q["limb"].append((np.clip(u, 0, 1.25) ** 1.15 * (1 - sm(w * .9, w * 2.1, far)) * (1 - sm(1.25, 1.7, u)), (x0, y0)))
+    return q
+
+
+def bend(m, q, P, s):
+    """Сдвиг точек картинки для позы s: плечи и голова — жёстко, лицо — мягко, руки — с запаздыванием"""
+    x, y, r = m["head"]; nx, ny = m["neck"]; D = np.zeros_like(P)
+    a = s["rot"]; ca, sa = math.cos(a), math.sin(a); v = P - (nx, ny); sy = 1 + s["st"]; sx = 1 / sy
+    H_ = np.stack([(v[:, 0] * sx) * ca - (v[:, 1] * sy) * sa - v[:, 0] + s["x"] * r, (v[:, 0] * sx) * sa + (v[:, 1] * sy) * ca - v[:, 1] + s["y"] * r], 1)
+    B = np.stack([s["x"] * r * .42 + (P[:, 0] - nx) * s["br"], s["y"] * r * .34 - (y + r * 4.6 - P[:, 1]).clip(0) * s["br"] * .8], 1)
+    D += B * (q["body"] * (1 - q["head"]))[:, None] + H_ * q["head"][:, None]
+    if m["mouth"]:
+        w = m["mouth"][2]; D[:, 1] += q["jaw"] * s["open"] * w * .30
+        for k in (0, 1):
+            D[:, 1] -= q["cor"][k] * s["smile"] * w * .13; D[:, 0] += (-1, 1)[k] * q["cor"][k] * max(0, s["smile"]) * w * .06
+    for a_, b_, er in q["brow"]:
+        D[:, 1] += (a_ * s["bi"] + b_ * s["bo"]) * er * .85
+    for w_, er in q["iris"]:
+        D[:, 0] += w_ * s["lx"] * er * .20; D[:, 1] += w_ * s["ly"] * er * .14
+    for (w_, o), an in zip(q["limb"], s["limb"]):
+        v = P - o; ca, sa = math.cos(an), math.sin(an)
+        D += np.stack([v[:, 0] * ca - v[:, 1] * sa - v[:, 0], v[:, 0] * sa + v[:, 1] * ca - v[:, 1]], 1) * w_[:, None]
+    return D
+
+
+# ─────────────────────────────────────────────────────────── движение: цели → пружины
+def spring(goal, hz, damp, rate, v0=0.0):
+    """Тело с весом: разгоняется, перелетает цель и успокаивается. Ничто не едет с одной скоростью"""
+    w = 2 * math.pi * hz; x, v, out, h = float(goal[0]), v0, np.empty(len(goal)), 1 / rate
+    for i, g in enumerate(goal):
+        v += h * (w * w * (g - x) - 2 * damp * w * v); x += h * v; out[i] = x
+    return out
+
+
+RATE = 60
+
+
+def acting(sc, a, m, seed):
+    """Вся игра героя в сцене заранее, по кадрам времени: так любой кусок ролика считается одинаково"""
+    n = int(sc["dur"] * RATE) + 2; ts = np.arange(n) / RATE; rnd = np.random.default_rng(seed * 101 + 7); Z = lambda: np.zeros(n)
+    g = {k: Z() for k in ("x", "y", "rot", "st", "smile", "bi", "bo", "sq", "lx", "ly", "open", "wide")}; g["wide"] += .5
+    mine = [l for l in sc["L"] if l["who"] == a["who"]]; em = np.array(["neutral"] * n, dtype=object); base = a.get("emotion") or (mine[0].get("emotion") if mine else None) or "neutral"; em[:] = base
+    hits = []
+    for l in sorted(sc["L"], key=lambda q: q["start"]):
+        i0, i1 = int(l["start"] * RATE), int(l["end"] * RATE)
+        if l["who"] == a["who"]:
+            e = l.get("emotion") or base; em[max(0, i0 - 6):] = e; hits.append((max(0, l["start"] - .10), e, 1.0))
+        elif l.get("emotion") in toon.REACT:                 # слушатель отвечает лицом — и чуть позже, как живой
+            e = toon.REACT[l["emotion"]][seed % 2]; j = i0 + int(.3 * RATE); em[j:min(n, i1 + 30)] = e; hits.append((l["start"] + .3, e, .55))
+    for k in sorted(a.get("keys") or [], key=lambda q: float(q.get("t", 0))):
+        if k.get("emotion"):
+            em[int(float(k["t"]) * RATE):] = k["emotion"]; hits.append((float(k["t"]), k["emotion"], 1.0))
+    F = {e: FACE.get(e, FACE["neutral"]) for e in set(em)}; T_ = np.array([F[e] for e in em], float)
+    g["bi"], g["bo"], g["smile"], g["sq"] = T_[:, 0], T_[:, 1], T_[:, 2], T_[:, 3]; power = T_[:, 5]
+    turn = 0.0
+    if len(sc["A"]) > 1:
+        o = [q["x"] for q in sc["A"] if q["who"] != a["who"]]; turn = clamp((sum(o) / len(o) - a["x"]) / 500, -1, 1)
+    g["x"] += T_[:, 4] * .10 * (turn or .4); g["y"] += T_[:, 4] * .05; g["lx"] += turn * .5
+    for l in mine:                                           # речь: кивки на ударных слогах, новый наклон головы на каждой фразе
+        i0 = int(l["start"] * RATE); fps = sc["fps"]; op, wd = np.asarray(l["op"], float), np.asarray(l["wd"], float); u = np.arange(int((l["end"] - l["start"]) * RATE))
+        if not len(u) or not len(op):
+            continue
+        s = np.interp(u / RATE * fps, np.arange(len(op)), op); i1 = min(n, i0 + len(u)); s = s[:i1 - i0]
+        g["open"][i0:i1] = s; g["wide"][i0:i1] = np.interp(u / RATE * fps, np.arange(len(wd)), wd)[:i1 - i0]
+        slow = np.convolve(s, np.ones(15) / 15, "same"); g["y"][i0:i1] += (slow - slow.mean()) * .16 * power[i0:i1]; g["st"][i0:i1] -= (slow - slow.mean()) * .035 * power[i0:i1]
+        t, side = l["start"], 1 if seed % 2 else -1
+        while t < l["end"] - .2:
+            d = rnd.uniform(.7, 1.35); p, q = int(t * RATE), min(i1, int((t + d) * RATE)); g["rot"][p:q] += side * rnd.uniform(.018, .052) * power[p]; g["x"][p:q] += rnd.uniform(-.05, .05) + turn * .04
+            g["lx"][p:q] += rnd.uniform(-.35, .35) if rnd.random() < .4 else 0; t += d; side = -side if rnd.random() < .75 else side
+    for l in sc["L"]:                                        # слушатель кивает в конце чужой фразы и коротко отводит взгляд
+        if l["who"] != a["who"]:
+            j = int((l["end"] + .1) * RATE); g["y"][j:j + 9] += .05; j = int((l["start"] + l["end"]) / 2 * RATE); g["lx"][j:j + int(rnd.uniform(.35, .7) * RATE)] -= turn * .9
+    for t, e, k in hits:                                     # сильная эмоция: замах в обратную сторону, рывок, перелёт
+        i = int(max(0, t) * RATE); w = (1 if e in STRONG or e in ("angry", "happy") else .45) * k; f = FACE.get(e, FACE["neutral"])[4]
+        g["y"][max(0, i - 7):i] += .10 * w * (1 if f <= 0 else -.4); g["st"][max(0, i - 7):i] -= .055 * w; g["st"][i:i + 7] += .06 * w
+        g["x"][max(0, i - 7):i] -= .10 * w * (turn or .5) * (1 if f > 0 else -1)
+        if e == "laugh":
+            j = np.arange(i, min(n, i + 80)); g["y"][j] += np.sin((j - i) / RATE * 2 * math.pi * 4.6) * .055 * k
+    if a["who"] in [x.get("who") for x in sc.get("fx") or [] if x["type"] == "shake"]:
+        hits += [(float(x.get("t", 0)), "surprised", 1) for x in sc["fx"] if x["type"] == "shake"]
+    s = {k: spring(g[k], *hz, RATE) for k, hz in dict(x=(1.9, .42), y=(2.3, .40), rot=(1.7, .45), st=(3.4, .34), smile=(3.2, .62), bi=(4.2, .55), bo=(4.0, .55), sq=(4.5, .8), lx=(9, .85), ly=(9, .85)).items()}
+    scared = np.array([e == "scared" for e in em]); br = np.sin(ts * 2 * math.pi * .27 + seed * 1.9)
+    s["x"] += np.sin(ts * 1.13 + seed) * .012 + np.sin(ts * 2.31 + seed * 2.2) * .006 + scared * np.sin(ts * 77) * .010
+    s["rot"] += np.sin(ts * .81 + seed * 1.3) * .006; s["br"] = br * .0075; s["y"] += br * -.012
+    s["open"], s["wide"] = np.convolve(g["open"], np.ones(3) / 3, "same"), np.convolve(g["wide"], np.ones(5) / 5, "same")
+    acc = np.gradient(s["x"] * .9 + s["rot"] * 1.6)          # руки, уши, хвосты догоняют тело, а не едут вместе с ним
+    s["limb"] = [spring(-acc * (9 + 3 * j) + np.sin(ts * (1.5 + .33 * j) + j * 2.1 + seed) * .012 + (s["open"] - .3) * .02 * (-1) ** j * (s["open"] > .05), 1.15 + .22 * j, .26, RATE) for j in range(len(m["limbs"]))]
+    b = Z(); t = rnd.uniform(.5, 1.8)                        # моргание: неровный ритм, иногда двойное; сильные чувства тоже начинаются с моргания
+    beats = [h[0] for h in hits if h[2] == 1.0][:6]
+    while t < sc["dur"]:
+        beats.append(t); beats += [t + .26] if rnd.random() < .16 else []; t += rnd.uniform(1.8, 4.2)
+    for t in beats:
+        j = np.arange(max(0, int(t * RATE)), min(n, int((t + .22) * RATE))); u = j / RATE - t; b[j] = np.maximum(b[j], np.clip(np.where(u < .07, u / .07, 1 - (u - .10) / .12), 0, 1))
+    s["blink"] = b
+    return s
+
+
+def at(s, t):
+    i = clamp(t * RATE, 0, len(s["x"]) - 1.001); j = int(i); f = i - j; L = lambda v: float(v[j] * (1 - f) + v[j + 1] * f)
+    return {k: [L(q) for q in v] if k == "limb" else L(v) for k, v in s.items()}
+
+
+# ─────────────────────────────────────────────────────────── режиссёр
+def direct(movie, sc, fr, first, hist):
+    """Планы по репликам: говорящий, реакции, крупно на сильном чувстве; один и тот же кадр подряд — с другой крупностью и движением"""
+    ids = [i for i in (sc.get("frames") or [k for k, v in fr.items() if v.get("of") == sc.get("frame") or k == sc.get("frame")]) if i in fr]; main = sc.get("frame") or ids[0]
+    ids = ids or [main]; L, dur, out, used = sc["L"], sc["dur"], [], {}
+
+    def pick(who, kinds, alone=True):
+        got = [i for i in ids if who in fr[i]["who"] and not fr[i]["who"][who].get("back") and fr[i].get("role", "plan") in kinds and (not alone or i != main)]
+        return min(got, key=lambda i: (used.get(i, 0), i == (out[-1]["frame"] if out else ""))) if got else None
+
+    def cut(t, frame, who=None, **kw):
+        t = max(0, t)
+        if out and t - out[-1]["t"] < .7:
+            return
+        same = bool(out and out[-1]["frame"] == frame); n = used.get(frame, 0); used[frame] = n + 1
+        mv = ("push", "left", "pull", "right", "up")[(len(out) + len(hist)) % 5] if not kw.get("move") else kw.pop("move")
+        z = 1.0 if frame != main or not who else (1.55 if n % 2 or same else 1.28)      # отдельного кадра нет — наезжаем на героя в общем плане
+        if same and out[-1].get("zoom", 1) == z:
+            z = 1.0 if z > 1.2 else 1.38
+        out.append(dict(t=t, frame=frame, focus=who, zoom=z, move=mv, amount=.05 + .03 * (len(out) % 3), **kw))
+    if first or not L:
+        cut(0, main, None, move="push")
+    for j, l in enumerate(L):
+        who, e, d = l["who"], l.get("emotion"), l["end"] - l["start"]; hot = e in STRONG or e in ("angry", "love", "sad")
+        seen = who in {w for i in ids for w in fr[i]["who"]}
+        f = pick(who, ("feel", "close") if hot and j % 2 else ("medium", "close", "over") if j % 3 != 2 else ("over", "medium", "back")) or pick(who, ROLES) or (main if seen else None)
+        others = [w for i in ids for w in fr[i]["who"] if w != who]; at_ = l["start"] - (.10 if j or first else 0)
+        if first and j == 0 and L[0]["start"] < 1.0:
+            at_ = l["start"] + .75
+        cut(at_, f or main, who if f else None, hit=hot and e in ("furious", "surprised", "scared", "angry"), cut="whip" if e in ("furious", "surprised") and j else "cut")
+        if d > 2.4 and others:                                # длинная фраза: посмотреть, как её слушают
+            o = others[j % len(others)]; r = pick(o, ("react", "feel", "close", "medium"))
+            cut(l["start"] + d * .55, r or main, o if r else None)
+            if d > 4.4:
+                g = pick(who, ("feel", "close", "medium", "over")); cut(l["start"] + d * .78, g or main, who)
+        elif d > 3.4:
+            g = pick(who, ("feel", "close", "medium", "over", "detail")); cut(l["start"] + d * .55, g or main, who)
+    hist += out
+    return out
+
+
+def build(movie, root):
+    W, H = toon.W, toon.H; fr = {}
+    for k, v in (movie.get("frames") or {}).items():
+        v = dict(v); v["who"] = {n: marks(w, W, H) for n, w in (v.get("who") or {}).items()}; v["who"] = {n: w for n, w in v["who"].items() if w}; fr[k] = v
+    raw = []
+    for sc in movie.get("scenes") or []:
+        main = fr.get(sc.get("frame") or (sc.get("frames") or [q.get("frame") for q in sc.get("shots") or []] or [""])[0]) or {"who": {}}
+        have = {a["who"]: a for a in sc.get("actors") or []}; names = [*main["who"], *(l["who"] for l in sc.get("lines") or [] if l.get("who") not in main["who"])]
+        acts = [dict(have.get(n, {}), who=n, x=(main["who"][n]["head"][0] - W / 2) / W * 1080 + 540 if n in main["who"] else 540, touch=True) for n in dict.fromkeys(names)]
+        raw.append(dict(sc, actors=acts, bg=sc.get("bg") or sc.get("place") or "room"))
+    film = toon.build(dict(movie, scenes=[{k: v for k, v in s.items() if k != "shots"} for s in raw]), root); hist, last = [], None
+    for sc, src in zip(film["scenes"], raw):
+        sc["fps"] = film["fps"]; given = [dict(q) for q in src.get("shots") or []]
+        S = sorted(given, key=lambda q: float(q.get("t", 0))) or direct(movie, sc, fr, last != sc.get("frame"), hist); last = sc.get("frame")
+        S = [q for q in S if float(q.get("t", 0)) < sc["dur"] - .15] or S[:1]; prev = None
+        for i, q in enumerate(S):
+            q["t"] = float(q.get("t", 0)) if i else 0.0; q.setdefault("frame", src.get("frame") or (prev or {}).get("frame")); q.setdefault("move", MOVES[(i + sc["i"]) % 5]); q.setdefault("amount", .07); q.setdefault("zoom", 1.0); prev = q
+        for i, q in enumerate(S):
+            q["end"] = S[i + 1]["t"] if i + 1 < len(S) else sc["dur"]
+        sc["S"], fx = S, list(sc.get("sfx") or [])
+        if not sc.get("mute_auto"):                         # нет звука — нет веса: у каждого резкого движения есть свой
+            fx += [dict(name="whoosh", t=max(0, q["t"] - .12), volume=.5) for q in S[1:] if q.get("cut") == "whip"] + [dict(name="thud", t=q["t"], volume=.42) for q in S if q.get("hit")]
+            fx += [dict(name="pop", t=float(c.get("t", 0)), volume=.5) for c in sc.get("cards") or []] + [dict(name="swish", t=float(k["t"]), volume=.4) for y in sc.get("layers") or [] for k in (y.get("keys") or [])[1:]]
+        sc["sfx"] = [q for q in fx if q.get("file") or q.get("name") in toon.SFX or (root / str(q.get("name"))).is_file()]
+        used = {q["frame"] for q in S}
+        sc["act"] = {f: {n: acting(sc, next(a for a in sc["A"] if a["who"] == n) if any(a["who"] == n for a in sc["A"]) else dict(who=n, x=540), m, i + sc["i"] * 3) for i, (n, m) in enumerate(fr[f]["who"].items())} for f in used if f in fr}
+        t, foc = np.arange(int(sc["dur"] * RATE) + 2) / RATE, []                       # одно яркое место: свет переходит к тому, кто говорит
+        for u in t:
+            l = next((l for l in sc["L"] if l["start"] - .2 <= u < l["end"] + .1), None); foc.append(l["who"] if l else foc[-1] if foc else None)
+        sc["lit"] = foc
+    film.update(frames=fr, style="live")
+    return film
+
+
+# ─────────────────────────────────────────────────────────── рисуем
+class Painter(toon.Painter):
+    def __init__(self, film):
+        W, H = toon.W, toon.H
+        self.f, self.surf, self.lay, self.img, self.grain, self.root = film, skia.Surface(W, H), skia.Surface(W, H), {}, None, toon.ROOT
+        self.nx, self.ny = W // CELL + 2, H // CELL + 2
+        gx, gy = np.meshgrid(np.linspace(0, W, self.nx), np.linspace(0, H, self.ny)); self.P = np.stack([gx.ravel(), gy.ravel()], 1)
+        i = (np.arange(self.ny - 1)[:, None] * self.nx + np.arange(self.nx - 1)).ravel(); self.idx = np.stack([i, i + 1, i + self.nx, i + 1, i + self.nx + 1, i + self.nx], 1).ravel().tolist()
+        self.white = [skia.ColorWHITE] * len(self.P)
+        self.tex = [skia.Point(float(x), float(y)) for x, y in self.P]
+
+    def frame(self, k):
+        if k not in self.img:
+            if len(self.img) > 7:
+                self.img.pop(next(iter(self.img)))
+            W, H = toon.W, toon.H; f = self.f["frames"][k]; im = skia.Image.open(str(self.root / f["img"]))
+            s = skia.Surface(W, H); z = max(W / im.width(), H / im.height()); w, h = im.width() * z, im.height() * z
+            s.getCanvas().drawImageRect(im, skia.Rect.MakeXYWH((W - w) / 2, (H - h) / 2, w, h), skia.SamplingOptions(skia.CubicResampler.CatmullRom()))
+            base = s.makeImageSnapshot(); px = base.toarray(colorType=skia.kRGBA_8888_ColorType)[..., :3].astype(float); Q = {n: weights(m, self.P) for n, m in f["who"].items()}
+            body = np.max([q["body"] for q in Q.values()], 0) if Q else np.zeros(len(self.P))
+            self.img[k] = dict(im=base, sh=base.makeShader(skia.TileMode.kClamp, skia.TileMode.kClamp, skia.SamplingOptions(skia.FilterMode.kLinear)), px=px, w=Q, bg=1 - body, who=f["who"], f=f)
+        return self.img[k]
+
+    def tone(self, px, x, y, r):
+        """Средний цвет картинки в точке"""
+        H, W = px.shape[:2]; x, y, r = int(clamp(x, 2, W - 3)), int(clamp(y, 2, H - 3)), max(2, int(r))
+        return np.median(px[max(0, y - r):y + r + 1, max(0, x - r):x + r + 1].reshape(-1, 3), 0)
+
+    def lips(self, c, F, m, s):
+        """Рот: полость, зубы, язык и губы в цветах самой картинки, чтобы не выглядел наклейкой"""
+        mx, my, w = m["mouth"]; o = s["open"]
+        if o < .05:
+            return
+        near = [self.tone(F["px"], mx + dx * w, my + dy * w, w * .07) for dx, dy in ((-.62, -.05), (.62, -.05), (0, .42), (0, -.32))]; skin = np.median(near, 0); lum = clamp(float(skin @ [.3, .59, .11]) / 190, .30, 1.12)
+        hexc = lambda v: "#%02x%02x%02x" % tuple(int(clamp(q, 0, 255)) for q in v); shade = lambda col, k=1.0: hexc(np.array(col) * lum * k)
+        hw = w * (.34 + .20 * s["wide"] - .07 * o * (1 - s["wide"])) * (1 + .12 * max(0, s["smile"])); h = w * (.08 + .50 * o) * (1.12 - .22 * s["wide"]); sm_ = s["smile"] * w * .10
+        up, dn, ks = -h * .26, h * .74, .56
+        p = skia.Path(); p.moveTo(-hw, -sm_); p.cubicTo(-hw * ks, up - sm_ * .1, -hw * .16, up * 1.10 + h * .03, 0, up + h * .05); p.cubicTo(hw * .16, up * 1.10 + h * .03, hw * ks, up - sm_ * .1, hw, -sm_)
+        p.cubicTo(hw * .86, dn * .74, hw * .46, dn, 0, dn); p.cubicTo(-hw * .46, dn, -hw * .86, dn * .74, -hw, -sm_); p.close()
+        c.save(); c.translate(mx, my); c.rotate(float(m.get("tilt", 0))); lip = skin * np.array([.80, .56, .54]) if skin[0] > skin[2] else skin * .62
+        c.drawPath(p, skia.Paint(AntiAlias=True, Color=C4(hexc(skin * .62), .45), Style=skia.Paint.kStroke_Style, StrokeWidth=w * .10, MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, w * .035)))
+        c.save(); c.clipPath(p, skia.ClipOp.kIntersect, True)
+        c.drawRect(skia.Rect.MakeLTRB(-w, -w, w, w), skia.Paint(Shader=skia.GradientShader.MakeLinear([skia.Point(0, up), skia.Point(0, dn)], [C4(shade((44, 12, 16))), C4(shade((96, 30, 34)))])))
+        if o > .16:
+            c.drawPath(toon.oval(0, dn * 1.02, hw * .66, h * .36), fill(shade((206, 96, 98)), .96, w * .012)); c.drawPath(toon.oval(0, dn * .90, hw * .10, h * .20), fill(shade((168, 66, 72)), .5, w * .02))
+            th = min(h * .24, w * .085); q = skia.Path(); q.addRoundRect(skia.Rect.MakeLTRB(-hw * .80, up - w * .05, hw * .80, up + th + h * .05), th * .5, th * .5); c.drawPath(q, fill(shade((244, 238, 226)), 1, w * .006))
+            c.drawRect(skia.Rect.MakeLTRB(-w, up - w * .1, w, up + h * .16), skia.Paint(Shader=skia.GradientShader.MakeLinear([skia.Point(0, up), skia.Point(0, up + h * .18)], [C4("#1a0608", .55), C4("#1a0608", 0)])))
+        c.restore()
+        c.drawPath(p, skia.Paint(AntiAlias=True, Color=C4(hexc(lip), .92), Style=skia.Paint.kStroke_Style, StrokeWidth=max(1.5, w * .030), StrokeJoin=skia.Paint.kRound_Join, MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(.4, w * .007))))
+        q = skia.Path(); q.moveTo(-hw * .42, dn + w * .035); q.quadTo(0, dn + w * .075, hw * .42, dn + w * .035); c.drawPath(q, skia.Paint(AntiAlias=True, Color=C4(hexc(np.minimum(255, skin * 1.22)), .40), Style=skia.Paint.kStroke_Style, StrokeWidth=w * .028, MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, w * .014)))
+        c.restore()
+
+    def lids(self, c, F, m, s):
+        """Веки: кожа (или мех) с самой картинки натягивается на глаз сверху, снизу — чуть-чуть при улыбке"""
+        k = clamp(max(s["blink"], clamp(s["sq"], 0, 1) * .55))
+        for ex, ey, r in m["eyes"]:
+            if k < .04 or r < 5:
+                continue
+            c.save(); e = toon.oval(ex, ey, r * 1.10, r * 1.04); c.clipPath(e, skia.ClipOp.kIntersect, True)
+            top, low = ey - r * 1.06, ey - r * 1.06 + r * 2.12 * k; src = skia.Rect.MakeLTRB(ex - r * 1.1, ey - r * 1.42, ex + r * 1.1, ey - r * 1.10); edge = skia.Path(); edge.moveTo(ex - r * 1.3, top - r); edge.lineTo(ex + r * 1.3, top - r); edge.lineTo(ex + r * 1.3, low - r * .30); edge.quadTo(ex, low + r * .30, ex - r * 1.3, low - r * .30); edge.close()
+            c.save(); c.clipPath(edge, skia.ClipOp.kIntersect, True); c.drawImageRect(F["im"], src, skia.Rect.MakeLTRB(ex - r * 1.1, top, ex + r * 1.1, low + r * .2), skia.SamplingOptions(skia.CubicResampler.Mitchell()), skia.Paint(AntiAlias=True))
+            c.drawRect(skia.Rect.MakeLTRB(ex - r * 1.3, top, ex + r * 1.3, low + r * .3), skia.Paint(Shader=skia.GradientShader.MakeLinear([skia.Point(0, top), skia.Point(0, low + r * .15)], [C4("#ffffff", .05), C4("#1a0d10", .34)]))); c.restore()
+            q = skia.Path(); q.moveTo(ex - r * 1.02, low - r * .22); q.quadTo(ex, low + r * .28, ex + r * 1.02, low - r * .22); c.drawPath(q, skia.Paint(AntiAlias=True, Color=C4("#1c1014", .82), Style=skia.Paint.kStroke_Style, StrokeWidth=max(1.5, r * .10))); c.restore()
+
+    def cam(self, F, q, t, st, sc):
+        """Камера: всегда с разгоном и торможением, лёгкая живая рука; картинка закрывает кадр полностью"""
+        W, H = toon.W, toon.H; u = ease(clamp((t - q["t"]) / max(.4, q["end"] - q["t"]))); a = float(q["amount"]); mv = q["move"]; fo = q.get("focus")
+        z = float(q["zoom"]) * 1.045 * (1 + a * (u if mv == "push" else 1 - u if mv == "pull" else .5)); x, y = W / 2, H / 2
+        if fo in F["who"]:
+            hx, hy, r = F["who"][fo]["head"]; k = clamp((float(q["zoom"]) - 1) * 2.4) if mv not in ("push", "pull") else clamp((float(q["zoom"]) - 1) * 2.4 + .25); x, y = lerp(x, hx, k), lerp(y, hy + r * .9, k * .8)
+        if isinstance(q.get("at"), (list, tuple)):
+            x, y = float(q["at"][0]), float(q["at"][1])
+        x += {"left": -1, "right": 1}.get(mv, 0) * (u - .5) * a * W * 1.1; y += {"up": -1, "down": 1}.get(mv, 0) * (u - .5) * a * H * .6
+        T = sc["t0"] + t; x += (math.sin(T * 1.7) * 2.2 + math.sin(T * 3.9 + 1) * 1.1) * W / 1080; y += (math.sin(T * 1.3 + 2) * 2.4 + math.sin(T * 4.3) * .9) * W / 1080; rot = math.sin(T * .9 + .5) * .10 + float(q.get("tilt", 0))
+        if q.get("hit"):                                     # удар: короткий наезд с перелётом
+            v = t - q["t"]; z *= 1 + .085 * math.exp(-v * 5.5) * math.cos(v * 15) if v < 1.2 else 1
+        for g in sc.get("fx") or []:
+            if g["type"] == "shake" and 0 <= t - float(g.get("t", 0)) < float(g.get("dur", .5)):
+                v = t - float(g.get("t", 0)); e = math.exp(-v * 5) * 26 * W / 1080; x += math.sin(v * 61) * e; y += math.cos(v * 53) * e
+        z = max(z, 1.02); mx, my = W / 2 - W / 2 / z, H / 2 - H / 2 / z; return clamp(x, W / 2 - mx, W / 2 + mx), clamp(y, H / 2 - my, H / 2 + my), z, rot
+
+    def shot(self, sc, q, t):
+        """Один план: гнём картинку, дорисовываем лицо, ставим камеру. Возвращает камеру и лица на экране"""
+        W, H = toon.W, toon.H; F = self.frame(q["frame"]); P = self.P; c = self.lay.getCanvas(); A = sc["act"].get(q["frame"], {}); st = {n: at(s, t) for n, s in A.items()}
+        cx, cy, z, rot = self.cam(F, q, t, st, sc); D = np.zeros_like(P); w0 = 0
+        for n, m in F["who"].items():
+            D += bend(m, F["w"][n], P, st[n])
+        par = float(F["f"].get("depth", .30)); D[:, 0] += F["bg"] * (cx - W / 2) * par * .55; D[:, 1] += F["bg"] * (cy - H / 2) * par * .4      # даль отстаёт от камеры
+        D[:, 0] *= np.minimum(1, np.minimum(P[:, 0], W - P[:, 0]) / 40); D[:, 1] *= np.minimum(1, np.minimum(P[:, 1], H - P[:, 1]) / 40)
+        V = (P + D).tolist(); c.save(); c.clear(skia.ColorBLACK); c.translate(W / 2, H / 2); c.rotate(rot); c.scale(z, z); c.translate(-cx, -cy)
+        c.drawVertices(skia.Vertices(skia.Vertices.kTriangles_VertexMode, [skia.Point(a, b) for a, b in V], self.tex, self.white, self.idx), skia.Paint(Shader=F["sh"], AntiAlias=False), skia.BlendMode.kModulate)
+        heads = {}
+        for n, m in F["who"].items():
+            if m.get("back"):
+                continue
+            s = st[n]; pts = [m["mouth"][:2] if m["mouth"] else m["head"][:2], *(e[:2] for e in m["eyes"]), m["head"][:2]]; p = np.array(pts, float); d = bend(m, weights(m, p), p, dict(s, open=0, lx=0, ly=0, bi=0, bo=0)); a = math.degrees(s["rot"]); sy = 1 + s["st"]
+            for i, fn in ((0, self.lips), *(((1, self.lids),) if m["eyes"] else ())):
+                if fn == self.lips and not m["mouth"]:
+                    continue
+                o = p[i]; g = p[i] + d[i]; c.save(); c.translate(*map(float, g)); c.rotate(a); c.scale(1 / sy, sy); c.translate(*map(float, -o)); fn(c, F, m, s); c.restore()
+        for n, m in F["who"].items():
+            x, y, r = m["head"]; x, y = x + st[n]["x"] * r, y + st[n]["y"] * r; heads[n] = ((x - cx) * z + W / 2, (y - cy) * z + H / 2, r * z)
+        c.restore()
+        return heads, (cx, cy, z)
+
+    def light(self, c, sc, q, t, heads, cam):
+        """Одна яркая точка внимания: говорящий на свету, остальное темнее; свет живёт, в луче пылинки"""
+        W, H = toon.W, toon.H; T = sc["t0"] + t; full = skia.Rect.MakeWH(W, H); F = self.frame(q["frame"]); i = int(clamp(t * RATE, 0, len(sc["lit"]) - 1)); lo = max(0, i - 24); seq = sc["lit"][lo:i + 1]
+        pos = [heads[w] for w in seq if w in heads]; dim = float(sc.get("dim", .34))
+        if pos and dim:
+            x, y, r = np.mean(pos, 0); r = max(r * 3.0, W * .42); c.drawRect(full, skia.Paint(Shader=skia.GradientShader.MakeRadial(skia.Point(float(x), float(y + r * .16)), float(r * 1.7), [C4("#ffffff"), C4("#ffffff"), C4(toon.mix("#ffffff", "#2a2036", dim * 1.5))], [0, .38, 1]), BlendMode=skia.BlendMode.kMultiply))
+        g = F["f"].get("light")
+        if g:
+            x, y, r = (float(g[0]) - cam[0]) * cam[2] + W / 2, (float(g[1]) - cam[1]) * cam[2] + H / 2, float(g[2] if len(g) > 2 else W * .5) * cam[2]; col = g[3] if len(g) > 3 else "#ffcf8a"
+            k = .13 + .025 * math.sin(T * 7.3) * math.sin(T * 3.1) + .012 * math.sin(T * 19); c.drawRect(full, skia.Paint(Shader=skia.GradientShader.MakeRadial(skia.Point(x, y), r * 1.6, [C4(col, k * 1.7), C4(col, k * .5), C4(col, 0)], [0, .4, 1]), BlendMode=skia.BlendMode.kScreen))
+        rn = np.random.default_rng(5)
+        for j in range(26 if sc.get("dust", True) else 0):
+            a, b, s, v = rn.uniform(0, 1, 4); x = ((a + T * (.004 + .012 * s)) % 1) * W; y = ((b - T * (.006 + .014 * v)) % 1) * H; al = (.10 + .22 * s) * (.5 + .5 * math.sin(T * (.7 + v) + j))
+            if g:
+                al *= 1.6 * math.exp(-((x - (g[0] - cam[0]) * cam[2] - W / 2) ** 2 + (y - (g[1] - cam[1]) * cam[2] - H / 2) ** 2) / (W * .5) ** 2) + .25
+            c.drawCircle(x, y, (1.2 + 2.6 * s) * W / 1080, fill("#fff3d8", clamp(al, 0, .6), 1.2))
+
+    def draw(self, T):
+        f, W, H = self.f, toon.W, toon.H; T = min(max(0, T), max(0, f["total"] - 1e-3)); sc = next((s for s in f["scenes"] if s["t0"] <= T < s["t0"] + s["dur"]), f["scenes"][-1]); t = T - sc["t0"]
+        i = max((j for j, s in enumerate(sc["S"]) if s["t"] <= t + 1e-6), default=0); q = sc["S"][i]; c = self.surf.getCanvas(); full = skia.Rect.MakeWH(W, H)
+        heads, cam = self.shot(sc, q, t); im = self.lay.makeImageSnapshot(); nx = sc["S"][i + 1] if i + 1 < len(sc["S"]) else None; k = 0.0      # хлёсткий перевод камеры: смаз в конце прошлого плана и в начале нового
+        if nx and nx.get("cut") == "whip" and nx["t"] - t < .12:
+            k = -(1 - (nx["t"] - t) / .12) ** 2
+        elif i and q.get("cut") == "whip" and t - q["t"] < .20:
+            k = (1 - (t - q["t"]) / .20) ** 2.4
+        if abs(k) > .01:
+            c.drawRect(full, skia.Paint(Shader=im.makeShader(skia.TileMode.kMirror, skia.TileMode.kMirror, skia.SamplingOptions(skia.FilterMode.kLinear), skia.Matrix.Translate(k * W * .55, 0)), ImageFilter=skia.ImageFilters.Blur(abs(k) * 95 * W / 1080, .01, skia.TileMode.kClamp)))
+        else:
+            c.drawImage(im, 0, 0)
+        if i and q.get("cut") == "fade" and t - q["t"] < .35:
+            self.shot(sc, sc["S"][i - 1], t); c.drawImageRect(self.lay.makeImageSnapshot(), full, skia.SamplingOptions(), skia.Paint(Alphaf=1 - ease((t - q["t"]) / .35)))
+        self.light(c, sc, q, t, heads, cam); self.things(c, sc, t); b = toon.Brush(c, "soft"); toon.develop(c, self.surf, full)
+        for g in sc.get("fx") or []:
+            u, d = t - float(g.get("t", 0)), float(g.get("dur", 1.4))
+            if g["type"] != "shake" and 0 <= u < d:
+                if g.get("who") in heads:
+                    x, y, r = heads[g["who"]]; c.save(); c.translate(x, y); c.scale(r / 150, r / 150); toon.draw_fx(c, b, g, u, d, 0, 0); c.restore()
+                else:
+                    toon.screen_fx(c, b, g, u, d)
+        self.film(c, T); card = self.cards(c, sc, t); tr = sc.get("transition", "cut")
+        if sc["i"] and t < .30 and tr in ("fade", "wipe"):
+            c.drawRect(full, fill("#08050c", 1 - ease(t / .30)))
+        if self.f.get("subs", True) or self.f.get("hook"):
+            self.f["subs_y"] = self.place(sc, q, card); self.titles(c, sc, t, T)
+        return self.surf
+
+    def place(self, sc, q, card):
+        """Субтитры не ложатся на лица: берём первое свободное место, одно на весь план"""
+        W, H = toon.W, toon.H
+        if "sy" not in q:
+            F = self.frame(q["frame"]); z = float(q["zoom"]) * 1.06; m = (q["t"] + q["end"]) / 2; cx, cy, z, _ = self.cam(F, q, m, {}, sc); face = [((h[1] - h[2] * .95 - cy) * z + H / 2, (h[1] + h[2] * 1.12 - cy) * z + H / 2) for h in (w["head"] for w in F["who"].values() if not w.get("back"))]
+            lo = toon.low(); spots = [H - 96, 210] if lo else [1500, 1610, 1390, 470, 390]; q["sy"] = next((y for y in spots if not any(a - 20 < y and y - 100 < b for a, b in face)), spots[0])
+        y = q["sy"]
+        return (H - 96 if toon.low() else 1540) if card and y < H * .4 else y
+
+    def things(self, c, sc, t):
+        """Отдельные слои: вырезанные предметы и герои со своими ключами"""
+        W, H = toon.W, toon.H
+        for y in sc.get("layers") or []:
+            ks = sorted(y.get("keys") or [{}], key=lambda k: float(k.get("t", 0)))
+            if t < float(ks[0].get("t", 0)) or t > float(y.get("until", 1e9)):
+                continue
+            v = {}
+            for f_, d in (("x", W / 2), ("y", H / 2), ("scale", 1), ("rot", 0), ("alpha", 1)):
+                p = [(float(k.get("t", 0)), float(k[f_])) for k in ks if f_ in k] or [(0, d)]; v[f_] = p[-1][1]
+                for (a, x0), (b, x1) in zip(p, p[1:]):
+                    if t < b:
+                        v[f_] = x0 if t < a else lerp(x0, x1, toon.back(clamp((t - a) / max(.05, b - a)), .9)); break
+                else:
+                    a, b = (p[-2][0], p[-1][0]) if len(p) > 1 else (0, 0); u = t - b; v[f_] += (p[-1][1] - p[-2][1]) * .05 * math.exp(-u * 6) * math.sin(u * 19) if len(p) > 1 and u >= 0 else 0
+            k = "layer:" + y["img"]
+            if k not in self.img:
+                self.img[k] = dict(im=skia.Image.open(str(self.root / y["img"])))
+            im = self.img[k]["im"]; w = float(y.get("w", W * .4)) * v["scale"]; h = w * im.height() / im.width(); sway = math.sin((sc["t0"] + t) * 1.7) * float(y.get("sway", .6))
+            for sh in (1, 0) if y.get("shadow", True) else (0,):
+                c.save(); c.translate(v["x"] + sh * w * .02, v["y"] + sh * w * .05); c.rotate(v["rot"] + sway); p = skia.Paint(AntiAlias=True, Alphaf=clamp(v["alpha"]) * (.42 if sh else 1))
+                if sh:
+                    p.setColorFilter(skia.ColorFilters.Blend(skia.ColorBLACK, skia.BlendMode.kSrcIn)); p.setImageFilter(skia.ImageFilters.Blur(w * .03, w * .03))
+                c.drawImageRect(im, skia.Rect.MakeXYWH(-w / 2, -h / 2, w, h), skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kLinear), p); c.restore()
+
+    def cards(self, c, sc, t):
+        """Карточка шага в свободной верхней трети"""
+        W, H = toon.W, toon.H; on = False
+        for q in sc.get("cards") or []:
+            u, d = t - float(q.get("t", 0)), float(q.get("dur", 3))
+            if not 0 <= u < d:
+                continue
+            on = True; k = toon.back(clamp(u / .34), 1.5) * (1 - ease(clamp((u - d + .2) / .2))); mw = min(W - 120, 1000); size = int(q.get("size", 62)); rows, cur = [], ""
+            for w in str(q.get("text", "")).split():
+                if cur and text_w(cur + " " + w, size) > mw - 130:
+                    rows.append(cur); cur = w
+                else:
+                    cur = (cur + " " + w).strip()
+            rows = [*rows, cur][:4]; ttl = str(q.get("title") or ""); hh = len(rows) * size * 1.2 + (70 if ttl else 0) + 76; ww = min(mw, max([text_w(r, size) for r in rows] + [text_w(ttl, 40)]) + 110)
+            c.save(); c.translate(W / 2, (H * .15 if not toon.low() else H * .20) + hh / 2); c.scale(max(.01, k), max(.01, k)); c.rotate(-1.2 * (1 - clamp(u / .5)))
+            c.drawPath(rrect(-ww / 2 + 4, -hh / 2 + 14, ww, hh, 34), fill("#000000", .42, 18)); c.drawPath(rrect(-ww / 2, -hh / 2, ww, hh, 34), fill(q.get("back", "#fff7e8"), .97)); c.drawPath(rrect(-ww / 2, -hh / 2, 14, hh, 7), fill(q.get("accent", "#ff8a3c")))
+            y = -hh / 2 + 38
+            if ttl:
+                text_out(c, ttl, 0, y + 32, 40, q.get("accent", "#ff8a3c"), 0); y += 70
+            for i, r in enumerate(rows):
+                a = clamp((u - .12 - i * .10) / .16); text_out(c, r, 0, y + size * .84 + i * size * 1.2 + (1 - ease(a)) * 14, size, q.get("color", "#241a2e"), 0, a)
+            c.restore()
+        return on
+
+    def film(self, c, T):
+        W, H = toon.W, toon.H
+        if self.grain is None:
+            r = np.random.default_rng(3); n = np.clip(r.normal(0, 1, (H // 2 + 64, W // 2 + 64)), -2.5, 2.5); k = np.full((*n.shape, 4), 255, np.uint8); k[..., :3] = np.clip(128 + n * 26, 0, 255)[..., None]; self.grain = skia.Image.fromarray(k, colorType=skia.kRGBA_8888_ColorType)
+        i = int(T * 24); x, y = (i * 37) % 60, (i * 53) % 60
+        c.drawImageRect(self.grain, skia.Rect.MakeXYWH(x, y, W / 2, H / 2), skia.Rect.MakeWH(W, H), skia.SamplingOptions(skia.FilterMode.kLinear), skia.Paint(Alphaf=.15, BlendMode=skia.BlendMode.kSoftLight))
+        c.drawRect(skia.Rect.MakeWH(W, H), toon.rgrad(W / 2, H * .5, max(W, H) * .66, ["#07030c"] * 3, [0, 0, .42]))
+
+
+# ─────────────────────────────────────────────────────────── проверка и пробы
+def need(movie, root):
+    er, tip, fr = [], [], movie.get("frames") or {}
+    if not fr:
+        er.append("frames: пусто — нужен хотя бы общий план (picture.py plan)")
+    for k, f in fr.items():
+        p = root / str(f.get("img", ""))
+        if not f.get("img") or not p.is_file():
+            er.append(f"кадр «{k}»: нет картинки {f.get('img')}"); continue
+        im = skia.Image.open(str(p))
+        if (im.width() > im.height()) != (toon.W > toon.H) and toon.W != toon.H:
+            er.append(f"кадр «{k}»: картинка {im.width()}×{im.height()}, а ролик {toon.W}×{toon.H} — перерисуй в нужном положении")
+        elif min(im.width() / toon.W, im.height() / toon.H) < .6:
+            tip.append(f"кадр «{k}»: картинка мелкая ({im.width()}×{im.height()}) — будет мыльно")
+        if f.get("role", "plan") not in ROLES:
+            er.append(f"кадр «{k}»: role «{f.get('role')}» нет, есть: {', '.join(ROLES)}")
+        for n, w in (f.get("who") or {}).items():
+            if n not in (movie.get("chars") or {}):
+                er.append(f"кадр «{k}»: «{n}» не описан в chars")
+            if not w.get("head"):
+                er.append(f"кадр «{k}», {n}: нет head [x, y, радиус]"); continue
+            x, y, r = map(float, w["head"][:3])
+            for nm, pts in (("eyes", w.get("eyes") or []), ("mouth", [w["mouth"]] if w.get("mouth") else [])):
+                for q in pts:
+                    if math.hypot(float(q[0]) - x, float(q[1]) - y) > r * 1.05:
+                        er.append(f"кадр «{k}», {n}: {nm} {q} за пределами головы {w['head']} — сними метки заново (zoom)")
+            if w.get("mouth") and not r * .16 < float(w["mouth"][2]) < r * 1.3:
+                er.append(f"кадр «{k}», {n}: ширина рта {w['mouth'][2]} не похожа на рот (радиус головы {r:.0f})")
+            if not w.get("back") and not w.get("mouth") and w.get("mouth_kind") != "none":
+                tip.append(f"кадр «{k}», {n}: нет mouth — губы не двигаются (рта по замыслу нет — \"mouth_kind\": \"none\")")
+            if not w.get("back") and not w.get("eyes"):
+                tip.append(f"кадр «{k}», {n}: нет eyes — герой не моргает")
+            if f.get("role", "plan") == "plan" and r * 2.2 < toon.H * .10:
+                tip.append(f"кадр «{k}», {n}: лицо мелкое ({r * 2.2 / toon.H * 100:.0f}% высоты) — на телефоне не прочитать, поставь героя крупнее")
+    seen = {q.get("frame") for s in movie.get("scenes") or [] for q in [s, *(s.get("shots") or [])]}
+    er += [f"сцена ссылается на кадр «{k}», которого нет в frames" for k in seen if k and k not in fr]
+    for i, s in enumerate(movie.get("scenes") or [], 1):
+        if not (s.get("frame") or s.get("frames") or s.get("shots")):
+            er.append(f"сцена {i}: не указан frame")
+        for y in s.get("layers") or []:
+            if not (root / str(y.get("img", ""))).is_file():
+                er.append(f"сцена {i}: нет слоя {y.get('img')}")
+        for q in s.get("shots") or []:
+            if q.get("move", "push") not in MOVES:
+                er.append(f"сцена {i}: движения «{q['move']}» нет, есть: {', '.join(MOVES)}")
+    return er, tip
+
+
+def check(movie, root):
+    er, tip = need(movie, root)
+    if not (movie.get("scenes") or []):
+        er.append("scenes: пусто")
+    for i, s in enumerate(movie.get("scenes") or [], 1):
+        for l in s.get("lines") or []:
+            if l.get("who") not in (movie.get("chars") or {}):
+                er.append(f"сцена {i}: говорит «{l.get('who')}», но его нет в chars")
+            if l.get("audio") and not (root / l["audio"]).exists():
+                er.append(f"сцена {i}: нет звука {l['audio']}")
+            if l.get("emotion") and l["emotion"] not in FACE:
+                er.append(f"сцена {i}: эмоции «{l['emotion']}» нет, есть: {', '.join(FACE)}")
+        for f in s.get("fx") or []:
+            if f.get("type") not in toon.FX:
+                er.append(f"сцена {i}: эффекта «{f.get('type')}» нет, есть: {', '.join(toon.FX)}")
+    if er:
+        return er, tip
+    film = build(movie, root); S = [q for s in film["scenes"] for q in s["S"]]; n = len({q["frame"] for q in S})
+    if film["total"] > 20 and n < 4:
+        tip.append(f"на {film['total']:.0f} с всего {n} разных кадров — сними ещё (picture.py frame: medium, close, react, feel, over)")
+    for a, b in zip(S, S[1:]):
+        if a["frame"] == b["frame"] and abs(a["zoom"] - b["zoom"]) < .12 and a.get("focus") == b.get("focus"):
+            tip.append(f"подряд один и тот же план «{a['frame']}» — поменяй кадр или крупность (zoom)"); break
+    long = max((q["end"] - q["t"] for q in S), default=0)
+    if long > 5.5:
+        tip.append(f"есть план длиной {long:.1f} с — раздели реакцией или наездом")
+    if not any(s.get("fx") or s.get("sfx") for s in film["scenes"]):
+        tip.append("нет своих звуков — озвучь действия (sfx): без звука нет веса")
+    print(f"длительность {film['total']:.1f} с · сцен {len(film['scenes'])} · планов {len(S)} · разных кадров {n} · реплик {sum(len(s['L']) for s in film['scenes'])}")
+    return er, tip
+
+
+def zoom(img, out, at_=None):
+    """Картинка с сеткой: числа — координаты готового кадра, их и пишем в movie.json"""
+    W, H = toon.W, toon.H; im = skia.Image.open(str(img)); s = skia.Surface(W, H); z = max(W / im.width(), H / im.height()); w, h = im.width() * z, im.height() * z
+    s.getCanvas().drawImageRect(im, skia.Rect.MakeXYWH((W - w) / 2, (H - h) / 2, w, h), skia.SamplingOptions(skia.CubicResampler.Mitchell())); pic = s.makeImageSnapshot(); x, y, r = at_ or (W / 2, H / 2, max(W, H) / 2)
+    rw, rh = (r, r) if at_ else (W / 2, H / 2); box = skia.Rect.MakeLTRB(x - rw, y - rh, x + rw, y + rh); k = 1100 / max(rw, rh) / 2 if at_ else 1; o = skia.Surface(int(rw * 2 * k), int(rh * 2 * k)); c = o.getCanvas(); c.clear(skia.ColorBLACK)
+    c.drawImageRect(pic, box, skia.Rect.MakeWH(o.width(), o.height()), skia.SamplingOptions(skia.CubicResampler.Mitchell())); step = next(q for q in (10, 20, 25, 50, 100, 200) if rw * 2 / q <= 11)
+    for ax in (0, 1):
+        a, b = (x - rw, x + rw) if not ax else (y - rh, y + rh); v = math.ceil(a / step) * step
+        while v < b:
+            p = (v - a) * k; big = round(v) % (step * 2) == 0; q = toon.pen("#00f0ff" if big else "#ffffff", 2 if big else 1, .75 if big else .4)
+            c.drawLine(*((p, 0, p, o.height()) if not ax else (0, p, o.width(), p)), q); text_out(c, str(round(v)), *((p + 4, 26) if not ax else (4, p - 4)), 24, "#00f0ff", 5, center=False); v += step
+    toon.save_png(o, out)
+
+
+def show_marks(film, out):
+    ks = list(film["frames"]); W, H = toon.W, toon.H; w = 640 if W > H else 460; h = w * H // W; cols = min(len(ks), 3 if W > H else 4); s = skia.Surface(cols * (w + 8), math.ceil(len(ks) / cols) * (h + 40)); c = s.getCanvas(); c.clear(C4("#17131f")); pt = Painter(film)
+    for i, k in enumerate(ks):
+        c.save(); c.translate(i % cols * (w + 8), i // cols * (h + 40)); text_out(c, f"{k} · {film['frames'][k].get('role', 'plan')}", 8, h + 28, 24, "#fff", 0, center=False); c.scale(w / W, w / W); F = pt.frame(k); c.drawImage(F["im"], 0, 0)
+        for n, m in F["who"].items():
+            x, y, r = m["head"]; c.drawCircle(x, y, r, toon.pen("#ffd23f", 5)); c.drawCircle(*m["neck"], 10, fill("#ffd23f")); text_out(c, n, x, y - r - 16, 44, "#ffd23f", 8)
+            for e in m["eyes"]:
+                c.drawCircle(*e, toon.pen("#00f0ff", 4))
+            if m["mouth"]:
+                a, b, q = m["mouth"]; c.drawLine(a - q / 2, b, a + q / 2, b, toon.pen("#ff3b6b", 7))
+            for x0, y0, x1, y1, q in m["limbs"]:
+                c.drawLine(x0, y0, x1, y1, toon.pen("#7dff6a", 6)); c.drawCircle(x1, y1, q, toon.pen("#7dff6a", 3))
+        c.restore()
+    toon.save_png(s, out)
+
+
+def show_faces(film, out):
+    base = dict(x=0, y=0, rot=0, st=0, br=0, smile=0, bi=0, bo=0, sq=0, lx=0, ly=0, open=0, wide=.5, blink=0); rows = [(k, n) for k, f in film["frames"].items() for n, m in f["who"].items() if not m.get("back") and (m["mouth"] or m["eyes"])][:8]
+    face = lambda e: dict(zip(("bi", "bo", "smile", "sq"), FACE[e][:4])); sts = [("рот закрыт", {}), ("приоткрыт", dict(open=.4)), ("«А»", dict(open=1, wide=.45)), ("«И»", dict(open=.4, wide=1)), ("«О»", dict(open=.7, wide=0)), ("моргнул", dict(blink=1)), ("радость", dict(face("happy"), open=.35)), ("злость", dict(face("angry"), open=.5)), ("страх", dict(face("scared"), open=.3)), ("грусть", face("sad"))]
+    w = 250; s = skia.Surface(len(sts) * w, len(rows) * (w + 34)); c = s.getCanvas(); c.clear(C4("#17131f")); pt = Painter(film)
+    for j, (k, n) in enumerate(rows):
+        F = pt.frame(k); m = F["who"][n]; x, y, r = m["head"]
+        for i, (nm, ch) in enumerate(sts):
+            z = dict(base, **ch, limb=[0] * len(m["limbs"])); sc = dict(t0=0, dur=9, A=[], L=[], fx=[], act={k: {q: {a: ([np.full(600, v2) for v2 in ([0] * len(F["who"][q]["limbs"]))] if a == "limb" else np.full(600, float(b))) for a, b in (z if q == n else dict(base, limb=[])).items()} for q in F["who"]}})
+            q = dict(t=0, end=9, frame=k, move="hold", amount=0, zoom=1.0, at=(x, y)); hs, _ = pt.shot(sc, q, 1.0); hx, hy, hr = hs[n]; hr *= 1.15
+            c.drawImageRect(pt.lay.makeImageSnapshot(), skia.Rect.MakeLTRB(hx - hr, hy - hr, hx + hr, hy + hr), skia.Rect.MakeXYWH(i * w, j * (w + 34), w - 6, w - 6), skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kLinear)); text_out(c, f"{nm} · {n}" if not i else nm, i * w + 6, j * (w + 34) + w + 20, 22, "#fff", 0, center=False)
+    toon.save_png(s, out)
+
+
+DOCS = f"""# Живые кадры: movie.json (координаты — точки готового кадра 1080×1920, в горизонтальном ролике 1920×1080; время — секунды от начала сцены)
+{{
+ "format": "9:16 | 16:9 | 1:1", "hook": "фраза-крючок", "music": "auto | {' | '.join(toon.MOODS)} | none | файл.mp3", "subs": true,
+ "chars": {{ "Имя": {{ "voice": "st_6", "tone": 0, "sex": "м|ж" }} }},
+ "frames": {{
+   "plan": {{ "img": "art/plan.png", "role": "plan", "light": [300, 500, 420, "#ffcf8a"],   ← источник света в кадре: он живёт и мерцает
+             "who": {{ "Имя": {{ "head": [x, y, радиус], "eyes": [[x, y, r], [x, y, r]], "mouth": [x, y, ширина], "neck": [x, y],
+                                "limbs": [[x0, y0, x1, y1, полуширина]], "mouth_kind": "none — рта нет по замыслу", "back": true, "tilt": 0 }} }} }},
+   "a_medium": {{ "img": "art/a_medium.png", "role": "{'|'.join(ROLES[1:])}", "of": "plan", "who": {{ … }} }} }},
+ "scenes": [ {{ "frame": "plan",   ← общий план сцены; остальные кадры того же места — "of": "plan", режиссёр берёт их сам
+    "lines": [ {{ "who": "Имя", "text": "Реплика", "emotion": "angry", "pause": 0.3 }} ],
+    "shots": [ {{ "t": 0, "frame": "plan", "move": "{'|'.join(MOVES)}", "amount": 0.07, "zoom": 1, "focus": "Имя", "cut": "cut|whip|fade", "hit": false }} ],   ← можно не писать
+    "cards": [ {{ "t": 2, "dur": 3, "title": "Шаг 1", "text": "что сделать" }} ],   ← карточка в свободной верхней трети
+    "layers": [ {{ "img": "art/cup_cut.png", "w": 300, "keys": [ {{"t": 1, "x": -200, "y": 1300}}, {{"t": 1.5, "x": 540}} ] }} ],   ← вырезанный предмет (picture.py cut) со своим движением
+    "fx": [ {{ "type": "exclaim", "t": 1.2, "who": "Имя" }} ], "sfx": [ {{ "name": "pop", "t": 1.2 }} ], "place": "{' | '.join(toon.sound.AMB)}", "transition": "cut | fade" }} ]
+}}
+эмоции: {', '.join(FACE)}
+эффекты fx: {', '.join(toon.FX)}; звуки sfx: {', '.join(toon.SFX)} (или файл)
+
+ПОРЯДОК
+1. picture.py: листы героев → пустое место → общий план → 4–8 кадров того же места. Во всех кадрах рот ЗАКРЫТ (или его нет): рот рисует движок.
+2. Метки снимай с сетки: live.py zoom art/plan.png --out z.png, потом крупно лицо: --at x,y,300. head — круг по лицу без волос и ушей; eyes — круг по глазному яблоку; mouth — центр линии губ и её ширина;
+   neck — где голова крепится к телу; limbs — всё, что должно догонять тело: руки, хвост, уши, косы, шарф (от места крепления к концу).
+3. live.py marks и faces — посмотри глазами: метки на месте, рот не съехал, веки закрывают глаз. Съехало — поправь числа, картинку перерисовывать не нужно.
+4. Озвучка: tts.py movie movie.json. Потом check → sheet → render.
+
+Что движок делает САМ: губы по звуку, моргание, взгляд, кивки на ударных слогах, новый наклон головы на каждой фразе, замах и перелёт на сильной эмоции, дыхание, запаздывание рук и хвостов, реакции слушателя,
+смену планов, наезды с разгоном и торможением, глубину, свет на говорящем (остальное темнее — "dim": 0.34 у сцены), пылинки, зерно, субтитры мимо лиц, звук удара и перевода камеры, музыку, которая уступает голосу.
+"""
+
+
+def main():
+    try:
+        sys.stdout.reconfigure(encoding="utf-8"); sys.stderr.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("cmd", choices=["docs", "zoom", "marks", "faces", "check", "sheet", "still", "cover", "render", "_chunk"]); p.add_argument("movie", nargs="?", default="movie.json")
+    p.add_argument("--out"); p.add_argument("--at", default=""); p.add_argument("--text", default=""); p.add_argument("--t", type=float, default=1); p.add_argument("--workers", type=int, default=0); p.add_argument("--format", default="9:16", choices=list(toon.SIZES))
+    p.add_argument("--a", type=int, default=0); p.add_argument("--b", type=int, default=0); p.add_argument("--enc", default="[]"); a = p.parse_args(); me = sys.modules[__name__]
+    if a.cmd == "docs":
+        return print(DOCS)
+    if a.cmd == "zoom":
+        toon.frame_size({"format": a.format}); out = a.out or "zoom.png"; zoom(a.movie, out, [float(v) for v in a.at.split(",")] if a.at else None); return print("сетка:", out)
+    if a.cmd == "_chunk":
+        return toon.chunk(a.movie, a.a, a.b, a.out, json.loads(a.enc), me)
+    try:
+        movie, root = load(a.movie)
+    except (OSError, ValueError) as e:
+        sys.exit(f"не читается {a.movie}: {e}")
+    er, tip = need(movie, root) if a.cmd in ("marks", "faces") else check(movie, root)
+    for x in er:
+        print("ОШИБКА:", x)
+    for x in tip:
+        print("СОВЕТ:", x)
+    if er:
+        sys.exit(1)
+    if a.cmd == "check":
+        return print("ошибок нет")
+    out = a.out or {"marks": "marks.png", "faces": "faces.png", "sheet": "sheet.png", "still": "frame.png", "cover": "cover.jpg"}.get(a.cmd, "final.mp4")
+    film = build(movie if a.cmd not in ("marks", "faces") else dict(movie, scenes=[]), root)
+    if a.cmd == "marks":
+        show_marks(film, out); print("метки:", out)
+    elif a.cmd == "faces":
+        show_faces(film, out); print("лица:", out)
+    elif a.cmd == "sheet":
+        toon.sheet(film, out, me)
+    elif a.cmd == "still":
+        toon.save_png(Painter(film).draw(a.t), out); print("кадр:", out)
+    elif a.cmd == "cover":
+        toon.cover(film, a.t, a.text, out, me)
+    else:
+        toon.render(a.movie, out, a.workers, me)
+
+
+if __name__ == "__main__":
+    main()

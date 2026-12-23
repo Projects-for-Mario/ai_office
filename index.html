@@ -632,11 +632,12 @@ async function campLoad(id){
   if (document.querySelector('#campBox details[open]')) return;   // не мешаем заполнять форму
   const m = await (await fetch('/api/campaigns?agent='+id)).json(); if(!$('#campBox')) return;
   const st = {new:'⏳ в очереди', download:'⬇ скачиваю', transcribe:'📝 расшифровка', pick:'🧠 выбираю моменты', cut:'✂ режу',
-    ready:'✅ готово', failed:'⚠️ ошибка'};
+    ready:'✅ готово', failed:'⚠️ ошибка', cancelled:'✖ отменено'};
   const mm = s => `${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
   const fmt = s => s ? `${s.slice(8,10)}.${s.slice(5,7)} ${s.slice(11,16)}` : '';
-  $('#campBox').innerHTML = `<h4>🎬 Нарезки для кампаний (без логотипа канала)</h4>` +
-    (m.items.map(c=>`<div class="log" style="margin-bottom:8px"><b>${esc(c.name)}</b> · ${st[c.status]||c.status} ${c.status!=='ready'&&c.note?'— '+esc(c.note):''}${c.ends?` · до ${esc(c.ends)}`:''}
+  $('#campBox').innerHTML = `<h4>🎬 Нарезки для кампаний (без логотипа канала)</h4>
+    <button class="btn go" style="margin-bottom:8px" onclick="CUR='${id}';openClips()">🎞 Очередь: отменить, изменить количество, поставить первым</button>` +
+    (m.items.map(c=>`<div class="log" style="margin-bottom:8px"><b>${esc(c.name||'Видео YouTube')}</b> · ${st[c.status]||c.status} ${c.status!=='ready'&&c.note?'— '+esc(c.note):''}${c.ends?` · до ${esc(c.ends)}`:''}
 ${c.clips.map((k,i)=>`${String(i+1).padStart(2)}. ${mm(k.start)}–${mm(k.end)} ${esc(k.title)} · ${k.tt==='done'&&k.tt_id?`✅ <a href="https://www.tiktok.com/@${esc(m.user)}/video/${k.tt_id}" target="_blank">ссылка</a>${k.views!=null?' 👁 '+k.views:''}`:k.tt==='scheduled'?'🗓 '+fmt(k.slot):'⏳ ждёт очереди'}`).join('\n')}</div>
       ${c.status==='failed'?`<button class="btn" onclick="campRetry(${c.id},'${id}')">↻ Попробовать снова</button>`:''}
       ${c.status==='ready'?`<button class="btn" onclick="campMore(${c.id},'${id}')">➕ Ещё 12 нарезок из этого выпуска</button>`:''}`).join('') || '<p class="empty">Пока нет.</p>') +

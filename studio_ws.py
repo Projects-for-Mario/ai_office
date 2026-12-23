@@ -4311,8 +4311,9 @@ def summary() -> dict:
 
 def ws_items_view(wid: str, limit: int = 60) -> list[dict]:
     import ahead
+    import chan_stats
     out, w = [], ws_get(wid) or {}
-    st = ahead.state(wid)
+    st, seen = ahead.state(wid), chan_stats.clip_views(wid)
     for i in items(wid)[:limit]:
         x = {k: i.get(k) for k in ("id", "title", "brief", "stage", "status", "created", "updated", "error", "source",
                                    "pub_at", "pub", "done_at", "retry_at", "top", "prio", "more")}
@@ -4321,6 +4322,7 @@ def ws_items_view(wid: str, limit: int = 60) -> list[dict]:
         x["finals"] = [f.name for f in finals(wid, i["id"])]
         x["cover"] = (item_dir(wid, i["id"]) / "cover.jpg").exists()
         x["last"] = (i.get("history") or [{}])[-1].get("text", "")[:300] if i.get("history") else ""
+        x["views"] = seen.get(i["id"]) or {}               # {соцсеть: [просмотры, ссылка]}
         out.append(x)
     return out
 

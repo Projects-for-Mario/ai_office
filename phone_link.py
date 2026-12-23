@@ -459,7 +459,7 @@ def view_item(ws: str, iid: str) -> dict:
         return {"msg": "Ролик не найден — возможно, его убрали"}
     import ahead
     fl = W.files_cut([f for f in W.files_of(ws, iid) if MEDIA.search(f["f"]) or f["f"] in ("script.md", "idea.md")], 400)
-    return {"item": dict({k: v for k, v in it.items() if k != "pid"}, format=W.fmt(w, it), nets=ahead.plan(w, it)), "files": fl, "shop": _shop(w, W.items(ws)),
+    return {"item": dict({k: v for k, v in it.items() if k != "pid"}, format=W.fmt(w, it), nets=ahead.plan(w, it), views=O["chan_stats"].clip_views(ws).get(iid) or {}), "files": fl, "shop": _shop(w, W.items(ws)),
             "banners": len(w.get("banners") or []), "needs_video": W.stage_needs_video(w, it["stage"]) if it["stage"] < len(w["stages"]) else False}
 
 

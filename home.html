@@ -136,9 +136,9 @@
   .cdesc{color:var(--muted);font-size:13.5px;margin:12px 0 14px;flex:1}
   .crow{display:flex;gap:8px;flex-wrap:wrap}
   .card{position:relative;overflow:hidden} .card>*{position:relative}
-  .cstat{display:grid;grid-template-columns:auto auto auto minmax(48px,1fr);gap:5px 12px;align-items:center;font-size:12.5px;color:var(--muted);margin:-4px 0 13px;white-space:nowrap}
-  .cstat b{color:var(--txt);font-weight:700} .cstat small{font-size:11px;font-weight:400;color:var(--muted)} .cstat em{font-style:normal;font-size:11px;opacity:.8}
-  .cstat u{grid-column:2/-1;text-decoration:none;white-space:normal} .cstat i{display:block} .cstat svg{display:block;width:100%;height:16px} .cstat rect{fill:var(--accent);opacity:.75}
+  .cstat{display:grid;grid-template-columns:minmax(0,1fr) repeat(4,auto);gap:4px 14px;align-items:center;font-size:12.5px;color:var(--muted);margin:-4px 0 13px;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .cstat b{color:var(--txt);font-weight:700;text-align:right} .cstat em{font-style:normal;font-size:11px;opacity:.8;text-align:right} .cstat em:first-child{text-align:left}
+  .cstat span{overflow:hidden;text-overflow:ellipsis} .cstat u{grid-column:2/-1;text-decoration:none;white-space:normal;text-align:right} .cstat .sum{border-top:1px solid var(--line);padding-top:4px}
   .btn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);background:var(--panel2);
        border-radius:11px;padding:9px 13px;font-size:13.5px;font-weight:600}
   .btn:hover{border-color:var(--accent)}
@@ -452,22 +452,17 @@ function dragify(card, box){
     document.addEventListener("pointercancel", onUp);   // иначе DRAGGING «залипает» и список цехов перестаёт обновляться
   });
 }
-/* Статистика канала: по каждой подключённой соцсети своя строка — подписчики, последний ролик, столбики последних роликов */
+/* Статистика канала: по каждой подключённой соцсети своя строка — подписчики и просмотры за неделю, месяц, всё время */
 const short = n => n == null ? "—" : n >= 1e6 ? (n / 1e6).toFixed(1).replace(".0", "").replace(".", ",") + " млн" : n >= 1e4 ? Math.round(n / 1e3) + " тыс." : String(n).replace(/\B(?=(\d{3})+$)/g, " ");
 const NET_IC = {tiktok:"🎵", youtube:"▶️", instagram:"📸"};
 const netWhy = n => ({wait: "собираю данные…", err: "пока не получил данные, повторю сам", login: "нужен вход заново", none: "роликов пока нет"})[n.st] || "";
-function netBars(b){
-  if (!b || b.length < 2) return "";
-  const mx = Math.max(1, ...b), bw = 100 / 12;
-  return `<svg viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true">${b.map((v, i) => { const h = Math.max(1.5, 24 * Math.sqrt(v / mx));
-    return `<rect x="${(100 - (b.length - i) * bw + bw * .14).toFixed(2)}" y="${(24 - h).toFixed(2)}" width="${(bw * .72).toFixed(2)}" height="${h.toFixed(2)}"/>`; }).join("")}</svg>`;
-}
 function chanHtml(c){
   if (!c || !c.nets || !c.nets.length) return "";
-  const tip = n => [n.name, n.title ? "последний ролик: " + n.title : "", n.new ? "есть новые ролики, у них просмотров пока нет" : "", n.followers == null && !n.st ? "число подписчиков соцсеть не показывает: оно скрыто или их ещё нет" : "",
+  const tip = n => [n.name, n.views == null ? "" : n.by ? "просмотры роликов, которые видит офис: " + n.by : "просмотры канала за всё время", n.last != null ? "последний ролик: " + (n.title ? "«" + n.title + "» — " : "") + short(n.last) : "", n.new ? "есть новые ролики, у них просмотров пока нет" : "", n.followers == null && !n.st ? "число подписчиков соцсеть не показывает: оно скрыто или их ещё нет" : "",
     n.at && !n.st ? "обновлено " + n.at.replace("T", " ") : "", n.err].filter(Boolean).join(" · ");
-  return `<div class="cstat">${c.nets.some(n => !n.st) ? "<i></i><em>подписчики</em><em>последний ролик</em><em></em>" : ""}${c.nets.map(n => `<span title="${esc(tip(n))}">${NET_IC[n.net] || ""} ${esc(n.name)}</span>${
-    n.st ? `<u>${esc(netWhy(n))}</u>` : `<b>${short(n.followers)}</b><b>${n.last != null ? short(n.last) + " <small>просм.</small>" : "—"}</b><i class="nb">${netBars(n.bars)}</i>`}`).join("")}</div>`;
+  const row = (n, k) => ["followers", "week", "month", "views"].map(x => `<b${k}>${short(n[x])}</b>`).join("");
+  return `<div class="cstat">${c.nets.some(n => !n.st) ? '<em>просмотры</em><em>подпис.</em><em title="С понедельника, в начале недели счёт начинается с нуля">неделя</em><em title="С первого числа месяца">месяц</em><em>всего</em>' : ""}${c.nets.map(n => `<span title="${esc(tip(n))}">${NET_IC[n.net] || ""} ${esc(n.name)}</span>${
+    n.st ? `<u>${esc(netWhy(n))}</u>` : row(n, "")}`).join("")}${c.nets.filter(n => n.views != null).length > 1 ? '<span class="sum">Все вместе</span>' + row(c, ' class="sum"') : ""}</div>`;
 }
 function wsCard(w, box){
   const b = shopBadge(w);

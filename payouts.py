@@ -46,34 +46,19 @@ def _f(wid: str):
     return W.ws_dir(wid) / "payouts.json"
 
 
-def _key(t: str) -> str:
-    return re.sub(r"\W+", "", str(t or "")).lower()
-
-
-def _find(vids: list[dict], text: str, since: str) -> dict | None:
-    """Ролик в статистике соцсети — по началу текста, с которым его выложили"""
-    k = _key(text)[:45]
-    for v in vids:
-        q = _key(v.get("title"))[:45]
-        n = min(len(k), len(q))
-        if n >= 6 and k[:n] == q[:n] and str(v.get("at") or "9") >= since[:10]:
-            return v
-    return None
-
-
 def update(w: dict) -> dict:
     """Свежие просмотры каждого вышедшего ролика → payouts.json: {"iid:n": {title, nets: {tiktok: {views, at, url}}, got, told}}"""
     import chan_stats
     db = W.rj(_f(w["id"]), {}) or {}
-    nets = dict(chan_stats.load("ws", w["id"]).get("nets") or {})
-    nets["youtube"] = chan_stats.yt_merge(nets)
+    st = chan_stats.load("ws", w["id"])
+    box = {k: chan_stats.seen(st, k) for k in chan_stats.NAMES}
     edge = (dt.datetime.now() - dt.timedelta(days=max(14, 2 * ((w.get("payout") or {}).get("days") or 30)))).isoformat(timespec="minutes")
     for it in W.items(w["id"]):
         pub = {k: v for k, v in (it.get("pub") or {}).items() if v.get("ok") and str(v.get("at") or "") >= edge}
         for k, v in pub.items():
             net, _, n = k.partition(":")
             m = W.publish_meta(w, it, int(n or 0))
-            hit = _find((nets.get(net) or {}).get("videos") or [], {"tiktok": m["tiktok"], "instagram": m["caption"]}.get(net, m["title"]), str(v.get("at")))
+            hit = chan_stats.find(box.get(net) or [], v, m[chan_stats.PLACE.get(net, "title")])
             row = db.setdefault(f"{it['id']}:{n or 0}", {"nets": {}})
             row["title"] = m["title"]
             old = row["nets"].get(net) or {}

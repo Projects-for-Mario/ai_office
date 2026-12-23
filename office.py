@@ -6196,6 +6196,7 @@ class Handler(BaseHTTPRequestHandler):
                 it_["format"] = studio_ws.fmt(studio_ws.ws_get(w_) or {}, it_)
                 import ahead
                 it_["nets"] = ahead.plan(studio_ws.ws_get(w_) or {}, it_)
+                it_["views"] = chan_stats.clip_views(w_).get(i_) or {}
             self._json({"item": it_, "files": studio_ws.files_of(w_, i_) if it_ else []})
         elif u.path == "/api/ws/style":   # кадры эталона
             wid_, f_ = q.get("ws", [""])[0], q.get("f", [""])[0]
@@ -9360,6 +9361,8 @@ def ws_post(path: str, b: dict) -> dict:
             return learn.act(b)
         if path == "ex_drop":           # убрать кадр примера, пока цех ещё не создан
             return examples.drop(str(b.get("ex") or ""), str(b.get("name") or ""))
+        if path == "stats_now":         # «Обновить» у просмотров цеха
+            return {"msg": chan_stats.now_(b.get("ws", ""))}
         if path == "watch_last":        # «Нарезать последнюю»: не ждать новой трансляции
             return {"msg": streams.last(b.get("ws", ""), b.get("url", ""))}
         if path == "watch_air":         # резать прямо во время эфира

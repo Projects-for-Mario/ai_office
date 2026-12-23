@@ -736,8 +736,9 @@ def _ws_details(w: dict) -> str:
     if studio_ws._is_cartoon(w):
         h = studio_ws.hero_of(w)
         out.append(f"  стиль рисовки {studio_ws.style_preset_of(w)['id']}; главный персонаж: {h.get('name') or 'есть' if h.get('on') else 'выключен'}")
+    q = lambda v: "?" if v is None else v                        # noqa: E731
     for n in c.get("nets", []):
-        out.append(f"  {n['name']}: подписчиков {n['followers'] if n['followers'] is not None else '?'}, последний ролик {n['last'] if n['last'] is not None else '?'} просмотров")
+        out.append(f"  {n['name']}: подписчиков {q(n['followers'])}, просмотров за неделю {q(n['week'])}, за месяц {q(n['month'])}, всего {q(n['views'])}, у последнего ролика {q(n['last'])}")
     for x in studio_ws.ideas(w["id"])[-6:]:
         out.append(f"  идея «{x['title']}» — {x['status']}")
     return "\n".join(out)

@@ -551,6 +551,7 @@ async function viewWs(id){
         <div class="fst">${stTxt(x)}${topB(x) ? `<br>${topB(x)}` : ''}</div></div>`).join('')}</div>`
       : `<div class="empty">${f == null ? 'Сейчас ничего не производится. Нажми «➕ Новый ролик» — или цех сам возьмёт идею по расписанию.'.replace(...((w.watch || []).length ? ['цех сам возьмёт идею по расписанию', 'дождись новой записи канала: цех возьмёт её сам'] : ['', ''])) : 'На этом этапе сейчас пусто.'}</div>`}
     <div class="row" style="justify-content:space-between;align-items:center"><h3>✅ Готово <span class="muted">${done.length}</span></h3>${done.length ? `<button class="btn" onclick="go('ws/${id}/more')" title="Выложить готовые ролики в соцсеть, где их ещё нет, — по расписанию">📤 Допубликовать в другие соцсети</button>` : ''}</div>
+    ${done.length ? viewsLine(w) : ''}
     ${done.length ? `${[done.filter(x => !wideX(x)), done.filter(wideX)].map((l, i) => l.length ? `${done.some(wideX) ? `<div class="muted" style="margin:10px 0 8px">${i ? '🖥 Горизонтальные' : '📱 Вертикальные'} · ${l.length}</div>` : ''}<div class="dgrid${i ? ' wide' : ''}">${l.slice(0, WS_FILTER['all_' + id] ? 300 : 12).map(x => `<div class="dcard" onclick="openItem('${id}','${x.id}')">${cover(x, 'dcov')}
         <b>${title(x)}</b><div class="muted">${x.status === 'ready' ? '📦 готов, без публикации' : '✅ ' + esc(dm(x.done_at || x.updated))}</div>${netBadges(x)}${x.pub_note ? `<div style="color:#e67e22;font-size:12px;margin-top:3px">🔑 ${esc(x.pub_note)}</div>` : ''}</div>`).join('')}</div>` : '').join('')}
       ${(done.filter(wideX).length > 12 || done.filter(x => !wideX(x)).length > 12) && !WS_FILTER['all_' + id] ? `<button class="btn ghost" style="margin-top:10px" onclick="WS_FILTER['all_${id}']=1;viewWs('${id}')">Показать все ${done.length}</button>` : ''}`
@@ -664,9 +665,22 @@ function aheadBox(ws, it){
 }
 // ролик уже лежит в расписании самой соцсети, но ещё не вышел
 const inSched = v => !!(v && v.sched && v.slot > new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16));
+const shortN = n => n == null ? '—' : n >= 1e6 ? (n / 1e6).toFixed(1).replace('.0', '').replace('.', ',') + ' млн' : n >= 1e4 ? Math.round(n / 1e3) + ' тыс.' : nsp(n);
+// просмотры цеха одной строкой над готовыми роликами: период выбирается нажатием, справа — по соцсетям за этот период
+let VPER = localStorage.getItem('aio_vper') || 'week';
+const VP = [['week', 'неделя', 'С понедельника. В начале каждой недели счёт начинается с нуля'], ['month', 'месяц', 'С первого числа месяца'], ['views', 'всё время', 'Все просмотры, которые видит офис']];
+function viewsLine(w){
+  const c = w.chan || {}, l = (c.nets || []).filter(n => !n.st || n.views != null); if (!l.length) return '';
+  const at = l.map(n => n.at || '').sort()[0];
+  return `<div class="row vline" id="vline"><b>👁 Просмотры</b><span class="seg">${VP.map(([k, n, t]) => `<button class="${VPER === k ? 'on' : ''}" title="${t}" onclick="VPER='${k}';localStorage.setItem('aio_vper','${k}');$('#vline').outerHTML=viewsLine(S.workshops.find(x=>x.id==='${w.id}'))">${n} <b>${shortN(c[k])}</b></button>`).join('')}</span>
+    ${l.length > 1 ? l.map(n => `<span title="${NETN[n.net]}: ${nsp0(n[VPER])}">${SOC_IC[n.net]} <b>${shortN(n[VPER])}</b></span>`).join('') : ''}
+    <button class="btn ghost" title="${at ? 'Числа на ' + dm(at) + '. ' : ''}Спросить соцсети сейчас" style="padding:4px 9px;font-size:12.5px" onclick="viewsNow('${w.id}',this)">🔄</button></div>`;
+}
+const nsp0 = n => n == null ? '—' : nsp(n);
+async function viewsNow(ws, b){ b.disabled = true; const r = await post('/api/ws/stats_now', { ws }); toast(r.msg); for (const t of [45, 100, 180]) setTimeout(async () => { if (location.hash === '#ws/' + ws) { await load(); viewWs(ws); } }, t * 1000); }
 function netBadges(x){
   const on = Object.keys(NETN).filter(k => Object.entries(x.pub || {}).some(([p, v]) => p.startsWith(k + ':') && v.ok)), m = Object.entries(x.more || {});
-  return on.length || m.length ? `<div class="muted" style="margin-top:3px">${on.map(k => { const s = Object.entries(x.pub).find(([p, v]) => p.startsWith(k + ':') && inSched(v)); return s ? `<span title="${NETN[k]}: в расписании соцсети, выйдет ${dm(s[1].slot)}">${SOC_IC[k]}🗓</span>` : `<span title="Уже в ${NETN[k]}">${SOC_IC[k]}</span>`; }).join(' ')}${m.map(([k, v]) => ` <span title="${NETN[k]}: ${MST[v.state] ? MST[v.state][1] : ''} ${v.state === 'wait' ? dm(v.at) : ''}">${on.length ? '· ' : ''}${SOC_IC[k]}${(MST[v.state] || ['🕒'])[0]}</span>`).join('')}</div>` : '';
+  return on.length || m.length ? `<div class="muted" style="margin-top:3px">${on.map(k => { const s = Object.entries(x.pub).find(([p, v]) => p.startsWith(k + ':') && inSched(v)); const v = (x.views || {})[k] || []; return s ? `<span title="${NETN[k]}: в расписании соцсети, выйдет ${dm(s[1].slot)}">${SOC_IC[k]}🗓</span>` : `<span class="nv" title="${NETN[k]}: ${v[0] == null ? 'вышел, просмотров пока не видно' : 'просмотров ' + nsp(v[0])}">${SOC_IC[k]} <b>${v[0] == null ? '—' : shortN(v[0])}</b></span>`; }).join(' ')}${m.map(([k, v]) => ` <span title="${NETN[k]}: ${MST[v.state] ? MST[v.state][1] : ''} ${v.state === 'wait' ? dm(v.at) : ''}">${on.length ? '· ' : ''}${SOC_IC[k]}${(MST[v.state] || ['🕒'])[0]}</span>`).join('')}</div>` : '';
 }
 async function moreHint(w, done){                 // подключили новую соцсеть — предлагаем выложить туда вышедшие ролики
   const id = w.id, put = h => { MOREHINT[id] = h; const b = $('#moreHint'); if (b && CURWS === id && b.innerHTML !== h) b.innerHTML = h; };
@@ -748,8 +762,9 @@ function itemNets(ws, it){                       // карточка ролик�
   if (!['done', 'ready'].includes(it.status)) return '';
   return `<div class="card" style="margin-top:14px"><b style="font-size:16px">🌐 Где вышел ролик</b>${Object.keys(NETN).map(k => {
     const p = Object.entries(it.pub || {}).filter(([x]) => x.startsWith(k + ':')).map(x => x[1]), okk = p.length && p.every(x => x.ok), m = (it.more || {})[k], ms = m && (MST[m.state] || MST.wait);
-    const link = okk ? (p[0].url || (/instagram\.com\/reel\/[\w-]+/.exec(p[0].msg || '') || [''])[0].replace(/^i/, 'https://www.i')) : '';
-    return `<div class="soc ${okk ? 'ok' : m && !['wait', 'busy'].includes(m.state) ? 'bad' : ''}"><span class="em">${SOC_IC[k]}</span><div class="t"><b>${NETN[k]}</b><span>${okk && p.some(inSched) ? '🗓 в расписании соцсети, выйдет ' + dm(p.find(inSched).slot) + (p.find(inSched).check ? ' — проверь там сам: подтверждения не было' : '') : okk ? 'вышел ' + dm(p[0].at) + (link ? ` · <a href="${esc(link)}" target="_blank">открыть</a>` : '') : m ? `${ms[0]} ${ms[1]}${m.state === 'wait' ? ' ' + dm(m.at) : ''}${m.msg && m.state !== 'busy' ? ' — ' + esc(m.msg) : ''}` : 'здесь его ещё нет'}</span></div>
+    const vw = (it.views || {})[k] || [];
+    const link = okk ? (p[0].url || vw[1] || (/instagram\.com\/reel\/[\w-]+/.exec(p[0].msg || '') || [''])[0].replace(/^i/, 'https://www.i')) : '';
+    return `<div class="soc ${okk ? 'ok' : m && !['wait', 'busy'].includes(m.state) ? 'bad' : ''}"><span class="em">${SOC_IC[k]}</span><div class="t"><b>${NETN[k]}</b><span>${okk && p.some(inSched) ? '🗓 в расписании соцсети, выйдет ' + dm(p.find(inSched).slot) + (p.find(inSched).check ? ' — проверь там сам: подтверждения не было' : '') : okk ? 'вышел ' + dm(p[0].at) + (vw[0] != null ? ` · <b style="display:inline">👁 ${nsp(vw[0])}</b>` : ' · просмотров пока не видно') + (link ? ` · <a href="${esc(link)}" target="_blank">открыть</a>` : '') : m ? `${ms[0]} ${ms[1]}${m.state === 'wait' ? ' ' + dm(m.at) : ''}${m.msg && m.state !== 'busy' ? ' — ' + esc(m.msg) : ''}` : 'здесь его ещё нет'}</span></div>
       ${okk || (m && m.state === 'busy') ? '' : `<div class="row" style="gap:6px">${m && m.state === 'wait' ? '' : `<button class="btn go" onclick="itemMore('${ws}','${it.id}','${k}','plan')" title="Ближайшее свободное хорошее время">🕒 На хорошее время</button>`}<button class="btn" onclick="itemMore('${ws}','${it.id}','${k}','now')">⚡ Сейчас</button>${m ? `<button class="btn ghost" title="Не публиковать сюда" onclick="itemMore('${ws}','${it.id}','${k}','cancel')">✕</button>` : `<button class="btn ghost" title="Ты уже выложил его сам" onclick="itemMore('${ws}','${it.id}','${k}','have')">Уже там</button>`}</div>`}</div>`; }).join('')}</div>`;
 }
 // ---------- баннеры и вставки

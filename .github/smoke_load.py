@@ -119,8 +119,19 @@ def net():
     time.sleep(1)
     L.sample(True)
     time.sleep(3)
+    old = L.sample(True)["up"]
+    p.wait(20)
+    p = go(send)[0]                                       # процесс, который начал отдавать уже при лимите: так офис и публикует ролики
+    time.sleep(2)
+    L.sample(True)
+    time.sleep(4)
     lim = L.sample(True)["up"]
-    check("отдача: лимит 2 Мбит/с держится", free > 10 and lim < 4, f"{free} → {lim} Мбит/с; ошибки {L.S['err']}")
+    kids = L.tree([p.pid], L.snap())
+    n = L._Net()
+    q = L.K.QueryInformationJobObject(L.job(), 32, L.ctypes.byref(n), L.ctypes.sizeof(n), None)
+    print("отдача:", {"без лимита": free, "уже отдававший": old, "новый": lim, "в группе": len(kids & L.job_pids()), "из": len(kids), "лимит в Windows": [q, n.max, n.flags]}, flush=True)
+    check("скорость считается верно", 15 < free < 33, f"{free} Мбит/с при отдаче 24")
+    check("отдача: лимит 2 Мбит/с держится", lim < 4, f"{free} → {lim} Мбит/с; ошибки {L.S['err']}")
     L.put({"mode": "full"})
     stop([p])
 

@@ -199,10 +199,19 @@ def _is_ours(hwnd) -> bool:
 
 
 def window(title: str = TITLE):
-    u = ctypes.windll.user32
+    u, got = ctypes.windll.user32, []
     u.FindWindowW.restype = P
     h = u.FindWindowW(None, title)
-    return h if h and _is_ours(h) else None
+    if h and _is_ours(h):
+        return h
+    b = ctypes.create_unicode_buffer(256)                    # первым нашлось чужое окно с тем же именем — смотрим все
+
+    def each(w, _):
+        if u.GetWindowTextW(P(w), b, 256) and b.value == title and _is_ours(w):
+            got.append(w)
+        return 0 if got else 1
+    u.EnumWindows(ctypes.WINFUNCTYPE(I, P, P)(each), None)
+    return got[0] if got else None
 
 
 def set_window_icon(hwnd) -> bool:

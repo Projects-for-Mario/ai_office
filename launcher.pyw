@@ -281,7 +281,7 @@ def guard(win, url: str):
     Раньше окно закрывалось и открывалось снова от любого сбоя видеокарты, при заблокированном экране, после сна ПК и пока на
     экране стоял вопрос «Да/Нет». Теперь новое окно — только когда страницу спасти нельзя."""
     import webview                         # модуль окна импортирован только внутри native_window — без этого NameError
-    time.sleep(30)                         # окно и WebView2 успевают подняться
+    born = time.time()
     api = win._js_api if hasattr(win, "_js_api") else None
 
     def on_fail(s, a):
@@ -293,14 +293,23 @@ def guard(win, url: str):
         kind = g("ProcessFailedKind")
         _note(f"WebView2: {kind} {g('Reason')} {g('ExitCode')}".strip())
         FAILS.append(kind)
-    try:                                   # событие можно подключить только из потока окна
-        import System
-        win.native.Invoke(System.Action(lambda: win.native.webview.CoreWebView2.add_ProcessFailed(on_fail)))
-    except Exception:
+    core = {}
+
+    def hook():
+        c = win.native.webview.CoreWebView2
+        core["pid"] = int(c.BrowserProcessId)
+        c.ProcessFailed += on_fail
+    err = ""
+    while "pid" not in core and time.time() - born < 30:       # WebView2 поднимается не сразу; обращаться к нему можно только из потока окна
+        time.sleep(1.5)
         try:
-            win.native.webview.CoreWebView2.ProcessFailed += on_fail
+            import System
+            win.native.Invoke(System.Action(hook))
         except Exception as e:
-            _note(f"сбои WebView2 не отслеживаются: {type(e).__name__}")
+            err = f"{type(e).__name__} {str(e)[:120]}"
+    if "pid" not in core:
+        _note(f"сбои WebView2 не отслеживаются: {err}")
+    time.sleep(max(0, 20 - (time.time() - born)))              # странице нужно время загрузиться
 
     def reload(why: str):
         _note(f"{why} — перезагружаю страницу")
@@ -331,6 +340,8 @@ def guard(win, url: str):
             time.sleep(20)
             continue
         kinds, FAILS[:] = list(FAILS), []
+        if core.get("pid") and not proc_alive(core["pid"]):      # событие о падении приходит не всегда, поэтому смотрим и на сам процесс
+            kinds = kinds or [FATAL[0]]
         act = failed_action(kinds, renders, time.time())
         if act == "respawn":
             return respawn(f"WebView2: {', '.join(kinds)}")
@@ -643,12 +654,13 @@ def tray():
     if os.name != "nt":                                       # без Windows — только сторож, без значка
         return Guard(p).run("--boot" in sys.argv)
     import ctypes
-    k32 = ctypes.windll.kernel32
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateMutexW.restype = ctypes.c_void_p
     for _ in range(20 if "--again" in sys.argv else 1):       # после обновления ждём, пока закроется прежний значок
         h = k32.CreateMutexW(None, False, f"AIOffice_tray_{p}")
-        if k32.GetLastError() != 183:
+        if ctypes.get_last_error() != 183:
             break
-        k32.CloseHandle(h)
+        k32.CloseHandle(ctypes.c_void_p(h))
         time.sleep(0.5)
     else:                                                     # значок уже есть
         return
@@ -714,10 +726,11 @@ def first_window() -> bool:
     global _window_lock
     try:
         import ctypes
-        k = ctypes.windll.kernel32
+        k = ctypes.WinDLL("kernel32", use_last_error=True)      # код ошибки — сразу после вызова: иначе его успевает сбить соседний поток
+        k.CreateMutexW.restype = ctypes.c_void_p
         h = k.CreateMutexW(None, False, "AIOffice_window")
-        if k.GetLastError() == 183:          # уже есть окно офиса — свой дескриптор отпускаем, чтобы не держать замок
-            k.CloseHandle(h)
+        if ctypes.get_last_error() == 183:   # уже есть окно офиса — свой дескриптор отпускаем, чтобы не держать замок
+            k.CloseHandle(ctypes.c_void_p(h))
             return False
         _window_lock = h
         return True
@@ -741,8 +754,8 @@ def show_open() -> bool:
                 u.SetForegroundWindow(h)
                 return True
             time.sleep(0.5)
-    except Exception:
-        pass
+    except Exception as e:
+        _note(f"открытое окно не показалось: {type(e).__name__}: {str(e)[:120]}")
     return False
 
 
@@ -827,3 +840,4 @@ if __name__ == "__main__":
         tray()
     else:
         main()
+        os._exit(0)                        # окно закрыто: фоновые потоки не должны держать процесс и замок «окно уже открыто»

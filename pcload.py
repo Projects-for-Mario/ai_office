@@ -400,15 +400,16 @@ def _net_bytes() -> tuple[int, int]:
     if S["ip"].GetIfTable2(ctypes.byref(p)):
         return 0, 0
     try:                                                  # MIB_IF_ROW2 — 1352 байта; смещения из netioapi.h
-        n, a, b, best = ctypes.c_ulong.from_address(p.value).value, 0, 0, 0
+        n, got = ctypes.c_ulong.from_address(p.value).value, {}
         for i in range(n):
             r = p.value + 8 + i * 1352
             typ, oper = ctypes.c_ulong.from_address(r + 1128).value, ctypes.c_int.from_address(r + 1156).value
             hw = ctypes.c_ubyte.from_address(r + 1152).value & 1
             if oper == 1 and typ in (6, 71, 243, 244) and hw:
-                a, b = a + U64.from_address(r + 1208).value, b + U64.from_address(r + 1280).value
-                best += 1
-        return (a, b) if best else (0, 0)
+                k = ctypes.string_at(r + 1060, min(32, ctypes.c_ulong.from_address(r + 1056).value)) or i
+                x, y = got.get(k, (0, 0))                 # один адаптер бывает виден дважды (быстрый путь виртуальной сети) — берём его один раз
+                got[k] = max(x, U64.from_address(r + 1208).value), max(y, U64.from_address(r + 1280).value)
+        return sum(x[0] for x in got.values()), sum(x[1] for x in got.values())
     finally:
         S["ip"].FreeMibTable(p)
 

@@ -356,7 +356,7 @@ def summary(days: int) -> dict:
 
 PAGES = {"home": ("/", "главную"), "ai": ("/#ai", "подключение ИИ"), "settings": ("/#settings", "настройки"),
          "updates": ("/#updates", "обновления"), "tools": ("/studio#tools", "склад"), "office": ("/studio#office", "офис"),
-         "new_ws": ("/studio#new", "создание цеха")}
+         "new_ws": ("/studio#new", "создание цеха"), "learn": ("/studio#learn", "обучение ИИ")}
 
 
 def _norm(s: str) -> str:

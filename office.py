@@ -6170,6 +6170,13 @@ class Handler(BaseHTTPRequestHandler):
             if studio_ws.ws_get(wid_) and re.fullmatch(r"[\w\-. ]+", f_) and f_ in studio_ws.hero_files(wid_, st_):
                 return self._send_file(studio_ws.hero_dir(wid_, st_) / f_)
             self.send_error(404)
+        elif u.path == "/api/ws/learn":   # обучение ИИ: ролики, уроки, общая база
+            self._json(learn.view())
+        elif u.path == "/api/ws/learn_file":
+            f_ = learn.file(q.get("id", [""])[0], q.get("f", [""])[0])
+            if f_:
+                return self._send_file(f_)
+            self.send_error(404)
         elif u.path == "/api/ws/ex":      # кадр примера до создания цеха
             f_ = next((f for f in examples.frames(q.get("ex", [""])[0]) if f.name == q.get("f", [""])[0]), None)
             if f_:
@@ -6449,6 +6456,26 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self._json({"ok": False, "msg": "Загрузка оборвалась"}, 400)
             return self._json(examples.uploaded(q.get("ex", [""])[0], dst))
+        if u.path == "/api/ws/learn_upload":    # ролик, на котором учится агент, — потоком
+            q = urllib.parse.parse_qs(u.query)
+            n = int(self.headers.get("Content-Length") or 0)
+            dst = learn.upload_path(q.get("name", [""])[0]) if 0 < n <= 700_000_000 else None
+            if not dst:
+                self.close_connection = True
+                return self._json({"ok": False, "msg": "Нужно видео (mp4, mov, webm, mkv) до 700 МБ"}, 400)
+            left = n
+            with open(dst, "wb") as fh:
+                while left > 0:
+                    chunk = self.rfile.read(min(1048576, left))
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+                    left -= len(chunk)
+            if left:
+                dst.unlink(missing_ok=True)
+                self.close_connection = True
+                return self._json({"ok": False, "msg": "Загрузка оборвалась"}, 400)
+            return self._json({"ok": True, "file": dst.name})
         if u.path == "/api/ws/banner_upload":   # картинка или видео баннера — потоком
             q = urllib.parse.parse_qs(u.query)
             n = int(self.headers.get("Content-Length") or 0)
@@ -8755,6 +8782,7 @@ import ahead  # noqa: E402
 import repost  # noqa: E402
 import adbanner as banners  # noqa: E402
 import examples  # noqa: E402
+import learn  # noqa: E402
 import besttime  # noqa: E402
 import cuts  # noqa: E402
 import payouts  # noqa: E402
@@ -9307,6 +9335,8 @@ def ws_post(path: str, b: dict) -> dict:
             return {"id": it["id"]}
         if path == "design":
             return {"job": W.design(b.get("text", ""), b.get("base", ""), b.get("ws", ""), str(b.get("ex") or ""))}
+        if path == "learn":             # обучение ИИ: всё, что делают кнопки страницы
+            return learn.act(b)
         if path == "ex_drop":           # убрать кадр примера, пока цех ещё не создан
             return examples.drop(str(b.get("ex") or ""), str(b.get("name") or ""))
         if path == "watch_last":        # «Нарезать последнюю»: не ждать новой трансляции

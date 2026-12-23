@@ -1,9 +1,11 @@
 import { PHONE_ICON } from "./icon.js";
+import { learnApi, learnButton, learnMenu } from "./learn.js";
 // Сервер лицензий ИИ-офиса (Cloudflare Worker + D1).
 // Регистрация: код на почту или вход через Google → заявка владельцу в Telegram → он жмёт «выдать» →
 // сервер подписывает ключ (Ed25519, тот же формат, что office_license.py) → программа забирает ключ сама.
 // Один аккаунт = один компьютер; программа раз в сутки сверяется (/api/check), отзыв действует сразу.
 
+const SRV = 2;                                    // номер версии сервера, виден в /api/info: так понятно, что на сервере уже развёрнут новый код
 const EPOCH = Date.UTC(2026, 0, 1);
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
@@ -301,7 +303,7 @@ export default {
         return json({ ok: true, req: id, url: bot ? `https://t.me/${bot}?start=${id}` : `${url.origin}/login?req=${id}`, bot: bot || "" });
       }
       // программа: имя бота для экрана активации
-      if (path === "/api/info") return json({ ok: true, bot: (await opt(env, "bot_username")) || "" });
+      if (path === "/api/info") return json({ ok: true, bot: (await opt(env, "bot_username")) || "", srv: SRV });
       // программа ждёт ключ по коду своего ПК (человек отправил код боту)
       if (path.startsWith("/api/bymachine/")) {
         const m = decodeURIComponent(path.slice(15)).toUpperCase();
@@ -382,6 +384,10 @@ export default {
           return json({ ok: true });
         }
         return json({ ok: false, msg: "not found" }, 404);
+      }
+      if (path.startsWith("/api/learn/") && request.method === "POST") {      // обучение ИИ: общая база приёмов
+        if (!(await keyValid(env, body.key, body.machine))) return json({ ok: false, msg: "ключ не действует" }, 403);
+        return await learnApi(env, path, body, { tg, json, now, quiet: async () => (await opt(env, "notify")) === "off" });
       }
       if (path === "/api/update/latest" && request.method === "POST") {
         if (!(await keyValid(env, body.key, body.machine))) return json({ ok: false, msg: "ключ не действует" }, 403);
@@ -559,12 +565,13 @@ export default {
         }
         const chat = env.TG_ADMIN;
         const menu = async () => ({ keyboard: [[{ text: "📥 Заявки" }, { text: "🔑 Выдать ключ" }], [{ text: "📋 Ключи" }, { text: "⛔ Отозвать ключ" }],
-          [{ text: "👤 Найти человека" }, { text: "📰 Новость всем" }],
+          [{ text: "👤 Найти человека" }, { text: "📰 Новость всем" }], [{ text: "🎓 Уроки" }],
           [{ text: (await opt(env, "notify")) === "off" ? "🔕 Уведомления: выкл" : "🔔 Уведомления: вкл" }]], resize_keyboard: true, is_persistent: true });
         const say = async (text, extra = {}) => tg(env, "sendMessage", { chat_id: chat, text, ...extra });
         const DAYS = code => ({ inline_keyboard: [[{ text: "30 дней", callback_data: `mk:${code}:30` }, { text: "90 дней", callback_data: `mk:${code}:90` }],
           [{ text: "1 год", callback_data: `mk:${code}:365` }, { text: "Навсегда", callback_data: `mk:${code}:0` }], [{ text: "Отмена", callback_data: "cancel" }]] });
         const issueText = (k, code) => `✅ Ключ #${k.lid} для ПК ${code} · ${k.until ? "до " + k.until : "навсегда"}\n\n${k.key}\n\nОтправь его человеку — он вставит ключ на экране активации.`;
+        if (cq && String(cq.data || "").startsWith("l:")) { await learnButton(env, tg, cq); return json({ ok: true }); }
         if (cq) {
           const d = String(cq.data || ""), [act, a1, a2] = d.split(":");
           let note = "", edit = null;
@@ -618,6 +625,7 @@ export default {
           for (const r of results) await say(`🔑 ${r.email || "—"} · ${(r.contact || "").replace(" | ", " · ")}\n💻 ПК ${r.machine} · ${r.created}`, { reply_markup: KB(r.id) });
           return json({ ok: true });
         }
+        if (t === "🎓 Уроки") { await learnMenu(env, tg, async text => say(text, { reply_markup: await menu() })); return json({ ok: true }); }
         if (t === "🔑 Выдать ключ") {
           await opt(env, "await", "key");
           await say("Пришли код ПК из программы (он на экране активации, например ABCD-EFGH-IJKL-MNOP):", { reply_markup: { inline_keyboard: [[{ text: "Отмена", callback_data: "cancel" }]] } });
@@ -716,7 +724,7 @@ export default {
         if (me?.result?.username) await opt(env, "bot_username", me.result.username);
         await tg(env, "sendMessage", { chat_id: env.TG_ADMIN, text: "🔑 Сервер лицензий ИИ-офиса подключён. Сюда будут приходить заявки. Кнопки управления — внизу 👇",
           reply_markup: { keyboard: [[{ text: "📥 Заявки" }, { text: "🔑 Выдать ключ" }], [{ text: "📋 Ключи" }, { text: "⛔ Отозвать ключ" }],
-            [{ text: "👤 Найти человека" }, { text: "📰 Новость всем" }], [{ text: "🔔 Уведомления: вкл" }]], resize_keyboard: true, is_persistent: true } });
+            [{ text: "👤 Найти человека" }, { text: "📰 Новость всем" }], [{ text: "🎓 Уроки" }], [{ text: "🔔 Уведомления: вкл" }]], resize_keyboard: true, is_persistent: true } });
         return json({ ok: true, webhook: w.ok, bot: me?.result?.username || "", google: !!env.GOOGLE_ID, mail: !!((env.RESEND_KEY || env.BREVO_KEY) && env.MAIL_FROM) });
       }
       if (path === "/") return html("ИИ-офис — сервер лицензий работает.");

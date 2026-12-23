@@ -165,6 +165,7 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite','yb_aqu
   <nav class="navg">
   <button class="nav" data-nav="ws" onclick="location.href='/'"><span class="ic">🏭</span>Цеха</button>
   <button class="nav" data-nav="tools" onclick="go('tools')"><span class="ic">📦</span>Склад</button>
+  <button class="nav" data-nav="learn" onclick="go('learn')"><span class="ic">🎓</span>Обучение ИИ</button>
   <button class="nav" data-nav="ai" onclick="location.href='/#ai'"><span class="ic">🧠</span>Подключение ИИ</button>
   <button class="nav" data-nav="settings" onclick="location.href='/#settings'"><span class="ic">⚙️</span>Настройки</button>
   </nav>
@@ -213,7 +214,7 @@ async function route(){
   if (!AIST) await aiStatus();
   const h = location.hash.slice(1).split('/');
   // подсветка пункта бокового меню — как на главной
-  const navKey = h[0] === 'tools' ? 'tools' : h[0] === 'office' ? 'office' : 'ws';   // ch/… (каналы) — тоже «Цеха»
+  const navKey = h[0] === 'tools' ? 'tools' : h[0] === 'learn' ? 'learn' : h[0] === 'office' ? 'office' : 'ws';   // ch/… (каналы) — тоже «Цеха»
   document.querySelectorAll('.sidebar [data-nav]').forEach(b => b.classList.toggle('sel', b.dataset.nav === navKey));
   if (!h[0] && S.first_run) return viewNew(true);
   // список цехов — один, на главной; старый список студии остаётся только для пустого офиса
@@ -222,6 +223,7 @@ async function route(){
   if (h[0] === 'ch') return viewChannel(location.hash.slice(4));
   if (h[0] === 'new') return viewNew(false);
   if (h[0] === 'tools') return viewTools();
+  if (h[0] === 'learn') return viewLearn();
   if (h[0] === 'office') return viewOffice();
   if (h[0] === 'clips' && h[1]) return viewClips(decodeURIComponent(h[1]));
   return viewHome();
@@ -1826,6 +1828,96 @@ function toolHead(){
       <div class="muted">${run.length ? `⏳ ${w ? esc(w.name) + ': ' + esc(w.msg) : 'очередь'}${run.length > 1 ? ` · ещё в очереди: ${run.length - 1}` : ''}` : S.setup && S.setup.startsWith('⏳') ? esc(S.setup) : 'Установил — и цеха сразу начинают пользоваться: каждый инструмент проверяется в деле и сам попадает к нужным сотрудникам.'}</div></div>
     ${!run.length ? `<button class="btn go" onclick="toolAct('tool_install','all')">⬇ Установить всё нужное</button>` : ''}</div>`;
 }
+// ---------- обучение ИИ: ролик-образец → разбор → пробы → приёмы, общие для всех офисов
+const LRN = { tab: 'roll', d: null, up: null, prog: '', want: 2, open: new Set(), try: {}, q: '', kind: '', html: '' };
+const LSTEP = [['get facts', '⬇', 'Ролик'], ['study kit', '🔍', 'Разбор'], ['try', '🎬', 'Проба'], ['judge', '⚖️', 'Сравнение'], ['sum', '🎓', 'Приёмы']];
+const LPART = { picture: 'Картинка', motion: 'Движение', cut: 'Монтаж', sound: 'Звук', hook: 'Удержание' };
+const LSHARE = { new: ['⏳', 'ждёт проверки для общей базы'], ok: ['🌍', 'в общей базе — им пользуются все'], no: ['🏠', 'только у тебя: в общую базу не взяли'], wait: ['📤', 'отправлю в общую базу при первой возможности'], skip: ['🏠', 'только у тебя: для общей базы не подходит'] };
+const lrnUrl = (t, f) => `/api/ws/learn_file?id=${t.id}&f=${f}`;
+async function viewLearn(){
+  LRN.html = '';
+  $('#view').innerHTML = `<div class="h1"><b>Обучение ИИ</b> — агент учится на удачных роликах</div>
+    <p class="sub">Дай ролик, качество которого нравится. Агент разберёт, как он сделан, снимет похожий на свою тему, сравнит с образцом и запомнит приёмы. Дальше ими пользуются сотрудники подходящих цехов.</p>
+    <div class="card" style="margin-bottom:16px"><div class="two" style="gap:18px">
+      <div><label style="margin-top:0">Ссылка на ролик</label><input type="text" id="lUrl" placeholder="TikTok, YouTube, Instagram — любая ссылка на видео" onkeydown="if(event.key==='Enter')lrnNew()">
+        <div class="drop" id="lDrop" style="padding:16px;margin-top:10px"></div></div>
+      <div><label style="margin-top:0">Чему научиться (необязательно)</label><textarea id="lNote" style="min-height:62px" placeholder="Например: такая же живая камера и свет, как здесь"></textarea>
+        <div class="two" style="gap:12px"><div><label>Кто будет пользоваться</label><select id="lWs"></select></div><div><label>Сколько проб снять</label><div class="seg" id="lWant">${[1, 2, 3].map(n => `<button class="${LRN.want === n ? 'on' : ''}" onclick="LRN.want=${n};document.querySelectorAll('#lWant button').forEach(b=>b.classList.toggle('on',b===this))">${n}</button>`).join('')}</div></div></div></div></div>
+      <div class="row" style="margin-top:14px;gap:12px"><button class="btn go" onclick="lrnNew()">🎓 Начать обучение</button><span class="muted" style="flex:1 1 260px;font-size:13px">Каждая проба тратит лимит твоего ИИ, как съёмка одного ролика. Образец остаётся на этом ПК.</span></div></div>
+    <div class="seg" id="lTabs"></div><div id="lBox" style="margin-top:14px"><p class="muted">Загружаю…</p></div>`;
+  const d = $('#lDrop'); lrnDrop();
+  d.ondragover = e => { e.preventDefault(); d.classList.add('on'); }; d.ondragleave = () => d.classList.remove('on');
+  d.ondrop = e => { e.preventDefault(); d.classList.remove('on'); lrnUp(e.dataTransfer.files[0]); };
+  await lrnLoad();
+  clearInterval(timer); timer = setInterval(() => { if (location.hash === '#learn') lrnLoad(); }, 5000);
+}
+function lrnDrop(){ const d = $('#lDrop'); if (!d) return;
+  d.innerHTML = LRN.prog ? esc(LRN.prog) : LRN.up ? `🎞 <b>${esc(LRN.up.name)}</b> <button class="btn" style="margin-left:8px" onclick="event.stopPropagation();LRN.up=null;lrnDrop()">Убрать</button>` : 'или перетащи сюда файл видео — нажми, чтобы выбрать<input type="file" id="lFile" accept="video/*,.mkv" hidden>';
+  d.onclick = () => $('#lFile') && $('#lFile').click(); const f = $('#lFile'); if (f) { f.onclick = e => e.stopPropagation(); f.onchange = () => lrnUp(f.files[0]); } }
+function lrnUp(f){ if (!f) return; const x = new XMLHttpRequest(), p = n => { LRN.prog = `Загружаю: ${n}%`; lrnDrop(); }; p(0);
+  x.open('POST', '/api/ws/learn_upload?name=' + encodeURIComponent(f.name)); x.upload.onprogress = e => p(Math.round(e.loaded / e.total * 100));
+  const end = r => { LRN.prog = ''; LRN.up = r.ok ? { file: r.file, name: f.name } : null; if (!r.ok) toast(r.msg || 'Загрузка не удалась'); lrnDrop(); };
+  x.onload = () => { let r = {}; try { r = JSON.parse(x.responseText); } catch (e) {} end(r); }; x.onerror = () => end({}); x.send(f); }
+async function lrnNew(){ if (LRN.prog) return toast('Подожди, файл ещё загружается');
+  const r = await post('/api/ws/learn', { act: 'new', url: $('#lUrl').value, file: LRN.up ? LRN.up.file : '', name: LRN.up ? LRN.up.name : '', note: $('#lNote').value, ws: $('#lWs').value, want: LRN.want });
+  toast(r.msg); if (!r.ok) return; $('#lUrl').value = ''; $('#lNote').value = ''; LRN.up = null; lrnDrop(); LRN.tab = 'roll'; lrnLoad(); }
+async function lrnDo(b, quiet){ const r = await post('/api/ws/learn', b); if (!quiet || !r.ok) toast(r.msg); await lrnLoad(true); return r; }
+async function lrnLoad(force){ const d = await api('/api/ws/learn'); if (location.hash !== '#learn' || !$('#lBox')) return; LRN.d = d;
+  const s = $('#lWs'), v = s.value, o = `<option value="">Все подходящие цеха</option>${d.shops.map(w => `<option value="${esc(w.id)}">${esc(w.emoji)} ${esc(w.name)}</option>`).join('')}`; if (s._o !== o) { s._o = o; s.innerHTML = o; s.value = v; }
+  lrnDraw(force); }
+function lrnDraw(force){ const d = LRN.d, b = $('#lBox'), act = document.activeElement; if (!d || !b) return;
+  $('#lTabs').innerHTML = [['roll', 'Ролики', d.items.length], ['mine', 'Мои уроки', d.mine.length], ['all', 'Общая база', d.shared.length]].map(([k, n, c]) => `<button class="${LRN.tab === k ? 'on' : ''}" onclick="LRN.tab='${k}';lrnDraw(true)">${n}${c ? ' · ' + c : ''}</button>`).join('');
+  if (!force && (b.contains(act) && /INPUT|TEXTAREA|SELECT/.test(act.tagName) || [...b.querySelectorAll('video')].some(v => !v.paused))) return;      // смотрят или пишут — не перебиваем
+  const h = { roll: lrnRolls, mine: lrnMine, all: lrnAll }[LRN.tab](d); if (h !== LRN.html) { LRN.html = h; b.innerHTML = h; } }
+const lrnBar = (n, v) => `<div style="display:grid;grid-template-columns:90px 1fr 28px;gap:10px;align-items:center;font-size:13px"><span class="muted">${n}</span><div class="bar" style="margin:0"><i style="width:${v}%"></i></div><b style="text-align:right;font-variant-numeric:tabular-nums">${v}</b></div>`;
+const lrnTips = (t, all) => Object.entries(t).map(([k, v]) => `<div style="margin-top:10px"><b style="font-size:13px">${esc(all[k] || k)}</b><ul style="margin:4px 0 0;padding-left:18px;line-height:1.5">${v.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`).join('');
+function lrnRolls(d){ if (!d.items.length) return `<div class="empty">Здесь появятся ролики, на которых учится агент. Начни с одного: вставь ссылку или загрузи файл.</div>`;
+  return `<div style="display:grid;gap:12px">${d.items.map(t => lrnRoll(t, d)).join('')}</div>`; }
+function lrnRoll(t, d){
+  const at = LSTEP.findIndex(s => s[0].split(' ').includes(t.step)), done = t.status === 'done', live = ['queued', 'work', 'wait'].includes(t.status), best = t.tries.find(x => x.n === t.best), open = LRN.open.has(t.id);
+  const pill = { queued: ['queued', 'в очереди'], work: ['working', 'учится'], wait: ['paused', 'ждёт лимит ИИ'], done: ['done', best ? `${best.score} из 100` : 'готово'], failed: ['failed', 'не получилось'], stopped: ['paused', 'остановлено'] }[t.status];
+  const name = t.title || t.name || (t.url || '').replace(/^https?:\/\/(www\.)?/, '') || 'Ролик', B = (a, n, c) => `<button class="btn ${c || ''}" onclick="event.stopPropagation();lrnDo({act:'${a}',id:'${t.id}'})">${n}</button>`;
+  const msg = t.status === 'wait' ? `ИИ упёрся в лимит — продолжу сам после ${esc(dm(t.until))}` : t.status === 'queued' ? 'Начну, как только освобожусь' : t.msg;
+  return `<div class="card" style="padding:14px"><div style="display:flex;gap:14px;align-items:flex-start;${done ? 'cursor:pointer' : ''}" ${done ? `onclick="LRN.open.has('${t.id}')?LRN.open.delete('${t.id}'):LRN.open.add('${t.id}');lrnDraw(true)"` : ''}>
+    <div style="width:${t.wide ? 128 : 64}px;aspect-ratio:${t.wide ? '16/9' : '9/14'};flex:none;border-radius:10px;overflow:hidden;background:var(--card2);display:flex;align-items:center;justify-content:center;font-size:22px">${t.pic ? `<img src="${lrnUrl(t, t.pic)}" alt="" style="width:100%;height:100%;object-fit:cover">` : '🎞'}</div>
+    <div style="flex:1;min-width:0"><div class="row" style="justify-content:space-between;flex-wrap:nowrap;align-items:flex-start"><b style="flex:1;min-width:0;font-size:15.5px;overflow-wrap:anywhere">${esc(name)}</b><span class="pill ${pill[0]}" style="margin:0">${pill[1]}</span></div>
+      <div class="muted" style="font-size:13px;margin-top:2px">${[t.kind && d.kinds[t.kind], t.title && t.name].filter(Boolean).map(esc).join(' · ')}</div>
+      ${live || t.status !== 'done' && t.step !== 'get' ? `<div class="nch" style="margin-top:9px">${LSTEP.map((s, i) => `<span style="${i === at ? 'color:var(--ink);font-weight:600' : i > at ? 'opacity:.55' : ''}"><i>${i < at ? '✓' : s[1]}</i> ${s[2]}</span>`).join('')}</div>` : ''}
+      ${msg ? `<div style="margin-top:7px;font-size:13.5px${t.status === 'failed' ? ';color:#ff8d8d' : ''}">${esc(msg)}</div>` : ''}${done && best && best.note ? `<div style="margin-top:7px;font-size:13.5px">${esc(best.note)}</div>` : ''}
+      <div class="row" style="margin-top:10px">${done ? `<button class="btn">${open ? 'Свернуть' : 'Сравнить и посмотреть приёмы'}</button>` : ''}${live ? B('stop', '⏹ Остановить') : ''}${['failed', 'stopped'].includes(t.status) ? B('again', '🔁 Повторить', 'go') : ''}${t.status !== 'work' ? `<button class="btn ghost" onclick="event.stopPropagation();confirm('Удалить этот ролик и пробы? Выученные приёмы останутся.')&&lrnDo({act:'del',id:'${t.id}'})">Удалить</button>` : ''}</div></div></div>
+    ${done && open ? lrnMore(t, d) : ''}</div>`; }
+function lrnMore(t, d){ const n = LRN.try[t.id] || t.best, x = t.tries.find(y => y.n === n) || t.tries[0], l = d.mine.find(y => y.tid === t.id), W = t.wide ? 'width:100%' : 'height:420px;max-width:100%';
+  const vid = (u, h, p) => `<div style="min-width:0"><div style="min-height:42px;display:flex;align-items:center;margin-bottom:6px">${h}</div><video controls preload="metadata" playsinline ${p ? `poster="${p}"` : ''} src="${u}" style="${W};border-radius:12px;background:#000;display:block"></video></div>`;
+  const li = (h, a) => a && a.length ? `<div style="margin-top:12px"><b style="font-size:13px">${h}</b><ul style="margin:4px 0 0;padding-left:18px;line-height:1.5">${a.map(y => `<li>${esc(y)}</li>`).join('')}</ul></div>` : '';
+  return `<div style="border-top:1px solid var(--line);margin-top:14px;padding-top:14px"><div style="${t.wide ? 'display:grid;grid-template-columns:1fr 1fr' : 'display:flex;flex-wrap:wrap'};gap:18px;align-items:flex-start">
+      ${vid(lrnUrl(t, 'ref.mp4'), '<b>Образец</b>', t.pic && lrnUrl(t, t.pic))}${vid(lrnUrl(t, `try_${x.n}.mp4`), t.tries.length > 1 ? `<div class="seg">${t.tries.map(y => `<button class="${y.n === x.n ? 'on' : ''}" style="padding:5px 11px" onclick="LRN.try['${t.id}']=${y.n};lrnDraw(true)">Проба ${y.n} · ${y.score}</button>`).join('')}</div>` : `<b>Проба агента · ${x.score}</b>`)}
+      <div style="${t.wide ? 'grid-column:1/-1' : 'flex:1 1 280px;min-width:0'}"><div style="display:grid;gap:7px;padding-top:${t.wide ? 0 : 48}px">${Object.entries(LPART).map(([k, v]) => lrnBar(v, x.parts[k] || 0)).join('')}</div>${li('Получилось', x.good)}${li('Ещё не дотянул', x.bad)}</div></div>
+    <div class="two" style="margin-top:16px;gap:18px;align-items:start"><div>${l ? `<b>Приёмы, которые запомнил агент</b>${lrnTips(l.tips, d.stages)}<div class="muted" style="font-size:13px;margin-top:10px">${lrnUsed(l)}</div>` : '<span class="muted">Урок удалён — цеха его не используют.</span>'}</div>
+      <div><b>Как сделан образец</b><p style="margin:6px 0 0;line-height:1.5">${esc(t.study.what || '')}</p>${li('Чем хорош', t.study.how)}${li('Что пока не повторить', t.study.hard)}</div></div>
+    <div class="card" style="background:var(--card2);margin-top:16px"><label style="margin-top:0">Что улучшить — агент снимет ещё одну пробу</label><div class="row"><input type="text" id="lm_${t.id}" placeholder="Например: движения слишком ровные, камера должна дышать" style="flex:1 1 260px"><button class="btn go" onclick="lrnAgain('${t.id}')">🎬 Попробовать ещё</button></div>
+      ${d.shops.length ? `<label>Или сразу сделать этот ролик образцом для цеха</label><div class="row"><select id="ls_${t.id}" style="flex:1 1 220px">${d.shops.map(w => `<option value="${esc(w.id)}">${esc(w.emoji)} ${esc(w.name)}</option>`).join('')}</select><button class="btn" onclick="lrnStyle('${t.id}')">🎨 Снимать похоже</button></div>` : ''}</div></div>`; }
+async function lrnAgain(id){ const r = await post('/api/ws/learn', { act: 'more', id, text: $('#lm_' + id).value }); toast(r.msg); if (r.ok) { delete LRN.try[id]; document.activeElement.blur(); lrnLoad(true); } }
+async function lrnStyle(id){ const s = $('#ls_' + id); if (confirm(`Цех «${s.selectedOptions[0].textContent.replace(/^\S+\s/, '')}» будет делать ролики по этому образцу. Прежний образец цеха заменится.`)) toast((await post('/api/ws/learn', { act: 'style', id, ws: s.value })).msg); }
+const lrnUsed = l => l.on === false ? '⏸ Выключен' : l.used.length ? `Пользуются: ${l.used.map(esc).join(', ')}` : 'Подходящего цеха пока нет — приёмы ждут';
+function lrnMine(d){ if (!d.mine.length) return '<div class="empty">Агент ещё ничему не научился. Дай ему первый ролик.</div>';
+  return `<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(340px,1fr));align-items:start">${d.mine.map(l => { const s = LSHARE[l.share], ex = l.pub && d.cfg.share && l.share !== 'no';
+    return `<div class="card"><div class="row" style="justify-content:space-between;flex-wrap:nowrap;align-items:flex-start"><b style="flex:1;min-width:0;font-size:15.5px">${esc(l.title)}</b><label style="margin:0;display:flex;gap:6px;align-items:center;cursor:pointer;flex:none"><input type="checkbox" style="width:auto" ${l.on ? 'checked' : ''} onchange="lrnDo({act:'lesson_on',id:'${l.id}',on:this.checked})"> Применять</label></div>
+      <div class="muted" style="font-size:13px;margin-top:2px">${esc(d.kinds[l.kind] || '')} · проба ${l.score} из 100</div>${lrnTips(l.tips, d.stages)}
+      <label>Кто пользуется</label><select onchange="this.blur();lrnDo({act:'lesson_ws',id:'${l.id}',ws:this.value})"><option value="">Все подходящие цеха</option>${d.shops.map(w => `<option value="${esc(w.id)}" ${(l.ws || [])[0] === w.id ? 'selected' : ''}>Только ${esc(w.emoji)} ${esc(w.name)}</option>`).join('')}</select>
+      <div class="muted" style="font-size:13px;margin-top:8px">${lrnUsed(l)}${s && (d.cfg.share || ['ok', 'new', 'no'].includes(l.share)) ? `<br>${s[0]} ${s[1]}` : ''}</div>
+      ${ex ? `<details style="margin-top:8px;font-size:13px"><summary style="cursor:pointer" class="muted">Что уходит в общую базу</summary><div style="margin-top:6px"><b>${esc(l.pub.title)}</b>${lrnTips(l.pub.tips, d.stages)}</div></details>` : ''}
+      <button class="btn ghost" style="margin-top:12px" onclick="confirm('Удалить урок? Цеха перестанут им пользоваться${['ok', 'new'].includes(l.share) ? ', из общей базы он тоже исчезнет' : ''}.')&&lrnDo({act:'lesson_del',id:'${l.id}'})">Удалить урок</button></div>`; }).join('')}</div>`; }
+function lrnAll(d){ const chk = (k, t, s) => `<label style="margin:0;display:flex;gap:10px;align-items:flex-start;cursor:pointer;color:var(--ink);font-size:14px"><input type="checkbox" style="width:auto;margin-top:3px" ${d.cfg[k] ? 'checked' : ''} onchange="this.blur();lrnDo({act:'cfg',${k}:this.checked},1)"><span><b>${t}</b><br><span class="muted" style="font-weight:400;font-size:13px">${s}</span></span></label>`;
+  const note = { old: 'Общая база ещё не включена на сервере. Твои уроки сохранены и отправятся сами, когда она заработает.', off: 'Нет связи с общей базой — попробую ещё раз сам. Уроки, которые уже пришли, работают.' }[d.srv], has = [...new Set(d.shared.map(x => x.kind))];
+  const q = LRN.q.toLowerCase(), L = d.shared.filter(x => (!LRN.kind || x.kind === LRN.kind) && (!q || JSON.stringify([x.title, x.tips]).toLowerCase().includes(q)));
+  return `<div class="card" style="margin-bottom:14px"><div class="two" style="gap:18px">${chk('use', 'Пользоваться общей базой', 'Твои цеха берут проверенные приёмы, которым научились агенты других пользователей.')}${chk('share', 'Делиться своими уроками', 'Уходят только сами приёмы — без ролика, ссылки, имени и названий цехов. Перед публикацией их проверяет автор программы.')}</div>${note ? `<div class="stnote">${note}</div>` : ''}</div>
+    ${d.shared.length ? `<div class="row" style="margin-bottom:12px"><input type="text" id="lQ" placeholder="🔎 Поиск по приёмам" value="${esc(LRN.q)}" oninput="LRN.q=this.value;lrnFind()" style="flex:1 1 220px"><select onchange="LRN.kind=this.value;this.blur();lrnDraw(true)" style="flex:0 1 240px"><option value="">Все виды роликов</option>${has.map(k => `<option value="${k}" ${LRN.kind === k ? 'selected' : ''}>${esc(d.kinds[k] || k)}</option>`).join('')}</select>${d.offices > 1 ? `<span class="muted" style="font-size:13px">Учат вместе: ${d.offices} ПК</span>` : ''}</div>
+    <div class="grid" id="lAll" style="grid-template-columns:repeat(auto-fill,minmax(340px,1fr));align-items:start">${lrnCards(L, d)}</div>` : `<div class="empty">В общей базе пока нет проверенных уроков. Первый может быть твоим.</div>`}`; }
+const lrnCards = (L, d) => L.map(x => `<div class="card"><b style="font-size:15.5px">${esc(x.title)}</b><div class="muted" style="font-size:13px;margin-top:2px">${esc(d.kinds[x.kind] || '')} · проба ${x.score} из 100</div>${lrnTips(x.tips, d.stages)}
+    <div class="muted" style="font-size:13px;margin-top:10px">${x.vote < 0 ? 'Твои цеха его не используют' : d.cfg.use ? lrnUsed(x) : 'Общая база выключена'}</div>
+    <div class="row" style="margin-top:10px"><button class="btn ${x.vote > 0 ? 'go' : ''}" title="Полезный урок" onclick="lrnDo({act:'vote',id:${x.id},v:${x.vote > 0 ? 0 : 1}})">👍 ${x.up || ''}</button><button class="btn ${x.vote < 0 ? 'bad' : ''}" title="Не использовать у меня" onclick="lrnDo({act:'vote',id:${x.id},v:${x.vote < 0 ? 0 : -1}})">👎 ${x.down || ''}</button></div></div>`).join('') || '<p class="muted">Ничего не нашлось.</p>';
+function lrnFind(){ const d = LRN.d, q = LRN.q.toLowerCase(); $('#lAll').innerHTML = lrnCards(d.shared.filter(x => (!LRN.kind || x.kind === LRN.kind) && (!q || JSON.stringify([x.title, x.tips]).toLowerCase().includes(q))), d); LRN.html = ''; }
+
 function viewTools(){
   $('#view').innerHTML = `<div class="h1"><b>Склад</b> — инструменты сотрудников цехов</div><p class="sub">Всё, чем умеют пользоваться сотрудники цехов. ИИ-архитектор собирает цеха только из того, что здесь есть.</p>
     <div id="toolState" class="card" style="margin-bottom:12px">${toolHead()}</div>

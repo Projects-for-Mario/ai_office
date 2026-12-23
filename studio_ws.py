@@ -2311,6 +2311,7 @@ think love tired disgust shy dead — у соседних реплик одно�
 def build_prompt(w: dict, it: dict, si: int) -> str:
     import adbanner as banners
     import cuts
+    import learn
     import payouts
     import streams
     s = w["stages"][si]
@@ -2345,7 +2346,7 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 # Уроки цеха (выводы прошлых роликов и замечания владельца — соблюдай)
 {lessons(w['id'])[-3000:] or 'пока нет'}
 
-# Ролик
+{learn.prompt(w, si)}# Ролик
 Задание владельца: {it.get('brief') or 'нет — придумай сам в рамках цели цеха'}{chr(10) + 'Идею выбрал владелец — НЕ придумывай другую: разверни именно её (название и сюжет сохрани).' if it.get('source') in ('idea', 'owner') and it.get('brief') else ''}
 Название: {it.get('title') or 'ещё нет'}
 Уже выходило в цехе (не повторяйся):
@@ -3664,8 +3665,10 @@ def loop():
         migrate_styles()
     except Exception as e:
         log(f"стили цехов: {e}")
+    import learn
     import streams
     streams.start()
+    learn.start()
     while True:
         try:
             with LOCK:

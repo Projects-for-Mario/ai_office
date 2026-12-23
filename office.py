@@ -36,6 +36,7 @@ import urllib.request
 import webbrowser
 
 import pcload  # noqa: E402  — ограничения нагрузки и учёт процессов
+import presence  # noqa: E402  — статус в Discord
 import secure  # noqa: E402  — шифрование секретов (Windows DPAPI)
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -9175,6 +9176,7 @@ OFFICE_OPTS = [
     ("WS_PAUSE_ALL", "Пауза для всех цехов", "новые этапы не начинаются; то, что уже делается, доработает", "bool", "0", "work"),
     ("WS_PARALLEL", "Роликов одновременно", "больше — быстрее, но сильнее нагружает ПК и лимиты ИИ", "1-3", "1", "work"),
     ("WS_CLEAN", "Автоочистка", "ролик опубликован — кадры, черновики и скачанные исходники удаляются; готовое видео, обложка, тексты и твои файлы остаются", "bool", "1", "work"),
+    ("DISCORD_STATUS", "Статус в Discord", "пока окно офиса открыто, друзья видят в Discord, что ты в AI-Office. Названия цехов и роликов туда не попадают", "bool", "1", "work"),
     ("AUTOSTART_PC", "Запускать вместе с Windows", "офис сам включается в фоне после входа в Windows, без окна: открыть — значок у часов", "bool", "1", "work"),
     ("AUTOSTART_AGENTS", "Запускать каналы вместе с офисом", "каналы-нарезчики включаются сами при старте", "bool", "1", "ch"),
     ("AUTORESTART_AGENTS", "Поднимать упавшие каналы", "если канал неожиданно остановился, офис запустит его снова", "bool", "1", "ch"),
@@ -9188,6 +9190,8 @@ def office_opts() -> list[dict]:
     for k, name, hint, kind, d, g in OFFICE_OPTS:
         if g == "ch" and not load_agents():
             continue                                    # у кого нет каналов-нарезчиков, тому эти строки ни к чему
+        if k == "DISCORD_STATUS" and not presence.app_id():
+            continue
         v = str(cfg.get(k) or d)
         x = {"key": k, "name": name, "hint": hint, "kind": kind, "group": g, "value": v == "1" if kind == "bool" else int(v) if v.isdigit() and kind != "auto" else v if kind == "auto" else int(d)}
         if kind == "auto":

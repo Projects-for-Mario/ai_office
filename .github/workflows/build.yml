@@ -58,6 +58,18 @@ jobs:
           "UV_EXE=$uv" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           choco install innosetup -y --no-progress
 
+      # AI-Office.exe: окно офиса под своим именем и знаком. Исходник — build/exe
+      - name: Программа окна (AI-Office.exe)
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cd build\exe
+          rc /nologo /c 65001 /fo aioffice.res aioffice.rc || exit /b 1
+          cl /nologo /O1 /MT /W3 /utf-8 /DNDEBUG /D_CRT_SECURE_NO_WARNINGS aioffice.c aioffice.res /Fe:..\..\AI-Office.exe /link /SUBSYSTEM:WINDOWS /MANIFEST:NO /Brepro user32.lib kernel32.lib || exit /b 1
+          del aioffice.obj aioffice.res
+          dir ..\..\AI-Office.exe
+
       - name: Что нового (из changelog.json, без пунктов для разработки)
         shell: python
         run: |

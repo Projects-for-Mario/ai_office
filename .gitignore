@@ -49,4 +49,5 @@ tools/uv/
 
 # сборка
 dist_notes.txt
+/AI-Office.exe
 pcload.json

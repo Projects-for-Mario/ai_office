@@ -1,4 +1,4 @@
-"""Ярлык «ИИ-офис»: запускает офис (если ещё не запущен) и открывает его отдельным окном, как программу."""
+"""Ярлык офиса: запускает офис (если ещё не запущен) и открывает его отдельным окном, как программу."""
 import io
 import json
 import os
@@ -135,6 +135,11 @@ def native_window(url: str) -> bool:
             window_save(state="open", pid=os.getpid(), min=False)
             set_icon()
             threading.Thread(target=guard, args=(win, url), daemon=True).start()
+            try:
+                import presence
+                presence.start(_note)                          # статус в Discord, если он включён и настроен
+            except Exception:
+                pass
         webview.start(on_start, gui="edgechromium", private_mode=False, storage_path=str(prof))
         window_save(state="respawn" if RESPAWN["on"] else "closed")
         return True
@@ -308,10 +313,7 @@ def guard(win, url: str):
         _note(f"{why} — открываю окно заново")
         RESPAWN["on"] = True
         window_save(state="respawn", min=is_min())
-        try:
-            subprocess.Popen([sys.executable, str(BASE / "launcher.pyw"), "--reopen"], cwd=str(BASE))
-        except Exception:
-            pass
+        open_app("--reopen")
         try:
             win.destroy()
         except Exception:
@@ -409,6 +411,22 @@ def pyw() -> str:
     return str(py.with_name("pythonw.exe") if py.with_name("pythonw.exe").exists() else py)
 
 
+def win_exe() -> str:
+    """Чем открывать окно: AI-Office.exe — тогда и в диспетчере задач это офис, а не Python. Нет его — как раньше, pythonw."""
+    f = BASE / "AI-Office.exe"
+    return str(f) if os.name == "nt" and f.exists() else pyw()
+
+
+def open_app(*args) -> bool:
+    for exe in dict.fromkeys((win_exe(), pyw())):              # программу мог запретить антивирус — тогда обычным Python
+        try:
+            subprocess.Popen([exe, str(BASE / "launcher.pyw"), *args], cwd=str(BASE), creationflags=NOWIN if os.name == "nt" else 0)
+            return True
+        except OSError as e:
+            _note(f"{Path(exe).name} не запустился: {str(e)[:120]}")
+    return False
+
+
 def start_tray():
     try:
         subprocess.Popen([pyw(), str(BASE / "launcher.pyw"), "--tray"], cwd=str(BASE), stdin=subprocess.DEVNULL,
@@ -427,11 +445,11 @@ def setting(key: str, default: str = "") -> str:
 
 UK = {"Открыть ИИ-офис": "Відкрити ШІ-офіс", "Выключить офис": "Вимкнути офіс", "Включить офис": "Увімкнути офіс", "Закрыть совсем": "Закрити зовсім",
       "ИИ-офис": "ШІ-офіс", "ИИ-офис — работает": "ШІ-офіс — працює", "ИИ-офис — выключен": "ШІ-офіс — вимкнено",
-      "ИИ-офис — запускается…": "ШІ-офіс — запускається…", "ИИ-офис не запускается — открой ярлык «ИИ-офис»": "ШІ-офіс не запускається — відкрий ярлик «ИИ-офис»",
-      "Выключить ИИ-офис?\n\nАгенты и цеха остановятся. Включить снова — этот значок, ярлык «ИИ-офис» или телефон.":
-      "Вимкнути ШІ-офіс?\n\nАгенти та цехи зупиняться. Увімкнути знову — цей значок, ярлик «ИИ-офис» або телефон.",
-      "Закрыть ИИ-офис вместе со значком?\n\nС телефона его уже не включить — только ярлыком «ИИ-офис» на этом ПК.":
-      "Закрити ШІ-офіс разом зі значком?\n\nЗ телефону його вже не ввімкнути — лише ярликом «ИИ-офис» на цьому ПК.",
+      "ИИ-офис — запускается…": "ШІ-офіс — запускається…", "ИИ-офис не запускается — открой ярлык офиса": "ШІ-офіс не запускається — відкрий ярлик офісу",
+      "Выключить ИИ-офис?\n\nАгенты и цеха остановятся. Включить снова — этот значок, ярлык офиса или телефон.":
+      "Вимкнути ШІ-офіс?\n\nАгенти та цехи зупиняться. Увімкнути знову — цей значок, ярлик офісу або телефон.",
+      "Закрыть ИИ-офис вместе со значком?\n\nС телефона его уже не включить — только ярлыком офиса на этом ПК.":
+      "Закрити ШІ-офіс разом зі значком?\n\nЗ телефону його вже не ввімкнути — лише ярликом офісу на цьому ПК.",
       "ИИ-офис уже запущен.\n\nОкно офиса открыто (или открывается) — второй раз запускать не нужно. Если окна не видно, найди его на панели задач или открой через значок у часов.":
       "ШІ-офіс уже запущено.\n\nВікно офісу відкрите (або відкривається) — вдруге запускати не потрібно. Якщо вікна не видно, знайди його на панелі завдань або відкрий через значок біля годинника."}
 
@@ -553,7 +571,7 @@ class Guard:
             return
         self.wins.append(now_)
         _note("окно закрылось само — открываю снова (подробности: runtime\\window_crash.log)")
-        subprocess.Popen([pyw(), str(BASE / "launcher.pyw"), "--reopen"], cwd=str(BASE), creationflags=NOWIN if os.name == "nt" else 0)
+        open_app("--reopen")
 
     def step(self):
         up = alive(self.p)
@@ -569,7 +587,7 @@ class Guard:
                 if now_ - self.started > self.BOOT:
                     self.state = "fail"
                     self.want.clear()
-                    self.title("ИИ-офис не запускается — открой ярлык «ИИ-офис»")
+                    self.title("ИИ-офис не запускается — открой ярлык офиса")
             elif self.want.is_set():
                 self.start_office("включаю офис по просьбе с телефона или из меню значка")
             elif self.stop_flag.exists():          # выключили кнопкой — сам не поднимается, ждём просьбы
@@ -582,7 +600,7 @@ class Guard:
                     self.start_office("офис не отвечает и не поднялся сам — запускаю его заново (значок у часов)")
                 else:
                     self.state = "fail"
-                    self.title("ИИ-офис не запускается — открой ярлык «ИИ-офис»")
+                    self.title("ИИ-офис не запускается — открой ярлык офиса")
             elif self.state != "fail":
                 self.state = "down"
         if self.icon and self.state != self.shown:
@@ -648,7 +666,7 @@ def tray():
         pass
 
     def do_open(icon=None, item=None):
-        subprocess.Popen([pyw(), str(BASE / "launcher.pyw")], cwd=str(BASE), creationflags=NOWIN)
+        open_app()
 
     def shut():
         try:
@@ -681,9 +699,9 @@ def tray():
         pystray.MenuItem(lambda i: tr("Открыть ИИ-офис"), do_open, default=True),
         pystray.MenuItem(lambda i: tr("Включить офис"), lambda ic, it: g.want.set(), visible=lambda i: g.state in ("off", "fail")),
         pystray.MenuItem(lambda i: tr("Выключить офис"), lambda ic, it: ask(
-            "Выключить ИИ-офис?\n\nАгенты и цеха остановятся. Включить снова — этот значок, ярлык «ИИ-офис» или телефон.", shut), visible=run),
+            "Выключить ИИ-офис?\n\nАгенты и цеха остановятся. Включить снова — этот значок, ярлык офиса или телефон.", shut), visible=run),
         pystray.MenuItem(lambda i: tr("Закрыть совсем"), lambda ic, it: ask(
-            "Закрыть ИИ-офис вместе со значком?\n\nС телефона его уже не включить — только ярлыком «ИИ-офис» на этом ПК.", quit_all))))
+            "Закрыть ИИ-офис вместе со значком?\n\nС телефона его уже не включить — только ярлыком офиса на этом ПК.", quit_all))))
     threading.Thread(target=g.run, args=("--boot" in sys.argv,), daemon=True).start()
     icon.run()
 

@@ -1,6 +1,8 @@
 ; Установщик ИИ-офиса (Inno Setup 6). Собирается кнопкой в офисе: Студия → ⚙ Офис и обновления → «Собрать установщик».
 ; Переменные подставляет офис: SrcDir, OutDir, AppVersion.
 #define AppName "ИИ-офис"
+; так зовутся файл программы и ярлыки; в окнах и в самом офисе имя прежнее
+#define LinkName "AI-Office"
 #ifndef AppVersion
   #define AppVersion "1"
 #endif
@@ -108,6 +110,10 @@ Type: filesandordirs; Name: "{app}\agency-agents"
 Type: filesandordirs; Name: "{app}\skills"
 Type: files; Name: "{app}\fix_pin.ps1"
 Type: files; Name: "{app}\wizard_big.bmp"
+; ярлыки со старым именем: вместо них ставятся новые
+Type: files; Name: "{app}\{#AppName}.lnk"
+Type: files; Name: "{autoprograms}\{#AppName}.lnk"; Check: WantStart
+Type: files; Name: "{autodesktop}\{#AppName}.lnk"; Check: WantDesktop
 
 [Dirs]
 ; служебные папки — скрытые: у человека в папке программы только то, что нужно для запуска
@@ -118,8 +124,8 @@ Name: "{app}\templates"; Attribs: hidden
 Name: "{app}\tools"; Attribs: hidden
 
 [Icons]
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\runtime\venv\Scripts\pythonw.exe"; Parameters: """{app}\launcher.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\logo.ico"; AppUserModelID: "AIOffice.App"; Check: WantStart
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\runtime\venv\Scripts\pythonw.exe"; Parameters: """{app}\launcher.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\logo.ico"; AppUserModelID: "AIOffice.App"; Check: WantDesktop
+Name: "{autoprograms}\{#LinkName}"; Filename: "{app}\{#LinkName}.exe"; Parameters: """{app}\launcher.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\logo.ico"; AppUserModelID: "AIOffice.App"; Check: WantStart
+Name: "{autodesktop}\{#LinkName}"; Filename: "{app}\{#LinkName}.exe"; Parameters: """{app}\launcher.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\logo.ico"; AppUserModelID: "AIOffice.App"; Check: WantDesktop
 
 [Registry]
 ; автозапуск с Windows включает сам офис (Настройки → Функции офиса); при удалении программы запись убираем
@@ -130,7 +136,11 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: 
 Filename: "powershell.exe"; Parameters: "-NoProfile -Command ""try {{ Invoke-WebRequest -UseBasicParsing -Method POST -TimeoutSec 5 http://127.0.0.1:8765/api/shutdown | Out-Null }} catch {{}}; Start-Sleep 3; Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -and $_.CommandLine.Contains('{app}') }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}"""; Flags: runhidden waituntilterminated; RunOnceId: "StopOffice"
 
 [UninstallDelete]
-Type: files; Name: "{app}\{#AppName}.lnk"
+Type: files; Name: "{app}\{#LinkName}.lnk"
+Type: files; Name: "{autoprograms}\{#LinkName}.lnk"
+Type: files; Name: "{autodesktop}\{#LinkName}.lnk"
+Type: files; Name: "{app}\*.aio_old"
+Type: files; Name: "{app}\*.aio_new"
 Type: filesandordirs; Name: "{app}\runtime"
 Type: filesandordirs; Name: "{app}\__pycache__"
 
@@ -179,6 +189,21 @@ begin
   Exec(ExpandConstant('{cmd}'), '/c set "UV_PYTHON_INSTALL_DIR=' + ExpandConstant('{app}\runtime\python') +
        '" && set "UV_CACHE_DIR=' + ExpandConstant('{app}\runtime\cache') + '" && "' + ExpandConstant('{app}\runtime\uv\uv.exe') + '" ' + Params +
        ' --no-config > nul 2>> "' + ExpandConstant('{app}\runtime\setup.log') + '"', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+{ Чем открывать офис: AI-Office.exe, если она запускается (Python внутри неё ответил), иначе обычный pythonw. }
+var ExeState: Integer;     { 0 — не проверяли, 1 — работает, 2 — нет }
+function StartExe(): String;
+var Code: Integer;
+begin
+  if ExeState = 0 then
+  begin
+    ExeState := 2;
+    if Exec(ExpandConstant('{app}\{#LinkName}.exe'), '-c "import sys; sys.exit(7)"', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 7) then
+      ExeState := 1;
+  end;
+  if ExeState = 1 then Result := ExpandConstant('{app}\{#LinkName}.exe')
+  else Result := ExpandConstant('{app}\runtime\venv\Scripts\pythonw.exe');
 end;
 
 function RealPython(): String;
@@ -325,7 +350,7 @@ begin
   else if Stage = 3 then
   begin
     if VenvWorks() then
-      ShellExec('', ExpandConstant('{app}\runtime\venv\Scripts\pythonw.exe'), '"' + ExpandConstant('{app}\launcher.pyw') + '"',
+      ShellExec('', StartExe(), '"' + ExpandConstant('{app}\launcher.pyw') + '"',
                 ExpandConstant('{app}'), SW_SHOW, ewNoWait, Code);
     WizardForm.NextButton.OnClick(WizardForm.NextButton);
   end;
@@ -490,7 +515,7 @@ begin
   try
     Sh := CreateOleObject('WScript.Shell');
     Lnk := Sh.CreateShortcut(LnkPath);
-    Lnk.TargetPath := ExpandConstant('{app}\runtime\venv\Scripts\pythonw.exe');
+    Lnk.TargetPath := StartExe();
     Lnk.Arguments := '"' + ExpandConstant('{app}\launcher.pyw') + '"';
     Lnk.WorkingDirectory := ExpandConstant('{app}');
     Lnk.IconLocation := ExpandConstant('{app}\logo.ico');
@@ -500,7 +525,7 @@ begin
 end;
 
 procedure SetupRuntime();
-var N, Code: Integer; Py: String;
+var N, Code: Integer; Py: String; Cfg: TArrayOfString;
 begin
   SetRow(0, 2); SetRow(1, 1);
   DeleteFile(ExpandConstant('{app}\runtime\setup.log'));
@@ -527,8 +552,15 @@ begin
   end;
   { подстраховка pyvenv.cfg — путь к настоящей папке Python (а не к папке-ссылке cpython-3.11-…) }
   if VenvWorks() and (Py <> '') then
-    SaveStringToFile(ExpandConstant('{app}\runtime\venv\pyvenv.cfg'), 'home = ' + ExtractFileDir(Py) + #13#10 +
-      'implementation = CPython' + #13#10 + 'version_info = 3.11' + #13#10 + 'include-system-site-packages = false' + #13#10, False);
+  begin
+    { именно UTF-8: так его читает Python. В кодировке Windows офис не ставился, если имя пользователя написано по-русски }
+    SetArrayLength(Cfg, 4);
+    Cfg[0] := 'home = ' + ExtractFileDir(Py);
+    Cfg[1] := 'implementation = CPython';
+    Cfg[2] := 'version_info = 3.11';
+    Cfg[3] := 'include-system-site-packages = false';
+    SaveStringsToUTF8FileWithoutBOM(ExpandConstant('{app}\runtime\venv\pyvenv.cfg'), Cfg, False);
+  end;
   if VenvWorks() then SetRow(1, 2) else SetRow(1, 3);
   { 3) окно программы. Связь оборвалась — пробуем ещё раз }
   SetRow(2, 1);
@@ -542,9 +574,10 @@ begin
   { 4) ярлыки — гарантированно, уже на рабочий Python }
   if VenvWorks() then
   begin
-    MakeLnk(ExpandConstant('{app}\{#AppName}.lnk'));       { ярлык запуска прямо в папке программы — всегда }
-    if WantStart() then MakeLnk(ExpandConstant('{autoprograms}\{#AppName}.lnk'));
-    if WantDesktop() then MakeLnk(ExpandConstant('{autodesktop}\{#AppName}.lnk'));
+    { в папке программы запускается сама AI-Office.exe; ярлык рядом нужен, только если её запретил антивирус }
+    if StartExe() <> ExpandConstant('{app}\{#LinkName}.exe') then MakeLnk(ExpandConstant('{app}\{#LinkName}.lnk'));
+    if WantStart() then MakeLnk(ExpandConstant('{autoprograms}\{#LinkName}.lnk'));
+    if WantDesktop() then MakeLnk(ExpandConstant('{autodesktop}\{#LinkName}.lnk'));
   end;
   if not VenvWorks() then
     SuppressibleMsgBox(FmtMessage(Msg('PyFail'), [ExpandConstant('{app}\runtime\setup.log')]), mbError, MB_OK, IDOK);
@@ -637,7 +670,7 @@ end;
 procedure HideClutter;
 var rc: Integer;
 begin
-  { В папке программы человеку видны только ярлык, значок, settings.txt и ПРОЧТИ.txt — остальное прячем }
+  { В папке программы человеку видны только AI-Office.exe, значок, settings.txt и ПРОЧТИ.txt — остальное прячем }
   Exec(ExpandConstant('{cmd}'),
     '/c attrib +h +s "{app}\*.py" "{app}\*.pyc" "{app}\*.pyd" "{app}\*.pyw" "{app}\*.pyi" "{app}\*.html" '
     + '"{app}\*.mjs" "{app}\*.bmp" "{app}\*.ico" "{app}\*.png" "{app}\*.json" "{app}\*.bat" '

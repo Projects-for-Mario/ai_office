@@ -18,7 +18,8 @@ def get(path: str):
     rq = urllib.request.Request(API + path, headers={"Authorization": "Bearer " + os.environ["CLOUDFLARE_API_TOKEN"].strip()})
     try:
         with urllib.request.urlopen(rq, timeout=30) as r:
-            return json.loads(r.read())["result"], ""
+            d = json.loads(r.read())
+            return d.get("result", d), ""                  # файл из хранилища приходит как есть, без обёртки "result"
     except urllib.error.HTTPError as e:
         try:
             return None, "; ".join(x.get("message", "") for x in json.loads(e.read())["errors"])[:120]
@@ -48,6 +49,7 @@ def main():
                              ("аккаунты ключа", "/accounts", lambda r: ", ".join(x.get("name", "") for x in r)),
                              ("участники", f"/accounts/{ACC}/members", lambda r: ", ".join((x.get("user") or {}).get("email", "") for x in r)),
                              ("файлы обновлений", f"/accounts/{ACC}/storage/kv/namespaces/{KV}/keys", lambda r: ", ".join(x["name"] for x in r)),
+                             ("обновление", f"/accounts/{ACC}/storage/kv/namespaces/{KV}/values/latest.json", lambda r: f"версия {r['version']} от {r.get('date', '')}"),
                              ("серверы", f"/accounts/{ACC}/workers/scripts", lambda r: ", ".join(x["id"] for x in r)),
                              ("адрес", f"/accounts/{ACC}/workers/subdomain", lambda r: r.get("subdomain", ""))):
         r, err = get(path)

@@ -265,7 +265,7 @@ def media_ok(t: str) -> bool:
 WS_OPS = {"action", "ideas_gen", "idea_add", "idea_set", "pub_text", "pub_text_set", "pub_text_gen", "pub_titles", "pub_title_set", "cover_upload", "cover_gen",
           "cover_reset", "hero_set", "hero_sketch", "hero_approve", "hero_redraw", "hero_look_del", "idea_style", "idea_format", "hero_off", "hero_upload", "hero_pin", "voice_test", "voice_state",
           "watch_add", "watch_del", "new_item", "more", "more_plan", "more_act", "banners", "banners_set", "banner_del", "banner_item", "design", "create", "update", "style_presets",
-          "watch_last", "payout", "cuts", "ex_drop"}
+          "watch_last", "watch_air", "payout", "cuts", "ex_drop"}
 ACTS = {"first", "first_off", "pause", "resume", "new", "approve", "redo", "back", "restart", "retry", "skip", "pub_time", "publish_now", "ahead_now", "start", "stop",
         "delete", "ai", "brief", "format"}
 SLOW = {"pub_text_gen", "pub_titles", "cover_gen", "watch_add", "watch_last"}             # до пары минут — туннель столько не ждёт, доделываем в фоне
@@ -431,6 +431,8 @@ def view_shop(ws: str) -> dict:
     import repost
     import sklad
     keep["banners"] = adbanner.view(w)
+    import streams
+    keep["watch"] = streams.view(w)
     keep.update(ideas_mode=w.get("ideas_mode") or "auto", style_preset=W.style_preset_of(w)["id"],
                 stages=w["stages"], cartoon=W._is_cartoon(w))
     return {"shop": _shop(w, W.items(ws)), "ws": keep, "items": _items(w), "more": repost.brief(ws), "ideas": W.ideas(ws)[-80:],

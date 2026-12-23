@@ -3,7 +3,9 @@
 import json
 import os
 import re
+import shutil
 import subprocess
+import threading
 import time
 
 import studio_ws as W
@@ -13,6 +15,9 @@ TW = re.compile(r"(?:https?://)?(?:www\.|m\.|go\.)?twitch\.tv/(?!videos\b|direct
 VOD = re.compile(r"(?:https?://)?(?:www\.|m\.)?twitch\.tv/(?:videos|\w+/v(?:ideo)?)/(\d+)", re.I)
 YT = re.compile(r"(?:https?://)?(?:www\.|m\.)?youtube\.com/(@[\w.\-]+|(?:channel|c|user)/[\w.\-]+)(/streams)?", re.I)
 TICK: dict[str, float] = {}
+AIR: dict[tuple, dict] = {}                    # (цех, канал) → {"p": процесс, "dir": папка, "next": когда снова проверить эфир}
+TOKEN = f"{os.getpid()}-{int(time.time())}"      # пульс этого запуска офиса
+AIR_RX = re.compile(r"эфир|ефір|онлайн|прям\w+ трансл|\blive\b|пока (?:он |она )?(?:стрим|идёт)|поки (?:він |вона )?(?:стрим|йде)|во время (?:стрим|трансл)|під час (?:стрим|трансл)", re.I)
 
 
 def norm(url: str) -> dict:
@@ -118,7 +123,7 @@ def last(wid: str, url: str) -> str:
     v = next((x for x in vids if not x.get("live")), None)
     if not v:
         return "Законченных записей у канала пока нет"
-    if any(v["url"] in str(it.get("brief") or "") for it in W.items(wid)):
+    if any(v["url"] in str(it.get("brief") or "") and not it.get("air") for it in W.items(wid)):
         return "Последняя запись уже взята в работу"
     W.action(wid, "", "new", brief(v, n["kind"] == "twitch"))
     for c in w["watch"]:                                 # фон не должен взять ту же запись второй раз
@@ -154,16 +159,148 @@ def check(wid: str, watch: list[dict]):
             W.log(f"цех {wid}: канал {ch.get('url')}: {str(e)[:100]}")
             _mark(wid, ch["url"], err=str(e)[:140])
             continue
+        import cuts
+        on = air_state(wid, ch["url"])
+        if on.get("live"):                               # YouTube показывает идущий эфир среди обычных видео
+            for v in vids:
+                v["live"] = v.get("live") or cuts.link(v["url"]).get("key", "?") == cuts.link(on.get("url") or "").get("key")
         soon = soon or any(v.get("live") for v in vids)
         done = [v for v in vids if not v.get("live")]
         new = [] if ch.get("first") else [v for v in done if v["id"] not in seen]      # канал добавили до проверки — старые записи не догоняем
         with W.LOCK:
-            for v in reversed(new[:2]):                  # не больше двух записей за раз
+            cut = {(i.get("src") or {}).get("key") for i in W.items(wid) if i.get("air")}      # уже нарезан прямо во время эфира — второй раз не режем
+            for v in reversed([v for v in new if cuts.link(v["url"]).get("key") not in cut][:2]):      # не больше двух записей за раз
                 W.action(wid, "", "new", brief(v, tw))
                 W.log(f"цех {wid}: {'закончилась трансляция' if tw else 'новый выпуск'} «{(v.get('title') or '')[:60]}» → в нарезки")
             _mark(wid, ch["url"], seen=list(dict.fromkeys([v["id"] for v in done] + seen))[:200], live=any(v.get("live") for v in vids), first=False, err="")
     if soon:
         TICK[wid] = now + 40 * 60
+
+
+# ---------------------------------------------------------------- прямой эфир
+def _dir(wid: str, url: str):
+    return W.WS / "_live" / re.sub(r"\W+", "_", f"{wid}_{norm(url)['url'].split('//')[-1]}")[:90]
+
+
+def air_state(wid: str, url: str) -> dict:
+    a = AIR.get((wid, url))
+    if not a or not a.get("p") or a["p"].poll() is not None:
+        return {}
+    s = W.rj(a["dir"] / "state.json", None) or {}
+    return dict(s, live=True) if s.get("at", 0) > a["from"] else {"live": True, "wait": True, "title": a.get("title", ""), "url": a.get("url", "")}
+
+
+def air_set(wid: str, url: str, yes: bool) -> str:
+    with W.LOCK:
+        w = W.ws_get(wid)
+        c = next((x for x in (w or {}).get("watch", []) if x.get("url") == (url or "").strip()), None)
+        if not c:
+            return "Этого канала нет в списке"
+        c["air"] = bool(yes)
+        W.ws_save(w)
+    AIR.setdefault((wid, c["url"]), {})["next"] = 0
+    return "Буду резать прямо во время эфира: выйдет в эфир — начну сам" if yes else "Во время эфира не режу — нарежу, когда закончится"
+
+
+def air_stop(k: tuple):
+    p = (AIR.get(k) or {}).get("p")
+    if p and p.poll() is None:
+        W.kill_tree(p.pid)
+    AIR.pop(k, None)
+
+
+def air_take(w: dict, a: dict):
+    """Готовые куски эфира → ролики цеха"""
+    import cuts
+    for f in sorted(a["dir"].glob("moment_*.json"), key=lambda p: (len(p.stem), p.stem)):
+        m = W.rj(f, None)
+        clip = a["dir"] / str((m or {}).get("file") or "-")
+        if not m or not clip.exists():
+            f.unlink(missing_ok=True)
+            continue
+        s = cuts.link(m.get("url") or "") or {"key": "air" + re.sub(r"\W", "", str(m.get("id") or m.get("title") or ""))[:40], "url": m.get("url") or ""}
+        t = re.sub(r"[«»\r\n]+", " ", m.get("title") or "").strip()[:90]
+        with W.LOCK:
+            it = W.item_new(w["id"], f"Сделай ролик из прямого эфира{f' «{t}»' if t else ''}. Кусок уже вырезан: clip_1.mp4. Эфир:\n{s['url']}", "owner", title=f"Из эфира: {t}"[:80] if t else "Из эфира", status="paused")
+            d = W.item_dir(w["id"], it["id"])
+            shutil.move(str(clip), d / "clip_1.mp4")
+            W.wj(d / "moments.json", [{"start": m["start"], "end": m["end"], "title": ""}])
+            W.wj(d / "moments_raw.json", {"url": s["url"], "title": t, "moments": [{k: m.get(k) for k in ("peak", "start", "end", "text")}]})
+            it.update(air=True, part=1, prio=1, status="queued", src=dict(s, title=t), moment={"start": m["start"], "end": m["end"], "title": ""})
+            W.item_save(w["id"], it)
+            cuts.used(w, it["src"], it["id"], m)
+        f.unlink(missing_ok=True)
+        W.log(f"{w['name']}: вырезал кусок прямого эфира «{t[:50]}» — делаю ролик")
+
+
+def air_tick():
+    """Раз в 20 секунд: пульс работающим, забрать готовое; раз в 5 минут — не вышел ли канал в эфир"""
+    with W.LOCK:
+        want = {(w["id"], c["url"]): w for w in W.ws_list() if w.get("active", True) for c in w.get("watch") or [] if c.get("air")}
+    for k in [k for k in AIR if k not in want]:
+        air_stop(k)
+    for k, w in want.items():
+        a = AIR.setdefault(k, {})
+        a["dir"] = _dir(*k)
+        a["dir"].mkdir(parents=True, exist_ok=True)
+        (a["dir"] / "alive").write_text(TOKEN, encoding="utf-8")
+        air_take(w, a)
+    if not ready():
+        return
+    for k, w in want.items():
+        a = AIR.get(k) or {}
+        if not a.get("dir") or a.get("p") and a["p"].poll() is None or time.time() < a.get("next", 0):
+            continue
+        a["next"] = time.time() + 300
+        r = tool("onair", k[1], timeout=360)
+        for x in AIR.values():                           # пока ждали ответа сайта, пульс остальных не должен пропасть
+            if x.get("dir") and x["dir"].exists():
+                (x["dir"] / "alive").write_text(TOKEN, encoding="utf-8")
+        old = W.rj(a["dir"] / "state.json", None) or {}
+        if not r.get("live") or old.get("url") == r.get("url") and old.get("full"):       # с этого эфира уже взято сколько просили
+            continue
+        (a["dir"] / "alive").write_text(TOKEN, encoding="utf-8")
+        with open(a["dir"] / "live.log", "w", encoding="utf-8") as fh:
+            a.update(title=r.get("title") or "", url=r.get("url") or "", **{"from": int(time.time())},
+                     p=subprocess.Popen([str(W.studio_py()), str(W.TOOLS / "stream.py"), "live", k[1], "--dir", str(a["dir"]), "--lang", W.lang_code(w), "--max", str(air_max(w)),
+                                         "--alive", str(a["dir"] / "alive")], stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=W.NOWIN, env=dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")))
+        W.log(f"{w['name']}: {k[1]} в эфире — слушаю и режу по ходу")
+
+
+def air_max(w: dict) -> int:
+    import cuts
+    return cuts._n((w.get("cuts") or {}).get("n")) or 5
+
+
+def air_loop():
+    while True:
+        try:
+            air_tick()
+        except Exception as e:
+            W.log(f"прямой эфир: {str(e)[:150]}")
+        time.sleep(20)
+
+
+def start():
+    threading.Thread(target=air_loop, daemon=True).start()
+
+
+def view(w: dict) -> list[dict]:
+    """Каналы цеха для страницы: у идущего эфира — сколько уже прослушано и вырезано"""
+    out = []
+    for c in w.get("watch") or []:
+        s = air_state(w["id"], c.get("url", "")) if c.get("air") else {}
+        out.append(dict(c, on={"title": s.get("title", ""), "min": int(s.get("heard", 0) / 60), "made": s.get("made", 0), "err": s.get("err", "")}) if s else c)
+    return out
+
+
+AIR_DOC = """
+# Кусок прямого эфира уже вырезан: clip_1.mp4
+Ничего не скачивай и ничего не ищи: find, get и yt-dlp не запускай. Что говорят и когда — moments_raw.json (время от начала эфира; clip_1.mp4 начинается со start из moments.json).
+Из него нужен ОДИН законченный ролик 15–60 секунд: реши, где начать (за 2–4 секунды до события) и где закончить (на реакции), остальное отрежь. Сделай только шаги СВОЕГО этапа.
+{do}
+Если в куске правда ничего интересного (просто шум, музыка, пауза, реклама) — ролик не делай: запиши одну строку с причиной в skip.txt и остановись. Офис уберёт карточку сам.
+"""
 
 
 # ---------------------------------------------------------------- указания сотрудникам
@@ -176,6 +313,10 @@ def is_stream(w: dict, brief_: str = "") -> bool:
 def prompt(w: dict, it: dict, si: int) -> str:
     """Как резать стрим: иначе ИИ пытается скачать 8 часов видео и упирается в лимит времени"""
     s = w["stages"][si]
+    if it.get("air") and s.get("type", "ai") == "ai":
+        T = f'"{W.studio_py()}" "{W.TOOLS / "stream.py"}"'
+        return AIR_DOC.format(do=f"Монтаж: {T} look clip_1.mp4 → открой look_clip_1.jpg, выбери рамку вебки A, B или C (нет вебки — none); {T} vert clip_1.mp4 --cam A --cut 12.5-48 --subs auto --lang {W.lang_code(w)} --out final.mp4 --cover cover.jpg; "
+                                 "остальные ключи — vert --help. Открой check_final.jpg и проверь.")
     if s.get("type", "ai") != "ai" or not is_stream(w, it.get("brief") or "") or not (W.TOOLS / "stream.py").exists() or W.stage_kind(s) in ("idea", "script", "voice", "art"):
         return ""
     P = f'"{W.studio_py()}" "{W.TOOLS / "stream.py"}"'

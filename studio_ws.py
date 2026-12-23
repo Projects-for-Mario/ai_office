@@ -1143,7 +1143,7 @@ def ws_create(data: dict) -> dict:
     w = ws_get(wid)
     if data.get("bible"):
         (ws_dir(wid) / "bible.md").write_text(str(data["bible"])[:20000], encoding="utf-8")
-    ws_update(wid, {k: data[k] for k in ("ideas_mode", "hero", "style_preset", "ai", "banners", "auto_wide", "duration_wide", "payout", "cuts", "tools", "sources", "ex", "look") if data.get(k) is not None})
+    ws_update(wid, {k: data[k] for k in ("ideas_mode", "hero", "style_preset", "ai", "banners", "auto_wide", "duration_wide", "payout", "cuts", "tools", "sources", "live", "ex", "look") if data.get(k) is not None})
     if (data.get("hero") or {}).get("img"):              # картинка героя от владельца — образец для эскиза
         hero_upload(wid, data["hero"]["img"])
     w = ws_get(wid)
@@ -1287,6 +1287,9 @@ def ws_update(wid: str, patch: dict) -> str:
     if isinstance(patch.get("sources"), list):        # каналы, названные в описании: следим сразу, проверка — в фоне
         import streams
         streams.put(w, patch["sources"])
+    if isinstance(patch.get("live"), bool):           # резать прямо во время эфира
+        for c in w.get("watch") or []:
+            c["air"] = patch["live"]
     ws_save(w)
     if patch.get("ex"):                               # образец владельца: кадры и разбор остаются в цехе
         import examples
@@ -2608,6 +2611,12 @@ def finish_stage(w: dict, it: dict, res: dict):
     si = it["stage"]
     s = w["stages"][si]
     d = item_dir(w["id"], it["id"])
+    if res.get("ok") and it.get("air") and (d / "skip.txt").exists() and not finals(w["id"], it["id"]):      # в куске эфира не оказалось ничего интересного
+        log(f"{w['name']}: кусок эфира пропущен — {(d / 'skip.txt').read_text(encoding='utf-8', errors='replace').strip()[:120]}")
+        it.update(status="paused", pid=0)
+        item_save(w["id"], it)
+        _action(w["id"], it["id"], "delete", "", "office", None, None, False)
+        return
     res = check_stage_result(w, it, res)
     text = (res.get("text") or "").strip()
     m = re.search(r"УРОК:\s*(.+)$", text, re.M)
@@ -3655,6 +3664,8 @@ def loop():
         migrate_styles()
     except Exception as e:
         log(f"стили цехов: {e}")
+    import streams
+    streams.start()
     while True:
         try:
             with LOCK:
@@ -4011,6 +4022,7 @@ _TASK_DOC = """"publish.must" — строка, которая по словам
  закончилась трансляция или вышел выпуск — цех сразу берёт запись в работу. Назван источник — "inputs.watch" и "inputs.links" true. Каналов не называл — [].
 "payout" — если владелец прислал задание с оплатой за просмотры: {"days": за сколько дней после публикации считают (нет срока — 0), "tiers":[{"views":50000,"pay":"1 800 UC"}, …] все пороги,
  "to":"кому писать за выплатой, @ник","send":["что прислать", …]}. Офис сам следит за просмотрами и напомнит забрать выплату, ЭТАП ДЛЯ ЭТОГО НЕ НУЖЕН. Нет оплаты — null.
+"live" — true, ТОЛЬКО если владелец просит делать нарезки прямо во время эфира, не дожидаясь конца; false — просит перестать; не говорил об этом — null. Офис сам следит за эфиром Twitch и YouTube, ЭТАП ДЛЯ ЭТОГО НЕ НУЖЕН.
 "cuts" — ТОЛЬКО если владелец просит несколько роликов с одной записи (стрима, выпуска) или список нарезанных стримов с возможностью сделать из них ещё: {"n": сколько роликов с одной записи, не назвал — 0}.
  Офис сам разложит ролики по отдельным карточкам, покажет вверху цеха список записей и кнопку «Ещё ролики», ЭТАП ДЛЯ ЭТОГО НЕ НУЖЕН. Просит убрать — {"off": true}. Не просил — null.
 "tools" — id инструментов склада, без которых этот цех не сможет работать (в том числе из списка «поставлю сам»); только нужные, обычно 2–6.
@@ -4050,6 +4062,8 @@ def _strict(text: str, data: dict, cur: dict | None = None) -> dict:
     data["payout"] = payouts.clean(data.get("payout")) if re.search(r"\d", text) else {}
     if cur is not None and not data["payout"]:
         data.pop("payout")                                                     # не просили — условия выплат остаются как были
+    if not isinstance(data.get("live"), bool) or not streams.AIR_RX.search(text):
+        data.pop("live", None)
     data["cuts"] = cuts.said(text, data.get("cuts"))
     if not data["cuts"]:
         data.pop("cuts")
@@ -4208,7 +4222,7 @@ def _design(jid: str, text: str, base: str, ex: str = ""):
 Перед ответом перечитай описание и проверь: всё ли из него есть в цехе и нет ли в цехе того, о чём владелец не говорил. Лишнее убери.
 Ответь ТОЛЬКО JSON: {{"name","emoji","goal","style","format","duration","duration_wide","lang","auto_per_day","auto_wide","inputs","ideas_mode","hero","stages":[…],
 "style_preset","bible","banners":[…],"missing":[{{"name","why"}}],"publish":{{"tiktok":bool,"youtube":bool,"instagram":bool,"only":{{}},"times":["HH:MM"],"window":{{"from","to"}},"hashtags","must"}},
-"sources":[…],"payout":{{…}}|null,"cuts":{{"n"}}|null,"tools":["id"],
+"sources":[…],"payout":{{…}}|null,"cuts":{{"n"}}|null,"live":bool|null,"tools":["id"],
 "does":["что цех будет делать — короткими строками, словами владельца"],"skips":["чего в цехе нет, потому что об этом не просили, или что осталось уточнить — до 4 строк"]}}"""
     try:
         out = O["_claude"](prompt, ["WebSearch"] + (["Read"] if examples.frames(ex) else []), BASE, 600, light=False)
@@ -4254,6 +4268,7 @@ def tool_add_github(url: str, note: str = "") -> str:
 # ======================================================================= сводка для страниц
 
 def summary() -> dict:
+    import streams
     import cuts
     import payouts
     import sklad
@@ -4272,7 +4287,7 @@ def summary() -> dict:
             "working": len(cur), "per_stage": per_stage},
             working=[{"id": i["id"], "stage": i["stage"], "title": i.get("title", "")} for i in cur],
             bible_size=len(bible(w["id"])), style_now=style_preset_of(w)["id"] if _is_cartoon(w) else "",
-            chan=O["chan_of"](w), lack=sklad.lack(w, tools), pay=payouts.view(w), cut=cuts.view(w)))
+            chan=O["chan_of"](w), lack=sklad.lack(w, tools), pay=payouts.view(w), cut=cuts.view(w), watch=streams.view(w)))
     agents = []
     for a in _agents():
         agents.append({"id": a["id"], "name": a["name"], "type": a.get("type"), "instagram": a.get("instagram", "")})

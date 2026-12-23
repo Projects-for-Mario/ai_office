@@ -466,6 +466,15 @@ def _srv_post(path: str, body: dict, timeout=60, raw=False):
     return data if raw else json.loads(data.decode("utf-8"))
 
 
+SRV_MOVED = "Сервер лицензий переехал в другой аккаунт Cloudflare: он и обновления выпускаются через GitHub, отсюда запускать нельзя"
+
+
+def srv_moved(conf: dict) -> bool:
+    """Сервер разворачивали с этого ПК, а офис уже работает с другим адресом: выкладка отсюда затёрла бы переадресацию на старом."""
+    new = _lic().server()
+    return bool(new and conf.get("url") and conf["url"].rstrip("/") != new)
+
+
 def publish(notes: str = "") -> str:
     """Новая версия всем: через сервер лицензий (Cloudflare) — получают только действующие ключи."""
     try:
@@ -473,6 +482,8 @@ def publish(notes: str = "") -> str:
     except Exception:
         LD = None
     c = LD.conf() if LD else {}
+    if srv_moved(c):
+        return SRV_MOVED
     if not c.get("url") or not c.get("kv"):
         return "Сначала разверни сервер лицензий (раздел «Регистрация через почту и Google» ниже) — через него идут обновления"
     msg = dist_build(notes)
@@ -504,7 +515,7 @@ def add_news(text: str) -> str:
     try:
         import license_deploy as LD
         c = LD.conf()
-        req = urllib.request.Request(f"{c['url']}/api/news/add?key={c['setup_key']}", method="POST",
+        req = urllib.request.Request(f"{_lic().server() or c['url']}/api/news/add?key={c['setup_key']}", method="POST",
                                      data=json.dumps({"text": text.strip()[:3000]}).encode(), headers={"content-type": "application/json", "User-Agent": "ai-office"})
         urllib.request.urlopen(req, timeout=30).read()
         return "📰 Новость отправлена всем"

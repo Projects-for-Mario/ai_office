@@ -68,6 +68,7 @@ video.big{width:100%;max-height:66vh;background:#000;border-radius:18px;display:
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:12px}
 .vid{border:0;padding:0;text-align:left;background:none;min-width:0}.vid .pic{aspect-ratio:9/16;border-radius:16px;background:var(--panel2) center/cover;position:relative;display:grid;place-items:center;font-size:40px;overflow:hidden}
 .vid .pl{position:absolute;right:8px;bottom:8px;width:38px;height:38px;border-radius:50%;background:rgba(0,0,0,.6);color:#fff;display:grid;place-items:center;font-size:15px;padding-left:3px}
+.stp{display:inline-flex;align-items:center;border-radius:14px;overflow:hidden;background:var(--panel2);flex:none}.stp button{border:0;background:none;color:var(--txt);width:46px;height:44px;font:inherit;font-size:22px}.stp button:disabled{opacity:.3}.stp b{min-width:30px;text-align:center}
 .strip{display:flex;gap:12px;overflow-x:auto;margin:0 -14px;padding:0 14px;scrollbar-width:none}.strip .vid{width:128px;flex:none}
 .sw{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line);width:100%;border-width:1px 0 0;background:none;text-align:left;min-height:52px}.sw:first-child{border-top:0}
 .sw i{margin-left:auto;width:50px;height:30px;border-radius:16px;background:var(--line);position:relative;flex:none;transition:.15s}.sw i:after{content:"";position:absolute;width:24px;height:24px;border-radius:50%;background:#fff;top:3px;left:3px;transition:.15s}.sw.on i{background:var(--ok)}.sw.on i:after{left:23px}
@@ -256,6 +257,34 @@ function clipOpen(k) {
     ${x.queue ? `<label class="f">Подпись</label><textarea id="ccap" style="min-height:120px">${esc(x.caption)}</textarea><div class="two" style="margin-top:10px"><button class="btn" onclick="chDo('caption',$('#ccap').value)">Сохранить подпись</button><button class="btn p" onclick="ask('Опубликовать сейчас?','Канал выложит этот ролик в Instagram в ближайшую минуту.','Опубликовать',()=>chDo('publish'))">Опубликовать</button></div>` : x.caption ? `<p class="m" style="white-space:pre-wrap">${esc(x.caption)}</p>` : ""}<button class="btn w" style="margin-top:10px" onclick="shut()">Закрыть</button>`);
 }
 async function chDo(action, text) { const x = CLIPS.on, a = x ? x.a : CUR.a; const r = await api("channel_do", { a, action, name: x ? x.name : "", text: text || "" }); if (!r) return; shut(); toast(r.msg); draw(false); }
+// ---------- нарезки канала: очередь, количество, приоритет, отмена
+const CQ_ST = { new: "⏳ в очереди", download: "⬇ скачиваю видео", transcribe: "📝 читаю, что говорят", pick: "🧠 выбираю моменты", cut: "✂ режу", ready: "✅ готово", failed: "⚠️ ошибка", cancelled: "✖ отменено" };
+const cqAct = c => !["ready", "failed", "cancelled"].includes(c.status), cqDay = s => s ? `${s.slice(8, 10)}.${s.slice(5, 7)} ${s.slice(11, 16)}` : "", cqPic = f => `/ma?a=${encodeURIComponent(CUR.a)}&f=${f}&th=1&t=${MT}&v=1`;
+let CQ = {}, CQN = {};
+const cqStep = (c, n, op) => `<span class="stp"><button aria-label="Меньше" ${n <= 1 ? "disabled" : ""} onclick="${op}(${c.id},${n - 1})">−</button><b>${n}</b><button aria-label="Больше" ${n >= 30 ? "disabled" : ""} onclick="${op}(${c.id},${n + 1})">+</button></span>`;
+const cqDrop = c => `<button class="btn" onclick="ask('Убрать видео?','${c.wait ? "Клипы, которые ещё ждут выхода, в TikTok не пойдут. Те, что уже там, останутся." : "Видео исчезнет из списка."}','Убрать',()=>cq('drop',${c.id}),'bad')">🗑 Убрать</button>`;
+const cqTop = c => `<button class="btn ${c.top ? "p" : ""}" onclick="cq('${c.top ? "first_off" : "first"}',${c.id})">${c.top ? "⚡ Первым — отменить" : "⚡ Первым"}</button>`;
+function cqCard(c) {
+  const w = c.clips.filter(k => k.wait), n = CQN[c.id] || 5, a = cqAct(c);
+  return `<div class="card"><div class="row top"><img src="${cqPic("src:" + c.id)}" alt="" onerror="this.remove()" style="width:104px;height:59px;border-radius:10px;object-fit:cover;flex:none"><div class="g1">${c.name ? `<div class="t cl" data-raw>${esc(c.name)}</div>` : '<div class="t">Видео YouTube</div>'}
+      <div class="m"><span>${c.status === "cut" && c.note ? "✂ " + esc(c.note) : CQ_ST[c.status] || esc(c.status)}</span>${c.pos ? ` · <span>№ ${c.pos}</span>` : ""}${c.note && ["new", "failed"].includes(c.status) ? ` · <span>${esc(c.note)}</span>` : ""}${w.length ? ` · <span>ждут выхода: ${w.length}</span>` : ""}</div></div></div>
+    ${w.length ? `<div class="strip" style="margin-top:12px">${w.map(k => `<button class="vid" onclick="cqClip(${c.id},${k.id})"><div class="pic" style="background-image:url('${esc(cqPic("camp:" + k.id))}')"><span class="pl">▶</span></div><div class="t cl" style="font-size:14px;margin-top:6px" data-raw>${esc(k.title)}</div><div class="m" style="font-size:13px"><span>${k.top ? "⚡" : "⏳"} ${k.eta ? "выйдет " + cqDay(k.eta) : k.pos + "-й на выход"}</span></div></button>`).join("")}</div>` : ""}
+    ${a ? `<div class="row" style="margin-top:12px"><div class="g1">${c.more ? "Ещё клипов" : "Клипов"}</div>${cqStep(c, c.count, "cqCount")}</div><div class="two" style="margin-top:10px">${cqTop(c)}<button class="btn bad" onclick="ask('Отменить нарезку?','Готовые клипы останутся, остальное делать не буду.','Отменить нарезку',()=>cq('cancel',${c.id}),'bad')">✖ Отменить</button></div>`
+      : c.status !== "ready" ? `<div class="two" style="margin-top:12px"><button class="btn p" onclick="cq('back',${c.id})">↻ ${c.status === "failed" ? "Ещё раз" : "Вернуть"}</button>${cqDrop(c)}</div>`
+      : `<div class="row" style="margin-top:12px"><div class="g1">Сделать ещё</div>${cqStep(c, n, "cqMore")}<button class="btn" onclick="cq('more',${c.id},${n})">➕</button></div><div class="two" style="margin-top:10px">${w.length ? cqTop(c) : "<span></span>"}${cqDrop(c)}</div>`}</div>`;
+}
+function cqBox(d) {
+  const I = (d.cuts && d.cuts.items || []).filter(c => cqAct(c) || c.wait || !c.clips.length); CQ = {}; I.forEach(c => CQ[c.id] = c);
+  return I.length ? `<h2>Нарезки · ${I.length}</h2>${I.map(cqCard).join("")}` : "";
+}
+async function cq(op, id, n) { shut(); const r = await api("cuts_do", { op, id, n }); if (!r) return; if (op !== "count") toast(r.msg); LAST = ""; draw(false); }
+function cqCount(id, n) { CQ[id].count = n; cq("count", id, n); }
+function cqMore(id, n) { CQN[id] = n; LAST = ""; draw(false); }
+function cqClip(cid, id) {
+  const k = CQ[cid].clips.find(x => x.id === id); if (!k) return;
+  sheet(`<video class="big" controls playsinline preload="metadata" src="/ma?a=${encodeURIComponent(CUR.a)}&f=camp:${id}&t=${MT}"></video><div class="t" style="margin:10px 0" data-raw>${esc(k.title)}</div>
+    <div class="two"><button class="btn ${k.top ? "" : "p"}" onclick="cq('${k.top ? "clip_first_off" : "clip_first"}',${id})">${k.top ? "Вернуть в очередь" : "⚡ Выпустить первым"}</button><button class="btn bad" onclick="ask('Убрать клип?','В TikTok он не пойдёт, файл удалю.','Убрать',()=>cq('clip_del',${id}),'bad')">✕ Убрать клип</button></div><button class="btn w" style="margin-top:10px" onclick="shut()">Закрыть</button>`);
+}
 // ---------- офис на ПК: версия, обновление, перезапуск
 let OFC = null, OFW = null, OFT;                 // OFW — ждём, пока офис поднимется заново
 function offDraw() {
@@ -280,6 +309,7 @@ const PAGE = {
     const s = d.shop; $("#ti").textContent = s.name;
     put(`<div class="card"><div class="row"><div style="font-size:34px">📸</div><div class="g1"><div class="t">${esc(s.name)}</div><div class="m">${s.on ? "🟢 работает" : "⚪ остановлен"}${s.handle ? " · @" + esc(s.handle) : ""}</div></div></div>${stat(s.chan)}
       <button class="btn w ${s.on ? "" : "p"}" style="margin-top:12px" onclick="CLIPS.on=null;${s.on ? "ask('Остановить канал?','Он перестанет готовить и публиковать ролики, пока не включишь снова.','Остановить',()=>chDo('stop'))" : "chDo('start')"}">${s.on ? "⏹ Остановить" : "▶ Запустить"}</button></div>
+      ${cqBox(d)}
       ${[["Ждут публикации", d.items.filter(x => x.queue)], ["Остальные", d.items.filter(x => !x.queue)]].map(([n, l]) => l.length ? `<h2>${n} · ${l.length}</h2><div class="grid">${l.map(clip).join("")}</div>` : "").join("") || '<div class="empty">Готовых роликов пока нет</div>'}`, f);
   },
   home(f) {

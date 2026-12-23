@@ -513,6 +513,9 @@ def run_agent(prompt: str, tools: list[str] | None, cwd: Path, timeout: int = 12
     return last or "нет готового ИИ: подключи агента или API-ключ"
 
 
+WATCH = threading.local()            # .cb(процесс) — тот, кто ждёт ответа, может остановить ИИ (отмена нарезки): до и после ответа
+
+
 def _run_one(prompt: str, tools: list[str] | None, cwd: Path, timeout: int, edit: bool, model: str,
              eid: str, add_dirs: list[Path] | None, effort: str = "") -> str:
     eid = eid or current()
@@ -521,6 +524,9 @@ def _run_one(prompt: str, tools: list[str] | None, cwd: Path, timeout: int, edit
     cmd, parse, env_x = agent_cmd(eid, tools, cwd, edit, fit_model(eid, model) or engine_model(eid), add_dirs, effort=effort)
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                          encoding="utf-8", errors="replace", cwd=str(cwd), creationflags=NOWIN, env=dict(os.environ, **env_x))
+    seen = getattr(WATCH, "cb", None)
+    if seen:
+        seen(p)
     try:
         out, err = p.communicate(input=prompt, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -532,6 +538,8 @@ def _run_one(prompt: str, tools: list[str] | None, cwd: Path, timeout: int, edit
         nm = ENGINES.get(eid, {}).get("name", eid)
         raise RuntimeError(f"{nm} не ответил за {max(1, timeout // 60)} мин — похоже, не выполнен вход или не принят ключ. "
                            f"Нажми «Войти по ключу» и вставь ключ заново.")
+    if seen:
+        seen(p)
     ok, text, _ = parse_out(parse, out or "", err or "", p.returncode)
     if not ok:
         raise RuntimeError((text or err or "ИИ вернул ошибку").strip()[-400:])

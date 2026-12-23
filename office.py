@@ -697,7 +697,7 @@ def videos_all(a: dict, limit: int = 60) -> dict:
     with olock:
         camp = [dict(r) for r in odb.execute(
             "SELECT k.*, p.status AS tt FROM camp_clips k JOIN campaigns c ON c.id=k.campaign LEFT JOIN tiktok_posts p ON p.agent=c.agent "
-            "AND p.clip_id=-k.id WHERE c.agent=? AND k.file IS NOT NULL ORDER BY k.id DESC LIMIT 200", (a["id"],))]
+            "AND p.clip_id=-k.id WHERE c.agent=? AND k.file IS NOT NULL AND k.status<>'removed' ORDER BY k.id DESC LIMIT 200", (a["id"],))]
     for r in camp:
         f = video_path(a, r["file"])
         if f:
@@ -727,9 +727,13 @@ def prepared_file(a: dict, name: str) -> Path | None:
 
 
 def video_thumb(a: dict, name: str) -> Path | None:
+    if re.fullmatch(r"src:\d+", name):                # обложка видео, которое режем
+        return clipq.poster(int(name[4:]))
     f = prepared_file(a, name)
     if not f:
         return None
+    if name.startswith("camp:"):
+        return clipq.clip_thumb(f)
     t = READY_TABLE.get(a.get("type"))
     rows = db_query(a, f"SELECT thumb FROM {t} WHERE file LIKE ? AND thumb IS NOT NULL", (f"%{f.name}",)) if t and ":" not in name else []
     for r in rows:
@@ -2305,7 +2309,9 @@ with olock:
         except sqlite3.OperationalError:
             pass
     odb.commit()
-CAMP = {"running": None, "msg": ""}
+CAMP = {"running": None, "msg": "", "run": None}
+import clipq  # noqa: E402
+clipq.bind(globals())
 SPOILER_RE = re.compile(r"вылет|выбыва|выбыл|покида[ею]т|уходит из шоу|победител|побеждает|выигра[лв]|финал|"
                         r"забира[ею]т (?:приз|деньги)|главный приз", re.I)
 
@@ -2422,7 +2428,7 @@ def _camp_render(src: Path, segments: list[tuple[float, float]], hook: str, all_
     parts, words, shift = [], [], 0.0
     for n, (a, b) in enumerate(segments):
         part = work / f"_part{n}.mp4"
-        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{a:.2f}", "-to", f"{b:.2f}", "-i", str(src),
+        clipq.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{a:.2f}", "-to", f"{b:.2f}", "-i", str(src),
                         "-vf", "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,fps=30",
                         "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-c:a", "aac", "-ar", "48000", "-ac", "2",
                         "-b:a", "160k", str(part)], timeout=900, creationflags=nw)
@@ -2437,7 +2443,7 @@ def _camp_render(src: Path, segments: list[tuple[float, float]], hook: str, all_
     lst = work / "_parts.txt"
     lst.write_text("".join(f"file '{p.name}'\n" for p in parts), encoding="utf-8")
     joined = work / "_joined.mp4"
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", lst.name, "-c", "copy",
+    clipq.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", lst.name, "-c", "copy",
                     joined.name], cwd=str(work), timeout=600, creationflags=nw)
     if read_settings(SETTINGS).get("CAMP_SUBS", "1") != "1":   # CAMP_SUBS=0 — без наших субтитров (только крючок)
         words = []
@@ -2451,7 +2457,7 @@ def _camp_render(src: Path, segments: list[tuple[float, float]], hook: str, all_
         zoom = 0.64
     vf = ("[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=24:2,eq=brightness=-0.08[bg];"
           f"[0:v]crop=trunc(iw*{zoom:.2f}/2)*2:ih,scale=1080:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2+40,ass=_subs.ass[v]")
-    r_ = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", joined.name, "-filter_complex", vf, "-map", "[v]", "-map",
+    r_ = clipq.run(["ffmpeg", "-y", "-loglevel", "error", "-i", joined.name, "-filter_complex", vf, "-map", "[v]", "-map",
                          "0:a", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "160k",
                          "-movflags", "+faststart", str(out.resolve())], cwd=str(work), timeout=1800, creationflags=nw,
                         capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -2553,9 +2559,7 @@ def watch_check() -> int:
 
 
 def _camp_set(cid: int, status: str, note: str = ""):
-    with olock:
-        odb.execute("UPDATE campaigns SET status=?, note=? WHERE id=?", (status, note[:300], cid))
-        odb.commit()
+    clipq.set_status(cid, status, note)
     CAMP["msg"] = note
     log(f"кампания #{cid}: {note}")
 
@@ -2582,25 +2586,24 @@ def campaign_run(cid: int, bot=None):
     """Скачать → расшифровка → отбор моментов (Claude) → нарезка без логотипа → в очередь TikTok."""
     with olock:
         c = odb.execute("SELECT * FROM campaigns WHERE id=?", (cid,)).fetchone()
-    if not c or CAMP["running"]:
+    run_ = clipq.begin(cid) if c else None
+    if not run_:
         return
     c = dict(c)
-    a = agent_by_id(c["agent"])
-    CAMP["running"] = cid
     work = BASE / "campaigns" / str(cid)
     work.mkdir(parents=True, exist_ok=True)
     py, nw = _ytdlp_py(), 0x08000000 if IS_WIN else 0
     lock = work / "run.lock"     # один запуск на кампанию, даже если офис на секунду запущен дважды (обновление)
     try:
         if lock.exists() and time.time() - lock.stat().st_mtime < 150:
-            CAMP["running"] = None
+            CAMP.update(running=None, run=None)
             CAMP.setdefault("tried", set()).discard(cid)     # попробуем снова, когда старый запуск точно закончится
             return
         lock.write_text(str(os.getpid()))
     except OSError:
         pass
     def _touch():
-        while CAMP["running"] == cid:
+        while clipq.current(run_):
             try:
                 lock.touch()
             except OSError:
@@ -2611,13 +2614,13 @@ def campaign_run(cid: int, bot=None):
         # 1. сведения о видео + субтитры YouTube (быстро), потом само видео
         _camp_set(cid, "download", "скачиваю исходное видео с YouTube…")
         info = {}
-        r = subprocess.run([str(py), "-m", "yt_dlp", "-J", "--skip-download", c["url"]], capture_output=True, text=True,
+        r = clipq.run([str(py), "-m", "yt_dlp", "-J", "--skip-download", c["url"]], capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=300, creationflags=nw)
         ck = []
         if r.returncode != 0 and _needs_login(r.stderr):      # YouTube просит войти — берём вход из профиля канала
             ck = yt_cookie_args()
             if ck:
-                r = subprocess.run([str(py), "-m", "yt_dlp", "-J", "--skip-download"] + ck + [c["url"]],
+                r = clipq.run([str(py), "-m", "yt_dlp", "-J", "--skip-download"] + ck + [c["url"]],
                                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300,
                                    creationflags=nw)
         try:
@@ -2646,7 +2649,7 @@ def campaign_run(cid: int, bot=None):
         if not src:
             if not ck:
                 ck = yt_cookie_args() if _needs_login(r.stderr) else []
-            r = subprocess.run([str(py), "-m", "yt_dlp", "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080]/b",
+            r = clipq.run([str(py), "-m", "yt_dlp", "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080]/b",
                                 "--merge-output-format", "mp4", "-o", str(work / "source.%(ext)s"), "--write-auto-subs",
                                 "--write-subs", "--sub-langs", "ru.*,ru", "--sub-format", "vtt", "--no-playlist"] + ck +
                                [c["url"]],
@@ -2661,7 +2664,7 @@ def campaign_run(cid: int, bot=None):
                                        "нажми «Попробовать снова», докачаю")
                 raise RuntimeError("видео не скачалось: " + (r.stderr or r.stdout)[-300:])
         if not dur:
-            dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+            dur = float(clipq.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
                                         str(src)], capture_output=True, text=True, creationflags=nw).stdout.strip() or 0)
         # 2. расшифровка: субтитры YouTube, а если их нет — распознаём речь сами (дольше)
         _camp_set(cid, "transcribe", "читаю, что говорят в выпуске…")
@@ -2672,7 +2675,7 @@ def campaign_run(cid: int, bot=None):
                 break
         if not segs:
             wav = work / "audio.wav"
-            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-ac", "1", "-ar", "16000", str(wav)],
+            clipq.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-ac", "1", "-ar", "16000", str(wav)],
                            timeout=1800, creationflags=nw)
             words = transcribe_words(wav)
             cur_seg = []
@@ -2690,6 +2693,7 @@ def campaign_run(cid: int, bot=None):
         transcript = "\n".join(lines)[:120000]
         _lg = (ometa(f"camp_lang:{cid}") or cap_lang(c["agent"]))
         _text_lang = f"; text пиши на {LANG_NAME[_lg]} языке, title — по-русски" if _lg in LANG_NAME else ""
+        c["count"] = clipq.count(cid)                  # владелец мог поменять число, пока видео качалось
         prompt = f"""Ты — монтажёр вирусных нарезок для TikTok (аудитория СНГ). Выпуск: «{info.get('title', c['name'])}».
 Задача кампании: {c['rules']}
 
@@ -2739,9 +2743,11 @@ text — подпись TikTok 1–2 предложения: интрига + в
             prompt = prompt.replace(f"Выбери {c['count']} самых сильных", f"Выбери {more} самых сильных") + \
                 f"\n\nВАЖНО: из этого выпуска уже сделаны клипы — эти отрезки НЕ бери и не пересекайся с ними: {spans}.\n" \
                 f"Нужны НОВЫЕ моменты. Клипов-перемонтажей в этот раз 2–3, остальные обычные."
-            res = _json_from(brain_ask(prompt, timeout=900, light=False))
+        clipq.plan(more or c["count"], bool(more))
+        if more or not pf.exists():
+            res = _json_from(clipq.ask(brain_ask, prompt, timeout=900, light=False))
         else:
-            res = json.loads(pf.read_text(encoding="utf-8")) if pf.exists() else _json_from(brain_ask(prompt, timeout=900, light=False))
+            res = json.loads(pf.read_text(encoding="utf-8"))
         picks = []
         manual = pf.exists() and not more   # моменты, выбранные вручную, уже проверены — не отсеиваем по словам
         for n_, x in enumerate(res.get("clips", []), 1):
@@ -2776,7 +2782,8 @@ text — подпись TikTok 1–2 предложения: интрига + в
         picks = [p_ for _, p_ in sorted(enumerate(picks), key=lambda t_: (first_at.get(t_[1]["series"], t_[0]) if t_[1]["series"]
                                                                           else t_[0], t_[1]["part"], t_[0]))]
         if not manual:                # Claude иногда даёт больше, чем просили, — берём только заказанное число
-            picks = picks[:max(1, more or int(c["count"] or 12))]
+            picks = picks[:max(1, clipq.want())]
+            clipq.got(len(picks))
         if not picks:
             raise RuntimeError("Claude не нашёл подходящих моментов")
         # 4. нарезка (быстро, ffmpeg): вертикально, субтитры по словам из YouTube, крючок сверху, БЕЗ знака канала
@@ -2789,22 +2796,28 @@ text — подпись TikTok 1–2 предложения: интрига + в
             out = work / f"clip_{p.get('key', i):02d}.mp4" if isinstance(p.get("key"), int) else work / f"clip_{p.get('key', i)}.mp4"
             if str(out) in have:
                 continue
+            if not manual and i > clipq.want():        # владелец убавил число, пока режем
+                break
+            run_["out"] = out
             _camp_set(cid, "cut", f"режу клип {i} из {len(picks)}…")
             ok = _camp_render(src, p["segments"], p["title"] + (f" · часть {p['part']}" if p.get("part") else ""),
                               all_words, work, out, nw)
             if not ok:
                 log(f"кампания #{cid}: клип {i} не собрался")
                 continue
+            clipq.clip_thumb(out)
             part_txt = ((f"（パート{p['part']}）" if (ometa(f"camp_lang:{cid}") or cap_lang(c["agent"])) == "ja" else f" (part {p['part']})"
                          if (ometa(f"camp_lang:{cid}") or cap_lang(c["agent"])) == "en" else f" (часть {p['part']})") if p.get("part") else "")
             cap = f"{p['text']}{part_txt}\n{c['mention']}\n{c['tags']}".strip()
-            with olock:
+            with clipq.LOCK, olock:
+                clipq.check()
                 odb.execute("INSERT INTO camp_clips(campaign,start,end,title,caption,file,status,created,series,part) "
                             "VALUES(?,?,?,?,?,?,?,?,?,?)",
                             (cid, p["segments"][0][0], p["segments"][0][0] + sum(b - a for a, b in p["segments"]), p["title"],
                              cap, str(out), "ready", dt.datetime.now().isoformat(timespec="minutes"),
                              p.get("series") or None, p.get("part") or None))
                 odb.commit()
+                run_["out"] = None
             made += 1
             used += [tuple(sg) for sg in p.get("raw", [])]
             try:
@@ -2814,28 +2827,42 @@ text — подпись TikTok 1–2 предложения: интрига + в
             a_ = agent_by_id(c["agent"])          # готовый клип сразу в TikTok, не дожидаясь остальных
             if a_ and tt_auto(a_):
                 bg(tiktok_auto_plan, a_, CHANNEL_BOTS.get(a_["id"]))
-        _camp_set(cid, "ready", f"готово клипов: {made} — встают в очередь TikTok первыми")
+        rest = 0 if manual else clipq.rest()
+        if rest:                       # прибавили клипов, когда моменты уже были выбраны, — доделаю следующим заходом
+            ometa(f"camp_more:{cid}", str(rest))
+            CAMP.setdefault("tried", set()).discard(cid)
+            _camp_set(cid, "new", f"готово клипов: {made}, делаю ещё {rest}")
+        else:
+            _camp_set(cid, "ready", f"готово клипов: {made} — встают в очередь TikTok первыми")
         if bot:
             bot.say(f"🎬 Кампания «{c['name']}»: нарезал {made} клипов, они встают в очередь TikTok первыми.")
         a_ = agent_by_id(c["agent"])
         if a_ and tt_auto(a_):
             bg(tiktok_auto_plan, a_, CHANNEL_BOTS.get(a_["id"]))
+    except clipq.Stop:
+        clipq.stopped(run_)
     except Exception as e:
         import traceback
         log("кампания: " + traceback.format_exc()[-600:].replace("\n", " | "))
-        _camp_set(cid, "failed", f"не получилось: {str(e)[:250]}")
+        if run_["more"] and clipq.current(run_):       # «ещё N» не вышло — «Попробовать снова» продолжит с тем же числом
+            ometa(f"camp_more:{cid}", str(run_["want"]))
+        try:
+            _camp_set(cid, "failed", f"не получилось: {str(e)[:250]}")
+        except clipq.Stop:             # отменили как раз в этот момент
+            clipq.stopped(run_)
     finally:
-        CAMP["running"] = None
-        lock.unlink(missing_ok=True)
+        clipq.end(run_)
 
 
 def camp_candidates(a: dict, done_ids: set) -> list[dict]:
     with olock:
         rows = [dict(r) for r in odb.execute(
-            "SELECT k.* FROM camp_clips k JOIN campaigns c ON c.id=k.campaign WHERE c.agent=? AND k.status='ready' "
+            "SELECT k.*, MAX(COALESCE(k.prio,0), COALESCE(c.prio,0)) AS top FROM camp_clips k JOIN campaigns c ON c.id=k.campaign WHERE c.agent=? AND k.status='ready' "
             "AND (c.ends IS NULL OR c.ends='' OR c.ends>=?) ORDER BY k.campaign, k.id",
             (a["id"], dt.date.today().isoformat()))]
     rows = [r for r in rows if -r["id"] not in done_ids and Path(r["file"]).exists()]
+    fast = sorted((r for r in rows if r["top"]), key=lambda r: (-r["top"], r["id"]))      # владелец поставил первыми — последний нажатый впереди
+    rows = [r for r in rows if not r["top"]]
     # вперемешку: по одному клипу из каждого выпуска по кругу, чтобы лента не была однотипной. Внутри выпуска порядок
     # сохраняется, части одной серии идут подряд.
     groups: dict = {}
@@ -2861,7 +2888,8 @@ def camp_candidates(a: dict, done_ids: set) -> list[dict]:
             if groups[k]:
                 mixed += groups[k].pop(0)
     return [{"id": -r["id"], "file": r["file"], "caption": r["caption"], "dur": r["end"] - r["start"], "status": "ready",
-             "video_ids": None, "part": None, "campaign": True} for r in mixed]
+             "video_ids": None, "part": None, "campaign": True, "cid": r["campaign"], "series": r.get("series"), "n": r.get("part"),
+             "prio": bool(r["top"])} for r in fast + mixed]
 
 
 if ometa("camp_gorod_krys2") != "done":
@@ -4109,6 +4137,7 @@ def tiktok_auto_plan(a: dict, bot=None) -> str:
         except Exception as e:
             log(f"{a['name']}: восстановление частей серии — {str(e)[:100]}")
         batch = int(read_settings(SETTINGS).get("TIKTOK_BATCH", "6") or 6)
+        TT_STATE.setdefault("replan", {}).pop(aid, None)
         slots, cands = tt_slots(a)[:batch], tt_candidates(a, batch)
         camp_slots = tt_slots(a, camp=True)
         # часть серии ставим только ПОСЛЕ уже стоящих предыдущих частей и ДО следующих; не влезает — ждёт
@@ -4129,14 +4158,13 @@ def tiktok_auto_plan(a: dict, bot=None) -> str:
                 pairs.append((nowm + dt.timedelta(seconds=k_), dict(rows_[i_], publish_now=True, rush=True)))
             if not pairs:
                 ometa(f"rush_tt:{aid}", "")
+        camp = [c for c in cands if c.get("campaign")]
+        if camp and ometa(f"camp_now:{aid}") == "1":     # владелец попросил первый клип выложить сразу, без очереди
+            ometa(f"camp_now:{aid}", "0")
+            pairs.append((dt.datetime.now().replace(second=0, microsecond=0), dict(camp.pop(0), publish_now=True)))
+        pairs += clipq.assign(a, camp, camp_slots)
         for c in cands:
             if c.get("campaign"):
-                if ometa(f"camp_now:{aid}") == "1":      # владелец попросил первый клип выложить сразу, без очереди
-                    ometa(f"camp_now:{aid}", "0")
-                    c = dict(c, publish_now=True)
-                    pairs.append((dt.datetime.now().replace(second=0, microsecond=0), c))
-                elif camp_slots:
-                    pairs.append((camp_slots.pop(0), c))
                 continue
             n = part_no(c)
             lo = max((v for (k, p), v in bounds.items() if k == c.get("video_ids") and p < n), default="") if n else ""
@@ -4155,6 +4183,11 @@ def tiktok_auto_plan(a: dict, bot=None) -> str:
         pairs.sort(key=lambda x: x[0])
         smart = tiktok_smart_captions(a, [c for _, c in pairs if not c.get("campaign")]) if pairs else {}
         for slot, c in pairs:
+            if c.get("campaign") and not clipq.alive(-c["id"]):       # владелец убрал клип, пока шла загрузка остальных
+                continue
+            if TT_STATE["replan"].get(aid) and not c.get("rush"):     # порядок поменяли — следующий заход соберёт новый
+                break
+            TT_STATE["up"] = c["id"]
             cap = c["caption"] if c.get("campaign") else (smart.get(c["id"]) or tiktok_caption(a, c["caption"]))
             cf = TT_DIR / aid / "caption.txt"
             cf.parent.mkdir(parents=True, exist_ok=True)
@@ -4221,6 +4254,7 @@ def tiktok_auto_plan(a: dict, bot=None) -> str:
             staff_set(f"ag_{aid}_publisher", f"TikTok: ролик {when}", 60)
     finally:
         TT_STATE["busy"] = False
+        TT_STATE["up"] = None
         TT_LOCK.release()
         try:
             tt_cleanup_files(a)
@@ -6305,17 +6339,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(out)
         elif u.path == "/api/campaigns":
             ag = (q.get("agent") or [""])[0]
-            with olock:
-                cs = [dict(r) for r in odb.execute("SELECT * FROM campaigns WHERE agent=? ORDER BY id DESC LIMIT 10", (ag,))]
-                for c in cs:
-                    c["clips"] = [dict(r) for r in odb.execute(
-                        "SELECT k.id, k.title, k.start, k.end, p.status AS tt, p.slot, p.tt_id, p.views FROM camp_clips k "
-                        "LEFT JOIN tiktok_posts p ON p.agent=? AND p.clip_id=-k.id AND p.status IN ('scheduled','done','check') "
-                        "WHERE k.campaign=? ORDER BY k.id", (ag, c["id"]))]
             user = read_settings(SETTINGS).get(f"TIKTOK_USER_{ag.upper()}", "")
             with olock:
                 ws = [dict(r) for r in odb.execute("SELECT id, url, checked FROM watch_channels WHERE agent=? AND active=1", (ag,))]
-            self._json({"items": cs, "user": user, "running": CAMP["running"], "msg": CAMP["msg"], "watch": ws})
+            self._json(dict(clipq.view(agent_by_id(ag)), user=user, watch=ws))
         elif u.path == "/api/marketing":
             with olock:
                 plan = [dict(x) for x in odb.execute("SELECT id, author, data, status, created FROM studio_plan ORDER BY id DESC LIMIT 30")]
@@ -6714,9 +6741,10 @@ class Handler(BaseHTTPRequestHandler):
             cid = campaign_add(a["id"], b["url"].strip(), b.get("name") or "auto",
                                b.get("rules", "").strip() or _rules0, tags, b.get("mention", "").strip() or "auto",
                                int(b.get("count") or 12), b.get("ends", ""))
+            bg(clipq.meta, cid)
             if CAMP["running"]:       # уже режется другое видео — это встанет в очередь и начнётся следом
                 return self._json({"msg": "Добавил в очередь: начну, как только закончу текущую нарезку"})
-            bg(campaign_run, cid, CHANNEL_BOTS.get(a["id"]))
+            clipq.kick()
             return self._json({"msg": "Начал: скачиваю видео и выбираю моменты — это 20–60 минут"})
         if u.path == "/api/watch/add":
             a = agent_by_id(b.get("agent", ""))
@@ -6729,23 +6757,10 @@ class Handler(BaseHTTPRequestHandler):
                 odb.execute("UPDATE watch_channels SET active=0 WHERE id=?", (int(b.get("id") or 0),))
                 odb.commit()
             return self._json({"msg": "Больше не слежу за этим каналом"})
-        if u.path == "/api/campaign/more":      # ещё нарезки из того же выпуска (новые моменты, без повторов)
-            cid = int(b.get("id") or 0)
-            n = max(1, min(30, int(b.get("count") or 12)))
-            if not ai_ok():
-                return self._json({"msg": "Нужен Claude Code на ПК (вход: claude → /login)"})
-            if CAMP["running"]:
-                return self._json({"msg": "Сейчас уже идёт нарезка — попробуй, когда закончится"})
-            ometa(f"camp_more:{cid}", str(n))
-            with olock:
-                odb.execute("UPDATE campaigns SET status='new', note=? WHERE id=?", (f"ещё {n} нарезок — выбираю новые моменты", cid))
-                odb.commit()
-            CAMP.setdefault("tried", set()).discard(cid)
-            bg(campaign_run, cid, None)
-            return self._json({"msg": f"Делаю ещё {n} нарезок из этого выпуска — новые моменты, без повторов (20–60 минут)"})
-        if u.path == "/api/campaign/retry":
-            bg(campaign_run, int(b.get("id") or 0), None)
-            return self._json({"msg": "Пробую снова"})
+        if u.path == "/api/campaign/act":       # отмена, количество, приоритет, ещё клипы — всё из галереи нарезок
+            return self._json(clipq.act(b))
+        if u.path in ("/api/campaign/more", "/api/campaign/retry"):      # кнопки старой панели
+            return self._json(clipq.act(dict(b, op=u.path.rsplit("/", 1)[1])))
         if u.path == "/api/tiktok/stats":
             a = agent_by_id(b.get("agent", ""))
             if not a or not tt_auto(a):
@@ -8286,12 +8301,12 @@ def transcribe_words(audio: Path) -> list[dict]:
     sub_dir = next((Path(a["folder"]) for a in load_agents() if (Path(a["folder"]) / "subtitles.py").exists()), None)
     if not sub_dir:                          # своего распознавания у каналов нет — берём со склада
         o = audio.with_suffix(".subs.json")
-        subprocess.run([str(studio_ws.studio_py()), str(studio_ws.TOOLS / "transcribe.py"), str(audio), "--out", str(o), "--lang", "ru"], capture_output=True, timeout=1200,
+        clipq.run([str(studio_ws.studio_py()), str(studio_ws.TOOLS / "transcribe.py"), str(audio), "--out", str(o), "--lang", "ru"], capture_output=True, timeout=1200,
                        env=dict(os.environ, HF_HOME=str(BASE / "tts" / "hf"), PYTHONIOENCODING="utf-8"), creationflags=0x08000000 if IS_WIN else 0)
         return [{"word": w["w"], "start": w["s"], "end": w["e"]} for g in (json.loads(o.read_text(encoding="utf-8"))["segments"] if o.exists() else []) for w in g["words"]]
     code = ("import sys,json; sys.path.insert(0, sys.argv[1]); import subtitles as st; from pathlib import Path; "
             "print('@@'+json.dumps(st.transcribe(Path(sys.argv[2]), 'small'), ensure_ascii=False))")
-    r = subprocess.run([str(office_python()), "-c", code, str(sub_dir), str(audio)], capture_output=True, text=True,
+    r = clipq.run([str(office_python()), "-c", code, str(sub_dir), str(audio)], capture_output=True, text=True,
                        encoding="utf-8", errors="replace", timeout=900, creationflags=0x08000000 if IS_WIN else 0)
     line = next((l for l in r.stdout.splitlines() if l.startswith("@@")), "")
     return json.loads(line[2:]) if line else []
@@ -8588,13 +8603,7 @@ def staff_loop(bot_holder: dict):
                 last["watch"] = time.time()
                 bg(watch_check)
             if not CAMP["running"]:   # новые кампании и прерванные перезапуском офиса — берём в работу
-                with olock:
-                    rows_ = [x[0] for x in odb.execute("SELECT id FROM campaigns WHERE status IN ('new','download',"
-                                                       "'transcribe','pick','cut') ORDER BY id")]
-                row = next(((x,) for x in rows_ if x not in CAMP.setdefault("tried", set())), None)
-                if row and row[0] not in CAMP.setdefault("tried", set()):
-                    CAMP["tried"].add(row[0])
-                    bg(campaign_run, row[0], bot)
+                clipq.kick()
             mk_at = cfg_b.get("MARKETING_AT", "11:00")
             if cfg_b.get("MARKETING_ON", "1") == "1" and not KICK["tried"] and ai_ok() and \
                     any(role_by(rid) and ometa(f"mkt_kick:{rid}") != "done" for _, rid, _ in MARKETING):

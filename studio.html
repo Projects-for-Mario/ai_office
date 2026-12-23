@@ -127,6 +127,17 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite','yb_aqu
   .soc { display:flex; align-items:center; gap:12px; margin-top:8px; padding:10px 12px; border:1px solid var(--line); border-radius:12px; background:var(--card2); }
   .soc .em { font-size:20px; width:26px; text-align:center; flex:none; } .soc .t { flex:1; min-width:0; } .soc .t b { display:block; } .soc .t span { display:block; font-size:13px; color:var(--muted); overflow-wrap:anywhere; }
   .soc .btn { flex:none; } .soc.ok { border-color:color-mix(in srgb, var(--ok, #2ecc71) 55%, transparent); } .soc.bad { border-color:color-mix(in srgb, var(--bad, #ff6b6b) 60%, transparent); } .soc.busy { border-color:var(--accent); }
+  .cq { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr)); gap:12px; margin-top:10px; }
+  .cqc { background:var(--card2); border:1px solid var(--line); border-radius:14px; overflow:hidden; display:flex; flex-direction:column; min-width:0; } .cqc.on { border-color:var(--accent); } .cqc.off { opacity:.75; }
+  .cqp { position:relative; aspect-ratio:16/9; background:var(--bg2); display:grid; place-items:center; font-size:30px; overflow:hidden; } .cqp img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  .cqp .tag { position:absolute; left:8px; top:8px; background:#000c; color:#fff; border-radius:8px; padding:3px 9px; font-size:12px; font-weight:700; } .cqp .tag.r { left:auto; right:8px; }
+  .cqb { padding:10px 12px 12px; display:flex; flex-direction:column; gap:9px; flex:1; } .cqb > .row:last-child { margin-top:auto; }
+  .cl2 { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
+  .stp { display:inline-flex; align-items:center; border:1px solid var(--line); border-radius:11px; overflow:hidden; background:var(--card); } .stp button { border:0; background:none; color:var(--ink); width:38px; height:36px; font:inherit; font-size:19px; cursor:pointer; } .stp button:hover { background:var(--line); } .stp button:disabled { opacity:.3; cursor:default; } .stp b { min-width:30px; text-align:center; font-variant-numeric:tabular-nums; }
+  .cqv { background:var(--card2); border:1px solid var(--line); border-radius:14px; padding:12px; margin-top:10px; } .cqh { display:flex; gap:12px; align-items:flex-start; flex-wrap:wrap; } .cqh .cqp { width:128px; flex:none; border-radius:10px; font-size:22px; } .cqh > div:nth-child(2) { flex:1 1 220px; min-width:0; }
+  .cqk { display:grid; grid-template-columns:repeat(auto-fill,minmax(132px,1fr)); gap:10px; margin-top:12px; } .cqk > div { min-width:0; display:flex; flex-direction:column; gap:5px; font-size:12.5px; }
+  .cqk .pic { position:relative; aspect-ratio:9/16; border-radius:11px; overflow:hidden; background:var(--bg2); border:1px solid var(--line); padding:0; cursor:pointer; display:grid; place-items:center; font-size:24px; color:var(--muted); } .cqk .pic img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; } .cqk .pic:hover { border-color:var(--accent2); } .cqk .top .pic { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+  .cqk .pic .tag { position:absolute; left:6px; top:6px; background:#000c; color:#fff; border-radius:7px; padding:2px 7px; font-size:11.5px; font-weight:700; } .cqk .row { gap:6px; margin-top:auto; } .cqk .row .btn { flex:1; padding:7px 4px; }
   .toast { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); background:var(--card2); color:#fff; padding:11px 18px; border-radius:11px; z-index:50; display:none; max-width:90vw; box-shadow:0 10px 30px #0008; }
   .tool { display:flex; gap:10px; align-items:flex-start; } .tool .em { font-size:22px; }
   .tst { overflow-wrap:anywhere; font-size:12.5px; margin:2px 0 4px; } .tool > div { min-width:0; flex:1; } .tool b { overflow-wrap:anywhere; } .bad-dot { color:#e5484d; font-weight:800; } .work-dot { color:var(--accent); font-weight:800; } .ok-dot { color:var(--ok); font-weight:800; } .no-dot { color:var(--warn); font-weight:800; }
@@ -317,15 +328,15 @@ function viewClips(id){
   const a = (S.agents || []).find(x => x.id === id);
   if (!a) { $('#view').innerHTML = '<div class="card">Канал не найден. <button class="btn" onclick="location.href=\'/\'">← К цехам</button></div>'; return; }
   $('#view').innerHTML = `
-    <div class="row" style="justify-content:space-between;align-items:flex-start;gap:12px">
-      <div><div class="h1"><b>🎬 Нарезки</b> · ${esc(a.name)}</div><p class="sub">Видео на нарезку и YouTube-каналы, за которыми офис следит: каждый новый выпуск сам скачает, нарежет и поставит в публикацию.</p></div>
+    <div class="row" style="justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:14px">
+      <div style="flex:1 1 260px;min-width:0"><div class="h1"><b>🎬 Нарезки</b> · ${esc(a.name)}</div><p class="sub">Видео на нарезку и YouTube-каналы, за которыми офис следит: каждый новый выпуск сам скачает, нарежет и поставит в публикацию.</p></div>
       <div class="row" style="gap:8px;flex-wrap:nowrap"><button class="btn" onclick="go('ch/agent:${esc(a.id)}:overview')">📂 Канал</button><button class="btn" onclick="location.href='/'">← К цехам</button></div>
     </div>
     <div class="card"><div id="clip-${esc(a.id)}"></div></div>`;
   clipForm(a.id); clipLoad(a.id);
 }
 // ── Нарезки прямо в карточке канала (без старой панели) ──
-const CL_ST = {new:'⏳ в очереди', download:'⬇ скачиваю', transcribe:'📝 расшифровка', pick:'🧠 выбираю моменты', cut:'✂ режу', ready:'✅ готово', failed:'⚠️ ошибка'};
+const CL_ST = {new:'⏳ в очереди', download:'⬇ скачиваю видео', transcribe:'📝 читаю, что говорят', pick:'🧠 выбираю моменты', cut:'✂ режу', ready:'✅ готово', failed:'⚠️ ошибка', cancelled:'✖ отменено'};
 const clMM = s => `${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
 function clipOpen(){ return [...document.querySelectorAll('[id^="clip-"]')].some(b => b.style.display !== 'none'); }
 function clipToggle(id){
@@ -350,7 +361,7 @@ function clipForm(id){
     <input type="text" id="cl-${id}-tags" placeholder="Хэштеги, например #городкрыс #шоу" style="width:100%;margin-bottom:6px">
     <input type="text" id="cl-${id}-mention" placeholder="Упоминание в описании, например «Полный выпуск — на канале …»" style="width:100%;margin-bottom:6px">
     <input type="text" id="cl-${id}-rules" placeholder="Что брать и что нельзя (финал, спойлеры…)" style="width:100%;margin-bottom:6px">
-    <div style="display:flex;gap:6px;margin-bottom:8px"><input id="cl-${id}-count" type="number" value="12" style="width:90px" title="Сколько клипов"><input id="cl-${id}-ends" type="date" title="Конец кампании (необязательно)" style="flex:1"></div>
+    <div style="display:flex;gap:6px;margin-bottom:8px"><input id="cl-${id}-count" type="number" value="12" min="1" max="30" style="width:90px" title="Сколько клипов"><input id="cl-${id}-ends" type="date" title="Конец кампании (необязательно)" style="flex:1"></div>
     <button class="btn go" onclick="clipStart('${id}')">▶ Нарезать и поставить в TikTok</button>
     <div id="cl-${id}-msg" class="muted" style="margin:8px 0;font-size:13px"></div>
     <div id="cl-${id}-list"></div>`;
@@ -359,19 +370,62 @@ function clipMsg(id, text, bad){
   const m = document.getElementById('cl-' + id + '-msg'); if (!m) return;
   m.textContent = text; m.style.color = bad ? 'var(--bad,#ff8a8a)' : 'var(--ok)';
 }
+const CL = {}, CL_N = {}, CL_OPEN = {};       // CL — что сейчас на экране у канала; CL_N — сколько ещё клипов просит владелец; CL_OPEN — раскрытые списки
+let CL_T = null;
 async function clipLoad(id){
-  let m; try { m = await (await fetch('/api/campaigns?agent=' + encodeURIComponent(id), {cache:'no-store'})).json(); } catch(e) { return; }
-  const list = document.getElementById('cl-' + id + '-list'), watch = document.getElementById('cl-' + id + '-watch');
-  if (!list || !watch) return;
-  list.innerHTML = (m.items || []).map(c => `
-    <div style="margin:8px 0;padding:10px 12px;border-radius:10px;background:var(--card2);font-size:13px">
-      <b>${esc(c.name)}</b> · ${CL_ST[c.status] || c.status}${c.status !== 'ready' && c.note ? ' — ' + esc(c.note) : ''}${c.ends ? ' · до ' + esc(c.ends) : ''}
-      ${(c.clips || []).map((k, i) => `<div>${String(i + 1).padStart(2)}. ${clMM(k.start)}–${clMM(k.end)} ${esc(k.title)} · ${k.tt === 'done' && k.tt_id ? `✅ <a href="https://www.tiktok.com/@${esc(m.user)}/video/${k.tt_id}" target="_blank">ссылка</a>` : k.tt === 'scheduled' ? '🗓 в очереди' : '⏳ ждёт'}</div>`).join('')}
-      ${c.status === 'failed' ? `<button class="btn" onclick="clipRetry(${c.id},'${id}')">↻ Попробовать снова</button>` : ''}
-      ${c.status === 'ready' ? `<button class="btn" onclick="clipMore(${c.id},'${id}')">➕ Ещё 12 нарезок</button>` : ''}
-    </div>`).join('') || '<div class="muted" style="font-size:13px">Пока нарезок нет.</div>';
-  watch.innerHTML = (m.watch || []).map(w => `<div class="row" style="justify-content:space-between;gap:8px;margin-bottom:4px"><span style="font-size:14px;overflow-wrap:anywhere;flex:1">${esc(w.url)}</span><button class="btn ghost" title="Больше не следить" onclick="clipWatchDel(${w.id},'${id}')">✕</button></div>`).join('') || '<div class="muted" style="font-size:13px">Пока ни за кем не слежу.</div>';
+  clearInterval(CL_T); CL_T = setInterval(() => { const ids = clipIds(); if (!ids.length) return clearInterval(CL_T); if (!document.hidden && !document.querySelector('.modal.open')) ids.forEach(clipGet); }, 5000);
+  return clipGet(id);
 }
+const clipIds = () => [...document.querySelectorAll('[id^="clip-"]')].filter(b => b.style.display !== 'none' && b.dataset.ready).map(b => b.id.slice(5));
+async function clipGet(id){
+  let t; try { t = await (await fetch('/api/campaigns?agent=' + encodeURIComponent(id), {cache:'no-store'})).text(); } catch(e) { return; }
+  const list = document.getElementById('cl-' + id + '-list'), watch = document.getElementById('cl-' + id + '-watch');
+  if (!list || !watch || (CL[id] && CL[id].t === t && list.innerHTML)) return;      // ничего не изменилось — картинки не моргают
+  let m; try { m = JSON.parse(t); } catch(e) { return; }
+  CL[id] = { t, m }; clipDraw(id);
+  watch.innerHTML = (m.watch || []).map(w => `<div class="row" style="justify-content:space-between;gap:8px;margin-bottom:4px"><span style="font-size:14px;overflow-wrap:anywhere;flex:1" data-raw>${esc(w.url)}</span><button class="btn ghost" title="Больше не следить" onclick="clipWatchDel(${w.id},'${id}')">✕</button></div>`).join('') || '<div class="muted" style="font-size:13px">Пока ни за кем не слежу.</div>';
+}
+const clWhen = s => s ? `${s.slice(8,10)}.${s.slice(5,7)} ${s.slice(11,16)}` : '';
+const clPic = (id, name) => `<img loading="lazy" alt="" src="/video?agent=${encodeURIComponent(id)}&thumb=1&name=${name}" onerror="this.remove()">`;
+const clStep = (n, minus, plus, hint) => `<span class="stp" title="${hint}"><button type="button" aria-label="Меньше" ${n <= 1 ? 'disabled' : ''} onclick="${minus}">−</button><b>${n}</b><button type="button" aria-label="Больше" ${n >= 30 ? 'disabled' : ''} onclick="${plus}">+</button></span>`;
+function clipDraw(id){
+  const { m } = CL[id], list = document.getElementById('cl-' + id + '-list'), I = m.items || [], act = c => !['ready', 'failed', 'cancelled'].includes(c.status);
+  const nm = c => c.name ? `<b class="cl2" data-raw>${esc(c.name)}</b>` : '<b>Видео YouTube</b>', A = (op, c, x) => `clipDo('${id}','${op}',${c.id}${x === undefined ? '' : ',' + x})`;
+  const topB = (c, off, on) => `<button class="btn ${c.top ? 'go' : ''}" onclick="${A(c.top ? 'first_off' : 'first', c)}">${c.top ? on : off}</button>`;
+  const drop = c => `<button class="btn ghost" onclick="clipDrop('${id}',${c.id},${c.wait})">🗑 Убрать</button>`;
+  const q = I.filter(act), rest = I.filter(c => !act(c) && !c.clips.length), done = I.filter(c => c.clips.length);
+  const card = c => `<div class="cqc ${c.on ? 'on' : ''} ${c.status === 'cancelled' ? 'off' : ''}"><div class="cqp">🎬${clPic(id, 'src:' + c.id)}<span class="tag">${c.on ? 'Сейчас' : act(c) ? '№ ' + c.pos : c.status === 'failed' ? 'Ошибка' : 'Отменено'}</span>${c.top ? '<span class="tag r">⚡ первым</span>' : ''}</div>
+      <div class="cqb">${nm(c)}<div class="muted" style="font-size:13px;overflow-wrap:anywhere"><span>${c.status === 'cut' && c.note ? '✂ ' + esc(c.note) : CL_ST[c.status] || esc(c.status)}</span>${c.note && ['new', 'failed'].includes(c.status) ? ` · <span>${esc(c.note)}</span>` : ''}${c.ends ? ` · <span>до ${esc(clWhen(c.ends + 'T').trim())}</span>` : ''}</div>
+      ${act(c) ? `<div class="row" style="gap:10px"><span class="muted" style="font-size:13px">${c.more ? 'Ещё клипов' : 'Клипов'}</span>${clStep(c.count, A('count', c, c.count - 1), A('count', c, c.count + 1), 'Сколько клипов сделать из этого видео')}</div>
+        <div class="row">${topB(c, '⚡ Первым', '⚡ Первым — отменить')}<button class="btn bad" onclick="${A('cancel', c)}">✖ Отменить</button></div>`
+      : `<div class="row"><button class="btn go" onclick="${A('back', c)}">${c.status === 'failed' ? '↻ Попробовать снова' : '↻ Вернуть в очередь'}</button>${drop(c)}</div>`}</div></div>`;
+  const clip = (c, k) => `<div class="${k.top && k.wait ? 'top' : ''}"><button type="button" class="pic" title="Посмотреть клип" onclick="clipPlay('${id}',${k.id})">▶${clPic(id, 'camp:' + k.id)}<span class="tag">${clMM(k.end - k.start)}</span></button>
+      <b class="cl2" data-raw>${esc(k.title)}</b><span class="muted" title="Место в выпуске: ${clMM(k.start)}–${clMM(k.end)}">${k.tt === 'done' && k.tt_id ? `✅ <a href="https://www.tiktok.com/@${esc(m.user)}/video/${k.tt_id}" target="_blank" rel="noopener">в TikTok</a>${k.views != null ? ' · 👁 ' + k.views : ''}` : k.tt === 'done' ? '✅ в TikTok' : k.tt === 'scheduled' ? `<span>🗓 стоит в TikTok на ${clWhen(k.slot)}</span>` : k.tt ? '<span>проверь в TikTok: загрузка без подтверждения</span>' : k.skip ? '<span>⚠️ TikTok его не принял</span>' : !k.wait ? '<span>файла уже нет</span>' : k.eta ? `<span>${k.top ? '⚡' : '⏳'} выйдет ${clWhen(k.eta)}</span>` : `<span>${k.top ? '⚡' : '⏳'} ${k.pos}-й на выход</span>`}</span>
+      ${k.wait ? `<div class="row"><button class="btn ${k.top ? 'go' : ''}" title="${k.top ? 'Вернуть в общую очередь' : 'Опубликовать первым'}" onclick="clipDo('${id}','${k.top ? 'clip_first_off' : 'clip_first'}',${k.id})">⚡</button><button class="btn ghost" title="Убрать клип — в TikTok не пойдёт" onclick="if(confirm('Убрать этот клип? В TikTok он не пойдёт, файл удалю.'))clipDo('${id}','clip_del',${k.id})">✕</button></div>` : ''}</div>`;
+  const vid = c => { const w = c.clips.filter(k => k.wait), o = c.clips.filter(k => !k.wait), n = CL_N[c.id] || 5;
+    return `<div class="cqv"><div class="cqh"><div class="cqp">🎬${clPic(id, 'src:' + c.id)}</div><div>${nm(c)}<div class="muted" style="font-size:13px;margin-top:3px">${[w.length ? `<span>ждут выхода: ${w.length}</span>` : '', o.length ? `<span>в TikTok: ${o.filter(k => k.tt).length}</span>` : '', c.ends ? `<span>до ${esc(clWhen(c.ends + 'T').trim())}</span>` : '', c.status === 'failed' ? `<span>⚠️ ${esc(c.note)}</span>` : ''].filter(Boolean).join(' · ')}</div>
+        ${act(c) ? '' : `<div class="row" style="margin-top:9px">${w.length ? topB(c, '⚡ Публиковать первыми', '⚡ Выходят первыми — отменить') : ''}${c.status === 'failed' ? `<button class="btn" onclick="${A('back', c)}">↻ Попробовать снова</button>` : `<span class="muted" style="font-size:13px">Сделать ещё</span>${clStep(n, `clipN('${id}',${c.id},${n - 1})`, `clipN('${id}',${c.id},${n + 1})`, 'Сколько новых клипов сделать')}<button class="btn" onclick="${A('more', c, n)}">➕ Сделать ещё</button>`}${drop(c)}</div>`}</div></div>
+      ${w.length ? `<div class="cqk">${w.map(k => clip(c, k)).join('')}</div>` : ''}
+      ${o.length ? `<details style="margin-top:10px" ${CL_OPEN[c.id] ? 'open' : ''} ontoggle="CL_OPEN[${c.id}]=this.open"><summary class="muted" style="cursor:pointer;font-size:13px">Уже в TikTok и остальные: ${o.length}</summary><div class="cqk">${o.map(k => clip(c, k)).join('')}</div></details>` : ''}</div>`; };
+  list.innerHTML = `${m.pause ? `<div class="soc bad"><span class="em">⏸</span><div class="t"><b>TikTok на паузе после ошибок</b><span>Продолжу сам после ${esc(m.pause)}</span></div></div>` : ''}
+    ${q.length ? `<h3>🎞 В работе и в очереди · ${q.length}</h3><div class="cq">${q.map(card).join('')}</div>` : ''}
+    ${done.length ? `<h3>✂ Готовые клипы</h3><div class="muted" style="font-size:13px">⚡ — клип или видео выйдет раньше остальных. ✕ — клип не публиковать.</div>${done.map(vid).join('')}` : ''}
+    ${rest.length ? `<h3>Не получились и отменены</h3><div class="cq">${rest.map(card).join('')}</div>` : ''}
+    ${I.length ? '' : '<div class="muted" style="font-size:13px">Пока нарезок нет.</div>'}`;
+}
+function clipN(id, cid, n){ CL_N[cid] = Math.max(1, Math.min(30, n)); clipDraw(id); }
+async function clipDo(id, op, x, n){
+  const c = op === 'count' && ((CL[id] || {}).m || { items: [] }).items.find(i => i.id === x);
+  if (c) { c.count = n; clipDraw(id); }                       // число меняется сразу, ответ сервера догонит
+  try { const r = await post('/api/campaign/act', { op, id: x, n }); if (op !== 'count') toast(r.msg); } catch (e) { toast('Нет связи с офисом — попробуй ещё раз'); }
+  if (CL[id]) CL[id].t = ''; clipGet(id);
+}
+function clipDrop(id, cid, n){ if (confirm(n ? `Убрать видео и клипы, которые ещё ждут: ${n}? Те, что уже в TikTok, останутся.` : 'Убрать это видео из списка?')) clipDo(id, 'drop', cid); }
+function clipPlay(id, k){
+  $('#itemBox').innerHTML = `<button class="x" onclick="clipShut()">✕</button><h3 style="margin-top:0">Клип</h3><video controls autoplay playsinline src="/video?agent=${encodeURIComponent(id)}&name=camp:${k}"></video>`;
+  $('#itemModal').classList.add('open');
+}
+function clipShut(){ $('#itemBox').innerHTML = ''; $('#itemModal').classList.remove('open'); }
 async function clipStart(id){
   const g = f => (document.getElementById('cl-' + id + '-' + f) || {}).value || '';
   const url = g('url').trim();
@@ -381,7 +435,8 @@ async function clipStart(id){
   clipMsg(id, '⏳ отправляю…');
   try {
     const r = await post('/api/campaign/start', {agent:id, url, name:g('name'), tags:g('tags'), mention:g('mention'), rules:g('rules'), count:g('count'), ends:g('ends')});
-    clipMsg(id, r.msg, !/^(Начал|Добавил)/.test(r.msg));
+    const ok = /^(Начал|Добавил)/.test(r.msg); clipMsg(id, r.msg, !ok);
+    if (ok) ['url', 'name'].forEach(f => { document.getElementById('cl-' + id + '-' + f).value = ''; });      // второе нажатие не добавит то же видео
     setTimeout(() => clipLoad(id), 1500);
   } catch (e) { clipMsg(id, 'Нет связи с офисом — попробуй ещё раз', true); }
 }
@@ -396,8 +451,6 @@ async function clipWatch(id){
     setTimeout(() => clipLoad(id), 1000);
   } catch (e) { clipMsg(id, 'Нет связи с офисом — попробуй ещё раз', true); }
 }
-async function clipMore(cid, id){ const r = await post('/api/campaign/more', {id:cid, count:12}); clipMsg(id, r.msg); setTimeout(() => clipLoad(id), 1500); }
-async function clipRetry(cid, id){ const r = await post('/api/campaign/retry', {id:cid}); clipMsg(id, r.msg); setTimeout(() => clipLoad(id), 1500); }
 async function clipWatchDel(wid, id){ const r = await post('/api/watch/del', {id:wid}); clipMsg(id, r.msg); setTimeout(() => clipLoad(id), 800); }
 function openAIWizard(){   // мастер подключения ИИ живёт в самом офисе (3D)
   if (parent !== window) parent.postMessage({ aiwizard: true }, '*'); else location.href = '/#ai';

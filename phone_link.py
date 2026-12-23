@@ -361,7 +361,19 @@ def view_channel(aid: str) -> dict:
     if not a:
         return {"msg": "Канал не найден"}
     v = _vids(a)
-    return {"shop": _chan(a), "items": [_clip(a, x) for x in v["items"]], "total": v["total"]}
+    try:
+        cuts = O["clipq"].view(a)
+    except Exception as e:                        # база занята — ролики канала всё равно показываем
+        log(f"нарезки канала: {str(e)[:120]}")
+        cuts = {"items": []}
+    return {"shop": _chan(a), "items": [_clip(a, x) for x in v["items"]], "total": v["total"], "cuts": cuts}
+
+
+def cuts_do(b: dict) -> dict:
+    """Нарезки канала с телефона: отменить, количество, первым, ещё, убрать."""
+    r = O["clipq"].act({k: b.get(k) for k in ("op", "id", "n")})
+    VIDS.clear()
+    return r
 
 
 def channel_do(b: dict) -> dict:
@@ -476,6 +488,8 @@ def call(op: str, b: dict) -> dict:
         return office_do(b)
     if op == "channel_do":
         return channel_do(b)
+    if op == "cuts_do":
+        return cuts_do(b)
     if op == "ai":
         return view_ai()
     if op in ("learn", "learn1"):
@@ -1078,7 +1092,7 @@ def _loop():
 
 def start(ns: dict):
     O.update({k: ns[k] for k in ("log", "studio_ws", "ws_post", "AI", "office_dist", "office_license", "license_ok", "notify_call", "net_online", "NET", "load_agents", "agent_pids",
-                                 "videos_all", "prepared_file", "video_thumb", "start_agent", "stop_agent", "caption_save", "publish_now", "chan_of",
+                                 "videos_all", "clipq", "prepared_file", "video_thumb", "start_agent", "stop_agent", "caption_save", "publish_now", "chan_of",
                                  "respawn", "bg", "RELOAD", "TT_LOCK")})
     if ST["started"]:
         return

@@ -269,9 +269,9 @@ def go():
             have = sorted(s["name"] for s in new.api("GET", f"/workers/scripts/{NAME}/secrets"))
             if r.returncode or have != x["secrets"]:
                 stop("секреты не записались в новый сервер, старый не тронут")
-            D.URL = new_url
-            if not until(lambda: D.ask("/")[0] == 200, need=3):
-                stop(f"новый адрес {new_url} не отвечает, старый сервер не тронут")
+            D.URL = new_url                                             # у нового имени workers.dev сертификат появляется не сразу
+            if not until(lambda: D.ask("/")[0] == 200, tries=TRY * 3, need=3):
+                stop(f"новый адрес {new_url} не отвечает ({D.ask('/')[1][:80]}), старый сервер не тронут — повтори позже")
         except Denied as e:
             stop(f"Cloudflare отказал при подготовке, старый сервер не тронут: {e}")
         say("новый сервер готов, переношу базу")

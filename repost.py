@@ -203,6 +203,8 @@ def act(wid: str, iid: str, plat: str, what: str, text: str = "") -> str:
         def fn(x):
             for n in range(len(W.finals(wid, iid))):
                 x.setdefault("pub", {}).setdefault(f"{plat}:{n}", {}).update(ok=True, msg="уже там — отметил владелец", at=W.now())
+                for k in ("check", "sched"):
+                    x["pub"][f"{plat}:{n}"].pop(k, None)
             _drop(plat)(x)
         edit(wid, iid, fn)
         return f"Запомнил: в {NETS[plat]} этот ролик уже есть"
@@ -239,6 +241,32 @@ def login_ok(wid: str, plat: str):
             edit(wid, it["id"], _put(plat, at=s.isoformat(timespec="minutes"), state="wait", tries=0, msg=""))
 
 
+def _unsure(w: dict, t: dt.datetime):
+    """Встал ли ролик в расписание соцсети, загрузчик так и не увидел, а время выхода прошло. Молча считать его вышедшим
+    нельзя: возвращаем в список с вопросом «проверь сам» — владелец нажмёт «Уже там» или «Сейчас»."""
+    past, names = (t - dt.timedelta(minutes=15)).isoformat(timespec="minutes"), {}
+    for it in W.items(w["id"]):
+        for plat in ("tiktok", "youtube"):                          # Instagram офис проверяет сам (ahead._watch)
+            def bad(x, plat=plat):
+                return [v for k, v in (x.get("pub") or {}).items() if k.startswith(plat + ":") and v.get("ok") and v.get("check") and str(v.get("slot") or "~") <= past]
+            if not can(it) or not bad(it) or f"{w['id']}/{it['id']}" in W.STATE["publishing"]:
+                continue
+
+            def ask(x, plat=plat, bad=bad):
+                vs = bad(x)
+                for v in vs:
+                    v["ok"] = False
+                    v.pop("check", None)
+                    v.pop("sched", None)
+                if vs:
+                    _put(plat, at=vs[0]["slot"], state="check", msg="не увидел, встал ли ролик в расписание — посмотри в соцсети, вышел ли он")(x)
+            edit(w["id"], it["id"], ask)
+            names.setdefault(plat, []).append(it.get("title") or "ролик")
+    for plat, tt in names.items():
+        W._notify(f"❓ {w['name']}: проверь, вышли ли в {NETS[plat]} ролики: {', '.join('«' + x + '»' for x in tt[:5])}{'…' if len(tt) > 5 else ''}. "
+                  "Открой «Допубликовать» и нажми «Уже там» или «Сейчас».")
+
+
 def tick(ws: list[dict]):
     """Каждый проход цехов: что пора выложить и что застряло."""
     import adbanner
@@ -246,6 +274,7 @@ def tick(ws: list[dict]):
     for w in ws:
         if not w.get("active", True):
             continue
+        _unsure(w, t)
         for plat in NETS:
             due, late = [], []
             for it in W.items(w["id"]):
@@ -260,8 +289,12 @@ def tick(ws: list[dict]):
                     (late if old and not m.get("now") else due).append((m["at"], it))
             if late:
                 late.sort(key=lambda x: x[0])
-                for (_, it), s in zip(late, slots(w, plat, conf(w, plat)["times"], len(late), taken(w, plat))):
+                ss = slots(w, plat, conf(w, plat)["times"], len(late), taken(w, plat))
+                for (_, it), s in zip(late, ss):
                     edit(w["id"], it["id"], _put(plat, at=s.isoformat(timespec="minutes")))
+                W.log(f"{w['name']}: {NETS[plat]} — пропущено время выхода, перенёс роликов: {len(ss)}")
+                W._notify(f"🕒 {w['name']}: в {NETS[plat]} не вышло в срок роликов: {len(ss)} — ПК был выключен или офис занят. "
+                          f"Перенёс, ближайший выйдет {ss[0]:%d.%m в %H:%M}. Нужно, чтобы ПК в это время работал.")
             lane = f"more:{w['id']}:{plat}"
             if due and lane not in W.STATE["publishing"]:       # в одну соцсеть — по одному
                 due.sort(key=lambda x: x[0])

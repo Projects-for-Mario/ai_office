@@ -79,7 +79,7 @@ def update(w: dict) -> dict:
             old = row["nets"].get(net) or {}
             sched = str(v.get("slot") or "") if v.get("sched") else ""
             row["nets"][net] = {"views": max(int((hit or {}).get("views") or 0), old.get("views") or 0) if hit or old.get("views") else None,
-                                "at": str((hit or {}).get("at") or old.get("at") or sched or v.get("at"))[:16], "url": (hit or {}).get("url") or v.get("url") or old.get("url") or ""}
+                                "at": str(next((x for x in ((hit or {}).get("at"), old.get("at")) if "T" in str(x or "")), "") or sched or v.get("at"))[:16], "url": (hit or {}).get("url") or v.get("url") or old.get("url") or ""}
     W.wj(_f(w["id"]), db)
     return db
 

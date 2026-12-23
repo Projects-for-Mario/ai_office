@@ -425,6 +425,7 @@ def view_shop(ws: str) -> dict:
     keep = {k: w.get(k) for k in ("id", "name", "emoji", "goal", "style", "format", "duration", "both", "auto_per_day", "auto_wide", "duration_wide", "backlog", "active",
                                   "tg_notify", "publish", "inputs", "voices", "ai", "watch")}
     import adbanner
+    import besttime
     import payouts
     import repost
     import sklad
@@ -432,7 +433,7 @@ def view_shop(ws: str) -> dict:
     keep.update(ideas_mode=w.get("ideas_mode") or "auto", style_preset=W.style_preset_of(w)["id"],
                 stages=w["stages"], cartoon=W._is_cartoon(w))
     return {"shop": _shop(w, W.items(ws)), "ws": keep, "items": _items(w), "more": repost.brief(ws), "ideas": W.ideas(ws)[-80:],
-            "hero": W.hero_state(w), "pay": payouts.view(w), "lack": [x for x in sklad.lack(w) if x["auto"]],
+            "hero": W.hero_state(w), "pay": payouts.view(w), "best": besttime.view(w), "lack": [x for x in sklad.lack(w) if x["auto"]],
             "presets": [{k: p[k] for k in ("id", "emoji", "name", "desc", "engine")} for p in W.STYLE_PRESETS] if keep["cartoon"] else []}
 
 

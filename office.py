@@ -1849,37 +1849,51 @@ def tiktok_install() -> bool:
     TT_STATE.update(installing=True, msg="⏳ Ставлю модуль соцсетей: готовлю Python…")
     TT_DIR.mkdir(exist_ok=True)
     lg = TT_DIR / "install.log"
-    env = dict(os.environ, UV_PYTHON_INSTALL_DIR=str(BASE / "tts" / "python"), UV_CACHE_DIR=str(BASE / "tts" / "uv_cache"), PYTHONIOENCODING="utf-8")
+    env = dict(os.environ, UV_PYTHON_INSTALL_DIR=str(BASE / "tts" / "python"), UV_CACHE_DIR=str(BASE / "tts" / "uv_cache"), UV_HTTP_TIMEOUT="60", PYTHONIOENCODING="utf-8")
     kw = dict(stdin=subprocess.DEVNULL, creationflags=0x08000000 if IS_WIN else 0, env=env)
     n = "uv.exe" if IS_WIN else "uv"
     uv = next((p for p in [BASE / "runtime" / "uv" / n, *(BASE / "tts" / "uvpkg").rglob(n)] if p.is_file()), None) or shutil.which("uv")
     try:
         with open(lg, "w", encoding="utf-8") as lf:
-            def run(cmd, timeout):
-                lf.write("$ " + " ".join(map(str, cmd)) + "\n")
+            def run(cmd, timeout, what=""):
+                lf.write(f"{dt.datetime.now():%H:%M:%S} $ " + " ".join(map(str, cmd)) + "\n")
                 lf.flush()
+                t0 = time.time()
                 try:
-                    return subprocess.run([str(c) for c in cmd], stdout=lf, stderr=lf, timeout=timeout, **kw).returncode == 0
-                except (OSError, subprocess.TimeoutExpired) as e:
+                    p = subprocess.Popen([str(c) for c in cmd], stdout=lf, stderr=lf, **kw)
+                except OSError as e:
                     lf.write(f"{e}\n")
                     return False
+                while p.poll() is None:
+                    n = int(time.time() - t0)
+                    if what:                         # видно, что работа идёт, а не застряла
+                        TT_STATE["msg"] = f"⏳ Ставлю модуль соцсетей: {what} · {n // 60}:{n % 60:02d}"
+                    if n > timeout:
+                        lf.write(f"дольше {timeout} с — прерываю\n")
+                        studio_ws.kill_tree(p.pid)
+                        return False
+                    time.sleep(0.5)
+                return p.returncode == 0
 
             def works():
                 return tt_python().exists() and run([tt_python(), "-c", "import sys"], 60)
-            if not works():                      # два способа: на части ПК один из них даёт нерабочий Python
-                shutil.rmtree(TT_DIR / "venv", ignore_errors=True)
-                ok = run([office_python(), "-m", "venv", TT_DIR / "venv"], 600) and works()
-                if not ok and uv:
+            pkgs, get = ["tiktok-uploader", "instagrapi", "pillow"], "скачиваю (~100 МБ)"
+            base = next((x for x in (Path(sys.base_prefix) / ("python.exe" if IS_WIN else "bin/python3"), office_python()) if x.is_file()), office_python())
+            if not works():
+                ok = False
+                # сначала uv с Python самого офиса — секунды и без интернета; дальше запасные способы: на части ПК один из них даёт нерабочий Python
+                for cmd, lim in ([([uv, "venv", "--python", base, TT_DIR / "venv"], 120)] if uv else []) + [([office_python(), "-m", "venv", TT_DIR / "venv"], 420)] \
+                        + ([([uv, "venv", "--seed", "--python", "3.11", TT_DIR / "venv"], 600)] if uv else []):
                     shutil.rmtree(TT_DIR / "venv", ignore_errors=True)
-                    ok = run([uv, "venv", "--seed", "--python", "3.11", TT_DIR / "venv"], 900) and works()
+                    if ok := run(cmd, lim, "готовлю Python") and works():
+                        break
                 if not ok:
                     raise RuntimeError("не получилось подготовить Python для модуля")
-            TT_STATE["msg"] = "⏳ Ставлю модуль соцсетей: скачиваю (~100 МБ, 1–5 минут)…"
-            ok = run([tt_python(), "-m", "pip", "install", "--upgrade", "tiktok-uploader", "instagrapi", "pillow"], 1500)
-            if not ok and uv:
-                ok = run([uv, "pip", "install", "--python", tt_python(), "--upgrade", "tiktok-uploader", "instagrapi", "pillow"], 1500)
-            TT_STATE["msg"] = "⏳ Ставлю модуль соцсетей: проверяю…"
-            if not ok or not run([tt_python(), "-c", "import playwright.sync_api, tiktok_uploader"], 120):
+            ok = bool(uv) and run([uv, "pip", "install", "--python", tt_python(), "--upgrade", "pip", *pkgs], 900, get)
+            if not ok:
+                run([tt_python(), "-m", "ensurepip"], 180, get)
+                ok = run([tt_python(), "-m", "pip", "install", "--upgrade", *pkgs], 1500, get)
+            if not ok or not run([tt_python(), "-c", "import playwright.sync_api, tiktok_uploader"], 180, "проверяю"):
                 raise RuntimeError("модуль не скачался — проверь интернет (или включи VPN) и нажми ещё раз")
         (TT_DIR / "installed.ok").write_text(dt.datetime.now().isoformat(timespec="minutes"), encoding="utf-8")
         TT_STATE["msg"] = "✅ модуль соцсетей установлен"
@@ -1891,6 +1905,14 @@ def tiktok_install() -> bool:
         return False
     finally:
         TT_STATE["installing"] = False
+
+
+def soc_prepare(w: dict):
+    """Цех создан и публикует в соцсети — модуль ставим сразу, тогда «Подключить» открывает окно без ожидания."""
+    p = w.get("publish") or {}
+    if any(p.get(k) for k in SOC_NAMES) and not tt_ready() and not TT_STATE["installing"] and browser_found():
+        log("Соцсети: готовлю модуль заранее, чтобы вход открылся сразу")
+        bg(tiktok_install)
 
 
 SOC_NAMES = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram"}
@@ -1970,6 +1992,8 @@ def social_state(aid: str) -> dict:
             ok, msg = login_status(p, aid)
         if busy and TT_STATE["installing"]:
             msg = TT_STATE["msg"]
+        elif busy and p != "youtube" and msg == "⏳ Открываю окно браузера…" and (TT_DIR / (aid if p == "tiktok" else f"ig_ws_{aid}") / "stage.txt").exists():
+            msg = f"🔑 Окно {name} открыто — войди в аккаунт, оно закроется само (до 15 минут). Не видно окна — оно за окном офиса"
         elif busy and p == "youtube":
             try:
                 if (YT_DIR / aid / "stage.txt").read_text(encoding="utf-8").strip() == "check":
@@ -2081,7 +2105,8 @@ def tiktok_login(aid: str):
     if TT_LOCK.locked():
         TT_STATE["login"][aid] = "⏳ браузер сейчас занят загрузкой или другим входом — открою окно сразу после…"
     with TT_LOCK:      # один профиль браузера — вход и загрузка не могут идти одновременно
-        TT_STATE["login"][aid] = "🔑 Окно TikTok открыто — войди в аккаунт, оно закроется само (до 15 минут). Не видно окна — оно за окном офиса"
+        (TT_DIR / aid / "stage.txt").unlink(missing_ok=True)
+        TT_STATE["login"][aid] = "⏳ Открываю окно браузера…"
         try:
             res = tt_run(["login", aid], 1000)
         except Exception as e:
@@ -2098,8 +2123,10 @@ def ws_ig_login(wid: str):
     f = studio_ws.ws_dir(wid) / "ig_settings.txt"
     if not f.exists():
         f.write_text("IG_SESSIONID=\n", encoding="utf-8")
-    IG_LOGIN_MSG["ws:" + wid] = "🔑 Окно Instagram открыто — войди в аккаунт, оно закроется само (до 15 минут). Не видно окна — оно за окном офиса"
+    IG_LOGIN_MSG["ws:" + wid] = "⏳ браузер сейчас занят загрузкой или другим входом — открою окно сразу после…" if TT_LOCK.locked() else "⏳ Открываю окно браузера…"
     with TT_LOCK:
+        (TT_DIR / f"ig_ws_{wid}" / "stage.txt").unlink(missing_ok=True)
+        IG_LOGIN_MSG["ws:" + wid] = "⏳ Открываю окно браузера…"
         try:
             subprocess.run([str(tt_python()), str(BASE / "ig_login.py"), str(f), "ws_" + wid], cwd=str(BASE), timeout=1000,
                            capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
@@ -6182,7 +6209,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ws": w_, "bible": studio_ws.bible(w_["id"]) if w_ else "", "lessons": studio_ws.lessons(w_["id"]) if w_ else "",
                         "hero": studio_ws.hero_state(w_) if w_ else {}, "cartoon": studio_ws._is_cartoon(w_) if w_ else False,
                         "style": studio_ws.style_preset_of(w_)["id"] if w_ else "",
-                        "lack": sklad.lack(w_) if w_ else [], "payout": payouts.view(w_) if w_ else {},
+                        "lack": sklad.lack(w_) if w_ else [], "payout": payouts.view(w_) if w_ else {}, "best": besttime.view(w_) if w_ else {},
                         "ideas": studio_ws.ideas(w_["id"]) if w_ else [],
                         "tt": login_status("tiktok", w_["id"])[1] if w_ else "",
                         "tt_ok": login_status("tiktok", w_["id"])[0] if w_ else False,
@@ -7114,7 +7141,7 @@ def _kill_tray(windows: bool = False):
 
 
 def office_shutdown():
-    """Кнопка ⏻ / значок у часов: выключить всё — агенты, загрузки TikTok/YouTube, задания цехов, браузеры — и сам офис.
+    """Кнопка 🔌 / значок у часов: выключить всё — агенты, загрузки TikTok/YouTube, задания цехов, браузеры — и сам офис.
     Агенты запомнены как «работали» — при следующем открытии ярлыком они включатся снова."""
     try:                       # выключение по кнопке — значок у часов не будет поднимать офис заново
         STOP_FLAG.parent.mkdir(exist_ok=True)
@@ -7548,7 +7575,7 @@ BRAIN_DIR = BASE / "brain"
 PROMPT_DIR = BASE / "data" / "prompts"
 
 VIDEO_PROMPTS = {
-    "hook": ("🪝 Цепляющий хук", "тема ролика",
+    "hook": ("🎣 Цепляющий хук", "тема ролика",
              "Напиши хук на 30 секунд для видео о «{t}». Начни с шокирующего или неожиданного факта, о котором мало кто знает. "
              "Затем задай вопрос, после которого зрителю покажется, что он вот-вот узнает что-то, что изменит его взгляд на тему. "
              "Не больше 80 слов. Тон: разговорный, немного тревожный, без воды. Ответь только текстом хука."),
@@ -8728,6 +8755,7 @@ import ahead  # noqa: E402
 import repost  # noqa: E402
 import adbanner as banners  # noqa: E402
 import examples  # noqa: E402
+import besttime  # noqa: E402
 import payouts  # noqa: E402
 import sklad  # noqa: E402
 import streams  # noqa: E402

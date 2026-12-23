@@ -34,7 +34,7 @@ def main():
     ok = False
     try:
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
-        page.goto("https://www.instagram.com/accounts/login/", wait_until="domcontentloaded", timeout=120000)
+        W.open_page(page, "https://www.instagram.com/accounts/login/")
         t0 = time.time()
         while time.time() - t0 < 900:                    # 15 минут на вход
             try:

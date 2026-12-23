@@ -342,9 +342,9 @@ def apply(w: dict, it: dict) -> str:
         return f"⚠️ Баннер не вставился: {msg}. Ролик остался без баннера."
     if not n:
         it["ad"] = {"n": 0, "at": W.now()}
-        return "🪧 Ролик слишком короткий для вставки — баннера в нём нет."
+        return "🏷 Ролик слишком короткий для вставки — баннера в нём нет."
     it["ad"] = {"n": n, "at": W.now(), "names": [r["name"] for r in rules]}
-    return "🪧 Баннеры на месте: " + "; ".join(f"«{r['name']}» — {where(r)}" for r in rules) + "."
+    return "🏷 Баннеры на месте: " + "; ".join(f"«{r['name']}» — {where(r)}" for r in rules) + "."
 
 
 def item_act(wid: str, iid: str, what: str) -> str:

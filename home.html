@@ -226,7 +226,7 @@
       <div class="sfoot">
         <button class="tbtn" id="btnTheme" title="Сменить цвета">🎨 Тема</button>
         <button class="tbtn" data-go="/studio#office" title="Версия офиса и новости">🔄 Обновления<span class="nbadge newsBadge" style="display:none"></span></button>
-        <button class="tbtn" id="btnOff" title="Выключить офис">⏻ Выключить</button>
+        <button class="tbtn" id="btnOff" title="Выключить офис">🔌 Выключить</button>
         <span class="clock" id="clock" style="display:none">--:--</span>
       </div>
     </aside>
@@ -360,7 +360,7 @@ $("#btnOff").onclick = async () => {
   if (!confirm("Выключить офис? Остановятся агенты, загрузки и рендеры роликов.\n\nВключить снова: ярлык, значок у часов или телефон.")) return;
   try { await post("/api/shutdown", {}); } catch(e) {}
   if (TIMER) clearInterval(TIMER);
-  document.body.innerHTML = '<div style="color:var(--txt);font:17px system-ui;padding:60px;text-align:center">⏻ Офис выключается…<div style="color:var(--muted);font-size:14px;margin-top:10px">Можно закрыть это окно. Чтобы снова запустить — ярлык «ИИ-офис» на рабочем столе.</div></div>';
+  document.body.innerHTML = '<div style="color:var(--txt);font:17px system-ui;padding:60px;text-align:center">🔌 Офис выключается…<div style="color:var(--muted);font-size:14px;margin-top:10px">Можно закрыть это окно. Чтобы снова запустить — ярлык «ИИ-офис» на рабочем столе.</div></div>';
 };
 document.addEventListener("click", e => { const b = e.target.closest("[data-go]"); if (b) location.href = b.dataset.go; });
 function openFromHash(){ const h = location.hash.replace("#",""); show(VIEWS.includes(h) ? h : "shops"); }
@@ -823,8 +823,8 @@ const HELP = {
 <div class="hrow">🧠 <b>Подключение ИИ</b> — Claude, ChatGPT, Gemini, Qwen или свой API-ключ</div>
 <div class="hrow">⚙️ <b>Настройки</b> — тема, Джарвис, промпты, «что выполняется», пульт каналов, помощь</div>
 <div class="hrow">🔄 <b>Обновления</b> (внизу слева) — версия офиса, проверка обновлений, перезапуск</div>
-<div class="hrow">🎨 <b>Тема</b> — цвета офиса; ⏻ <b>Выключить</b> — полностью остановить офис</div>
-<p style="color:var(--muted)">Закрыть окно крестиком — офис продолжает работать в фоне (значок у часов Windows). Выключить — ⏻: значок останется, через него или с телефона офис можно включить снова.</p>`],
+<div class="hrow">🎨 <b>Тема</b> — цвета офиса; 🔌 <b>Выключить</b> — полностью остановить офис</div>
+<p style="color:var(--muted)">Закрыть окно крестиком — офис продолжает работать в фоне (значок у часов Windows). Выключить — 🔌: значок останется, через него или с телефона офис можно включить снова.</p>`],
   ws: ['🏭 Цеха и ролики', `
 <p><b>Цех</b> — конвейер из этапов (идея → сценарий → озвучка → монтаж → проверка → публикация). На каждом этапе свой ИИ-сотрудник.</p>
 <div class="hrow">• <b>Новый ролик</b> — дай тему или загрузи своё видео и скажи, что с ним сделать</div>

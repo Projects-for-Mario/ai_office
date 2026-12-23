@@ -1151,6 +1151,8 @@ def ws_create(data: dict) -> dict:
         threading.Thread(target=hero_sketch, args=(wid,), daemon=True).start()
     log(f"создан цех «{w['name']}» ({wid}), этапов {len(clean)}")
     import sklad
+    if O.get("soc_prepare"):
+        O["soc_prepare"](w)
     sklad.for_shop(w)                                    # чего не хватает цеху — ставится сразу, пока владелец настраивает
     return w
 
@@ -1229,6 +1231,11 @@ def ws_update(wid: str, patch: dict) -> str:
             t = patch["publish"]["times"]
             t = t if isinstance(t, list) else re.split(r"[,\s]+", str(t))
             p["times"] = sorted({x.zfill(5) for x in t if re.fullmatch(r"\d{1,2}:\d{2}", x or "")})
+            if p["times"] and "window" not in patch["publish"]:
+                p.pop("window", None)                     # назвали точное время — промежуток больше не действует
+        if "window" in patch["publish"]:              # «с … до …»: лучшее время внутри офис выбирает сам
+            import besttime
+            p["window"] = besttime.clean(patch["publish"]["window"])
     if "stages" in patch and isinstance(patch["stages"], list):
         new = []
         for s in patch["stages"]:
@@ -2782,6 +2789,10 @@ def next_slot(w: dict) -> dt.datetime:
         if it.get("pub_at"):
             taken.add(it["pub_at"][:16])
     soon = dt.datetime.now() + dt.timedelta(minutes=5)
+    import besttime
+    best = besttime.pick(w, taken, soon)
+    if best:
+        return best
     for d in range(0, 30):
         day = dt.date.today() + dt.timedelta(days=d)
         for t in sorted(times):
@@ -3984,7 +3995,7 @@ def _strict(text: str, data: dict, cur: dict | None = None) -> dict:
     import streams
     said, p = nets_said(text), data.get("publish") if isinstance(data.get("publish"), dict) else {}
     old = (cur or {}).get("publish") or {}
-    want, p = p, {k: v for k, v in p.items() if k in ("times", "hashtags", "only", "must") and v}
+    want, p = p, {k: v for k, v in p.items() if k in ("times", "window", "hashtags", "only", "must") and v}
     if cur is None and p.get("must") and not all(x in text.lower() for x in re.findall(r"[\w@.]{4,}", str(p["must"]).lower())):      # строку владелец не диктовал
         p.pop("must")
     for k in NET_RX:                               # площадку не назвали — она не появится и не пропадёт
@@ -4140,7 +4151,8 @@ def _design(jid: str, text: str, base: str, ex: str = ""):
 {'; '.join(a['id'] + ' — ' + a['name'] for a in agency_index())}
 Последний этап — публикация: {{"key":"publish","name":"Публикация","who":"Публикатор","emoji":"📤","type":"publish"}}.
 "auto_per_day" — сколько роликов в день цех начинает сам: число от владельца; не говорил о частоте — 0.
-"publish.times" — время выхода, если владелец назвал; иначе не указывай.
+"publish.times" — точное время выхода, если владелец назвал; иначе не указывай.
+"publish.window" — {{"from":"HH:MM","to":"HH:MM"}}, если владелец назвал промежуток («с 10 до 22») или просит, чтобы офис сам выбирал лучшее время (границ не назвал — с 09:00 до 23:00). Тогда times не указывай.
 "inputs" — какие поля нужны владельцу в форме «Новый ролик»: {{"links": bool, "watch": bool}}. links — поле для ссылок
 на чужие видео (YouTube и др.), только если цех режет/обрабатывает видео по ссылкам; watch — слежка за каналами Twitch и YouTube
 (закончилась трансляция или вышел выпуск — цех сам берёт в работу), если владелец этого хочет или назвал канал, из которого делать нарезки. Работает с СОБСТВЕННЫМИ видео/фото или придумывает ролики сам — оба false. Файлы владелец может загрузить всегда.
@@ -4163,7 +4175,7 @@ def _design(jid: str, text: str, base: str, ex: str = ""):
 
 Перед ответом перечитай описание и проверь: всё ли из него есть в цехе и нет ли в цехе того, о чём владелец не говорил. Лишнее убери.
 Ответь ТОЛЬКО JSON: {{"name","emoji","goal","style","format","duration","duration_wide","lang","auto_per_day","auto_wide","inputs","ideas_mode","hero","stages":[…],
-"style_preset","bible","banners":[…],"missing":[{{"name","why"}}],"publish":{{"tiktok":bool,"youtube":bool,"instagram":bool,"only":{{}},"times":["HH:MM"],"hashtags","must"}},
+"style_preset","bible","banners":[…],"missing":[{{"name","why"}}],"publish":{{"tiktok":bool,"youtube":bool,"instagram":bool,"only":{{}},"times":["HH:MM"],"window":{{"from","to"}},"hashtags","must"}},
 "sources":[…],"payout":{{…}}|null,"tools":["id"],
 "does":["что цех будет делать — короткими строками, словами владельца"],"skips":["чего в цехе нет, потому что об этом не просили, или что осталось уточнить — до 4 строк"]}}"""
     try:

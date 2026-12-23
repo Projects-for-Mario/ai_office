@@ -98,16 +98,31 @@ def raise_new_window(before: dict, secs: int = 25):
 def open_login_browser(ch: str):
     """Обычное окно Chrome/Edge со своим профилем для канала — в нём владелец сам входит в TikTok."""
     from playwright.sync_api import sync_playwright
+    stage = chan_dir(ch) / "stage.txt"
+    stage.unlink(missing_ok=True)
     raise_new_window(_browser_windows())
     pw = sync_playwright().start()
     kw = dict(channel="chrome" if browser_name() == "chrome" else "msedge", headless=False,
-              args=[], locale="ru-RU", no_viewport=True)
+              args=[], locale="ru-RU", no_viewport=True, timeout=60000)
     try:
         ctx = pw.chromium.launch_persistent_context(str(chan_dir(ch) / "profile"), chromium_sandbox=True,
                                                     ignore_default_args=["--enable-automation", "--no-sandbox"], **kw)
     except Exception:
         ctx = pw.chromium.launch_persistent_context(str(chan_dir(ch) / "profile"), **kw)
+    stage.write_text("open", encoding="utf-8")           # окно на экране — офис пишет это в карточке
     return pw, ctx
+
+
+def open_page(page, url: str):
+    """Страница входа. Долго грузится — окно не закрываем: владелец увидит её сам или обновит (F5)."""
+    for _ in range(2):
+        try:
+            page.goto(url, wait_until="commit", timeout=60000)
+            return
+        except Exception as e:
+            if "has been closed" in str(e):
+                return
+            print("страница входа:", str(e)[:150], flush=True)
 
 
 def save_netscape(cookies: list[dict], path: Path):
@@ -126,7 +141,7 @@ def cmd_login(ch: str):
     pw, ctx = open_login_browser(ch)
     try:
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
-        page.goto("https://www.tiktok.com/login")
+        open_page(page, "https://www.tiktok.com/login")
         t0 = time.time()
         while time.time() - t0 < 900:          # 15 минут на вход
             try:

@@ -33,7 +33,7 @@ CODE = ["office.py", "studio_ws.py", "sklad.py", "office_dist.py", "home.html", 
         "bleep.py", "budget_check.py", "ext_prep.py", "start_office.bat", "stop_office_force.bat", "office_license.py",
         "activate.html", "license_public.txt", "contacts.json", "revoked.json", "migrate_helper.py", "launcher.pyw",
         "office.ico", "logo.ico", "office_icon.png", "phone_icon.png", "winicon.py", "setup.ico", "wizard_small.bmp", "changelog.json", "ai_engines.py", "secure.py", "license_server.txt", "pack_loader.py", "pack_key.py", "jarvis.py", "jarvis.js",
-        "phone_link.py", "phone.html", "qrcode.js", "chan_stats.py", "repost.py", "ahead.py", "adbanner.py", "streams.py", "payouts.py", "examples.py", "i18n.py", "i18n.js", "uk.json"]
+        "phone_link.py", "phone.html", "qrcode.js", "chan_stats.py", "repost.py", "ahead.py", "adbanner.py", "streams.py", "payouts.py", "besttime.py", "examples.py", "i18n.py", "i18n.js", "uk.json"]
 CODE_DIRS = ["design/setup_ui", "pk", "tools/g1", "tools/g3"]
 # шаблоны агентов-нарезчиков: только код и нужные картинки, без settings/.env/data/venv
 AGENT_TEMPLATE_EXT = (".py", ".onnx", ".txt", ".bat", ".jpg", ".png", ".md")
@@ -311,7 +311,7 @@ def dist_build(notes: str = "") -> str:
                         if "=" in l and not l.lstrip().startswith("#")]
                 (OUT / "templates" / t / "settings.txt").write_text("\n".join(f"{k}=" for k in keys) + "\n", encoding="utf-8")
         (OUT / "start_office.bat").write_text(
-            '@echo off\r\nchcp 65001 >nul\r\ncd /d "%~dp0"\r\nrem ИИ-офис запускается без окна. Выключить — кнопка ⏻ в офисе.\r\n'
+            '@echo off\r\nchcp 65001 >nul\r\ncd /d "%~dp0"\r\nrem ИИ-офис запускается без окна. Выключить — кнопка 🔌 в офисе.\r\n'
             'where pythonw >nul 2>nul || (echo Нужен Python 3.11+ с python.org (галочка Add to PATH) & pause & exit /b)\r\n'
             'start "" pythonw office.py\r\n', encoding="utf-8")
         (OUT / "settings.txt").write_text(_settings_template(), encoding="utf-8")
@@ -372,7 +372,7 @@ def dist_test() -> str:
         try:
             dst.rename(old)
         except OSError:
-            return f"Папка {dst} занята — закрой тестовый офис (кнопка ⏻ в нём) и попробуй снова"
+            return f"Папка {dst} занята — закрой тестовый офис (кнопка 🔌 в нём) и попробуй снова"
     shutil.copytree(OUT, dst)
     st = dst / "settings.txt"
     st.write_text(st.read_text(encoding="utf-8").replace("OFFICE_PORT=8765", "OFFICE_PORT=8766")

@@ -6201,7 +6201,7 @@ class Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/ws":
             self._json(studio_ws.summary())
         elif u.path == "/api/ws/items":
-            self._json({"items": studio_ws.ws_items_view(q.get("ws", [""])[0])})
+            self._json({"items": studio_ws.ws_items_view(q.get("ws", [""])[0]), "next": studio_ws.ws_next(q.get("ws", [""])[0])})
         elif u.path == "/api/ws/item":
             w_, i_ = q.get("ws", [""])[0], q.get("id", [""])[0]
             it_ = studio_ws.item_get(w_, i_)

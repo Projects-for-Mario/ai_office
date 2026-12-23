@@ -114,6 +114,14 @@
   .tld { font-size:13.5px; } .tld summary { cursor:pointer; padding:7px 0; font-weight:600; } .skr { display:grid; gap:3px; padding:8px 0; border-top:1px solid var(--line); } .skr span { color:var(--muted); font-size:13px; line-height:1.4; } .skr select { margin-top:4px; }
   .bar { height:6px; background:var(--line); border-radius:6px; overflow:hidden; margin-top:6px; } .bar i { display:block; height:100%; background:var(--accent2); }
   .secnav { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:14px; }
+  .savebar { position:sticky; bottom:14px; z-index:20; display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:16px; padding:11px 14px; border-radius:14px; background:var(--card2); border:1px solid var(--accent); } .savebar[hidden] { display:none; } .savebar b { flex:1 1 200px; font-size:14px; }
+  .card > h3:first-child, .wpane .card > h3 { margin-top:0; } .wpane .card h3 ~ h3 { margin-top:18px; } .imode { display:grid; gap:7px; } .imode label { margin:0; cursor:pointer; color:var(--ink); font-size:14px; font-weight:500; }
+  .more { margin-top:14px; } .more > summary { cursor:pointer; font-weight:600; font-size:14px; } .more.card > summary { font-size:15px; }
+  .netsw { gap:8px; } .netsw label { display:inline-flex; align-items:center; gap:8px; font-size:14px; color:var(--ink); background:var(--card2); border:1px solid var(--line); border-radius:11px; padding:9px 14px; cursor:pointer; } .netsw label:has(:checked) { border-color:var(--accent); }
+  .wzx { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:8px; margin:0 0 10px; } .wzx .btn { padding:11px 12px; text-align:left; } .wzr h2 { margin:0; }
+  .flowl { display:flex; flex-wrap:wrap; gap:7px; margin-top:14px; } .flowl span { display:inline-flex; align-items:center; gap:7px; background:var(--card2); border:1px solid var(--line); border-radius:10px; padding:7px 11px; font-size:13.5px; } .flowl em { font-style:normal; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; } .flowl i { font-style:normal; font-size:12px; color:var(--warn); } .flowl .me { border-color:color-mix(in srgb,var(--warn) 45%,transparent); }
+  .kitl { display:flex; flex-wrap:wrap; gap:6px 16px; margin-top:5px; font-size:14px; } .kitl .muted, .kitf .muted { font-size:12.5px; } .kitf { display:flex; gap:10px; align-items:flex-start; margin:10px 0 0; color:var(--ink); cursor:pointer; font-size:14px; font-weight:400; } .kitf i { display:block; font-style:normal; color:var(--muted); font-size:13px; }
+  .now { display:flex; align-items:center; gap:9px; flex-wrap:wrap; font-size:14.5px; margin:0 0 14px; } .now i { width:9px; height:9px; border-radius:50%; background:var(--muted); flex:none; } .now.k-do i, .now.k-wait i { background:var(--warn); } .now.k-run i { background:var(--accent2); } .now.k-ok i { background:var(--ok); } .now .btn { padding:6px 12px; }
   .secnav .btn { background:var(--card2); } .secnav .btn.sel { background:var(--accent); color:var(--on-accent,#fff); }
   .steps { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0 }
   .step-chip { background:var(--card2); border:1px solid var(--line); border-radius:10px; padding:6px 11px; font-size:12.5px; display:flex; gap:6px; align-items:center }
@@ -165,6 +173,7 @@ window.addEventListener('hashchange', route);
 async function load(){ S = await api('/api/ws'); $('#setupMsg').textContent = S.setup && !S.setup.startsWith('✅') ? S.setup : ''; }
 
 async function route(){
+  if (WSDIRTY && !location.hash.startsWith('#ws/' + WSDIRTY + '/settings')) { const id = WSDIRTY; WSDIRTY = ''; if (confirm('Сохранить изменения в настройках цеха?')) await saveWs(id, true); }
   clearInterval(timer); $('#view').dataset.v = '';
   { const h = location.hash.slice(1).split('/'), t = h[0] === 'tools' ? 'tools' : h[0] === 'office' ? (h[1] === 'keys' ? 'keys' : 'updates') : '';   // полоса вкладок — сразу, не ждём ответа офиса
     if (t && !$('.stabs')) { $('#view').innerHTML = UI.tabs(t) + '<div class="muted">Загружаю…</div>'; UI.nav('settings'); } }
@@ -177,9 +186,10 @@ async function route(){
   if (!h[0] && S.first_run) return viewNew(true);
   // список цехов — один, на главной; старый список студии остаётся только для пустого офиса
   if (!h[0] && !document.body.classList.contains('embed') && (S.workshops.length || S.agents.length)) { location.replace('/'); return; }
-  if (h[0] === 'ws' && h[1]) { CURWS = h[1]; if (h[2] === 'settings') return viewSettings(h[1]); if (h[2] === 'hero') return viewHero(h[1]); if (h[2] === 'voices') return viewVoices(h[1]); if (h[2] === 'style') return viewStyle(h[1]); if (h[2] === 'look') return viewLook(h[1]); if (h[2] === 'more') return viewMore(h[1], h[3]); if (h[2] === 'tune') { await viewWs(h[1]); history.replaceState(null, '', '#ws/' + h[1]); return tuneBox(h[1]); } return viewWs(h[1]); }
+  if (h[0] === 'ws' && h[1]) { CURWS = h[1]; if (h[2] === 'settings') return viewSettings(h[1], h[3]); if (h[2] === 'hero') return viewHero(h[1]); if (h[2] === 'voices') return viewVoices(h[1]); if (h[2] === 'style') return viewStyle(h[1]); if (h[2] === 'look') return viewLook(h[1]); if (h[2] === 'more') return viewMore(h[1], h[3]); if (h[2] === 'tune') { await viewWs(h[1]); history.replaceState(null, '', '#ws/' + h[1]); return tuneBox(h[1]); }
+    if (h[2] === 'new' || h[2] === 'open') { await viewWs(h[1]); history.replaceState(null, '', '#ws/' + h[1]); return h[2] === 'new' ? newItem(h[1]) : openItem(h[1], h[3]); } return viewWs(h[1]); }
   if (h[0] === 'ch') return viewChannel(location.hash.slice(4));
-  if (h[0] === 'new') return viewNew(false);
+  if (h[0] === 'new') { viewNew(!!S.first_run); if (h[1]) { history.replaceState(null, '', '#new'); wzEx(+h[1] || 0); } return; }
   if (h[0] === 'tools') return viewTools();
   if (h[0] === 'learn') return viewLearn();
   if (h[0] === 'office') return h[1] === 'keys' ? viewKeys() : viewOffice();
@@ -429,7 +439,7 @@ const WS_FILTER = {};
 async function viewWs(id){
   const w = S.workshops.find(x => x.id === id);
   if (!w) { $('#view').innerHTML = '<p>Цех не найден</p>'; return; }
-  const its = (await api('/api/ws/items?ws=' + id)).items.filter(x => !x.draft);   // черновик загрузки не показываем, пока не «В работу»
+  const IT = await api('/api/ws/items?ws=' + id), its = IT.items.filter(x => !x.draft); w.next = IT.next;   // черновик загрузки не показываем, пока не «В работу»
   const N = w.stages.length, inp = inputsOf(w);
   const title = x => esc(x.title || (x.brief || '').slice(0, 60) || 'Новый ролик');
   const cover = (x, c0, cls = c0 + (wideX(x) ? ' wide' : '')) => x.cover ? `<img class="${cls}" src="/api/ws/file?ws=${id}&id=${x.id}&f=cover.jpg" loading="lazy">` : `<div class="${cls} nocov">🎬</div>`;
@@ -455,13 +465,14 @@ async function viewWs(id){
     if (x.status === 'paused') return '⏸ остановлен';
     return ST[x.status] || x.status;
   };
+  const FS = firstSteps(w, done.length, attn.length + flow.length);
   const VH = `
     <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><h2>${esc(w.emoji)} <span style="color:var(--accent2)">${esc(w.name)}</span> ${w.active ? '' : '<span class="pill paused">пауза</span>'}</h2>
-      <div class="row ws-actions" style="flex:1 1 360px;max-width:100%;justify-content:flex-end;gap:6px"><button class="btn go" onclick="newItem('${id}')">➕ Новый ролик / загрузить видео</button>
+      <div class="row ws-actions" style="flex:1 1 360px;max-width:100%;justify-content:flex-end;gap:6px"><button class="btn go" onclick="newItem('${id}')">➕ Новый ролик</button>
         <button class="btn" onclick="wsAct('${id}','${w.active ? 'pause' : 'resume'}')">${w.active ? '❚❚ Пауза' : '▶ Запустить'}</button>
         ${hasVoice(w) ? `<button class="btn" onclick="go('ws/${id}/voices')" title="Выбрать голос каждому персонажу: Microsoft, Chatterbox, ElevenLabs, OpenAI">🎧 Голоса</button>` : ''}
-        <button class="btn" onclick="go('ws/${id}/settings')" title="Соцсети, Telegram, главный персонаж, стиль, эталон, голоса и доработка цеха">⚙ Настройки</button>
-        <button class="btn bad" onclick="archiveWs('${id}')" title="Убрать этот цех в архив (файлы останутся в workshops/_archive)">🗑 Удалить</button></div></div>
+        <button class="btn" onclick="go('ws/${id}/settings')" title="Соцсети, Telegram, главный персонаж, стиль, эталон, голоса и доработка цеха">⚙ Настройки</button></div></div>
+    ${/fsteps/.test(FS) || (w.next || {}).k === 'do' && attn.length ? '' : nowLine(w)}
     ${w.goal || (w.ai && w.ai.engine) ? `<p class="muted" style="margin:10px 0 4px">${esc(w.goal || '')}${w.ai && w.ai.engine ? `${w.goal ? ' · ' : ''}<span title="ИИ цеха — меняется в ⚙ Настройках" style="color:var(--ink)">ИИ цеха: ${esc(aiLabel(w.ai))}</span>` : ''}</p>` : ''}
     <div class="kpis">
       <div class="kpi ${attn.length ? 'hot' : ''}"><b>${attn.length}</b><span>ждут тебя</span></div>
@@ -469,7 +480,7 @@ async function viewWs(id){
       <div class="kpi"><b>${flow.filter(x => x.status !== 'working').length}</b><span>в очереди</span></div>
       <div class="kpi ok"><b>${done.length}</b><span>готово</span></div>
     </div>
-    ${firstSteps(w, done.length, attn.length + flow.length)}${cutCard(w)}${payCard(w)}
+    ${FS}${cutCard(w)}${payCard(w)}
     <div id="socWarn"></div><div id="moreHint">${MOREHINT[id] || ''}</div><div id="newBox"></div>
     <div id="ideasBox">${hasIdeas(w) ? IDEAS_HTML[id] || '' : ''}</div><div id="heroBox">${HERO_HTML[id] || ''}</div>
     ${(inp.watch || (w.watch && w.watch.length)) ? `<details class="card" style="margin:8px 0" ${(w.watch && w.watch.length) ? 'open' : ''}>
@@ -521,6 +532,12 @@ const planLines = d => ((d.sources || []).length ? `<div style="margin-top:10px"
   + (d.cuts && !d.cuts.off ? `<div class="muted" style="margin-top:10px">${d.cuts.n ? `✂ С одного стрима — роликов: ${d.cuts.n}, у каждого своя карточка` : '✂ С одного стрима — несколько роликов, у каждого своя карточка'}</div>` : '')
   + ((d.publish || {}).must ? `<div style="margin-top:10px"><b>📝 В каждом описании</b><div class="muted" style="margin-top:3px" data-raw>«${esc(d.publish.must)}»</div></div>` : '')
   + (d.payout && (d.payout.tiers || []).length ? `<div style="margin-top:10px"><b>💰 Слежу за выплатами</b><div class="muted" style="margin-top:3px" data-raw>${payTiers(d.payout)}</div><div class="muted" style="margin-top:3px">${d.payout.days ? `Считаю просмотры ${d.payout.days} дн. после публикации и напомню забрать.` : 'Напомню, когда ролик наберёт нужное.'}</div></div>` : '');
+/* одна строка: что происходит в цехе и что нажать */
+function nowLine(w){
+  const x = w.next; if (!x || !x.t || x.k === 'off') return '';
+  const here = '/studio#ws/' + w.id, b = x.act ? `wsAct('${w.id}','${x.act}')` : x.go && x.go !== here ? `location.href='${x.go}'` : '';
+  return `<div class="now k-${x.k}"><i></i><span>${esc(x.t)}</span>${x.b && b ? `<button class="btn" onclick="${b}">${esc(x.b)}</button>` : ''}</div>`;
+}
 function firstSteps(w, done, going){
   const id = w.id, L = (w.lack || []).filter(x => x.auto), run = L.filter(x => ['queue', 'work'].includes(x.state)), bad = L.filter(x => x.state === 'bad'), now = run.find(x => x.state === 'work');
   const p = w.publish || {}, on = ((w.chan || {}).nets || []).map(n => n.net), need = ['tiktok', 'youtube', 'instagram'].filter(k => p[k] && !on.includes(k) && !(k === 'instagram' && p.instagram_agent && p.instagram_agent !== 'self'));
@@ -529,7 +546,7 @@ function firstSteps(w, done, going){
   if (done || localStorage.getItem('aio_steps_' + id)) return fix + (run.length ? `<div class="soc busy" style="margin:0 0 12px"><span class="em">📦</span><div class="t"><b>Ставлю со склада то, что нужно цеху</b><span>${pack}</span></div></div>` : '');
   const st = [[true, 'Цех создан', '', '']];
   st.push([!run.length, run.length ? 'Ставлю инструменты со склада' : 'Инструменты на месте', pack, '', run.length]);
-  if (['tiktok', 'youtube', 'instagram'].some(k => p[k])) st.push([!need.length, need.length ? `Войди в соцсети: ${need.map(k => NETN[k]).join(', ')}` : 'Соцсети подключены', need.length ? 'Без входа готовые ролики будут ждать. Пароль офис не видит.' : '', need.length ? `<button class="btn" onclick="go('ws/${id}/settings')">Подключить</button>` : '']);
+  if (['tiktok', 'youtube', 'instagram'].some(k => p[k])) st.push([!need.length, need.length ? `Войди в соцсети: ${need.map(k => NETN[k]).join(', ')}` : 'Соцсети подключены', need.length ? 'Без входа готовые ролики будут ждать. Пароль офис не видит.' : '', need.length ? `<button class="btn" onclick="go('ws/${id}/settings/pub')">Подключить</button>` : '']);
   if (hasVoice(w)) st.push([Object.keys(w.voices || {}).length > 0, 'Выбери голоса на слух', 'Не выберешь — цех возьмёт подходящие сам.', `<button class="btn" onclick="go('ws/${id}/voices')">🎧 Голоса</button>`]);
   st.push([going > 0, going ? 'Первый ролик в работе' : 'Запусти первый ролик', going ? 'Его этапы видно ниже. Когда понадобится твоё решение, он появится в «Нужно твоё внимание».' : (w.watch || []).length ? 'Нарежь последнюю запись канала или дождись новой — цех возьмёт её сам.' : inputsOf(w).links ? 'Вставь ссылку на запись или видео — цех сделает остальное.' : w.ideas_mode === 'off' ? 'Загрузи свои видео или фото и напиши, что из них сделать.' : 'Напиши идею в двух словах или оставь поле пустым — цех придумает сам.',
     going ? '' : (w.watch || []).length ? `<button class="btn go" onclick="wsWatchLast('${id}','${encodeURIComponent(w.watch[0].url)}',this)">✂ Нарезать последнюю</button>` : `<button class="btn go" onclick="newItem('${id}')">➕ Новый ролик</button>`]);
@@ -1247,19 +1264,22 @@ function isCartoon(w){
   const t = [w.name, w.goal, ...((w.stages || []).map(s => s.name))].join(' ');
   return !!(w.hero && w.hero.on) || /^cartoon/.test(TPL) || /мульт(?!и-?(язы|медиа|форм))|cartoon|аниме/i.test(t) || !!w.style_preset && /анимац|персонаж/i.test(t);
 }
+function ideasForm(w){
+  const m = w.ideas_mode || 'auto';
+  return hasIdeas(w) || m === 'off' ? `<h3>💡 Откуда берутся идеи роликов</h3>
+    <div class="imode">${IMODES.map(([k, t]) => `<label><input type="radio" name="f_imode" value="${k}"${m === k ? ' checked' : ''}> ${t}</label>`).join('')}</div>
+    <div class="muted" style="margin-top:4px">Свою идею можно добавить в любом режиме — кнопка «💡 Идеи» на странице цеха. Одобренные идеи цех берёт первыми.</div>` : '';
+}
 function heroForm(w){
-  const h = w.hero || {}, m = w.ideas_mode || 'auto';
-  return `${hasIdeas(w) || m === 'off' ? `<details class="card" style="margin:14px 0" open><summary style="cursor:pointer"><b style="font-size:16px">💡 Откуда берутся идеи роликов</b></summary>
-    <div style="display:grid;gap:6px">${IMODES.map(([k, t]) => `<label style="margin:0;cursor:pointer"><input type="radio" name="f_imode" value="${k}"${m === k ? ' checked' : ''}> ${t}</label>`).join('')}</div>
-    <div class="muted" style="margin-top:4px">Свою идею можно добавить в любом режиме — кнопка «💡 Идеи» на странице цеха. Одобренные идеи цех берёт первыми.</div></details>` : ''}
-  ${!isCartoon(w) ? '' : `<details class="card" style="margin:14px 0;border-color:var(--accent)" open><summary style="cursor:pointer"><b style="font-size:16px">🦸 Главный персонаж мультиков</b></summary>
+  const h = w.hero || {};
+  return !isCartoon(w) ? '' : `<details class="card" style="margin:14px 0" open><summary style="cursor:pointer"><b style="font-size:16px">🦸 Главный персонаж мультиков</b></summary>
     <label style="margin-top:10px;cursor:pointer;font-size:15px"><input type="checkbox" id="f_hero_on"${h.on ? ' checked' : ''} onchange="$('#heroFields').style.display=this.checked?'':'none'" style="width:18px;height:18px"> Нужен постоянный главный персонаж — во всех роликах один и тот же</label>
     <div id="heroFields" style="${h.on ? '' : 'display:none'}">
       <div class="two"><div><label>Имя героя</label><input type="text" id="f_hero_name" value="${esc(h.name || '')}" placeholder="Например: Макс"></div>
         <div><label>Фото или картинка героя (необязательно)</label><input type="file" id="f_hero_img" accept="image/png,image/jpeg,image/webp" onchange="heroPick(this)"><div class="muted" id="heroImgMsg"></div></div></div>
       <label>Опиши героя: внешность, одежда, характер</label><textarea id="f_hero_desc" placeholder="Рыжий кот-механик в синем комбинезоне, большие зелёные глаза, гаечный ключ за ухом. Добрый, но вечно всё ломает">${esc(h.desc || '')}</textarea>
       <div class="muted">Цех нарисует эскиз героя и пришлёт тебе на одобрение. После одобрения внешность закрепляется — художники рисуют только его. Потом этого же героя можно перерисовать под другие стили.</div></div>
-  </details>`}`;
+  </details>`;
 }
 function heroPick(inp){
   const f = inp.files && inp.files[0]; if (!f) return;
@@ -1329,7 +1349,7 @@ function pickStyleForm(sid){
 }
 function styleForm(w){
   const set = (w && w.style_preset) || '';
-  return `<details class="card" style="margin:14px 0;border-color:var(--accent)" open><summary style="cursor:pointer"><b style="font-size:16px">🎨 Стиль рисовки</b></summary>
+  return `<details class="card" style="margin:0 0 14px" open><summary style="cursor:pointer"><b style="font-size:16px">🎨 Стиль рисовки</b></summary>
     <input type="hidden" id="f_style_preset" value="${esc(set)}">
     <div id="styleFormGrid">${styleGrid(set || 'classic', sid => `pickStyleForm('${sid}')`)}</div></details>`;
 }
@@ -1579,49 +1599,49 @@ function fixRow(c){
     <div style="color:${f[2]};font-size:13px;margin-top:3px">${f[0]} ${esc(c.who || 'Сотрудник')}: ${f[1]} · ${t(c.done_at || c.taken_at || c.at)}${c.src === 'tg' ? ' · из Telegram' : ''}</div>
     ${c.answer ? `<div class="muted" style="margin-top:3px">🛠 ${esc(c.answer)}</div>` : ''}</div>`;
 }
-function wsForm(w, bible){
+/* форма цеха по частям: настройки раскладывают их по вкладкам, мастер нового цеха показывает главное, остальное — свёрнуто */
+function wsParts(w, bible){
   const p = w.publish || {};
-  return `<div class="two"><div><label>Название</label><input type="text" id="f_name" value="${esc(w.name)}"></div>
+  return {
+    name: `<div class="two"><div><label>Название</label><input type="text" id="f_name" value="${esc(w.name)}"></div>
       <div class="row" style="align-items:flex-end"><div style="width:80px"><label>Значок</label><input type="text" id="f_emoji" value="${esc(w.emoji)}"></div>
-      <div style="flex:1"><label>Формат</label><select id="f_format" onchange="fmtForm()">${[['9:16', '📱 Вертикальные 9:16'], ['16:9', '🖥 Горизонтальные 16:9'], ['both', '📱🖥 И те, и другие'], ['1:1', '⬛ Квадратные 1:1']].map(([k, t]) => `<option value="${k}"${(w.both || w.format === 'both' ? 'both' : FMT[w.format] ? w.format : '9:16') === k ? ' selected' : ''}>${t}</option>`).join('')}</select></div></div></div>
-    <label>Цель цеха — что делаем и для кого</label><textarea id="f_goal">${esc(w.goal)}</textarea>
+      <div style="flex:1"><label>Формат</label><select id="f_format" onchange="fmtForm()">${[['9:16', '📱 Вертикальные 9:16'], ['16:9', '🖥 Горизонтальные 16:9'], ['both', '📱🖥 И те, и другие'], ['1:1', '⬛ Квадратные 1:1']].map(([k, t]) => `<option value="${k}"${(w.both || w.format === 'both' ? 'both' : FMT[w.format] ? w.format : '9:16') === k ? ' selected' : ''}>${t}</option>`).join('')}</select></div></div></div>`,
+    about: `<label>Цель цеха — что делаем и для кого</label><textarea id="f_goal">${esc(w.goal)}</textarea>
     <label>Стиль и постоянные правила</label><textarea id="f_style" placeholder="Тон, юмор, цвета, чего не делать">${esc(w.style || '')}</textarea>
     <div class="two"><div><label>Длительность</label><input type="text" id="f_duration" value="${esc(w.duration || '')}"></div>
-      <div><label>Язык роликов</label><select id="f_lang">${(l => [["ru", "Русский"], ["uk", "Українська"], ["en", "English"], ["pl", "Polski"], ["de", "Deutsch"], ["es", "Español"]].concat([l].filter(x => !["ru", "uk", "en", "pl", "de", "es"].includes(x)).map(x => [x, x])).map(([k, n]) => `<option value="${esc(k)}" ${k === l ? 'selected' : ''}>${esc(n)}</option>`).join(''))(/^(ru|рус|рос)/i.test(w.lang || 'ru') ? 'ru' : /^(uk|ua|укр)/i.test(w.lang) ? 'uk' : w.lang)}</select></div></div>
-    <div id="fmtWide" class="card" style="margin-top:12px;background:rgba(255,255,255,.03);${w.both || w.format === 'both' ? '' : 'display:none'}"><b>🖥 Горизонтальные видео — отдельно</b>
+      <div><label>Язык роликов</label><select id="f_lang">${(l => [["ru", "Русский"], ["uk", "Українська"], ["en", "English"], ["pl", "Polski"], ["de", "Deutsch"], ["es", "Español"]].concat([l].filter(x => !["ru", "uk", "en", "pl", "de", "es"].includes(x)).map(x => [x, x])).map(([k, n]) => `<option value="${esc(k)}" ${k === l ? 'selected' : ''}>${esc(n)}</option>`).join(''))(/^(ru|рус|рос)/i.test(w.lang || 'ru') ? 'ru' : /^(uk|ua|укр)/i.test(w.lang) ? 'uk' : w.lang)}</select></div></div>`,
+    plan: `<div id="fmtWide" class="card" style="margin-top:12px;background:rgba(255,255,255,.03);${w.both || w.format === 'both' ? '' : 'display:none'}"><b>🖥 Горизонтальные видео — отдельно</b>
       <div class="muted" style="margin-top:4px">Поля «Длительность» и «Сам начинает роликов в день» — для вертикальных, а здесь своё для горизонтальных. В задании и в идее формат можно выбрать самому.</div>
       <div class="two"><div><label>Горизонтальных в день (0 — только по заданиям)</label><input type="number" id="f_auto_wide" min="0" max="20" value="${w.auto_wide || 0}"></div>
         <div><label>Длительность горизонтальных</label><input type="text" id="f_duration_wide" value="${esc(w.duration_wide || '')}" placeholder="как у вертикальных"></div></div></div>
     <div class="two"><div><label>Сам начинает роликов в день (0 — только по заданиям)</label><input type="number" id="f_auto" min="0" max="20" value="${w.auto_per_day || 0}"></div>
-      <div><label>Не больше роликов в работе одновременно</label><input type="number" id="f_backlog" min="1" max="20" value="${w.backlog || 2}"></div></div>
-    <h3>🧠 ИИ цеха</h3>
-    <div class="muted">Какой ИИ делает этапы этого цеха и на какой модели. «Как в офисе» — основной ИИ из «🧠 Подключение ИИ». Для отдельного ролика можно выбрать свой ИИ при его создании или в карточке ролика.</div>
-    ${aiPick('f_ai', w.ai, 'Как в офисе (основной ИИ)')}
-    <h3>Публикация</h3>
-    <div class="row"><label style="margin:0"><input type="checkbox" id="f_tt"${p.tiktok ? ' checked' : ''}> TikTok</label>
+      <div><label>Не больше роликов в работе одновременно</label><input type="number" id="f_backlog" min="1" max="20" value="${w.backlog || 2}"></div></div>`,
+    nets: `<div class="row netsw"><label style="margin:0"><input type="checkbox" id="f_tt"${p.tiktok ? ' checked' : ''}> TikTok</label>
       <label style="margin:0"><input type="checkbox" id="f_yt"${p.youtube ? ' checked' : ''}> YouTube</label>
-      <label style="margin:0"><input type="checkbox" id="f_ig"${p.instagram ? ' checked' : ''}> Instagram Reels</label></div>
-    <div class="row" style="gap:14px;margin-top:8px">${[['tt', 'tiktok', 'TikTok'], ['yt', 'youtube', 'YouTube'], ['ig', 'instagram', 'Instagram']].map(([k, n, t]) => `<div><label>${t}: какие видео</label><select id="f_only_${k}">${[['', 'Все видео'], ['tall', '📱 Только вертикальные'], ['wide', '🖥 Только горизонтальные']].map(([v, s]) => `<option value="${v}"${((p.only || {})[n] || '') === v ? ' selected' : ''}>${s}</option>`).join('')}</select></div>`).join('')}</div>
+      <label style="margin:0"><input type="checkbox" id="f_ig"${p.instagram ? ' checked' : ''}> Instagram Reels</label></div>`,
+    when: `<div><label>Когда публиковать</label><select id="f_tmode" onchange="tmodeForm()"><option value="exact">🕐 В точное время</option><option value="win"${p.window ? ' selected' : ''}>✨ В промежутке — офис сам выберет лучшее время</option></select>
+      <div id="tmExact"${p.window ? ' style="display:none"' : ''}><label>Время публикаций (через запятую)</label><input type="text" id="f_times" value="${esc((p.times || ['12:00', '19:00']).join(', '))}"></div>
+      <div id="tmWin" class="two"${p.window ? '' : ' style="display:none"'}><div><label>С какого времени</label><input type="time" id="f_wfrom" value="${esc((p.window || {}).from || '10:00')}"></div><div><label>До какого времени</label><input type="time" id="f_wto" value="${esc((p.window || {}).to || '22:00')}"></div></div>
+      <div id="tmInfo" class="muted" style="margin-top:6px${p.window ? '' : ';display:none'}">${bestLine(BEST)}</div></div>`,
+    pub: `<div class="row" style="gap:14px;margin-top:8px">${[['tt', 'tiktok', 'TikTok'], ['yt', 'youtube', 'YouTube'], ['ig', 'instagram', 'Instagram']].map(([k, n, t]) => `<div><label>${t}: какие видео</label><select id="f_only_${k}">${[['', 'Все видео'], ['tall', '📱 Только вертикальные'], ['wide', '🖥 Только горизонтальные']].map(([v, s]) => `<option value="${v}"${((p.only || {})[n] || '') === v ? ' selected' : ''}>${s}</option>`).join('')}</select></div>`).join('')}</div>
     <div class="two"><div><label>Аккаунт Instagram</label>
       <select id="f_ig_agent"><option value="">— не выбран —</option><option value="self"${p.instagram_agent === 'self' ? ' selected' : ''}>📸 Свой аккаунт цеха (вход в настройках цеха)</option>${((S && S.agents) || []).filter(a => a.instagram).map(a => `<option value="${esc(a.id)}"${p.instagram_agent === a.id ? ' selected' : ''}>${esc(a.name)} · @${esc(a.instagram)}</option>`).join('')}</select></div>
       <div class="muted" style="align-self:end">«Свой аккаунт цеха» подключается в карточке «Куда публиковать». Или выбери аккаунт канала, где вход уже выполнен.</div></div>
-    <div class="two"><div><label>Когда публиковать</label><select id="f_tmode" onchange="tmodeForm()"><option value="exact">🕐 В точное время</option><option value="win"${p.window ? ' selected' : ''}>✨ В промежутке — офис сам выберет лучшее время</option></select>
-      <div id="tmExact"${p.window ? ' style="display:none"' : ''}><label>Время публикаций (через запятую)</label><input type="text" id="f_times" value="${esc((p.times || ['12:00', '19:00']).join(', '))}"></div>
-      <div id="tmWin" class="two"${p.window ? '' : ' style="display:none"'}><div><label>С какого времени</label><input type="time" id="f_wfrom" value="${esc((p.window || {}).from || '10:00')}"></div><div><label>До какого времени</label><input type="time" id="f_wto" value="${esc((p.window || {}).to || '22:00')}"></div></div>
-      <div id="tmInfo" class="muted" style="margin-top:6px${p.window ? '' : ';display:none'}">${bestLine(BEST)}</div></div>
-      <div><label>Хэштеги всегда</label><input type="text" id="f_tags" value="${esc(p.hashtags || '')}"></div></div>
+    <div><label>Хэштеги всегда</label><input type="text" id="f_tags" value="${esc(p.hashtags || '')}"></div>
     <label>Обязательная строка в описании каждого ролика (необязательно)</label><input type="text" id="f_must" maxlength="200" value="${esc(p.must || '')}" placeholder="Например: Twitch: имя">
     <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" id="f_ahead"${p.ahead === false ? '' : ' checked'}> 🗓 Ставить ролики в расписание соцсети заранее</label>
-    <div class="muted">TikTok и YouTube — всегда: ролик выйдет, даже если ПК выключен. Instagram — если разрешит: офис проверяет это раз в день, а пока нельзя — выкладывает сам, когда включён.</div>
-    ${(isCartoon(w)) ? styleForm(w) : ''}
-    ${heroForm(w)}
-    <h3>Поля в «Новый ролик»</h3>
+    <div class="muted">TikTok и YouTube — всегда: ролик выйдет, даже если ПК выключен. Instagram — если разрешит: офис проверяет это раз в день, а пока нельзя — выкладывает сам, когда включён.</div>`,
+    look: `${isCartoon(w) ? styleForm(w) : ''}${heroForm(w)}`,
+    ai: `<h3>🧠 ИИ цеха</h3>
+    <div class="muted">«Как в офисе» — работу делят ИИ, подключённые в «Настройки → Подключение ИИ». Выберешь один — все этапы этого цеха сделает он. Для отдельного ролика тоже можно выбрать свой.</div>
+    ${aiPick('f_ai', w.ai, 'Как в офисе')}`,
+    inputs: `<h3>Поля в «Новый ролик»</h3>
     <div class="muted">Видео и фото с ПК можно загружать всегда. Включи, если цеху нужно ещё:</div>
     <div class="row" style="margin-top:6px"><label style="margin:0"><input type="checkbox" id="f_in_links"${inputsOf(w).links ? ' checked' : ''}> 🔗 Ссылки на видео и трансляции (YouTube, Twitch) — для нарезок</label>
-      <label style="margin:0"><input type="checkbox" id="f_in_watch"${inputsOf(w).watch ? ' checked' : ''}> 👀 Слежка за каналами Twitch и YouTube</label></div>
-    <h3>Этапы конвейера</h3><div id="stagesBox">${stageEditor(w.stages || [])}</div>
-    <h3>Библия цеха</h3><p class="muted">Персонажи, мир, голоса, стиль — то, что должно быть одинаковым во всех роликах. Сотрудники дополняют её сами.</p>
-    <textarea id="f_bible" style="min-height:140px">${esc(bible || '')}</textarea>`;
+      <label style="margin:0"><input type="checkbox" id="f_in_watch"${inputsOf(w).watch ? ' checked' : ''}> 👀 Слежка за каналами Twitch и YouTube</label></div>`,
+    stages: `<h3>Этапы конвейера</h3><div class="muted" style="margin-bottom:10px">Порядок, в котором цех делает ролик. Проще всего менять его словами: «Главное» → «Описать изменения».</div><div id="stagesBox">${stageEditor(w.stages || [])}</div>`,
+    bible: `<h3>Библия цеха</h3><p class="muted">Персонажи, мир, голоса, стиль — то, что должно быть одинаковым во всех роликах. Сотрудники дополняют её сами.</p>
+    <textarea id="f_bible" style="min-height:140px">${esc(bible || '')}</textarea>` };
 }
 let BEST = {};
 const bestLine = b => 'Офис выбирает час, когда зрителей больше, и не ставит ролики ближе двух часов друг к другу. ' + (b && b.own ? `Учтена статистика твоих роликов: ${b.own}.` : 'Наберётся 6 роликов с просмотрами — станет учитывать твою статистику.') + (b && b.next ? ` Следующий ролик выйдет ${b.next}.` : '');
@@ -1669,25 +1689,42 @@ async function socLoad(id){
   SOC_T = setTimeout(() => socLoad(id), d.nets.some(n => n.busy) ? 1500 : 10000);
 }
 
-async function viewSettings(id){
+/* ---------- настройки цеха: вкладки. Форма одна на все вкладки, поэтому введённое не теряется при переходе между ними */
+const STABS = [['main', 'Главное'], ['look', 'Вид и звук'], ['pub', 'Публикация'], ['tools', 'Инструменты'], ['work', 'Этапы и ИИ']];
+let WSNAP = '', WSDIRTY = '', WSTAB = '';
+const wsSnap = () => { try { return JSON.stringify(readForm()); } catch (e) { return ''; } };
+function wsDirty(){ if (!$('#wsBar')) return; const on = !!WSNAP && wsSnap() !== WSNAP; WSDIRTY = on ? $('#wsBar').dataset.id : ''; $('#wsBar').hidden = !on; }
+function wsTab(id, tab, first){
+  WSTAB = STABS.some(x => x[0] === tab) ? tab : 'main';
+  document.querySelectorAll('.wtab').forEach(b => { b.classList.toggle('on', b.dataset.t === WSTAB); b.setAttribute('aria-selected', b.dataset.t === WSTAB); });
+  document.querySelectorAll('.wpane').forEach(b => b.hidden = b.dataset.t !== WSTAB);
+  if (!first) { history.replaceState(null, '', '#ws/' + id + '/settings' + (WSTAB === 'main' ? '' : '/' + WSTAB)); ($('.main') || document.documentElement).scrollTop = 0; }
+  if (WSTAB === 'pub') { tgStatus(); socLoad(id); } if (WSTAB === 'tools') shopTools(id); if (WSTAB === 'look' && !$('#banBox').dataset.on) { $('#banBox').dataset.on = 1; return banLoad(id); }
+}
+async function viewSettings(id, tab){
   const d = await api('/api/ws/workshop?ws=' + id);
   if (!d.ws) { $('#view').innerHTML = 'Нет цеха'; return; }
-  BEST = d.best || {};
+  BEST = d.best || {}; WSNAP = WSDIRTY = '';
   await aiStatus(true);
   if (isCartoon(d.ws)) { try { await loadStyles(id); } catch (e) {} }   // чтобы в «Стиль рисовки» всегда была полная сетка, а не запасной «Мультяшный»
-  $('#view').innerHTML = `<div class="row" style="justify-content:space-between"><h2>⚙ Настройки цеха · ${esc(d.ws.emoji)} ${esc(d.ws.name)}</h2><button class="btn" onclick="go('ws/${id}')">← К роликам</button></div>
-    <div class="card" style="margin-bottom:12px"><b>🎬 Как цех делает ролики</b>
-      <div class="muted">Настрой, как выглядят и звучат ролики этого цеха.</div>
-      <div class="row" style="margin-top:8px">
-        <button class="btn" onclick="go('ws/${id}/style')" title="Загрузи ролик или скриншот — цех будет делать похоже">${d.cartoon ? '🎯 Эталон качества' : '📸 Образец: сделать похоже'}</button>
+  const F = wsParts(d.ws, d.bible), pane = (t, h) => `<div class="wpane" data-t="${t}" role="tabpanel" hidden>${h}</div>`;
+  $('#view').innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:4px"><h2>${esc(d.ws.emoji)} ${esc(d.ws.name)}</h2><button class="btn" onclick="go('ws/${id}')">← К роликам</button></div>
+    <div class="stabs" role="tablist">${STABS.map(([k, n]) => `<button class="wtab" role="tab" data-t="${k}" onclick="wsTab('${id}','${k}')">${n}</button>`).join('')}</div>
+    ${pane('main', `<div class="card" style="margin-bottom:12px;border-color:var(--accent)"><b>✨ Доработать цех словами</b>
+      <div class="muted">Напиши, что добавить, убрать или поменять, и ИИ сам перестроит цех. Перед применением покажет, что именно изменится.</div>
+      <button class="btn go" style="margin-top:8px" onclick="this.style.display='none';tuneBox('${id}','#tuneHere')">✨ Описать изменения</button>
+      <div id="tuneHere" style="margin-top:10px"></div></div>
+      <div class="card">${F.name}${F.about}${F.plan}${ideasForm(d.ws)}</div>
+      <div class="row" style="margin-top:14px"><button class="btn bad" onclick="archiveWs('${id}')">Убрать цех в архив</button><span class="muted">Ролики останутся в папке цеха.</span></div>`)}
+    ${pane('look', `<div class="card" style="margin-bottom:12px"><b>Как выглядят и звучат ролики</b><div class="row" style="margin-top:10px"><button class="btn" onclick="go('ws/${id}/style')" title="Загрузи ролик или скриншот — цех будет делать похоже">${d.cartoon ? '🎯 Эталон качества' : '📸 Образец: сделать похоже'}</button>
         <button class="btn" onclick="go('ws/${id}/voices')" title="Послушать и выбрать голос каждому персонажу; подключить ElevenLabs или OpenAI">🎧 Голоса и озвучка</button>
-        ${isCartoon(d.ws) ? `<button class="btn" onclick="go('ws/${id}/look')" title="Выбрать стиль рисовки мультиков">🎨 Стиль рисовки</button><button class="btn" onclick="go('ws/${id}/hero')" title="Постоянный герой цеха и его версии под разные стили">🦸 Главный персонаж</button>` : ''}
-        <button class="btn" onclick="const e=$('#f_ai_eng');if(e){e.scrollIntoView({block:'center'});e.focus();}" title="Какой ИИ (Claude, ChatGPT, Gemini, Qwen) и какая модель делают этапы этого цеха">🧠 ИИ цеха: ${esc(aiLabel(d.ws.ai) || 'как в офисе')}</button>
-      </div></div>
-    <div class="card" id="socCard" style="margin-bottom:12px"><b>📤 Куда публиковать</b>
+        ${isCartoon(d.ws) ? `<button class="btn" onclick="go('ws/${id}/hero')" title="Постоянный герой цеха и его версии под разные стили">🦸 Главный персонаж</button>` : ''}</div></div>
+      <div id="heroBox">${heroCard(id, d.hero)}</div>${F.look}<div class="card" id="banCard" style="margin-bottom:12px"><b>🏷 Баннеры и вставки</b>
+      <div class="muted">Реклама или заставка, которую офис сам ставит в каждый новый ролик: между фрагментами или поверх видео. Можно настроить здесь или описать словами выше.</div>
+      <div id="banBox"><p class="muted">Загружаю…</p></div></div>`)}
+    ${pane('pub', `<div class="card" id="socCard" style="margin-bottom:12px"><b>📤 Куда публиковать</b>
       <div class="muted">Нажми «Подключить» — откроется обычное окно браузера, войди в аккаунт сам. Пароль офис не видит. После входа цех сразу публикует туда одобренные ролики.</div>
-      ${socBox(id)}</div>
-    <div class="card" style="margin-bottom:12px"><b style="font-size:16px">🔔 Уведомления в Telegram</b>
+      ${socBox(id)}</div><div class="card" style="margin-bottom:12px"><b>Что и когда выходит</b><div style="margin-top:12px">${F.nets}</div>${F.when}<details class="more"><summary>Подробнее: форматы, хэштеги, расписание соцсети</summary>${F.pub}</details></div><div class="card" style="margin-bottom:12px"><b style="font-size:16px">🔔 Уведомления в Telegram</b>
       <div class="muted" style="margin:4px 0 10px">Ролик ждёт твоей проверки — бот <b>@new_ai_officebot</b> пришлёт его название и этап с кнопками «✅ Одобрить» и «🔁 Переделать». Решаешь с телефона, не подходя к ПК.</div>
       <div id="tgState" style="font-size:15px;font-weight:700;margin-bottom:10px">⏳ Проверяю, подключён ли Telegram…</div>
       <div style="display:grid;gap:10px">
@@ -1695,21 +1732,13 @@ async function viewSettings(id){
         <label class="row" style="gap:10px;align-items:center;cursor:pointer"><b style="min-width:22px">2.</b><input type="checkbox" id="tgNotify" style="width:20px;height:20px" ${d.ws.tg_notify ? 'checked' : ''} onchange="tgNotifySet('${id}', this.checked)"><span style="font-size:15px">Присылать уведомления этого цеха</span></label>
         <div class="row" style="gap:10px;align-items:center"><b style="min-width:22px">3.</b><button class="btn" onclick="tgTest()">✉️ Прислать проверочное сообщение</button></div>
       </div>
-      <div id="tgMsg" class="muted" style="margin-top:10px"></div></div>
-    <div class="card" style="margin-bottom:12px;border-color:var(--accent)"><b>✨ Доработать цех словами</b>
-      <div class="muted">Не хочешь копаться в этапах — напиши, что добавить или поменять, архитектор сам перестроит цех.</div>
-      <button class="btn go" style="margin-top:8px" onclick="this.style.display='none';tuneBox('${id}','#tuneHere')">✨ Описать изменения</button>
-      <div id="tuneHere" style="margin-top:10px"></div></div>
-    <div class="card" id="banCard" style="margin-bottom:12px"><b>🏷 Баннеры и вставки</b>
-      <div class="muted">Реклама или заставка, которую офис сам ставит в каждый новый ролик: между фрагментами или поверх видео. Можно настроить здесь или описать словами выше.</div>
-      <div id="banBox"><p class="muted">Загружаю…</p></div></div>
-    <div id="heroBox">${heroCard(id, d.hero)}</div>
-    <div class="card">${wsForm(d.ws, d.bible)}
-      <div class="row" style="margin-top:14px"><button class="btn go" onclick="saveWs('${id}')">💾 Сохранить</button>
-        <button class="btn bad" onclick="archiveWs('${id}')">Убрать цех в архив</button></div></div>
-    <h3>Уроки цеха</h3><div class="card" style="white-space:pre-wrap;font-size:13px">${esc(d.lessons || 'пока нет — появятся после первых роликов и твоих замечаний')}</div>`;
-  tgStatus();
-  await banLoad(id);
+      <div id="tgMsg" class="muted" style="margin-top:10px"></div></div>`)}
+    ${pane('tools', `<p class="sub">Чем цех пользуется со склада. Обычно менять ничего не нужно: «Сам решает» — берёт, когда инструмент подходит ролику.</p><div class="card" id="wsTools"><p class="muted">Загружаю…</p></div>`)}
+    ${pane('work', `<div class="card" style="margin-bottom:12px">${F.ai}</div><div class="card" style="margin-bottom:12px">${F.stages}</div><div class="card" style="margin-bottom:12px">${F.inputs}</div><div class="card" style="margin-bottom:12px">${F.bible}</div>
+      <div class="card"><h3 style="margin-top:0">Уроки цеха</h3><div style="white-space:pre-wrap;font-size:13px">${esc(d.lessons || 'пока нет — появятся после первых роликов и твоих замечаний')}</div></div>`)}
+    <div id="wsBar" class="savebar" data-id="${id}" hidden><b>Есть несохранённые изменения</b><button class="btn go" onclick="saveWs('${id}')">Сохранить</button><button class="btn" onclick="WSNAP=WSDIRTY='';viewSettings('${id}',WSTAB)">Отменить</button></div>`;
+  WSNAP = wsSnap(); const V = $('#view'); V.oninput = V.onchange = () => wsDirty(); V.onclick = () => setTimeout(wsDirty, 60);
+  const go2 = BANSHOW ? 'look' : tab; await wsTab(id, go2, true);
   if (BANSHOW) { BANSHOW = false; $('#banCard').scrollIntoView({ block: 'start' }); }
 }
 function tgMsg(t, bad){ const m = $('#tgMsg'); if (m) { m.textContent = t; m.style.color = bad ? '#ff8a8a' : ''; } }
@@ -1723,11 +1752,11 @@ async function tgStatus(){
 async function tgNotifySet(id, on){ const r = await post('/api/ws/update', { ws: id, patch: { tg_notify: on } }); toast(on ? 'Уведомления цеха в Telegram включены' : 'Уведомления цеха в Telegram выключены'); }
 async function tgLink(){ tgMsg('⏳ готовлю ссылку…'); const r = await post('/api/ws/tg_link', {}); if (r.url) { tgMsg('Открыл Telegram: нажми там «Start» / «Запустить». Статус выше обновится сам.'); let n = 0; const t = setInterval(async () => { await tgStatus(); if (++n > 20 || ($('#tgState') || {}).textContent?.startsWith('✅')) clearInterval(t); }, 3000); } else tgMsg('⚠️ ' + (r.msg || 'не получилось'), true); }
 async function tgTest(){ const r = await post('/api/ws/tg_test', {}); tgMsg(r.msg, !/^Отправил/.test(r.msg || '')); }
-async function saveWs(id){
+async function saveWs(id, quiet){
   const f = readForm(), was = ((await api('/api/ws/workshop?ws=' + id)).hero || {});
   const r = await post('/api/ws/update', { ws: id, patch: f }); toast(r.msg);
   if (f.hero && f.hero.on && !was.on && was.status !== 'approved') heroDo(id, 'hero_sketch');   // включил героя — сразу эскиз на одобрение
-  else viewSettings(id);
+  else { WSNAP = WSDIRTY = ''; if (!quiet) viewSettings(id, WSTAB); }
 }
 async function archiveWs(id){ if (!confirm('Убрать цех в архив? Файлы останутся в папке workshops/_archive.')) return; const r = await post('/api/ws/delete', { ws: id }); toast(r.msg); go(''); }
 async function wsWatchAdd(id){ const u = (($('#wch') || {}).value || '').trim(); if (!u) { toast('Вставь ссылку на канал'); return; } if ($('#wchMsg')) $('#wchMsg').textContent = '⏳ проверяю канал…'; const r = await post('/api/ws/watch_add', { ws: id, url: u }); toast(r.msg); if ($('#wchMsg')) $('#wchMsg').textContent = r.msg; if (location.hash === '#ws/' + id) viewWs(id); }
@@ -1753,20 +1782,16 @@ function wzEx(i){ const e = $('#wzText'), old = e.value.trim(), all = WZX.map(x 
 function viewNew(first){
   DRAFT = null; HERO_IMG = ''; if (!STYLES) loadStyles('');
   const noAi = AIST && AIST.ready === false;
-  $('#view').innerHTML = `${first ? `<div class="card" style="margin-bottom:12px;border-color:var(--accent)"><h2 style="margin-top:0">👋 Соберём твой первый цех</h2>
-      <div>Цех — это команда ИИ-сотрудников, которая сама делает ролики одного вида: от идеи до публикации. Для другой темы потом создашь ещё один.</div>
-      <div class="grid" style="margin-top:12px">${[['✍️', '1. Опиши', 'Своими словами, какие ролики хочешь. Не знаешь, с чего начать, — нажми готовый пример.'], ['🧠', '2. Проверь', 'Через 1–3 минуты ИИ покажет этапы, площадки и время выхода. Всё можно поправить.'], ['🚀', '3. Запусти', 'Нажми «Создать цех». Недостающие программы офис поставит сам, а дальше подскажет, что нажать.']].map(x => `<div class="card" style="background:var(--card2)"><b>${x[0]} <span>${x[1]}</span></b><div class="muted" style="margin-top:4px">${x[2]}</div></div>`).join('')}</div></div>` : '<div class="h1"><b>Новый цех</b></div><p class="sub">Опиши словами, какие ролики нужны, — ИИ-архитектор соберёт этапы и сотрудников.</p>'}
-    ${noAi ? `<div class="soc bad" style="margin:0 0 12px"><span class="em">🧠</span><div class="t"><b>Сначала подключи ИИ</b><span>Без него цех не собрать: все этапы делает твой Claude, ChatGPT или другой ИИ. Это один раз и пара минут.</span></div><button class="btn go" onclick="openAIWizard()">Подключить ИИ</button></div>` : ''}
-    <div class="card"><label style="margin-top:0">1. Что хочешь делать? Опиши как видишь — подробно</label>
-      <div class="row" style="margin:0 0 8px;gap:6px"><span class="muted">Примеры:</span>${WZX.map((x, i) => `<button class="btn" style="padding:6px 11px" onclick="wzEx(${i})">${x[0]}</button>`).join('')}</div>
+  $('#view').innerHTML = `<div class="h1"><b>${first ? 'Соберём твой первый цех' : 'Новый цех'}</b></div><p class="sub">Цех сам делает ролики одного вида: придумывает, собирает и публикует. Опиши, какие нужны, а этапы и сотрудников подберёт ИИ.</p>
+    ${noAi ? `<div class="soc bad" style="margin:0 0 12px"><span class="em">🧠</span><div class="t"><b>Сначала подключи ИИ</b><span>Без него цех не собрать. Это один раз и пара минут.</span></div><button class="btn go" onclick="openAIWizard()">Подключить ИИ</button></div>` : ''}
+    <div class="card"><label style="margin-top:0">Начни с примера или напиши своё</label>
+      <div class="wzx">${WZX.map((x, i) => `<button class="btn" onclick="wzEx(${i})">${x[0]}</button>`).join('')}</div>
       <textarea id="wzText" style="min-height:140px" oninput="wzCheck()" placeholder="О чём ролики, какой длины, что должно быть в кадре, куда и когда публиковать, показывать ли тебе перед выходом"></textarea>
       <div id="wzHint" class="row" style="gap:6px;margin-top:8px"></div>
-      <div class="muted" style="margin-top:6px">Цех соберётся ровно по описанию: назовёшь только Instagram — будет только Instagram, попросишь только нарезки — лишних этапов не будет. Есть задание от заказчика — вставь его целиком, вместе с условиями и выплатами.</div>
-      ${exBox()}
-      <details style="margin-top:12px"><summary style="cursor:pointer"><b>2. Взять за основу готовый шаблон (необязательно)</b></summary>
-      <div class="grid" style="margin-top:8px">${Object.entries(S.templates).map(([k, t]) => `<div class="card click tpl" data-k="${k}" onclick="pickTpl('${k}')"><b>${esc(t.emoji)} ${esc(t.name)}</b><div class="muted">${esc(t.about)}</div></div>`).join('')}
-        </div><button class="btn" style="margin-top:10px" onclick="useTpl()">Взять шаблон без описания</button></details>
-      <div class="row" style="margin-top:12px"><button class="btn go" id="wzGo" onclick="designIt()">🧠 Собрать цех по описанию</button><span class="muted" id="wzMsg"></span></div></div>
+      <div class="row" style="margin-top:12px"><button class="btn go" id="wzGo" onclick="designIt()">Собрать цех</button><span class="muted" id="wzMsg">ИИ подумает 1–3 минуты и покажет, что получится. До твоего согласия ничего не создастся.</span></div>
+      <details class="more"><summary>Есть пример ролика, задание от заказчика или хочешь взять шаблон</summary>
+        <div class="muted" style="margin-top:8px">Задание вставь в описание целиком, вместе с условиями и выплатами: цех соберётся ровно по нему.</div>${exBox()}
+        <label>Готовый шаблон</label><div class="grid">${Object.entries(S.templates).map(([k, t]) => `<div class="card click tpl" data-k="${k}" onclick="pickTpl('${k}')"><b>${esc(t.emoji)} ${esc(t.name)}</b><div class="muted">${esc(t.about)}</div></div>`).join('')}</div><button class="btn" style="margin-top:10px" onclick="useTpl()">Взять шаблон без описания</button></details></div>
     <div id="wzEdit"></div>`;
   TPL = '';
 }
@@ -1790,28 +1815,38 @@ async function designIt(){
   };
   tick();
 }
+/* что будет работать в новом цехе: нужное уже выбрано, полезное можно добавить галочкой */
+function kitLines(k){
+  if (!k) return '';
+  const st = x => x.state === 'ok' ? '' : x.ask && !x.auto ? ' <span class="muted">нужен ключ, впишешь на Складе</span>' : ' <span class="muted">поставлю сам</span>';
+  return ((k.on || []).length ? `<div style="margin-top:12px"><b>🧰 Чем будет работать</b><div class="kitl">${k.on.map(x => `<span title="${esc(x.plain)}">${esc(x.emoji)} ${esc(x.name)}${st(x)}</span>`).join('')}</div></div>` : '')
+    + ((k.fit || []).length ? `<details class="more"><summary>Можно добавить сразу: ${k.fit.length}</summary>${k.fit.map(x => `<label class="kitf"><input type="checkbox" class="kitc" value="${esc(x.id)}"><span><b>${esc(x.emoji)} ${esc(x.name)}</b>${st(x)}<i>${esc(x.plain)}</i></span></label>`).join('')}</details>` : '');
+}
 function showDraft(d, missing){
   DRAFT = d;
   d.stages = (d.stages || []).map(s => Object.assign({ type: 'ai', approve: false, emoji: '⚙' }, s));
-  $('#wzEdit').innerHTML = `<div class="card" style="margin-top:12px"><h2 style="margin-top:0">3. Проверь и поправь</h2>
-    ${missing.length ? `<div class="card" style="background:var(--card2);margin-bottom:10px"><b>Не хватает на складе:</b>${missing.map(m => `<div class="muted">• ${esc(m.name)} — ${esc(m.why || '')}</div>`).join('')}<div class="muted">Цех будет работать без них; их можно поставить на <a href="#tools" target="_blank">🧰 Складе</a> — после установки сотрудники начнут ими пользоваться сами.</div></div>` : ''}
-    ${[d.does, d.skips, d.banners, d.install, d.sources].some(x => (x || []).length) || d.payout && d.payout.tiers || d.cuts || d.look ? `<div class="card" style="margin-bottom:12px;background:var(--card2)">
-      ${(d.does || []).length ? `<b>✅ Что будет делать цех</b>${d.does.map(x => `<div style="margin-top:3px">• ${esc(x)}</div>`).join('')}` : ''}
-      ${(d.skips || []).length ? `<div style="margin-top:10px"><b>🚫 Чего в нём нет</b>${d.skips.map(x => `<div class="muted" style="margin-top:3px">• ${esc(x)}</div>`).join('')}</div>` : ''}${planLines(d)}${banLines(d.banners)}${d.look ? '<div style="margin-top:8px">📸 Пример разобран — монтаж пойдёт по нему.</div>' : ''}${instLines(d.install)}
-      <div class="muted" style="margin-top:8px">Что-то не так — допиши описание выше и собери ещё раз.</div></div>` : ''}
-    ${wsForm(Object.assign({ publish: {} }, d), d.bible || '')}
-    <div class="row" style="margin-top:14px"><button class="btn go" onclick="createWs()">🏭 Создать цех</button></div></div>`;
-  $('#wzEdit').scrollIntoView({ behavior: 'smooth' });
+  const F = wsParts(Object.assign({ publish: {} }, d), d.bible || ''), li = (h, l, m) => (l || []).length ? `<div style="margin-top:12px"><b>${h}</b>${l.map(x => `<div${m ? ' class="muted"' : ''} style="margin-top:3px">• ${esc(x)}</div>`).join('')}</div>` : '';
+  $('#wzEdit').innerHTML = `<div class="card wzr" style="margin-top:12px"><div class="row" style="justify-content:space-between"><h2>${esc(d.emoji || '🏭')} ${esc(d.name || 'Новый цех')}</h2><button class="btn go" onclick="createWs()">Создать цех</button></div>
+      <div class="muted">Вот что получится. Всё подходит — нажимай «Создать цех», поправить можно и потом. Не то — допиши описание выше и собери ещё раз.</div>
+      <div class="flowl">${d.stages.map((x, i) => `<span class="${x.type === 'owner' || x.approve ? 'me' : ''}"><em>${i + 1}</em>${esc(x.emoji)} ${esc(x.name)}${x.approve ? '<i>покажу тебе</i>' : x.type === 'owner' ? '<i>делаешь ты</i>' : ''}</span>`).join('')}</div>
+      ${li('✅ Что будет делать цех', d.does)}${li('🚫 Чего в нём нет', d.skips, 1)}${planLines(d)}${banLines(d.banners)}${d.look ? '<div style="margin-top:10px">📸 Пример разобран — монтаж пойдёт по нему.</div>' : ''}
+      ${d.kitplan ? kitLines(d.kitplan) : instLines(d.install)}
+      ${missing.length ? `<div style="margin-top:12px"><b>Пригодилось бы, но на складе такого нет</b>${missing.map(m => `<div class="muted" style="margin-top:3px">• ${esc(m.name)} — ${esc(m.why || '')}</div>`).join('')}<div class="muted" style="margin-top:3px">Цех будет работать и без этого.</div></div>` : ''}</div>
+    <div class="card" style="margin-top:12px"><h3 style="margin-top:0">Проверь главное</h3>${F.name}<label>Куда публиковать</label>${F.nets}<div class="muted" style="margin-top:6px">Входить в соцсети сейчас не нужно: кнопка появится в готовом цехе.</div><div class="two">${F.when}<div>${F.plan}</div></div></div>
+    ${isCartoon(d) ? `<div style="margin-top:12px">${F.look}</div>` : ''}
+    <details class="card more" style="margin-top:12px"><summary>Подробные настройки — можно оставить как есть</summary>${F.about}${ideasForm(d)}${isCartoon(d) ? '' : F.look}<h3>Публикация подробнее</h3>${F.pub}${F.ai}${F.inputs}${F.stages}${F.bible}</details>
+    <div class="row" style="margin-top:14px"><button class="btn go" onclick="createWs()">Создать цех</button></div>`;
+  $('#wzEdit').scrollIntoView({ behavior: document.documentElement.dataset.lite ? 'auto' : 'smooth' });
 }
 async function createWs(){
   const f = readForm(); if (DRAFT && (DRAFT.banners || []).length) f.banners = DRAFT.banners;
   if (DRAFT && DRAFT.ideas_mode && !f.ideas_mode) f.ideas_mode = DRAFT.ideas_mode;
   for (const k of ['payout', 'cuts', 'tools', 'sources', 'live', 'ex', 'look']) if (DRAFT && DRAFT[k]) f[k] = DRAFT[k];
+  const add = [...document.querySelectorAll('.kitc:checked')].map(x => x.value); if (add.length) f.tools = [...new Set([...(f.tools || []), ...add])];
   const r = await post('/api/ws/create', f); toast(r.msg);
   if (!r.id) return;
   if ((f.banners || []).some(b => b.need)) { BANSHOW = true; return go('ws/' + r.id + '/settings'); }
-  if (hasVoice(f)) { go('ws/' + r.id + '/voices'); setTimeout(() => toast('🎧 В цехе есть озвучка — выбери голоса персонажам (можно подключить ElevenLabs или OpenAI)'), 600); }
-  else go('ws/' + r.id);
+  go('ws/' + r.id);                          // голоса, вход в соцсети и первый ролик — по порядку в «Первых шагах»
 }
 
 // ---------------- склад: полки по назначению, простые слова и подключение к цехам

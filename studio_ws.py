@@ -4361,6 +4361,14 @@ def summary() -> dict:
             "first_run": not out and not agents}
 
 
+def ws_next(wid: str) -> dict:
+    """Что сейчас в цехе и что нажать — для страницы цеха"""
+    import nextstep
+    import sklad
+    w = ws_get(wid)
+    return nextstep.of(w, [i for i in items(wid) if not i.get("draft")], sklad.lack(w), O["chan_of"](w), STATE.get("hold") or "") if w else {}
+
+
 def ws_items_view(wid: str, limit: int = 60) -> list[dict]:
     import ahead
     import chan_stats
@@ -4384,17 +4392,21 @@ def state_lite() -> list[dict]:
     c = STATE.get("lite")
     if c and time.time() - c[0] < 2:                    # страниц открыто несколько — считаем один раз
         return [dict(x) for x in c[1]]
+    import nextstep
+    import sklad
     out = []
     try:
+        tools = tools_all()
         for w in ws_list():
-            its = items(w["id"])
+            its = [i for i in items(w["id"]) if not i.get("draft")]
             out.append({"id": w["id"], "name": w["name"], "emoji": w.get("emoji", "🏭"), "active": w.get("active", True),
                         "color": w.get("color", "#74b9ff"),
                         "stages": [{"who": s["who"], "emoji": s.get("emoji", ""), "name": s["name"]} for s in w["stages"]],
                         "working": [{"stage": i["stage"], "title": i.get("title", "")} for i in its if i.get("status") == "working"],
                         "review": sum(1 for i in its if i.get("status") in ("review", "owner")),
                         "queued": sum(1 for i in its if i.get("status") in ("queued", "pub_wait")),
-                        "done": sum(1 for i in its if i.get("status") == "done")})
+                        "done": sum(1 for i in its if i.get("status") == "done"), "total": len(its),
+                        "next": nextstep.of(w, its, sklad.lack(w, tools), O["chan_of"](w), STATE.get("hold") or "")})
         STATE["lite"] = (time.time(), out)
     except Exception:
         pass

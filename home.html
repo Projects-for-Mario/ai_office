@@ -11,7 +11,7 @@
   html,body{height:100%} body{overflow:hidden;-webkit-user-select:none;user-select:none}
   button{font:inherit;color:inherit;cursor:pointer}
   .body{display:flex;height:100vh}
-  .main{flex:1;min-width:0;overflow:auto;padding:24px 28px 40px}
+  .main{flex:1;min-width:0;overflow:auto;padding:24px 28px 96px}
   .head{display:flex;align-items:flex-start;gap:16px;margin-bottom:18px;flex-wrap:wrap} .head>div:first-child{flex:1;min-width:260px} .head .sub{margin:0}
   .orow{display:flex;align-items:center;gap:14px;padding:11px 0;border-top:1px solid var(--line)} .orow:first-child{border-top:0}
   .orow>div{flex:1;min-width:0} .orow b{display:block;font-size:15px} .orow span,.rpair span{display:block;color:var(--muted);font-size:13px;margin-top:2px} .orow .inp{width:76px;flex:none}
@@ -27,7 +27,7 @@
 
   .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:16px}
   .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px 17px;
-        display:flex;flex-direction:column;min-height:150px;transition:border-color .15s}
+        display:flex;flex-direction:column;min-height:130px;transition:border-color .15s}
   .card:hover{border-color:var(--accent)}
   .card.wait{box-shadow:0 0 0 2px var(--accent);border-color:transparent}
   .chead{display:flex;align-items:center;gap:12px}
@@ -43,9 +43,9 @@
   .b-err{color:var(--bad)} .b-err .dot{background:var(--bad)}
   .chead .st{margin-left:auto}
   .cdesc{color:var(--muted);font-size:13.5px;margin:12px 0 14px;flex:1}
-  .crow{display:flex;gap:8px;flex-wrap:wrap}
+  .crow{display:flex;gap:8px;flex-wrap:wrap;margin-top:auto;padding-top:15px} .aic .crow,.aiapi .crow{margin-top:0;padding-top:4px} .aic .aib{margin-top:auto}
   .card{position:relative;overflow:hidden} .card>*{position:relative}
-  .cstat{display:grid;grid-template-columns:minmax(0,1fr) repeat(4,auto);gap:4px 14px;align-items:center;font-size:12.5px;color:var(--muted);margin:-4px 0 13px;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .cstat{display:grid;grid-template-columns:minmax(0,1fr) repeat(4,auto);gap:4px 14px;align-items:center;font-size:12.5px;color:var(--muted);margin:13px 0 0;white-space:nowrap;font-variant-numeric:tabular-nums}
   .cstat b{color:var(--txt);font-weight:700;text-align:right} .cstat em{font-style:normal;font-size:11px;opacity:.8;text-align:right} .cstat em:first-child{text-align:left}
   .cstat span{overflow:hidden;text-overflow:ellipsis} .cstat u{grid-column:2/-1;text-decoration:none;white-space:normal;text-align:right} .cstat .sum{border-top:1px solid var(--line);padding-top:4px}
   .btn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);background:var(--panel2);
@@ -79,11 +79,15 @@
   .tile span.td{display:block;color:var(--muted);font-size:12.5px;margin-top:2px;font-weight:400}
   .alert{display:flex;align-items:center;gap:12px;background:var(--panel);border:1px solid var(--warn);border-radius:14px;padding:12px 15px;margin:0 0 16px}
   .alert .grow{flex:1}
+  .steps{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px 18px;margin:0 0 20px} .sth{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px} .sth b{font-size:17px} .sth button{border:0;background:none;color:var(--muted);font-size:13px;padding:4px 6px}
+  .steps ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 20px} .steps li{display:flex;gap:11px;color:var(--muted)} .steps li>i{flex:none;width:27px;height:27px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-weight:700;font-size:13.5px;border:1px solid var(--line)}
+  .steps li b{display:block;font-size:15px;line-height:27px} .steps li span{display:block;font-size:13px;line-height:1.45} .steps li.cur b{color:var(--txt)} .steps li.cur>i{background:var(--accent);border-color:var(--accent);color:var(--on-accent)} .steps li.ok>i{color:var(--ok);border-color:var(--ok)} .steps li.ok span{display:none} .steps .btn{margin-top:11px}
+  .now{color:var(--muted);font-size:13.5px;line-height:1.4;margin-top:3px} .now::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;vertical-align:1px;background:var(--muted)} .now.k-do{color:var(--txt)} .now.k-do::before,.now.k-wait::before{background:var(--warn)} .now.k-run::before{background:var(--accent2)} .now.k-ok::before{background:var(--ok)} .now.k-bad{color:var(--txt)} .now.k-bad::before{background:var(--bad)}
   .aibox{user-select:text;-webkit-user-select:text;max-width:1080px} .aibox .grp{max-width:none} .aibox .grp .card{padding:15px 16px} .aibox .grp .opts{max-width:none;padding:6px 17px} .aibox .grp>.sub{margin:-4px 0 12px}
-  .ai3{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:12px} .ai3.one{grid-template-columns:repeat(auto-fill,minmax(310px,1fr))} .aic{gap:9px} .aic.rec{border-color:var(--accent)}
+  .ai3{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:12px} .ai3.one{grid-template-columns:repeat(auto-fill,minmax(310px,1fr))} .ai3:has(.aim),.ai3:has(.aik){align-items:start} .aic{gap:9px} .aic.rec{border-color:var(--accent)}
   .aih{display:flex;gap:11px;align-items:center} .aih .em{font-size:22px} .aih b{font-size:16px} .aih em{font-style:normal;font-size:12px;font-weight:600;color:var(--accent2);margin-left:8px} .ait .aih em{display:block;margin:0 0 1px} .ait .aih>div{display:flex;flex-direction:column} .ait .aih em{order:-1}
   .ais{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);margin-top:2px} .ais i{width:8px;height:8px;border-radius:50%;flex:none} .d-ok{background:var(--ok)} .d-warn{background:var(--warn)} .d-bad{background:var(--bad)} .d-off{background:var(--muted)}
-  .aia,.aic small{font-size:13px;line-height:1.45;color:var(--muted)} .aia a,.aik a{color:var(--accent2);font-weight:600} .air{display:flex;gap:10px;font-size:13px;line-height:1.4} .air span{color:var(--muted);flex:0 0 68px} .air b{font-weight:600}
+  .aia,.aic small{font-size:13px;line-height:1.45;color:var(--muted)} .aia a,.aik a{color:var(--accent2);font-weight:600} .air{display:flex;gap:10px;font-size:13px;line-height:1.4} .air span{color:var(--muted);flex:0 0 74px;white-space:nowrap} .air b{font-weight:600}
   .aib{margin-top:auto;padding-top:4px} .aik,.aim{border-top:1px solid var(--line);padding-top:11px;display:grid;gap:8px;font-size:13.5px} .aml{font-size:12.5px;color:var(--muted);margin-bottom:-4px}
   .aiw{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px 22px;margin-bottom:12px} .aiw b{display:block;font-size:14.5px} .aiw span{display:block;color:var(--muted);font-size:13px;margin-top:3px;line-height:1.45}
   .aibar{display:flex;gap:2px;height:10px;border-radius:5px;overflow:hidden} .aibar i{display:block} .ailg{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:9px;font-size:13px;color:var(--muted)} .orow .ailg span{display:flex;align-items:center;gap:7px;margin:0} .ailg i{width:9px;height:9px;border-radius:3px} .orow .ailg b{display:inline;font-size:13px;color:var(--txt)}
@@ -127,7 +131,8 @@
   <main class="main">
     <section id="v-shops">
       <div class="head"><div><div class="h1">Цеха</div><p class="sub">Каждый цех сам придумывает, снимает и публикует ролики. Порядок карточек меняется перетаскиванием.</p></div>
-        <button class="btn primary" data-go="/studio#new">➕ Новый цех</button></div>
+        <button class="btn primary" data-go="/studio#new">Новый цех</button></div>
+      <div id="start"></div>
       <div class="alert" id="aiBanner" style="display:none">
         <div class="grow"><b>ИИ не подключён</b><div class="sub" style="margin:0">Без него сотрудники цехов не смогут работать. Подойдёт любой: Claude, ChatGPT, Gemini, Qwen или API-ключ.</div></div>
         <button class="btn primary" onclick="UI.to('/#settings/ai')">Подключить ИИ</button></div>
@@ -320,7 +325,7 @@ function chanHtml(c){
   const tip = n => [n.name, n.views == null ? "" : n.by ? "просмотры роликов, которые видит офис: " + n.by : "просмотры канала за всё время", n.last != null ? "последний ролик: " + (n.title ? "«" + n.title + "» — " : "") + short(n.last) : "", n.new ? "есть новые ролики, у них просмотров пока нет" : "", n.followers == null && !n.st ? "число подписчиков соцсеть не показывает: оно скрыто или их ещё нет" : "",
     n.at && !n.st ? "обновлено " + n.at.replace("T", " ") : "", n.err].filter(Boolean).join(" · ");
   const row = (n, k) => ["followers", "week", "month", "views"].map(x => `<b${k}>${short(n[x])}</b>`).join("");
-  return `<div class="cstat">${c.nets.some(n => !n.st) ? '<em>просмотры</em><em>подпис.</em><em title="С понедельника, в начале недели счёт начинается с нуля">неделя</em><em title="С первого числа месяца">месяц</em><em>всего</em>' : ""}${c.nets.map(n => `<span title="${esc(tip(n))}">${NET_IC[n.net] || ""} ${esc(n.name)}</span>${
+  return `<div class="cstat">${c.nets.some(n => !n.st) ? '<em></em><em>подпис.</em><em title="Просмотры с понедельника, в начале недели счёт начинается с нуля">👁 неделя</em><em title="Просмотры с первого числа месяца">👁 месяц</em><em title="Просмотры за всё время">👁 всего</em>' : ""}${c.nets.map(n => `<span title="${esc(tip(n))}">${NET_IC[n.net] || ""} ${esc(n.name)}</span>${
     n.st ? `<u>${esc(netWhy(n))}</u>` : row(n, "")}`).join("")}${c.nets.filter(n => n.views != null).length > 1 ? '<span class="sum">Все вместе</span>' + row(c, ' class="sum"') : ""}</div>`;
 }
 function wsCard(w, box){
@@ -331,25 +336,20 @@ function wsCard(w, box){
     `<div class="chead">
        <div class="cico" style="box-shadow:inset 0 0 0 2px ${esc(w.color||'var(--line)')}33">${esc(w.emoji||"🏭")}</div>
        <div><div class="cname">${esc(w.name||"Цех")}</div>
-            <div class="badge ${b.cls}"><span class="dot"></span>${esc(b.txt)}</div></div>
-       <span class="st"></span>
-     </div>
-     <div class="cdesc">${esc(shopDesc(w))}</div>${chanHtml(w.chan)}
+            <div class="now k-${(w.next || {}).k || "ok"}">${esc((w.next || {}).t || shopDesc(w))}</div></div>
+     </div>${chanHtml(w.chan)}
      <div class="crow">
-       <button class="btn primary" data-open>▶ Открыть</button>
-       <button class="btn" data-toggle>${w.active ? "❚❚ Пауза" : "▶ Запустить"}</button>
-       <button class="btn" data-cfg>⚙ Настроить</button>
+       <button class="btn primary" data-open>${esc((w.next || {}).b || "Открыть")}</button>
+       ${w.active ? '<button class="btn" data-toggle>Пауза</button>' : ""}
+       <button class="btn" data-cfg>Настроить</button>
      </div>`;
-  const openWs = () => location.href = "/studio#ws/" + encodeURIComponent(w.id);
-  card.querySelector("[data-open]").onclick = openWs;
+  const openWs = () => location.href = "/studio#ws/" + encodeURIComponent(w.id), nx = w.next || {};
+  const flip = async b => { b.disabled = true; await post("/api/ws/action", {ws: w.id, action: w.active ? "pause" : "resume"}); SHOPS_SIG = ""; tick(); };
+  card.querySelector("[data-open]").onclick = ev => nx.act === "resume" ? flip(ev.target) : nx.go ? location.href = nx.go : openWs();
   card.querySelector("[data-cfg]").onclick = () => location.href = "/studio#ws/" + encodeURIComponent(w.id) + "/settings";
   card.style.cursor = "pointer";
   card.addEventListener("click", e => { if (!suppressClick && !e.target.closest("button")) openWs(); });
-  card.querySelector("[data-toggle]").onclick = async (ev) => {
-    ev.target.disabled = true;
-    await post("/api/ws/action", {ws: w.id, action: w.active ? "pause" : "resume"});
-    SHOPS_SIG = ""; tick();
-  };
+  const tg = card.querySelector("[data-toggle]"); if (tg) tg.onclick = ev => flip(ev.target);
   dragify(card, box);
   return card;
 }
@@ -362,16 +362,14 @@ function agCard(a, box){
     `<div class="chead">
        <div class="cico" style="box-shadow:inset 0 0 0 2px ${esc(a.color||'var(--line)')}55">${platIcon(a)}</div>
        <div><div class="cname">${esc(a.name||"Канал")}</div>
-            <div class="badge ${b.cls}"><span class="dot"></span>${esc(b.txt)}</div></div>
-       <span class="st"></span>
-     </div>
-     <div class="cdesc">Канал-нарезки — сам готовит и публикует ролики${handle ? " · " + esc(handle) : ""}.</div>${chanHtml(a.chan)}
+            <div class="now k-${a.status === "error" ? "bad" : !a.running ? "off" : a.status === "busy" ? "run" : "ok"}">Канал нарезок${handle ? " " + esc(handle) : ""}: ${esc(b.txt)}</div></div>
+     </div>${chanHtml(a.chan)}
      <div class="crow">
-       <button class="btn primary" data-open>▶ Открыть</button>
-       <button class="btn" data-toggle>${a.running ? "⏹ Стоп" : "▶ Запустить"}</button>
-       <button class="btn" data-vids title="Все смонтированные ролики канала">🎞 Готовые${(a.stats && a.stats.ready) ? " · " + a.stats.ready : ""}</button>
-       <button class="btn" data-clips title="Видео на нарезку и YouTube-каналы для слежки">🎬 Нарезки</button>
-       <button class="btn" data-cfg>⚙ Настроить</button>
+       <button class="btn primary" data-open>Открыть</button>
+       <button class="btn" data-toggle>${a.running ? "Стоп" : "Запустить"}</button>
+       <button class="btn" data-vids title="Все смонтированные ролики канала">Готовые${(a.stats && a.stats.ready) ? " · " + a.stats.ready : ""}</button>
+       <button class="btn" data-clips title="Видео на нарезку и YouTube-каналы для слежки">Нарезки</button>
+       <button class="btn" data-cfg>Настроить</button>
      </div>`;
   const openAg = () => location.href = "/studio#ch/agent:" + encodeURIComponent(a.id) + ":overview";
   card.querySelector("[data-open]").onclick = openAg;
@@ -388,21 +386,33 @@ function agCard(a, box){
   dragify(card, box);
   return card;
 }
-let SHOPS_SIG = "";
+let SHOPS_SIG = "", START_SIG = "";
+const EX = [["🎮", "Нарезки стримов", "Лучшие моменты трансляций Twitch и YouTube, вертикально, с субтитрами"], ["🐱", "Мультики", "Свои герои, сюжет, голоса и музыка"], ["🎙", "Факты с голосом", "Диктор за кадром, красивые кадры, крупный текст"], ["🛍", "Реклама товара", "Из твоих фото и видео, с титрами и музыкой"], ["🎞", "Монтаж моих видео", "Загружаешь съёмку, цех собирает ролик"]];
+/* первые шаги: видны, пока офис не выпустил первый ролик. Один шаг — одна кнопка, следующий открывается сам */
+function startCard(ws, agents){
+  const b = $("#start"), n = f => ws.reduce((a, w) => a + (w[f] || 0), 0), nx = (ws[0] || {}).next || {};
+  if (agents.length || !AIS || n("done") || localStorage.getItem("aio_start") === "0") { if (START_SIG) { START_SIG = ""; b.innerHTML = ""; } return; }
+  const rev = ws.find(w => w.review), st = [
+    [AIS.ready, "Подключи ИИ", "Он придумывает и монтирует. Подойдёт Claude, ChatGPT или бесплатный Gemini.", "Подключить ИИ", "/#settings/ai"],
+    [ws.length, "Создай цех", "Выбери пример ниже или опиши ролики своими словами.", "Создать цех", "/studio#new"],
+    [n("total"), "Запусти первый ролик", "Напиши идею в двух словах или доверь её цеху.", ws.length ? "Первый ролик" : "", ws.length ? `/studio#ws/${ws[0].id}/new` : ""],
+    [0, "Посмотри и выпусти", rev ? "Ролик готов и ждёт твоего решения." : n("total") ? "Цех работает. Готовый ролик появится здесь, можно закрыть окно и вернуться позже." : "Одобришь готовый ролик, и он выйдет в соцсети.", rev ? "Посмотреть" : "", rev ? rev.next.go : ""]];
+  const cur = st.findIndex(x => !x[0]), sig = JSON.stringify([st, cur]); if (sig === START_SIG) return; START_SIG = sig;
+  $("#aiBanner").style.display = "none";
+  b.innerHTML = `<div class="steps"><div class="sth"><b>${ws.length ? "До первого ролика" : "Запусти свой первый цех"}</b><button onclick="localStorage.setItem('aio_start','0');SHOPS_SIG='';tick()">Скрыть</button></div><ol>${st.map((x, i) => `<li class="${x[0] ? "ok" : i === cur ? "cur" : ""}"><i>${x[0] ? "✓" : i + 1}</i><div><b>${x[1]}</b><span>${x[2]}</span>${i === cur && x[3] ? `<button class="btn primary" onclick="location.href='${x[4]}'">${x[3]}</button>` : ""}</div></li>`).join("")}</ol></div>`;
+}
 function renderShops(ws, agents){
   const box = $("#shops");
   if (DRAGGING) return;      // карточку держат мышкой: перерисуем, когда отпустят, иначе она задвоится
   // рисуем заново, только если карточки изменились: без лишней работы и мигания каждые 5 секунд
-  const sig = JSON.stringify([(ws||[]).map(w => [w.id, w.name, w.emoji, w.color, w.active, shopBadge(w), shopDesc(w), w.chan]),
+  const sig = JSON.stringify([(ws||[]).map(w => [w.id, w.name, w.emoji, w.color, w.active, shopBadge(w), w.next, w.chan]),
                               (agents||[]).map(a => [a.id, a.name, a.color, a.running, a.instagram, agentBadge(a), a.stats && a.stats.ready, a.chan]), localStorage.getItem("aio_order")]);
   if (sig === SHOPS_SIG) return;
   SHOPS_SIG = sig;
   const items = [].concat((ws||[]).map(w => ({id: w.id, kind: "ws", data: w})),
                           (agents||[]).map(a => ({id: a.id, kind: "ag", data: a})));
-  if (!items.length){ box.innerHTML = `<div class="empty" style="grid-column:1/-1;text-align:left;padding:22px"><b style="font-size:18px;color:var(--txt)">👋 Начни с первого цеха</b>
-    <div style="margin-top:6px">Цех — это команда ИИ-сотрудников, которая сама делает ролики одного вида: мультики, нарезки стримов, факты с голосом, рекламу.</div>
-    <div style="margin-top:12px;display:grid;gap:8px">${["Опиши своими словами, какие ролики хочешь. Есть готовые примеры — нажал и поправил.", "Посмотри, какие этапы предложит ИИ, и нажми «Создать цех».", "Войди в соцсети и запусти первый ролик — офис подскажет, что нажать."].map((x, i) => `<div style="display:flex;gap:10px"><b style="color:var(--txt)">${i + 1}</b><span>${x}</span></div>`).join("")}</div>
-    <button class="btn primary" style="margin-top:16px" onclick="location.href='/studio#new'">➕ Создать первый цех</button></div>`; return; }
+  startCard(ws || [], agents || []);
+  if (!items.length){ box.innerHTML = `<h3 style="grid-column:1/-1;margin:6px 0 -4px;font-size:16px">Какие ролики нужны</h3>` + EX.map(([e, n, t], i) => `<button class="tile" onclick="location.href='/studio#new/${i}'"><span class="ti">${e}</span><span><b>${n}</b><span class="td">${t}</span></span></button>`).join("") + `<button class="tile" onclick="location.href='/studio#new'"><span class="ti">✍️</span><span><b>Своё</b><span class="td">Опиши словами, цех соберётся ровно по описанию</span></span></button>`; return; }
   box.innerHTML = "";
   orderApply(items).forEach(it => box.appendChild(it.kind === "ws" ? wsCard(it.data, box) : agCard(it.data, box)));
 }
@@ -490,7 +500,7 @@ async function tick(){
 // ===== подключение ИИ =====
 let AIS = null, aiTimer = null, AIKEY = null, AIAPI = false;
 const aiPost = (op, body) => fetch('/api/ai/' + op, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body || {})}).then(r => r.json()).catch(() => ({msg: 'Офис не ответил'}));
-async function aiLoad(){ try { AIS = await (await fetch('/api/ai', {cache:'no-store'})).json(); } catch {} if (AIS) UI.nums({ai: !!AIS.ready}); const nb = document.getElementById('aiBanner'); if (nb) nb.style.display = AIS && !AIS.ready ? 'flex' : 'none'; return AIS; }
+async function aiLoad(){ try { AIS = await (await fetch('/api/ai', {cache:'no-store'})).json(); } catch {} if (AIS) UI.nums({ai: !!AIS.ready}); const nb = document.getElementById('aiBanner'); if (nb) nb.style.display = AIS && !AIS.ready && !START_SIG ? 'flex' : 'none'; if (VIEW === 'shops') { SHOPS_SIG = ''; tick(); } return AIS; }
 function modelBlock(e){
   const cur = e.model || '';
   const known = e.models.some(m => m.id === cur);
@@ -527,7 +537,7 @@ function aiCard(e, rec){
     : !e.logged ? (e.supports_key ? `<button class="btn primary" onclick="aiKeyForm('${e.id}')">Войти по ключу</button><button class="btn" onclick="aiAct('login','${e.id}')">Войти через аккаунт</button>` : `<button class="btn primary" onclick="aiAct('login','${e.id}')">Войти</button>`)
     : e.update ? `<button class="btn primary" ${e.busy ? "disabled" : ""} onclick="aiAct('install','${e.id}')" title="Новые модели работают только в свежей версии">Обновить до ${H(e.latest)}</button>` : "";
   return `<div class="card aic ${rec ? "rec" : ""}"><div class="aih"><span class="em">${e.emoji}</span><div><b>${H(aiName(e.id))}</b>${rec ? `<em>${rec}</em>` : e.current && (T.team || []).length > 1 ? "<em>основной</em>" : ""}<div class="ais"><i class="d-${s.c}"></i>${H(s.t)}</div></div></div>
-    <div class="aia">${H(e.about)}</div>
+    ${e.logged && e.installed && !rec ? "" : `<div class="aia">${H(e.about)}</div>`}
     ${roles.length && (T.team || []).length > 1 ? `<div class="air"><span>Делает</span><b>${H(roles.join(", "))}</b></div>` : `<div class="air"><span>Силён</span><b>${H((T.best || {})[e.id] || "")}</b></div>`}
     ${n ? `<div class="air"><span>За неделю</span><b>этапов: ${n}</b></div>` : ""}
     ${!e.logged && e.installed && !e.supports_key ? `<div class="aia">${H(e.login_hint)}</div>` : ""}
@@ -543,7 +553,7 @@ function aiTop(){
     <div class="ai3">${[["claude", "Лучшее качество", "Нужна подписка Claude Pro или Max"], ["codex", "Уже есть ChatGPT Plus", "Подписка ChatGPT включает его, ключ не нужен"], ["gemini", "Бесплатно", "Ключ Google с дневным лимитом: хватит попробовать"]].map(([id, h, t]) => { const e = E(id); return e ? aiCard(Object.assign({}, e, {about: t}), h) : ""; }).join("")}</div></div>`;
   if (team.length < 2) { const x = (T.next || [])[0]; return x ? `<div class="grp"><h3>Зачем подключать второй ИИ</h3><div class="card aiw"><div><b>Работа не встанет из-за лимита</b><span>Один упёрся в лимит подписки, его этап сразу продолжает другой.</span></div><div><b>Нагрузка делится</b><span>Один пишет и монтирует, другой берёт графику, озвучку и описания.</span></div><div><b>Честная проверка</b><span>Качество оценивает не тот ИИ, который делал ролик.</span></div></div>
     <div class="ai3 one">${(T.next || []).map((n, i) => E(n.id) ? aiCard(Object.assign({}, E(n.id), {about: n.why}), i ? "" : "Советуем вторым") : "").join("")}</div></div>` : ""; }
-  const col = ["var(--accent)", "var(--ok)", "var(--warn)", "var(--muted)"], auto = T.mode !== "main";
+  const col = [100, 62, 34, 18].map(k => `color-mix(in srgb,var(--accent) ${k}%,var(--txt) ${k < 100 ? 12 : 0}%)`), auto = T.mode !== "main";
   return `<div class="grp"><h3>Кто что делает</h3><div class="card opts">
     <div class="orow"><div><b>Делить работу между всеми</b><span>офис раздаёт роли по сильным сторонам и следит, чтобы никто не был перегружен. Выключишь — всё делает основной, остальные ждут на случай лимита</span></div>${swt(auto, "aiTeam('mode',this.checked?'auto':'main')")}</div>
     ${auto ? `<div class="orow" style="display:block"><div class="aibar">${team.map((id, i) => `<i style="flex:${(T.share || {})[id] || 1};background:${col[i % 4]}" title="${H(aiName(id))}: ${(T.share || {})[id]}% работы"></i>`).join("")}</div><div class="ailg">${team.map((id, i) => `<span><i style="background:${col[i % 4]}"></i>${H(aiName(id))} <b>${(T.share || {})[id]}%</b></span>`).join("")}</div></div>

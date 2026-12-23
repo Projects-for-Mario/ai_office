@@ -33,7 +33,7 @@ CODE = ["office.py", "studio_ws.py", "sklad.py", "office_dist.py", "home.html", 
         "bleep.py", "budget_check.py", "ext_prep.py", "start_office.bat", "stop_office_force.bat", "office_license.py",
         "activate.html", "license_public.txt", "contacts.json", "revoked.json", "migrate_helper.py", "launcher.pyw",
         "office.ico", "logo.ico", "office_icon.png", "phone_icon.png", "winicon.py", "setup.ico", "wizard_small.bmp", "changelog.json", "ai_engines.py", "secure.py", "license_server.txt", "pack_loader.py", "pack_key.py", "jarvis.py", "jarvis.js",
-        "phone_link.py", "phone.html", "qrcode.js", "chan_stats.py", "repost.py", "ahead.py", "adbanner.py", "streams.py", "payouts.py", "besttime.py", "cuts.py", "clipq.py", "examples.py", "learn.py", "shelf.py", "ai_team.py", "pcload.py", "pcload.js", "ui.js", "ui.css", "i18n.py", "i18n.js", "uk.json"]
+        "phone_link.py", "phone.html", "qrcode.js", "chan_stats.py", "repost.py", "ahead.py", "adbanner.py", "streams.py", "payouts.py", "besttime.py", "cuts.py", "clipq.py", "examples.py", "learn.py", "shelf.py", "nextstep.py", "ai_team.py", "pcload.py", "pcload.js", "ui.js", "ui.css", "i18n.py", "i18n.js", "uk.json"]
 CODE_DIRS = ["design/setup_ui", "pk", "tools/g1", "tools/g3"]
 # шаблоны агентов-нарезчиков: только код и нужные картинки, без settings/.env/data/venv
 AGENT_TEMPLATE_EXT = (".py", ".onnx", ".txt", ".bat", ".jpg", ".png", ".md")

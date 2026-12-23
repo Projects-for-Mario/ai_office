@@ -1143,7 +1143,7 @@ def ws_create(data: dict) -> dict:
     w = ws_get(wid)
     if data.get("bible"):
         (ws_dir(wid) / "bible.md").write_text(str(data["bible"])[:20000], encoding="utf-8")
-    ws_update(wid, {k: data[k] for k in ("ideas_mode", "hero", "style_preset", "ai", "banners", "auto_wide", "duration_wide", "payout", "tools", "sources", "ex", "look") if data.get(k) is not None})
+    ws_update(wid, {k: data[k] for k in ("ideas_mode", "hero", "style_preset", "ai", "banners", "auto_wide", "duration_wide", "payout", "cuts", "tools", "sources", "ex", "look") if data.get(k) is not None})
     if (data.get("hero") or {}).get("img"):              # картинка героя от владельца — образец для эскиза
         hero_upload(wid, data["hero"]["img"])
     w = ws_get(wid)
@@ -1279,6 +1279,9 @@ def ws_update(wid: str, patch: dict) -> str:
     if "payout" in patch:                             # условия выплат за просмотры — офис следит за ними сам
         import payouts
         w["payout"] = payouts.clean(patch["payout"])
+    if isinstance(patch.get("cuts"), dict):           # несколько роликов с одного стрима и список нарезанных стримов
+        import cuts
+        w["cuts"] = cuts.clean(patch["cuts"])
     if isinstance(patch.get("tools"), list):
         w["tools"] = [str(t) for t in patch["tools"] if re.fullmatch(r"\w{2,30}", str(t))][:20]
     if isinstance(patch.get("sources"), list):        # каналы, названные в описании: следим сразу, проверка — в фоне
@@ -2304,6 +2307,7 @@ think love tired disgust shy dead — у соседних реплик одно�
 
 def build_prompt(w: dict, it: dict, si: int) -> str:
     import adbanner as banners
+    import cuts
     import payouts
     import streams
     s = w["stages"][si]
@@ -2355,7 +2359,7 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 {('# ПРОШЛАЯ ПОПЫТКА ЭТОГО ЭТАПА НЕ ПРИНЯТА — причина (исправь именно это, готовые файлы не переделывай зря):' + chr(10) + str(it.get('last_fail'))[-1500:] + chr(10)) if it.get('last_fail') else ''}
 # Твоя задача на этом этапе
 {fit_size(s['do'] or s['name'], fmt(w))}
-{streams.prompt(w, it, si)}{nets_prompt(w, si)}{banners.prompt(w, si)}Следующий этап: «{nxt}» — оставь ему всё нужное в файлах.
+{streams.prompt(w, it, si)}{cuts.prompt(w, it, si)}{nets_prompt(w, si)}{banners.prompt(w, si)}Следующий этап: «{nxt}» — оставь ему всё нужное в файлах.
 
 # Склад инструментов на этом ПК (Windows) — подобрано под твой этап, всё проверено и работает. Бери готовое, а не пиши своё с нуля
 {fit_size(tools_text(stage_kind(s) or ('cut' if stage_needs_video(w, si) else '')), fmt(w)).replace(fmt(w) + "/1:1", "9:16/16:9/1:1")}
@@ -2632,11 +2636,21 @@ def finish_stage(w: dict, it: dict, res: dict):
                 fixed = True
         if fixed:
             fix_notify(w, it, "done")
+    kids = []                                             # другие ролики с этой же записи: у каждого своя карточка
+    if res.get("ok"):
+        import cuts
+        try:
+            cuts.note(w, it)
+            kids = cuts.split(w, it)
+        except Exception as e:
+            log(f"{w['name']}: нарезки не разложились по карточкам — {str(e)[:150]}")
     if res.get("ok") and (stage_needs_video(w, si) or it.get("ad_wait")) and finals(w["id"], it["id"]):
         import adbanner as banners
         note = banners.apply(w, it)
         if note:
             text += "\n\n" + note
+        for k in kids:
+            banners.apply(w, k)
     it["history"].append({"stage": si, "stage_name": s["name"], "who": s["who"], "at": now(), "ok": bool(res.get("ok")),
                           "text": text[:6000], "sec": int((res.get("ended") or time.time()) - (res.get("started") or time.time())),
                           "cost": res.get("cost")})
@@ -2684,6 +2698,18 @@ def finish_stage(w: dict, it: dict, res: dict):
             advance(w, it)
         _staff(w, si, f"готово: {it.get('title') or ''} — {s['name'].lower()}", 90)
     item_save(w["id"], it)
+    for k in kids:                                        # дальше — как первый ролик: своя проверка или своё время выхода
+        k["history"] = [dict(h) for h in it["history"]]
+        if s.get("approve"):
+            k["status"] = "review"
+            _notify(f"🏭 {w['name']}: «{k.get('title') or 'ролик'}» — этап «{s['name']}» готов, нужна твоя проверка в офисе.")
+            try:
+                O["notify_review"](w, k, s)
+            except Exception:
+                pass
+        else:
+            advance(w, k)
+        item_save(w["id"], k)
 
 
 _LIMIT_RX = re.compile(r"(usage.limit|hit your (?:usage |session |weekly |daily )?limit|limit reached|rate.?limit|5-hour limit|"
@@ -3985,12 +4011,15 @@ _TASK_DOC = """"publish.must" — строка, которая по словам
  закончилась трансляция или вышел выпуск — цех сразу берёт запись в работу. Назван источник — "inputs.watch" и "inputs.links" true. Каналов не называл — [].
 "payout" — если владелец прислал задание с оплатой за просмотры: {"days": за сколько дней после публикации считают (нет срока — 0), "tiers":[{"views":50000,"pay":"1 800 UC"}, …] все пороги,
  "to":"кому писать за выплатой, @ник","send":["что прислать", …]}. Офис сам следит за просмотрами и напомнит забрать выплату, ЭТАП ДЛЯ ЭТОГО НЕ НУЖЕН. Нет оплаты — null.
+"cuts" — ТОЛЬКО если владелец просит несколько роликов с одной записи (стрима, выпуска) или список нарезанных стримов с возможностью сделать из них ещё: {"n": сколько роликов с одной записи, не назвал — 0}.
+ Офис сам разложит ролики по отдельным карточкам, покажет вверху цеха список записей и кнопку «Ещё ролики», ЭТАП ДЛЯ ЭТОГО НЕ НУЖЕН. Просит убрать — {"off": true}. Не просил — null.
 "tools" — id инструментов склада, без которых этот цех не сможет работать (в том числе из списка «поставлю сам»); только нужные, обычно 2–6.
  Запреты и условия задания (накрутка, перезаливы, чужие клипы, срок годности записи, что должно быть в кадре) запиши в "style" — их увидит каждый сотрудник."""
 
 
 def _strict(text: str, data: dict, cur: dict | None = None) -> dict:
     """ИИ-архитектор любит добавить от себя — оставляем ровно то, о чём сказал владелец."""
+    import cuts
     import payouts
     import streams
     said, p = nets_said(text), data.get("publish") if isinstance(data.get("publish"), dict) else {}
@@ -4021,6 +4050,9 @@ def _strict(text: str, data: dict, cur: dict | None = None) -> dict:
     data["payout"] = payouts.clean(data.get("payout")) if re.search(r"\d", text) else {}
     if cur is not None and not data["payout"]:
         data.pop("payout")                                                     # не просили — условия выплат остаются как были
+    data["cuts"] = cuts.said(text, data.get("cuts"))
+    if not data["cuts"]:
+        data.pop("cuts")
     data["tools"] = [str(t) for t in data.get("tools") or [] if re.fullmatch(r"\w{2,30}", str(t))][:20] if isinstance(data.get("tools"), list) else []
     if cur is not None and not data["tools"]:
         data.pop("tools")
@@ -4051,7 +4083,7 @@ def _redesign(jid: str, text: str, w: dict, ex: str = ""):
     """Доработка уже существующего цеха по описанию владельца: меняем только то, о чём просят."""
     import adbanner as banners
     import examples
-    keys = ("name", "emoji", "goal", "style", "format", "duration", "duration_wide", "lang", "auto_per_day", "auto_wide", "ideas_mode", "stages", "publish", "inputs", "banners", "payout", "tools")
+    keys = ("name", "emoji", "goal", "style", "format", "duration", "duration_wide", "lang", "auto_per_day", "auto_wide", "ideas_mode", "stages", "publish", "inputs", "banners", "payout", "cuts", "tools")
     cur = {k: w.get(k) for k in keys}
     cur["format"] = "both" if w.get("both") else fmt(w)
     cur["publish"] = {k: v for k, v in (w.get("publish") or {}).items() if k != "instagram_agent"}
@@ -4176,7 +4208,7 @@ def _design(jid: str, text: str, base: str, ex: str = ""):
 Перед ответом перечитай описание и проверь: всё ли из него есть в цехе и нет ли в цехе того, о чём владелец не говорил. Лишнее убери.
 Ответь ТОЛЬКО JSON: {{"name","emoji","goal","style","format","duration","duration_wide","lang","auto_per_day","auto_wide","inputs","ideas_mode","hero","stages":[…],
 "style_preset","bible","banners":[…],"missing":[{{"name","why"}}],"publish":{{"tiktok":bool,"youtube":bool,"instagram":bool,"only":{{}},"times":["HH:MM"],"window":{{"from","to"}},"hashtags","must"}},
-"sources":[…],"payout":{{…}}|null,"tools":["id"],
+"sources":[…],"payout":{{…}}|null,"cuts":{{"n"}}|null,"tools":["id"],
 "does":["что цех будет делать — короткими строками, словами владельца"],"skips":["чего в цехе нет, потому что об этом не просили, или что осталось уточнить — до 4 строк"]}}"""
     try:
         out = O["_claude"](prompt, ["WebSearch"] + (["Read"] if examples.frames(ex) else []), BASE, 600, light=False)
@@ -4222,6 +4254,7 @@ def tool_add_github(url: str, note: str = "") -> str:
 # ======================================================================= сводка для страниц
 
 def summary() -> dict:
+    import cuts
     import payouts
     import sklad
     out, tools = [], tools_all()
@@ -4239,7 +4272,7 @@ def summary() -> dict:
             "working": len(cur), "per_stage": per_stage},
             working=[{"id": i["id"], "stage": i["stage"], "title": i.get("title", "")} for i in cur],
             bible_size=len(bible(w["id"])), style_now=style_preset_of(w)["id"] if _is_cartoon(w) else "",
-            chan=O["chan_of"](w), lack=sklad.lack(w, tools), pay=payouts.view(w)))
+            chan=O["chan_of"](w), lack=sklad.lack(w, tools), pay=payouts.view(w), cut=cuts.view(w)))
     agents = []
     for a in _agents():
         agents.append({"id": a["id"], "name": a["name"], "type": a.get("type"), "instagram": a.get("instagram", "")})

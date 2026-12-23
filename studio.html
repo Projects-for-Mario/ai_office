@@ -467,7 +467,7 @@ async function viewWs(id){
       <div class="kpi"><b>${flow.filter(x => x.status !== 'working').length}</b><span>в очереди</span></div>
       <div class="kpi ok"><b>${done.length}</b><span>готово</span></div>
     </div>
-    ${firstSteps(w, done.length, attn.length + flow.length)}${payCard(w)}
+    ${firstSteps(w, done.length, attn.length + flow.length)}${cutCard(w)}${payCard(w)}
     <div id="socWarn"></div><div id="moreHint">${MOREHINT[id] || ''}</div><div id="newBox"></div>
     <div id="ideasBox">${hasIdeas(w) ? IDEAS_HTML[id] || '' : ''}</div><div id="heroBox">${HERO_HTML[id] || ''}</div>
     ${(inp.watch || (w.watch && w.watch.length)) ? `<details class="card" style="margin:8px 0" ${(w.watch && w.watch.length) ? 'open' : ''}>
@@ -514,6 +514,7 @@ const nsp = n => String(Math.round(n || 0)).replace(/\B(?=(\d{3})+$)/g, '\u00a0'
 const payTiers = p => p.tiers.map(t => `${nsp(t.views)} — ${esc(t.pay)}`).join(' · ');
 const planLines = d => ((d.sources || []).length ? `<div style="margin-top:10px"><b>👀 Слежу за каналами</b>${d.sources.map(u => `<div class="muted" style="margin-top:3px">• ${esc(u.replace(/^https?:\/\/(www\.)?/, ''))}</div>`).join('')}</div>` : '')
   + ((d.publish || {}).window ? `<div class="muted" style="margin-top:10px">✨ Публикую с ${esc(d.publish.window.from)} до ${esc(d.publish.window.to)} — лучшее время выберу сам</div>` : '')
+  + (d.cuts && !d.cuts.off ? `<div class="muted" style="margin-top:10px">${d.cuts.n ? `✂ С одного стрима — роликов: ${d.cuts.n}, у каждого своя карточка` : '✂ С одного стрима — несколько роликов, у каждого своя карточка'}</div>` : '')
   + ((d.publish || {}).must ? `<div style="margin-top:10px"><b>📝 В каждом описании</b><div class="muted" style="margin-top:3px" data-raw>«${esc(d.publish.must)}»</div></div>` : '')
   + (d.payout && (d.payout.tiers || []).length ? `<div style="margin-top:10px"><b>💰 Слежу за выплатами</b><div class="muted" style="margin-top:3px" data-raw>${payTiers(d.payout)}</div><div class="muted" style="margin-top:3px">${d.payout.days ? `Считаю просмотры ${d.payout.days} дн. после публикации и напомню забрать.` : 'Напомню, когда ролик наберёт нужное.'}</div></div>` : '');
 function firstSteps(w, done, going){
@@ -531,6 +532,19 @@ function firstSteps(w, done, going){
   return fix + `<div class="card fsteps" style="margin:0 0 12px;border-color:var(--accent)"><div class="row" style="justify-content:space-between"><b style="font-size:16px">🚀 Первые шаги</b><button class="btn ghost" title="Скрыть подсказки" onclick="localStorage.setItem('aio_steps_${id}',1);viewWs('${id}')">✕</button></div>
     ${st.map((x, i) => `<div class="row" style="gap:10px;margin-top:8px;align-items:center"><span style="width:26px;text-align:center;flex:none">${x[0] ? '✅' : x[4] ? '⏳' : i + 1}</span><div style="flex:1;min-width:200px"><b${x[0] ? ' style="font-weight:600;color:var(--muted)"' : ''}>${x[1]}</b>${x[2] ? `<div class="muted" style="font-size:13px">${x[2]}</div>` : ''}</div>${x[3]}</div>`).join('')}</div>`;
 }
+const CUT_OPEN = {}, CUT_N = {};
+const cutSum = r => [r.total ? `<span>готово роликов: ${r.total}</span>` : '', r.out ? `<span>опубликовано: ${r.out}</span>` : '', r.wait ? `<span style="color:var(--warn)">ждут тебя: ${r.wait}</span>` : '', r.work ? '<span>⚙️ сейчас режу</span>' : '', r.bad ? `<span style="color:var(--warn)">с ошибкой: ${r.bad}</span>` : ''].filter(Boolean).join(' · ');
+const nOpts = (cur, zero) => (zero ? `<option value="0"${cur ? '' : ' selected'}>${zero}</option>` : '') + [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<option value="${n}"${n === cur ? ' selected' : ''}>${n}</option>`).join('');
+function cutCard(w){
+  const c = w.cut; if (!c || !c.rows) return '';
+  return `<div class="card" style="margin:0 0 12px"><div class="row" style="justify-content:space-between;gap:10px;flex-wrap:wrap"><b>✂ Нарезанные стримы</b>
+      <span class="row" style="gap:8px"><span class="muted">Роликов с одного стрима</span><select style="width:auto" onchange="cutAct('${w.id}','n','',this.value)">${nOpts(c.n, 'решает редактор')}</select><button class="btn ghost" title="Убрать этот список" onclick="if(confirm('Убрать список стримов? Готовые ролики останутся.'))cutAct('${w.id}','off')">✕</button></span></div>
+    ${c.rows.map(r => { const k = w.id + r.key; return `<details class="soc" style="display:block" ${CUT_OPEN[k] ? 'open' : ''} ontoggle="CUT_OPEN['${k}']=this.open"><summary style="cursor:pointer"><b data-raw>${esc(r.title || r.url.replace(/^https?:\/\/(www\.)?/, ''))}</b><div class="muted" style="font-size:13px;margin-top:3px">${cutSum(r) || '⏳ в очереди'}</div></summary>
+      <div style="margin-top:10px">${r.clips.map(x => `<div class="row" style="gap:8px;margin-top:6px;cursor:pointer" onclick="openItem('${w.id}','${x.id}')"><span>🎬</span><span style="flex:1;min-width:0;overflow-wrap:anywhere" data-raw>${esc(x.title || x.id)}</span>${x.n > 1 ? `<span class="muted">роликов: ${x.n}</span>` : ''}<span class="muted" style="white-space:nowrap">${esc(x.st)}</span></div>`).join('')}
+      <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap"><span>Сделать ещё</span><select style="width:auto" onchange="CUT_N['${k}']=+this.value">${nOpts(CUT_N[k] || 3)}</select><button class="btn go" onclick="this.disabled=true;cutAct('${w.id}','more','${r.key}',CUT_N['${k}']||3)">➕ Ещё ролики</button><a class="btn ghost" href="${esc(r.url)}" target="_blank" rel="noopener">Открыть запись</a></div>
+      <div class="muted" style="font-size:13px;margin-top:6px">Возьму другие моменты, вышедшие не повторю. Нужна сама запись: Twitch хранит её от 7 до 60 дней.</div></div></details>`; }).join('') || '<div class="muted" style="margin-top:6px">Здесь появятся стримы, из которых цех сделал ролики.</div>'}</div>`;
+}
+async function cutAct(ws, act, key, n){ const r = await post('/api/ws/cuts', { ws, act, key, n: +n || 0 }); toast(r.msg); await load(); viewWs(ws); }
 function payCard(w){
   const p = w.pay; if (!p || !p.tiers) return '';
   const R = p.rows || [], rd = R.filter(x => x.state === 'ready').length;
@@ -835,7 +849,7 @@ function showTune(ws){
 }
 async function tuneApply(ws){
   const d = TUNE, patch = {};
-  for (const k of ['name', 'emoji', 'goal', 'style', 'format', 'duration', 'duration_wide', 'lang', 'auto_per_day', 'auto_wide', 'ideas_mode', 'stages', 'publish', 'inputs', 'banners', 'payout', 'tools', 'sources', 'ex', 'look']) if (d[k] !== undefined && d[k] !== null) patch[k] = d[k];
+  for (const k of ['name', 'emoji', 'goal', 'style', 'format', 'duration', 'duration_wide', 'lang', 'auto_per_day', 'auto_wide', 'ideas_mode', 'stages', 'publish', 'inputs', 'banners', 'payout', 'cuts', 'tools', 'sources', 'ex', 'look']) if (d[k] !== undefined && d[k] !== null) patch[k] = d[k];
   if (d.bible) patch.bible = d.bible;
   const r = await post('/api/ws/update', { ws, patch });
   toast(r.msg === 'Сохранено' ? '✅ Цех доработан' : r.msg); if ($(TUNEBOX)) $(TUNEBOX).innerHTML = ''; TUNE = null;
@@ -1759,7 +1773,7 @@ function showDraft(d, missing){
   d.stages = (d.stages || []).map(s => Object.assign({ type: 'ai', approve: false, emoji: '⚙' }, s));
   $('#wzEdit').innerHTML = `<div class="card" style="margin-top:12px"><h2 style="margin-top:0">3. Проверь и поправь</h2>
     ${missing.length ? `<div class="card" style="background:var(--card2);margin-bottom:10px"><b>Не хватает на складе:</b>${missing.map(m => `<div class="muted">• ${esc(m.name)} — ${esc(m.why || '')}</div>`).join('')}<div class="muted">Цех будет работать без них; их можно поставить на <a href="#tools" target="_blank">🧰 Складе</a> — после установки сотрудники начнут ими пользоваться сами.</div></div>` : ''}
-    ${[d.does, d.skips, d.banners, d.install, d.sources].some(x => (x || []).length) || d.payout && d.payout.tiers || d.look ? `<div class="card" style="margin-bottom:12px;background:var(--card2)">
+    ${[d.does, d.skips, d.banners, d.install, d.sources].some(x => (x || []).length) || d.payout && d.payout.tiers || d.cuts || d.look ? `<div class="card" style="margin-bottom:12px;background:var(--card2)">
       ${(d.does || []).length ? `<b>✅ Что будет делать цех</b>${d.does.map(x => `<div style="margin-top:3px">• ${esc(x)}</div>`).join('')}` : ''}
       ${(d.skips || []).length ? `<div style="margin-top:10px"><b>🚫 Чего в нём нет</b>${d.skips.map(x => `<div class="muted" style="margin-top:3px">• ${esc(x)}</div>`).join('')}</div>` : ''}${planLines(d)}${banLines(d.banners)}${d.look ? '<div style="margin-top:8px">📸 Пример разобран — монтаж пойдёт по нему.</div>' : ''}${instLines(d.install)}
       <div class="muted" style="margin-top:8px">Что-то не так — допиши описание выше и собери ещё раз.</div></div>` : ''}
@@ -1770,7 +1784,7 @@ function showDraft(d, missing){
 async function createWs(){
   const f = readForm(); if (DRAFT && (DRAFT.banners || []).length) f.banners = DRAFT.banners;
   if (DRAFT && DRAFT.ideas_mode && !f.ideas_mode) f.ideas_mode = DRAFT.ideas_mode;
-  for (const k of ['payout', 'tools', 'sources', 'ex', 'look']) if (DRAFT && DRAFT[k]) f[k] = DRAFT[k];
+  for (const k of ['payout', 'cuts', 'tools', 'sources', 'ex', 'look']) if (DRAFT && DRAFT[k]) f[k] = DRAFT[k];
   const r = await post('/api/ws/create', f); toast(r.msg);
   if (!r.id) return;
   if ((f.banners || []).some(b => b.need)) { BANSHOW = true; return go('ws/' + r.id + '/settings'); }

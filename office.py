@@ -8756,6 +8756,7 @@ import repost  # noqa: E402
 import adbanner as banners  # noqa: E402
 import examples  # noqa: E402
 import besttime  # noqa: E402
+import cuts  # noqa: E402
 import payouts  # noqa: E402
 import sklad  # noqa: E402
 import streams  # noqa: E402
@@ -9310,6 +9311,8 @@ def ws_post(path: str, b: dict) -> dict:
             return examples.drop(str(b.get("ex") or ""), str(b.get("name") or ""))
         if path == "watch_last":        # «Нарезать последнюю»: не ждать новой трансляции
             return {"msg": streams.last(b.get("ws", ""), b.get("url", ""))}
+        if path == "cuts":              # нарезанные стримы: ещё ролики / сколько с одного / убрать список
+            return {"msg": cuts.act(b.get("ws", ""), b.get("act", ""), str(b.get("key") or ""), b.get("n"))}
         if path == "payout":            # выплаты за просмотры: забрал / вернуть / не следить
             return {"msg": payouts.act(b.get("ws", ""), str(b.get("k") or ""), b.get("act", ""))}
         if path == "template":

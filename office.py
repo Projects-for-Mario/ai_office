@@ -8846,6 +8846,8 @@ def license_api(path: str, b: dict) -> dict | None:
         return {"msg": "Только в офисе владельца"}
     if path == "/api/license/server_deploy":
         import license_deploy
+        if office_dist.srv_moved(license_deploy.conf()):
+            return {"msg": office_dist.SRV_MOVED}
         return {"msg": license_deploy.start(b)}
     if path == "/api/license/issue":
         try:

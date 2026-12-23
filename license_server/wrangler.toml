@@ -1,6 +1,8 @@
 name = "ai-office-license"
 main = "src/index.js"
 compatibility_date = "2025-06-01"
+workers_dev = true
+preview_urls = false
 
 [triggers]
 crons = ["0 18 * * *"]   # 19:00 по Берлину (зимой); летом "0 17 * * *"
@@ -8,11 +10,11 @@ crons = ["0 18 * * *"]   # 19:00 по Берлину (зимой); летом "0
 [[d1_databases]]
 binding = "DB"
 database_name = "ai_office_license"
-database_id = "01f9aaa0-9b08-4feb-a950-0256601e8ac3"
+database_id = "c0c23f9b-8dcd-49de-95e5-c4ad228d342e"
 
 [[kv_namespaces]]
 binding = "REL"
-id = "a2a0e57c34074bca81fd1305b303a87d"
+id = "cd39e79c4af44a99bd9a132af22acc68"
 
 # Секреты (вписываются из офиса, сюда НЕ пишутся):
 # TG_TOKEN, TG_ADMIN, SIGN_KEY, SETUP_KEY, RESEND_KEY, MAIL_FROM, GOOGLE_ID, GOOGLE_SECRET

@@ -34,7 +34,9 @@ def wr(*a, timeout=300) -> subprocess.CompletedProcess:
 
 
 def tail(r) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"\x1b\[[0-9;]*m", "", (r.stderr or "") + (r.stdout or "")))[-500:]
+    t = re.sub(r"\s+", " ", re.sub(r"\x1b\[[0-9;]*m", "", (r.stderr or "") + (r.stdout or "")))
+    m = re.search(r"\[?ERROR\]? .*", t)                      # сама причина, а не хвост с советами
+    return m[0][:500] if m else t[-500:]
 
 
 def ask(path: str, body: dict | None = None):
@@ -63,6 +65,11 @@ def probe() -> dict:
     i = info()
     return {"главная": ask("/"), "бот": (i.get("ok"), i.get("bot")), "проверка ключа": ask("/api/check", FAKE), "заявка": ask("/api/req/ci-probe"),
             "обновления": ask("/api/update/latest", FAKE), "уведомления": ask("/api/notify/poll", FAKE), "вход": ask("/login")[0]}
+
+
+def differ(before: dict, after: dict) -> list[str]:
+    """Что стало отвечать иначе. Чего раньше не было вовсе (404) — может появиться, это не поломка."""
+    return [k for k in before if before[k] != after[k] and before[k] != 404 and not (isinstance(before[k], tuple) and before[k][0] == 404)]
 
 
 def names() -> list[str]:
@@ -115,7 +122,7 @@ def main():
                 break
             time.sleep(4)
         after = probe()
-        diff = [k for k in before if before[k] != after[k]]
+        diff = differ(before, after)
         code, text = ask("/api/learn/list", FAKE)
         bad = "новая версия не отвечает" if seen < 3 else "изменились ответы: " + ", ".join(diff) if diff else \
             f"общая база отвечает {code}: {text[:80]}" if code != 403 else "пропали секреты" if set(sec) - set(names()) else ""

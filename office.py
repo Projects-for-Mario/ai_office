@@ -9311,6 +9311,8 @@ def ws_post(path: str, b: dict) -> dict:
             return examples.drop(str(b.get("ex") or ""), str(b.get("name") or ""))
         if path == "watch_last":        # «Нарезать последнюю»: не ждать новой трансляции
             return {"msg": streams.last(b.get("ws", ""), b.get("url", ""))}
+        if path == "watch_air":         # резать прямо во время эфира
+            return {"msg": streams.air_set(b.get("ws", ""), b.get("url", ""), bool(b.get("on")))}
         if path == "cuts":              # нарезанные стримы: ещё ролики / сколько с одного / убрать список
             return {"msg": cuts.act(b.get("ws", ""), b.get("act", ""), str(b.get("key") or ""), b.get("n"))}
         if path == "payout":            # выплаты за просмотры: забрал / вернуть / не следить

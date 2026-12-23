@@ -4,6 +4,8 @@
     stream.py find <запись или канал> [--n 14] [--lang ru]
         слушает только звук записи и находит яркие места: крик, смех, всплески; плюс клипы зрителей Twitch и «чаще всего
         пересматривают» YouTube. Итог — moments_raw.json: время, оценка, что говорят. Запись канала берётся последняя законченная
+    stream.py onair <канал>                              идёт ли сейчас эфир (Twitch, YouTube)
+    stream.py live <канал> --dir папка [--max 5]         следит за эфиром и вырезает яркие куски, пока он идёт (запускает сам офис)
     stream.py get <запись> --moments moments.json        скачивает только выбранные куски в 1080p: clip_1.mp4, clip_2.mp4, …
     stream.py get <запись> --from 1:23:45 --to 1:24:30 --out clip_1.mp4
     stream.py look clip_1.mp4 [--out look_1.jpg]         кадр с сеткой координат и рамками A, B, C — где вебка стримера
@@ -22,7 +24,9 @@ import math
 import os
 import re
 import subprocess
+import shutil
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -149,7 +153,7 @@ def loudness(f: Path):
     return 20 * np.log10(np.concatenate(vol)), np.concatenate(hi)
 
 
-def score(db, hi):
+def excite(db, hi):
     """Насколько место громче и «кричащее» обычного для этой части стрима (фон меняется: игра, музыка, разговор)"""
     import numpy as np
     step = 20                                                      # фон считаем раз в 10 секунд по окну в 8 минут
@@ -159,7 +163,12 @@ def score(db, hi):
     base = np.interp(np.arange(len(db)), np.arange(len(base)) * step, base)
     ex = np.clip(db - base - 2, 0, 18) * (0.6 + 0.8 * np.clip((hi - np.median(hi)) * 3, 0, 1))
     k = np.hanning(18)
-    s = np.convolve(ex, k / k.sum(), "same")
+    return np.convolve(ex, k / k.sum(), "same")[:len(db)]
+
+
+def score(db, hi):
+    import numpy as np
+    s = excite(db, hi)
     top = np.percentile(s, 99.7) or 1
     return np.clip(s / max(top, 1e-6), 0, 1.5)
 
@@ -281,6 +290,12 @@ def fetch(url: str) -> bytes:
     raise err or OSError("пустой ответ")
 
 
+def trim(raw: Path, f: Path, ss: float, d: float) -> str:
+    q = subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{ss:.3f}", "-i", str(raw), "-t", f"{d:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(f)], capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=NW)
+    return "" if size(f)[2] > 1 else human(q.stderr)
+
+
 LISTS: dict[str, tuple[str, str]] = {}
 
 
@@ -312,9 +327,7 @@ def pieces(url: str, s: float, e: float, f: Path) -> str:
         with ThreadPoolExecutor(6) as ex, open(raw, "wb") as fh:
             for b in ex.map(lambda x: fetch(urllib.parse.urljoin(u, x)), [init, *need] if init else need):
                 fh.write(b)
-        q = subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{max(0, s - first):.3f}", "-i", str(raw), "-t", f"{e - s:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p",
-                            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(f)], capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=NW)
-        return "" if size(f)[2] > 1 else human(q.stderr)
+        return trim(raw, f, max(0, s - first), e - s)
     except OSError as x:
         return human(str(x))
     finally:
@@ -358,6 +371,286 @@ def get(a):
             f.unlink(missing_ok=True)
             bad.append(f"{f.name}: " + (why or human(r.stderr)))
     done(ok=bool(out) and not bad, clips=out, errors=bad)
+
+
+# ───────────────────────────────────────────── прямой эфир
+
+def onair(url: str) -> dict:
+    """{"live", "title", "url": запись или страница видео, "rec": запись эфира уже доступна, "page", "start": когда начался (unix)}"""
+    if ".m3u8" in url:                                             # прямая ссылка на поток
+        return {"live": True, "title": "эфир", "url": url, "rec": False, "page": url, "start": 0}
+    ch = channel(url)
+    page = f"https://www.twitch.tv/{ch}" if ch else re.sub(r"/(streams|videos|live|featured|shorts)/?$", "", url.rstrip("/")) + ("" if re.search(r"watch\?v=|youtu\.be/", url) else "/live")
+    r = ytdlp(["-J", "--no-playlist", "--playlist-items", "1", page], 120)
+    try:
+        d = json.loads(r.stdout or "null") or {}
+    except ValueError:
+        d = {}
+    if not d.get("is_live"):
+        off = not r.returncode or re.search(r"not currently live|offline|will begin|premieres|no longer live|does not have a|HTTP Error 404", r.stderr or "", re.I)
+        return {"live": False, **({} if off else {"err": human(r.stderr)})}
+    out = {"live": True, "title": (d.get("description") if ch else d.get("title")) or d.get("title") or "", "page": page, "rec": False,
+           "url": page if ch else d.get("webpage_url") or page, "start": d.get("release_timestamp") or d.get("timestamp") or 0, "id": str(d.get("id") or "")}
+    if ch:                                                         # запись идущего эфира растёт вместе с ним: из неё и слушаем, и режем — без рекламы и без записи на диск
+        q = ytdlp(["-J", "--flat-playlist", "--playlist-items", "1", f"https://www.twitch.tv/{ch}/videos?filter=archives&sort=time"], 120)
+        try:
+            e = (json.loads(q.stdout or "{}").get("entries") or [None])[0]
+            v = json.loads(ytdlp(["-J", "--no-playlist", e.get("url") or "https://www.twitch.tv/videos/" + str(e["id"]).lstrip("v")], 120).stdout or "{}") if e else {}
+        except (ValueError, KeyError, AttributeError):
+            v = {}
+        if v.get("is_live"):
+            out.update(url=v.get("webpage_url"), rec=True, title=v.get("title") or out["title"], start=v.get("timestamp") or out["start"])
+    out["title"] = re.sub(r"\s+\d{4}-\d\d-\d\d \d\d:\d\d$", "", out["title"])      # дату дописывает yt-dlp
+    return out
+
+
+class Air:
+    """Идущий эфир: одна нить забирает новые кусочки, вторая слушает и вырезает"""
+    def __init__(self, d: dict, a):
+        self.d, self.a, self.dir = d, a, Path(a.dir)
+        for x in self.dir.glob("buf_*"):                           # остатки прошлого запуска
+            shutil.rmtree(x, ignore_errors=True)
+        self.buf = self.dir / f"buf_{os.getpid()}"
+        self.token = self.pulse()
+        self.buf.mkdir(parents=True)
+        self.segs, self.lock, self.link, self.seen, self.err, self.last, self.over = [], threading.Lock(), "", set(), "", time.time(), False
+        self.keep = 1e9 if d["rec"] else a.gap + 180
+
+    def pulse(self) -> str | None:
+        """Чей пульс в файле: офис перезапустили — в нём другой ключ, работу продолжит новый процесс"""
+        try:
+            f = Path(self.a.alive)
+            return f.read_text(encoding="utf-8") if time.time() - f.stat().st_mtime < 180 else None
+        except (OSError, TypeError):
+            return None
+
+    def source(self) -> str:
+        if ".m3u8" in self.d["url"]:
+            return self.d["url"]
+        f = "ba/worst[acodec!=none]/worst" if self.d["rec"] else "b[height<=1080][protocol*=m3u8]/b[height<=1080]/b"
+        q = ytdlp(["-g", "-f", f, "-S", "res:1080,fps", "--no-playlist", self.d["url"]], 120)
+        u = next((x for x in (q.stdout or "").split() if ".m3u8" in x), "")
+        self.err = "" if u else human(q.stderr)
+        return u
+
+    def pull(self):
+        """Новые кусочки списка → файлы. Рекламные вставки Twitch пропускаем: в них не эфир, а заставка."""
+        self.link = self.link or self.source()
+        if not self.link:
+            return
+        txt = fetch(self.link).decode("utf-8", "replace")
+        if "#EXT-X-STREAM-INF" in txt:                             # это список качеств — берём верхнее
+            self.link = urllib.parse.urljoin(self.link, next(x for x in txt.splitlines() if x.strip() and not x.startswith("#")))
+            txt = fetch(self.link).decode("utf-8", "replace")
+        rows, dur, title, init, pdt, at, gap = [], 0.0, "", "", None, 0.0, False
+        for ln in map(str.strip, txt.splitlines()):
+            if ln.startswith("#EXTINF:"):
+                x = ln[8:].split(",", 1)
+                dur, title = float(x[0]), x[1] if len(x) > 1 else ""
+            elif ln.startswith("#EXT-X-MAP") and (m := re.search(r'URI="([^"]+)"', ln)):
+                init = m[1]
+            elif ln.startswith("#EXT-X-PROGRAM-DATE-TIME:"):
+                try:
+                    pdt = dt.datetime.fromisoformat(re.sub(r"(\.\d{1,6})\d*", r"\1", ln[25:]).replace("Z", "+00:00")).timestamp()
+                except ValueError:
+                    pdt = None
+            elif ln.startswith("#EXT-X-DISCONTINUITY") and "SEQUENCE" not in ln:
+                gap = True
+            elif ln and not ln.startswith("#"):
+                rows.append({"uri": urllib.parse.urljoin(self.link, ln), "dur": dur, "ad": "stitched-ad" in txt and title.strip() not in ("live", ""), "init": init and urllib.parse.urljoin(self.link, init),
+                             "at": at, "pdt": pdt, "gap": gap})
+                at, pdt, gap = at + dur, pdt + dur if pdt else None, False
+        if not self.d.get("start") and rows and rows[0]["pdt"]:
+            self.d["start"] = rows[0]["pdt"]
+        t0, now = self.d.get("start") or 0, time.time()
+        for r in rows:                                             # время от начала эфира
+            r["t"] = r["at"] if self.d["rec"] else r["pdt"] - t0 if r["pdt"] and t0 else now - (t0 or self.born) - (at - r["at"])
+        new = [r for r in rows if r["uri"].split("?")[0] not in self.seen]
+        if self.d["rec"] and not self.seen:                        # подключились посреди эфира: последний час слушаем сразу
+            for r in new:
+                if r["t"] < at - self.a.back:
+                    self.seen.add(r["uri"].split("?")[0])
+            new = [r for r in new if r["t"] >= at - self.a.back]
+        with ThreadPoolExecutor(6) as ex:
+            for i in range(0, len(new), 24):
+                part = [r for r in new[i:i + 24] if not r["ad"]]
+                for r, b in zip(part, ex.map(self.grab, part)):
+                    if b is None:
+                        continue
+                    f = self.buf / f"s{len(self.seen):06d}.bin"
+                    f.write_bytes(b)
+                    self.seen.add(r["uri"].split("?")[0])
+                    r["f"], r["ok"] = f, False
+                    with self.lock:
+                        p = self.segs[-1] if self.segs else None
+                        if p and (abs(p["t"] + p["dur"] - r["t"]) > 3 or p["init"] != r["init"]):
+                            r["gap"] = True
+                        self.segs.append(r)
+                    self.last = time.time()
+                self.seen |= {r["uri"].split("?")[0] for r in new[i:i + 24] if r["ad"]}
+        if "#EXT-X-ENDLIST" in txt and not self.d["rec"]:
+            self.over = True
+
+    def grab(self, r):
+        try:
+            if r["init"] and not (g := self.buf / ("i" + re.sub(r"\W", "", r["init"].split("?")[0])[-60:])).exists():
+                g.write_bytes(fetch(r["init"]))
+            return fetch(r["uri"])
+        except OSError:
+            return None
+
+    def puller(self):
+        bad = 0
+        while not self.over:
+            try:
+                self.pull()
+                bad = 0
+            except Exception as x:                                  # ссылка на поток живёт несколько часов — берём новую
+                bad += 1
+                self.err = human(str(x))
+                if bad > 1:
+                    self.link = ""
+            time.sleep(self.a.poll or (45 if self.d["rec"] else 3))
+
+    def join(self, segs: list, out: Path):
+        with open(out, "wb") as fh:
+            if segs[0]["init"]:
+                fh.write((self.buf / ("i" + re.sub(r"\W", "", segs[0]["init"].split("?")[0])[-60:])).read_bytes())
+            for r in segs:
+                fh.write(r["f"].read_bytes())
+
+    def listen(self):
+        """Звук новых кусочков → громкость и время каждой половины секунды"""
+        import numpy as np
+        with self.lock:
+            todo = [r for r in self.segs if not r["ok"]]
+        runs = []
+        for r in todo:
+            if not runs or r["gap"]:
+                runs.append([])
+            runs[-1].append(r)
+        for q in runs:
+            tmp = self.buf / "listen.bin"
+            self.join(q, tmp)
+            try:
+                db, hi = loudness(tmp)
+            except SystemExit:
+                db, hi = np.zeros(0), np.zeros(0)
+            n = min(len(db), round(sum(r["dur"] for r in q) * 2) + 2)
+            self.db, self.hi, self.tt = np.append(self.db, db[:n]), np.append(self.hi, hi[:n]), np.append(self.tt, q[0]["t"] + np.arange(n) / 2)
+            for r in q:
+                r["ok"] = True
+                if self.d["rec"]:
+                    r["f"].unlink(missing_ok=True)
+        with self.lock:
+            edge = self.segs[-1]["t"] - self.keep if self.segs else 0
+            for r in [r for r in self.segs if r["ok"] and (self.d["rec"] or r["t"] < edge)]:
+                r["f"].unlink(missing_ok=True)
+                self.segs.remove(r)
+
+    def choose(self, end: bool) -> int | None:
+        """Лучшее место с прошлого выбора. Берём, если оно не слабее обычного для этого эфира."""
+        import numpy as np
+        n = len(self.db)
+        if n < 2 * (30 if end else self.need) or self.made >= self.a.max:
+            return None
+        lo, hi = max(self.mark, 0 if self.d["rec"] else n - int(2 * (self.keep - 60))), n - (16 if end else 60)
+        lo = max(lo, int(np.searchsorted(self.tt, self.after)) if self.after else 0)
+        if hi - lo < 40:
+            return None
+        s = excite(self.db, self.hi)
+        i = lo + int(s[lo:hi].argmax())
+        v, floor = float(s[i]), max(1.5, .85 * float(np.median(self.best)) if len(self.best) > 1 else 0)
+        self.best.append(v)
+        self.mark = min(n - 60, i + 130) if v >= floor else hi
+        self.need = n / 2 + (self.a.gap if v >= floor else self.a.gap / 2)
+        say(f"{hms(self.tt[i])}  сила {v:.1f} из {floor:.1f}" + ("" if v >= floor else " — слабовато, ждём дальше"))
+        return i if v >= floor else None
+
+    def cut(self, i: int):
+        j0 = j1 = i
+        while j0 > 0 and i - j0 < 76 and 0 < self.tt[j0] - self.tt[j0 - 1] < 2:
+            j0 -= 1
+        while j1 < len(self.tt) - 1 and j1 - i < 48 and 0 < self.tt[j1 + 1] - self.tt[j1] < 2:
+            j1 += 1
+        s, e, k = float(self.tt[j0]), float(self.tt[j1]), self.made + 1
+        if e - s < 15:
+            return say("кусок оборван — пропускаю")
+        f = self.dir / f"clip_{k}.mp4"
+        if self.d["rec"]:
+            LISTS.pop(self.d["url"], None)
+            why = pieces(self.d["url"], s, e, f)
+        else:
+            with self.lock:
+                q = [r for r in self.segs if r["t"] < e and r["t"] + r["dur"] > s]
+            while len(q) > 1 and any(r["gap"] for r in q[1:]):       # только непрерывный кусок
+                b = next(x for x in range(1, len(q)) if q[x]["gap"])
+                q = q[b:] if q[b]["t"] <= self.tt[i] else q[:b]
+            if not q:
+                return say("кусок уже вне запаса")
+            raw = self.dir / "cut.bin"
+            self.join(q, raw)
+            s, e = max(s, q[0]["t"]), min(e, q[-1]["t"] + q[-1]["dur"])
+            why = trim(raw, f, s - q[0]["t"], e - s)
+            raw.unlink(missing_ok=True)
+        if why:
+            f.unlink(missing_ok=True)
+            self.err = why
+            return say("не вырезалось: " + why)
+        self.model = whisper() if self.model is None else self.model
+        try:
+            text = [[round(s + g.start, 1), round(s + g.end, 1), g.text.strip()] for g in self.model.transcribe(str(f), language=self.a.lang, vad_filter=True)[0]] if self.model else []
+        except Exception as x:
+            text = []
+            say("речь не распозналась: " + str(x)[:120])
+        self.made, self.after = k, e
+        t = self.dir / "tmp.json"
+        t.write_text(json.dumps({"file": f.name, "start": round(s, 1), "end": round(e, 1), "peak": round(float(self.tt[i]), 1), "text": text, "url": self.d["url"], "title": self.d["title"],
+                                 "rec": self.d["rec"], "id": self.d.get("id", "")}, ensure_ascii=False), encoding="utf-8")
+        t.replace(self.dir / f"moment_{k}.json")
+        say(f"готов кусок {k}: {hms(s)}–{hms(e)}")
+
+    def state(self, **k):
+        t = self.dir / "state.tmp"
+        t.write_text(json.dumps(dict({"live": True, "title": self.d["title"], "url": self.d["url"], "rec": self.d["rec"], "heard": int(len(self.db) / 2), "made": self.made, "max": self.a.max, "best": self.best[-40:],
+                                      "after": self.after, "err": self.err, "at": int(time.time())}, **k), ensure_ascii=False), encoding="utf-8")
+        t.replace(self.dir / "state.json")
+
+    def run(self):
+        import numpy as np
+        self.db, self.hi, self.tt, self.mark, self.need, self.made, self.after, self.best, self.model, self.born = np.zeros(0), np.zeros(0), np.zeros(0), 0, self.a.first, 0, 0.0, [], None, time.time()
+        try:                                                       # офис перезапустили посреди эфира — продолжаем счёт
+            o = json.loads((self.dir / "state.json").read_text(encoding="utf-8"))
+            if o.get("url") == self.d["url"] and time.time() - o["at"] < 6 * 3600:
+                self.made, self.after, self.best = o["made"], o["after"], o["best"]
+        except (OSError, ValueError, KeyError):
+            pass
+        threading.Thread(target=self.puller, daemon=True).start()
+        asked = time.time()
+        while True:
+            if self.a.alive and (self.pulse() or self.token) != self.token or self.a.alive and self.pulse() is None:
+                break                                              # офис закрыли — сами по себе не работаем
+            if not self.d["rec"] and shutil.disk_usage(self.dir).free < 3e9:
+                self.state(live=False, err="на диске меньше 3 ГБ — эфир не пишу")
+                break
+            quiet = time.time() - self.last
+            if quiet > self.a.quiet and time.time() - asked > self.a.quiet:
+                asked = time.time()
+                if ".m3u8" in self.d["page"] or not onair(self.d["page"]).get("live"):
+                    self.over = True
+            end = self.over
+            self.listen()
+            i = self.choose(end)
+            if i is not None:
+                self.cut(i)
+            self.state(live=not end)
+            if end or self.made >= self.a.max:                       # дальше качать незачем
+                self.over = True
+                self.state(live=not end, full=self.made >= self.a.max)
+                break
+            time.sleep(self.a.tick)
+        shutil.rmtree(self.buf, ignore_errors=True)
+        done(ok=True, made=self.made)
 
 
 # ───────────────────────────────────────────── где вебка
@@ -647,6 +940,20 @@ q.add_argument("url")
 q.add_argument("--n", type=int, default=14)
 q.add_argument("--lang")
 q.add_argument("--keep", action="store_true")
+q = c.add_parser("onair")
+q.add_argument("url")
+q = c.add_parser("live")
+q.add_argument("url")
+q.add_argument("--dir", required=True)
+q.add_argument("--lang")
+q.add_argument("--max", type=int, default=5)
+q.add_argument("--alive", help="файл-пульс офиса: перестал обновляться — выходим")
+q.add_argument("--gap", type=float, default=1200, help="не чаще одного куска за столько секунд")
+q.add_argument("--first", type=float, default=480, help="сколько послушать до первого выбора")
+q.add_argument("--back", type=float, default=3600, help="сколько прошедшего эфира прослушать сразу, если есть запись")
+q.add_argument("--quiet", type=float, default=240)
+q.add_argument("--tick", type=float, default=30)
+q.add_argument("--poll", type=float, default=0)
 q = c.add_parser("get")
 q.add_argument("url")
 q.add_argument("--moments")
@@ -686,4 +993,11 @@ if __name__ == "__main__":
         if a.seen is not None and vs and vs[0]["id"] not in a.seen.split(","):      # эфир бывает только у самой новой записи
             vs[0]["live"] = bool(info(vs[0]["url"], "--no-playlist").get("is_live"))
         done(ok=True, videos=vs)
+    if a.cmd == "onair":
+        done(ok=True, **onair(a.url))
+    if a.cmd == "live":
+        d_ = onair(a.url)
+        if not d_.get("live"):
+            done(ok=False, msg=d_.get("err") or "канал сейчас не в эфире")
+        Air(d_, a).run()
     {"find": find, "get": get, "look": look, "vert": vert}[a.cmd](a)

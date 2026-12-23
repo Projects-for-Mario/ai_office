@@ -471,9 +471,9 @@ async function viewWs(id){
     <div id="socWarn"></div><div id="moreHint">${MOREHINT[id] || ''}</div><div id="newBox"></div>
     <div id="ideasBox">${hasIdeas(w) ? IDEAS_HTML[id] || '' : ''}</div><div id="heroBox">${HERO_HTML[id] || ''}</div>
     ${(inp.watch || (w.watch && w.watch.length)) ? `<details class="card" style="margin:8px 0" ${(w.watch && w.watch.length) ? 'open' : ''}>
-      <summary style="cursor:pointer"><b>👀 Слежу за каналами Twitch и YouTube</b> — закончилась трансляция или вышел выпуск, и цех сам его нарежет</summary>
+      <summary style="cursor:pointer"><b>👀 Слежу за каналами Twitch и YouTube</b> — закончилась трансляция или вышел выпуск, и цех сам его нарежет. Можно резать и прямо во время эфира</summary>
       <div style="margin-top:8px">
-        ${((w.watch) || []).map(c => `<div class="row" style="justify-content:space-between;margin-bottom:6px;gap:8px"><span style="flex:1;min-width:200px;overflow-wrap:anywhere"><b>${esc(c.url.replace(/^https?:\/\/(www\.)?/, ''))}</b>${c.live ? ' <span class="pill working">🔴 сейчас эфир — нарежу, когда закончится</span>' : ''}<br><span class="muted" style="font-size:13px">${c.err ? '⚠️ ' + esc(c.err) : c.checked ? 'проверено ' + esc(dm(c.checked)) : '⏳ сейчас проверю'}</span></span>
+        ${((w.watch) || []).map(c => `<div class="row" style="justify-content:space-between;margin-bottom:6px;gap:8px"><span style="flex:1;min-width:200px;overflow-wrap:anywhere"><b>${esc(c.url.replace(/^https?:\/\/(www\.)?/, ''))}</b>${c.on ? ` <span class="pill working">🔴 слежу за эфиром</span>` : c.live ? (c.air ? ' <span class="pill working">🔴 сейчас эфир</span>' : ' <span class="pill working">🔴 сейчас эфир — нарежу, когда закончится</span>') : ''}<br><span class="muted" style="font-size:13px">${c.on ? airTxt(c.on) : c.err ? '⚠️ ' + esc(c.err) : c.checked ? 'проверено ' + esc(dm(c.checked)) : '⏳ сейчас проверю'}</span><label style="display:flex;gap:8px;align-items:center;margin:6px 0 0;cursor:pointer"><input type="checkbox" ${c.air ? 'checked' : ''} onchange="wsWatchAir('${id}','${encodeURIComponent(c.url)}',this.checked)"> <span>🔴 Резать прямо во время эфира</span></label></span>
           <button class="btn" onclick="wsWatchLast('${id}','${encodeURIComponent(c.url)}',this)" title="Не ждать новой: взять последнюю законченную запись">✂ Нарезать последнюю</button><button class="btn ghost" title="Больше не следить" onclick="wsWatchDel('${id}','${encodeURIComponent(c.url)}')">✕</button></div>`).join('') || '<span class="muted">Пока ни одного канала. Можно также добавлять отдельные записи по ссылке — кнопка «➕ Новый ролик».</span>'}
         <div class="row" style="margin-top:8px;gap:6px"><input type="text" id="wch" placeholder="Ссылка на канал: twitch.tv/имя или youtube.com/@имя" style="flex:1;min-width:220px"><button class="btn" onclick="wsWatchAdd('${id}')">＋ Следить</button></div>
         <p class="muted" id="wchMsg"></p>
@@ -514,6 +514,7 @@ const nsp = n => String(Math.round(n || 0)).replace(/\B(?=(\d{3})+$)/g, '\u00a0'
 const payTiers = p => p.tiers.map(t => `${nsp(t.views)} — ${esc(t.pay)}`).join(' · ');
 const planLines = d => ((d.sources || []).length ? `<div style="margin-top:10px"><b>👀 Слежу за каналами</b>${d.sources.map(u => `<div class="muted" style="margin-top:3px">• ${esc(u.replace(/^https?:\/\/(www\.)?/, ''))}</div>`).join('')}</div>` : '')
   + ((d.publish || {}).window ? `<div class="muted" style="margin-top:10px">✨ Публикую с ${esc(d.publish.window.from)} до ${esc(d.publish.window.to)} — лучшее время выберу сам</div>` : '')
+  + (d.live ? `<div class="muted" style="margin-top:10px">🔴 Режу прямо во время эфира, не дожидаясь конца</div>` : '')
   + (d.cuts && !d.cuts.off ? `<div class="muted" style="margin-top:10px">${d.cuts.n ? `✂ С одного стрима — роликов: ${d.cuts.n}, у каждого своя карточка` : '✂ С одного стрима — несколько роликов, у каждого своя карточка'}</div>` : '')
   + ((d.publish || {}).must ? `<div style="margin-top:10px"><b>📝 В каждом описании</b><div class="muted" style="margin-top:3px" data-raw>«${esc(d.publish.must)}»</div></div>` : '')
   + (d.payout && (d.payout.tiers || []).length ? `<div style="margin-top:10px"><b>💰 Слежу за выплатами</b><div class="muted" style="margin-top:3px" data-raw>${payTiers(d.payout)}</div><div class="muted" style="margin-top:3px">${d.payout.days ? `Считаю просмотры ${d.payout.days} дн. после публикации и напомню забрать.` : 'Напомню, когда ролик наберёт нужное.'}</div></div>` : '');
@@ -541,8 +542,8 @@ function cutCard(w){
       <span class="row" style="gap:8px"><span class="muted">Роликов с одного стрима</span><select style="width:auto" onchange="cutAct('${w.id}','n','',this.value)">${nOpts(c.n, 'решает редактор')}</select><button class="btn ghost" title="Убрать этот список" onclick="if(confirm('Убрать список стримов? Готовые ролики останутся.'))cutAct('${w.id}','off')">✕</button></span></div>
     ${c.rows.map(r => { const k = w.id + r.key; return `<details class="soc" style="display:block" ${CUT_OPEN[k] ? 'open' : ''} ontoggle="CUT_OPEN['${k}']=this.open"><summary style="cursor:pointer"><b data-raw>${esc(r.title || r.url.replace(/^https?:\/\/(www\.)?/, ''))}</b><div class="muted" style="font-size:13px;margin-top:3px">${cutSum(r) || '⏳ в очереди'}</div></summary>
       <div style="margin-top:10px">${r.clips.map(x => `<div class="row" style="gap:8px;margin-top:6px;cursor:pointer" onclick="openItem('${w.id}','${x.id}')"><span>🎬</span><span style="flex:1;min-width:0;overflow-wrap:anywhere" data-raw>${esc(x.title || x.id)}</span>${x.n > 1 ? `<span class="muted">роликов: ${x.n}</span>` : ''}<span class="muted" style="white-space:nowrap">${esc(x.st)}</span></div>`).join('')}
-      <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap"><span>Сделать ещё</span><select style="width:auto" onchange="CUT_N['${k}']=+this.value">${nOpts(CUT_N[k] || 3)}</select><button class="btn go" onclick="this.disabled=true;cutAct('${w.id}','more','${r.key}',CUT_N['${k}']||3)">➕ Ещё ролики</button><a class="btn ghost" href="${esc(r.url)}" target="_blank" rel="noopener">Открыть запись</a></div>
-      <div class="muted" style="font-size:13px;margin-top:6px">Возьму другие моменты, вышедшие не повторю. Нужна сама запись: Twitch хранит её от 7 до 60 дней.</div></div></details>`; }).join('') || '<div class="muted" style="margin-top:6px">Здесь появятся стримы, из которых цех сделал ролики.</div>'}</div>`;
+      ${r.rec === false ? '' : `<div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap"><span>Сделать ещё</span><select style="width:auto" onchange="CUT_N['${k}']=+this.value">${nOpts(CUT_N[k] || 3)}</select><button class="btn go" onclick="this.disabled=true;cutAct('${w.id}','more','${r.key}',CUT_N['${k}']||3)">➕ Ещё ролики</button><a class="btn ghost" href="${esc(r.url)}" target="_blank" rel="noopener">Открыть запись</a></div>
+      <div class="muted" style="font-size:13px;margin-top:6px">Возьму другие моменты, вышедшие не повторю. Нужна сама запись: Twitch хранит её от 7 до 60 дней.</div>`}</div></details>`; }).join('') || '<div class="muted" style="margin-top:6px">Здесь появятся стримы, из которых цех сделал ролики.</div>'}</div>`;
 }
 async function cutAct(ws, act, key, n){ const r = await post('/api/ws/cuts', { ws, act, key, n: +n || 0 }); toast(r.msg); await load(); viewWs(ws); }
 function payCard(w){
@@ -849,7 +850,7 @@ function showTune(ws){
 }
 async function tuneApply(ws){
   const d = TUNE, patch = {};
-  for (const k of ['name', 'emoji', 'goal', 'style', 'format', 'duration', 'duration_wide', 'lang', 'auto_per_day', 'auto_wide', 'ideas_mode', 'stages', 'publish', 'inputs', 'banners', 'payout', 'cuts', 'tools', 'sources', 'ex', 'look']) if (d[k] !== undefined && d[k] !== null) patch[k] = d[k];
+  for (const k of ['name', 'emoji', 'goal', 'style', 'format', 'duration', 'duration_wide', 'lang', 'auto_per_day', 'auto_wide', 'ideas_mode', 'stages', 'publish', 'inputs', 'banners', 'payout', 'cuts', 'tools', 'sources', 'live', 'ex', 'look']) if (d[k] !== undefined && d[k] !== null) patch[k] = d[k];
   if (d.bible) patch.bible = d.bible;
   const r = await post('/api/ws/update', { ws, patch });
   toast(r.msg === 'Сохранено' ? '✅ Цех доработан' : r.msg); if ($(TUNEBOX)) $(TUNEBOX).innerHTML = ''; TUNE = null;
@@ -1712,6 +1713,8 @@ async function saveWs(id){
 async function archiveWs(id){ if (!confirm('Убрать цех в архив? Файлы останутся в папке workshops/_archive.')) return; const r = await post('/api/ws/delete', { ws: id }); toast(r.msg); go(''); }
 async function wsWatchAdd(id){ const u = (($('#wch') || {}).value || '').trim(); if (!u) { toast('Вставь ссылку на канал'); return; } if ($('#wchMsg')) $('#wchMsg').textContent = '⏳ проверяю канал…'; const r = await post('/api/ws/watch_add', { ws: id, url: u }); toast(r.msg); if ($('#wchMsg')) $('#wchMsg').textContent = r.msg; if (location.hash === '#ws/' + id) viewWs(id); }
 async function wsWatchLast(id, u, b){ b.disabled = true; b.textContent = '⏳ Ищу запись…'; const r = await post('/api/ws/watch_last', { ws: id, url: decodeURIComponent(u) }); toast(r.msg); b.disabled = false; b.textContent = '✂ Нарезать последнюю'; if (location.hash === '#ws/' + id) viewWs(id); }
+const airTxt = o => (o.min ? `<span>прослушано минут: ${o.min}</span> · <span>вырезано кусков: ${o.made}</span>` : '<span>подключаюсь к эфиру…</span>') + (o.err ? ` · ⚠️ <span>${esc(o.err)}</span>` : '');
+async function wsWatchAir(id, u, on){ const r = await post('/api/ws/watch_air', { ws: id, url: decodeURIComponent(u), on }); toast(r.msg); await load(); if (location.hash === '#ws/' + id) viewWs(id); }
 async function wsWatchDel(id, u){ const r = await post('/api/ws/watch_del', { ws: id, url: decodeURIComponent(u) }); toast(r.msg); if (location.hash === '#ws/' + id) viewWs(id); }
 
 // ---------------- мастер нового цеха
@@ -1784,7 +1787,7 @@ function showDraft(d, missing){
 async function createWs(){
   const f = readForm(); if (DRAFT && (DRAFT.banners || []).length) f.banners = DRAFT.banners;
   if (DRAFT && DRAFT.ideas_mode && !f.ideas_mode) f.ideas_mode = DRAFT.ideas_mode;
-  for (const k of ['payout', 'cuts', 'tools', 'sources', 'ex', 'look']) if (DRAFT && DRAFT[k]) f[k] = DRAFT[k];
+  for (const k of ['payout', 'cuts', 'tools', 'sources', 'live', 'ex', 'look']) if (DRAFT && DRAFT[k]) f[k] = DRAFT[k];
   const r = await post('/api/ws/create', f); toast(r.msg);
   if (!r.id) return;
   if ((f.banners || []).some(b => b.need)) { BANSHOW = true; return go('ws/' + r.id + '/settings'); }

@@ -92,6 +92,16 @@ def note(w: dict, it: dict):
         shutil.copy2(d / "moments_raw.json", _raw(w, s["key"]))
 
 
+def used(w: dict, s: dict, iid: str, m: dict):
+    """Кусок занят: «Ещё ролики» его не возьмёт"""
+    with W.LOCK:
+        db = W.rj(_db(w), {}) or {}
+        r = db.setdefault(s["key"], {"url": s["url"], "at": W.now(), "used": []})
+        r["title"] = s.get("title") or r.get("title") or ""
+        r["used"] = (r["used"] + [{"iid": iid, "start": m.get("start"), "end": m.get("end"), "title": ""}])[-200:]
+        W.wj(_db(w), db)
+
+
 def split(w: dict, it: dict) -> list[dict]:
     """Монтаж сделал final.mp4, final_2.mp4 … — каждый следующий становится отдельным роликом. Первый остаётся в этой карточке."""
     if not on(w) or it.get("part") or it.get("pub") or not src_of(w, it) or any(s.get("type", "ai") == "ai" for s in w["stages"][it["stage"] + 1:]):
@@ -171,7 +181,7 @@ def _t(x) -> str:
 
 def prompt(w: dict, it: dict, si: int) -> str:
     """Сколько роликов делать и какие моменты уже заняты"""
-    if not on(w) or w["stages"][si].get("type", "ai") != "ai":
+    if it.get("air") or not on(w) or w["stages"][si].get("type", "ai") != "ai":
         return ""
     s = src_of(w, it)
     if not s and "://" not in (it.get("brief") or ""):
@@ -205,6 +215,8 @@ def more(wid: str, key: str, n) -> str:
     r = (W.rj(_db(w), {}) or {}).get(key) or next((s for i in W.items(wid) if (s := src_of(w, i)).get("key") == key), None)
     if not r:
         return "Этой записи нет в списке"
+    if key.startswith("air"):
+        return "Канал не сохраняет записи эфиров — другие моменты взять неоткуда"
     with W.LOCK:
         if any(i.get("cuts_n") and not i.get("part") and i.get("status") in ("queued", "working") and (i.get("src") or {}).get("key") == key for i in W.items(wid)):
             return "Ещё ролики из этой записи уже делаются"
@@ -244,7 +256,7 @@ def view(w: dict) -> dict:
         s = src_of(w, it)
         if not s or it.get("draft"):
             continue
-        r = rows.setdefault(s["key"], {"key": s["key"], "url": s["url"], "title": "", "at": "", "total": 0, "out": 0, "wait": 0, "work": 0, "bad": 0, "clips": []})
+        r = rows.setdefault(s["key"], {"key": s["key"], "url": s["url"], "title": "", "at": "", "total": 0, "out": 0, "wait": 0, "work": 0, "bad": 0, "rec": not s["key"].startswith("air"), "clips": []})
         r["title"] = r["title"] or (db.get(s["key"]) or {}).get("title") or s.get("title") or ""
         r["at"] = max(r["at"], str(it.get("created") or ""))
         k, st = len(W.finals(w["id"], it["id"])), it.get("status")

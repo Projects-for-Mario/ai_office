@@ -3338,8 +3338,15 @@ def publish_one(w: dict, it: dict, n: int, f: Path, plat: str, when: dt.datetime
         cf.write_text(meta["tiktok"], encoding="utf-8")
         with lock:
             try:
-                at = when.astimezone(dt.timezone.utc).replace(tzinfo=None).isoformat(timespec="minutes") if when else "now"
-                r = late_r if late() else O["tt_run"](["upload", w["id"], str(f), str(cf), at], 900, cover=meta["thumb"], **({"allow": True} if when else {}))
+                at, kw = when.astimezone(dt.timezone.utc).replace(tzinfo=None).isoformat(timespec="minutes") if when else "now", {"allow": True} if when else {}
+                r = late_r if late() else O["tt_run"](["upload", w["id"], str(f), str(cf), at], 900, cover=meta["thumb"], **kw)
+                if r.get("cover_fail") and not late():          # окно обложки TikTok не поддалось — обложка идёт первым кадром самого ролика
+                    f1 = O["cover_first"](meta["thumb"], str(f), jd / f"cover_first_{n}.mp4", w["name"])
+                    if f1:
+                        try:
+                            r = O["tt_run"](["upload", w["id"], f1, str(cf), at], 900, cover=meta["thumb"], first=True, **kw)
+                        finally:
+                            Path(f1).unlink(missing_ok=True)
             except Exception as e:
                 r = {"ok": False, "msg": str(e)[:200], "maybe_posted": isinstance(e, subprocess.TimeoutExpired)}
     elif plat == "youtube":

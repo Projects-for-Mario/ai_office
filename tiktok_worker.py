@@ -188,15 +188,25 @@ def _dismiss(page):
     try:
         m = page.get_by_text("Turn on automatic content checks?")
         if m.count() and m.first.is_visible():
-            page.get_by_role("button", name="Cancel", exact=True).first.click(timeout=2000)
+            _no_checks(page)
     except Exception:
         pass
 
 
+def _no_checks(page):
+    """«Cancel» именно в окне про проверки: такие же кнопки есть на странице (отменяет загрузку) и в окне обложки."""
+    d = page.locator("[role=dialog], [class*=odal]").filter(has_text="Turn on automatic content checks?").get_by_role("button", name="Cancel", exact=True)
+    (d.last if d.count() else page.get_by_role("button", name="Cancel", exact=True).first).click(timeout=3000)
+
+
 def _install_handlers(page):
     """Playwright сам закроет эти окна, если они всплывут посреди любого действия."""
+    if STATE.get("handlers") is page:
+        return
+    STATE["handlers"] = page
+
     def h_checks(_=None):
-        page.get_by_role("button", name="Cancel", exact=True).first.click(timeout=3000)
+        _no_checks(page)
     def h_gotit(_=None):
         page.get_by_role("button", name="Got it", exact=True).first.click(timeout=3000)
     def h_allow(_=None):
@@ -686,13 +696,19 @@ def _close_persistent():
     PERSIST.update(ctx=None, pw=None)
 
 
+COVER_T = 45                # секунд на каждое ожидание в окне обложки: интернет бывает медленным
+COVER_TRIES = 3
+
+
 def my_cover(page, cover_path: str) -> None:
-    """Своя обложка под новое окно TikTok Studio («Edit cover» → «Upload cover» → «Save»).
-    Открыто ли окно обложки — проверяем по кнопке «Upload cover» (она есть только в нём): кнопка «Cancel»
-    есть и на самой странице загрузки и отменяет загрузку — её не трогаем. Не вышло — Esc, публикуем как есть."""
+    """Своя обложка через окно TikTok Studio («Edit cover» → «Upload cover» → «Save»).
+    Открыто ли окно обложки — проверяем по его шапке и кнопке «Upload cover» (они есть только в нём): кнопка «Cancel»
+    есть и на самой странице загрузки и отменяет загрузку — её не трогаем. Сорвалось — закрываем окно и пробуем заново
+    на той же странице: файл уже загружен, а причина обычно в том, что TikTok не догрузил окно или показал поверх другое."""
     import re as _re
     shots = Path(cover_path).parent
-    up_re = _re.compile(r"Upload cover|Загрузить обложку")
+    up_re = _re.compile(r"Upload cover|Загрузить обложку|Завантажити обкладинку")
+    pics = "input[type=file][accept*='image'], input[type=file][accept*='jpg'], input[type=file][accept*='png']"
 
     def snap(n):
         try:
@@ -700,96 +716,49 @@ def my_cover(page, cover_path: str) -> None:
         except Exception:
             pass
 
+    def shown(loc) -> list:
+        try:
+            return [x for x in loc.all() if x.is_visible()]
+        except Exception:
+            return []
+
     def dialog_open() -> bool:
         """Окно обложки открыто: шапка «Edit cover» (кнопка «Upload cover» после загрузки картинки пропадает)."""
-        try:
-            if page.locator(".cover-editor-header").first.is_visible():
+        return bool(shown(page.locator(".cover-editor-header")) or shown(page.get_by_text(up_re)))
+
+    def till(fn, sec: float) -> bool:
+        end = time.time() + sec
+        while time.time() < end:
+            if fn():
                 return True
-        except Exception:
-            pass
-        try:
-            return page.get_by_text(up_re).first.is_visible()
-        except Exception:
-            return False
+            time.sleep(0.5)
+        return bool(fn())
+
+    def press(loc, hard: bool):
+        """Обычное нажатие, а со второй попытки — прямо в страницу: так не мешают ни плашка поверх, ни свёрнутое окно."""
+        if hard:
+            loc.evaluate("e => (e.closest('button,[role=button]') || e).click()", timeout=COVER_T * 1000)
+        else:
+            loc.click(timeout=COVER_T * 1000)
 
     def keep_upload():
         """Если всплыло «Sure you want to cancel your upload?» — отвечаем «No»."""
         try:
             if page.get_by_text(_re.compile(r"cancel your upload|отменить загрузку", _re.I)).first.is_visible():
-                page.get_by_role("button", name=_re.compile(r"^(No|Нет)$")).first.click(timeout=5000)
+                page.get_by_role("button", name=_re.compile(r"^(No|Нет|Ні)$")).first.click(timeout=5000)
         except Exception:
             pass
 
-    try:
-        _dismiss(page)
-        page.get_by_text(_re.compile(r"^(Edit cover|Изменить обложку)$")).first.click(timeout=30000)
-        page.get_by_text(up_re).first.wait_for(state="visible", timeout=30000)
-        snap(1)
-        time.sleep(2)                   # окно обложки догружается (лента кадров)
-        try:                            # надёжнее всего — как человек: «Upload cover» → выбор файла
-            btn_up = next(x for x in page.get_by_text(up_re).all() if x.is_visible())
-            with page.expect_file_chooser(timeout=15000) as fc:
-                btn_up.click()
-            fc.value.set_files(cover_path)
-        except Exception:
-            inp = page.locator("input[type=file][accept*='image'], input[type=file][accept*='jpg'], "
-                               "input[type=file][accept*='png']")
-            if inp.count():
-                inp.last.set_input_files(cover_path)
-        # ждём, пока картинка реально загрузится: на месте кнопки «Upload cover» появляется её миниатюра.
-        # Если нажать «Save» раньше — TikTok оставляет кадр из видео.
-        def uploaded() -> bool:
-            """Кнопка «Upload cover» исчезла (на её месте — миниатюра нашей картинки). Смотрим ВСЕ совпадения:
-            первое может быть скрытым элементом, тогда проверка «срабатывала» сразу."""
+    def window():
+        d = page.locator("[role=dialog]").filter(has=page.locator(".cover-editor-header"))
+        return d.last if d.count() else page
+
+    def close():
+        """Закрыть именно окно обложки: «Cancel» внутри него (не на странице!), иначе Esc."""
+        if dialog_open():
             try:
-                return not any(x.is_visible() for x in page.get_by_text(up_re).all())
-            except Exception:
-                return False
-        deadline = time.time() + 30
-        while time.time() < deadline and not uploaded():
-            time.sleep(1)
-        if not uploaded():              # не взяла — ещё раз через скрытое поле файла
-            try:
-                inp = page.locator("input[type=file][accept*='image'], input[type=file][accept*='jpg'], "
-                                   "input[type=file][accept*='png']")
-                if inp.count():
-                    inp.last.set_input_files(cover_path)
-                deadline = time.time() + 30
-                while time.time() < deadline and not uploaded():
-                    time.sleep(1)
-            except Exception:
-                pass
-        if not uploaded():
-            raise RuntimeError("обложка не загрузилась в окно TikTok")
-        time.sleep(3)                   # картинка в превью дорисовывается
-        time.sleep(2)
-        snap(2)
-        for _ in range(3):        # бывает шаг подтверждения/обрезки, потом основное «Save»
-            if not dialog_open():
-                break
-            dlg = page.locator("[role=dialog]").filter(has=page.locator(".cover-editor-header"))
-            scope = dlg.last if dlg.count() else page
-            btn = scope.get_by_role("button", name=_re.compile(r"^(Save|Confirm|Сохранить|Подтвердить)$"))
-            if not btn.count():
-                break
-            try:
-                btn.last.click(timeout=10000)
-            except Exception:
-                break
-            time.sleep(3)
-        if dialog_open():         # окно обложки так и не закрылось — «Save» не сработал, обложка не сохранилась
-            raise RuntimeError("окно обложки не закрылось после «Save»")
-        keep_upload()
-        # TikTok догружает обложку на сервер уже после «Save»; если сразу жать «Опубликовать»/«Запланировать»,
-        # он иногда публикует с кадром из видео. Даём ему время.
-        time.sleep(12)
-        snap(3)
-    except Exception:
-        snap("err")
-        if dialog_open():      # закрыть именно окно обложки: «Cancel» внутри него (не на странице!), иначе Esc
-            try:
-                dlg = page.locator("[role=dialog]").filter(has=page.locator(".cover-editor-header")).last
-                dlg.get_by_role("button", name=_re.compile(r"^(Cancel|Отмена)$")).first.click(timeout=5000)
+                d = page.locator("[role=dialog]").filter(has=page.locator(".cover-editor-header")).last
+                d.get_by_role("button", name=_re.compile(r"^(Cancel|Отмена|Скасувати)$")).first.click(timeout=5000)
                 time.sleep(1)
             except Exception:
                 try:
@@ -797,16 +766,88 @@ def my_cover(page, cover_path: str) -> None:
                 except Exception:
                     pass
         keep_upload()
-        if os.environ.get("TIKTOK_COVER_REQUIRED", "1") == "1":
-            # владелец не хочет роликов без обложки: эту загрузку прерываем, офис повторит её позже.
-            # Библиотека сама глотает ошибки обложки и публикует с кадром из видео — поэтому уводим страницу,
-            # чтобы ей нечего было опубликовать, и помечаем неудачу.
-            STATE["cover_fail"] = True
-            try:
-                page.goto("about:blank")
+
+    def pic(tag: str) -> str:
+        """Копия картинки под новым именем: повторный выбор того же файла браузер не считает изменением, и TikTok его не видит."""
+        p = chan_dir(STATE.get("ch") or "x") / f"cover_{tag}{Path(cover_path).suffix}"
+        try:
+            shutil.copyfile(cover_path, p)
+            return str(p)
+        except OSError:
+            return cover_path
+
+    def once(n: int):
+        hard = n > 0
+        STATE["cover_why"] = "кнопка «Edit cover» не нажалась"
+        _dismiss(page)
+        if not dialog_open():
+            press(page.get_by_text(_re.compile(r"^\s*(Edit cover|Изменить обложку|Змінити обкладинку)\s*$")).first, hard)
+        STATE["cover_why"] = "окно обложки не открылось"
+        if not till(lambda: shown(page.get_by_text(up_re)), COVER_T):
+            raise RuntimeError(STATE["cover_why"])
+        snap(1)
+        time.sleep(2)                   # окно обложки догружается (лента кадров)
+        STATE["cover_why"] = "картинка не загрузилась в окно обложки"
+        # Ждём, пока картинка реально загрузится: на месте кнопки «Upload cover» появляется её миниатюра. Нажать «Save»
+        # раньше — TikTok оставит кадр из видео. Смотрим ВСЕ совпадения: первое может быть скрытым.
+        gone = lambda: not shown(page.get_by_text(up_re))
+        done = False
+        if not hard:
+            try:                        # надёжнее всего — как человек: «Upload cover» → выбор файла
+                with page.expect_file_chooser(timeout=15000) as fc:
+                    shown(page.get_by_text(up_re))[0].click(timeout=10000)
+                fc.value.set_files(pic(f"{n}a"))
+                done = till(gone, COVER_T)
             except Exception:
                 pass
-            raise RuntimeError("не получилось поставить обложку — ролик без обложки не публикую, повторю позже")
+        if not done:                    # через скрытое поле файла
+            inp = page.locator(pics)
+            if inp.count():
+                inp.last.set_input_files(pic(f"{n}b"))
+            if not till(gone, COVER_T):
+                raise RuntimeError(STATE["cover_why"])
+        time.sleep(5)                   # картинка в превью дорисовывается
+        snap(2)
+        STATE["cover_why"] = "окно обложки не закрылось после «Save»"
+        end = time.time() + COVER_T
+        while dialog_open() and time.time() < end:      # бывает шаг подтверждения/обрезки, потом основное «Save»
+            btn = shown(window().get_by_role("button", name=_re.compile(r"^(Save|Confirm|Сохранить|Подтвердить|Зберегти|Підтвердити)$")))
+            if btn:
+                try:
+                    press(btn[-1], hard)
+                except Exception:
+                    pass
+            till(lambda: not dialog_open(), 4)
+        if dialog_open():
+            raise RuntimeError(STATE["cover_why"])
+        keep_upload()
+        STATE["cover_why"] = ""
+
+    _install_handlers(page)             # «Turn on automatic content checks?» и «Got it» всплывают как раз в это время
+    for n in range(COVER_TRIES):
+        try:
+            once(n)
+            # TikTok догружает обложку на сервер уже после «Save»; если сразу жать «Опубликовать»/«Запланировать»,
+            # он иногда публикует с кадром из видео. Даём ему время.
+            time.sleep(12)
+            snap(3)
+            return
+        except Exception as e:
+            print(f"обложка, попытка {n + 1}: {STATE.get('cover_why')} | {str(e)[:300]}")
+            snap("err")
+            close()
+            time.sleep(3 + 5 * n)
+    if os.environ.get("TIKTOK_COVER_REQUIRED", "1") == "1":
+        # владелец не хочет роликов без обложки: эту загрузку прерываем, офис повторит её с обложкой первым кадром ролика.
+        # Библиотека сама глотает ошибки обложки и публикует с кадром из видео — поэтому уводим страницу,
+        # чтобы ей нечего было опубликовать, и помечаем неудачу.
+        STATE["cover_fail"] = True
+        try:
+            page.goto("about:blank")
+        except Exception:
+            pass
+        raise RuntimeError("обложка не встала: " + (STATE.get("cover_why") or "TikTok не ответил"))
+    STATE["cover_fail"] = False         # обложка уже первым кадром самого ролика — TikTok возьмёт её
 
 
 def _patch_library():
@@ -943,7 +984,7 @@ def cmd_upload(ch: str, video: str, cap_file: str, when: str):
     if not res and STATE["clicked"]:
         out(False, "кнопку «Опубликовать» нажал, но подтверждения не увидел — проверь TikTok Studio", maybe_posted=True)
     if not res and STATE.get("cover_fail") and not STATE["clicked"]:
-        out(False, "не получилось поставить обложку — ролик без обложки не публикую, повторю позже")
+        out(False, "обложка не встала (" + (STATE.get("cover_why") or "TikTok не ответил") + ") — ролик без обложки не публикую, повторю позже", cover_fail=True)
     if not res and STATE["sched_fail"]:
         out(False, "TikTok Studio: " + (why or "не получилось выставить время отложенной публикации")[:280], sched_fail=True)
     if not res:

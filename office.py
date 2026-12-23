@@ -2005,7 +2005,8 @@ def social_state(aid: str) -> dict:
     return {"nets": out, "module": tt_ready(), "browser": browser_found()}
 
 
-def tt_run(args: list[str], timeout: int, cover: str = "", allow: bool = False) -> dict:
+def tt_run(args: list[str], timeout: int, cover: str = "", allow: bool = False, first: bool = False) -> dict:
+    """first — обложка уже первым кадром ролика: окно обложки TikTok не поддалось — публикуем всё равно, обложкой станет он."""
     cfg = read_settings(SETTINGS)
     env = dict(os.environ, PYTHONIOENCODING="utf-8", TIKTOK_WINDOW=cfg.get("TIKTOK_WINDOW", "hidden"),
                TIKTOK_ALLOW_SCHEDULE="1" if allow else cfg.get("TIKTOK_ALLOW_SCHEDULE", "0"),
@@ -2019,6 +2020,8 @@ def tt_run(args: list[str], timeout: int, cover: str = "", allow: bool = False) 
         env["TIKTOK_LOCATION"] = cfg.get(f"TT_LOCATION_{args[1].upper()}", "")
     if cover and Path(cover).is_file():      # обложка конкретного ролика (цех) — важнее общей обложки канала
         env["TIKTOK_COVER"] = cover
+    if first:
+        env["TIKTOK_COVER_REQUIRED"] = "0"
     st = BASE / "tiktok" / (args[1] if len(args) > 1 else "x") / "upload_state.json"
     if args[0] == "upload":
         st.unlink(missing_ok=True)
@@ -3905,32 +3908,39 @@ def tt_cover_first(a: dict, src: str) -> str:
     out.parent.mkdir(parents=True, exist_ok=True)
     for old in out.parent.glob("*.mp4"):
         old.unlink(missing_ok=True)
+    return cover_first(str(cov_p), src, out, a["name"]) or src
+
+
+def cover_first(cov: str, src: str, out: Path, who: str) -> str:
+    """Копия ролика, где первые 0.1 с — обложка. Не вышло — пустая строка."""
     try:
-        pr = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+        pr = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate",
                              "-of", "csv=p=0:s=x", src], capture_output=True, text=True, timeout=60,
                             creationflags=0x08000000 if IS_WIN else 0).stdout.strip().split("x")
         w, h = int(pr[0]) // 2 * 2, int(pr[1]) // 2 * 2
+        a_, _, b_ = pr[2].partition("/")
+        fps = min(60, max(15, round(int(a_) / int(b_ or 1), 3))) if int(b_ or 1) else 30
         has_a = bool(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index",
                                      "-of", "csv=p=0", src], capture_output=True, text=True, timeout=60,
                                     creationflags=0x08000000 if IS_WIN else 0).stdout.strip())
-        fc = (f"[0:v]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps=30,format=yuv420p[c];"
-              f"[1:v]scale={w}:{h},setsar=1,fps=30,format=yuv420p[v];"
+        fc = (f"[0:v]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps={fps},format=yuv420p[c];"
+              f"[1:v]scale={w}:{h},setsar=1,fps={fps},format=yuv420p[v];"
               "[2:a]aformat=sample_rates=44100:channel_layouts=stereo[sa];")
         if has_a:
             fc += "[1:a]aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo[ma];[c][sa][v][ma]concat=n=2:v=1:a=1[ov][oa]"
         else:
             fc += "[c][v]concat=n=2:v=1:a=0[ov];[sa]anull[oa]"
-        r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-t", "0.1", "-i", str(cov_p), "-i", src,
+        r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-t", "0.1", "-i", cov, "-i", src,
                             "-f", "lavfi", "-t", "0.1", "-i", "anullsrc=r=44100:cl=stereo", "-filter_complex", fc,
                             "-map", "[ov]", "-map", "[oa]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
                             "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(out)],
                            capture_output=True, text=True, timeout=600, creationflags=0x08000000 if IS_WIN else 0)
         if r.returncode == 0 and out.exists() and out.stat().st_size > 10000:
             return str(out)
-        log(f"{a['name']}: обложка первым кадром — ffmpeg: {(r.stderr or '')[-150:]}")
+        log(f"{who}: обложка первым кадром — ffmpeg: {(r.stderr or '')[-150:]}")
     except Exception as e:
-        log(f"{a['name']}: обложка первым кадром — {str(e)[:150]}")
-    return src
+        log(f"{who}: обложка первым кадром — {str(e)[:150]}")
+    return ""
 
 
 def tt_banner(a: dict, c: dict) -> Path | None:
@@ -4161,8 +4171,8 @@ def tiktok_auto_plan(a: dict, bot=None) -> str:
                     log(f"{a['name']}: баннер — {str(_be)[:120]}")
                 if bfile:
                     up = str(bfile)
-                up = tt_cover_first(a, up)
-                res = tt_run(["upload", aid, up, str(cf), utc], 900)
+                src, up = up, tt_cover_first(a, up)
+                res = tt_run(["upload", aid, up, str(cf), utc], 900, first=up != src)
                 if bfile:
                     res["msg"] = "🏷 баннер · " + str(res.get("msg") or "")
             except Exception as e:

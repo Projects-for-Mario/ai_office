@@ -478,6 +478,12 @@ def call(op: str, b: dict) -> dict:
         return channel_do(b)
     if op == "ai":
         return view_ai()
+    if op in ("learn", "learn1"):
+        import learn
+        return dict(learn.view(), shop=True)
+    if op == "learn_do":
+        import learn
+        return learn.act(b)
     if op == "design_status":
         return O["studio_ws"].design_status(str(b.get("job", "")))
     if op not in WS_OPS or (op == "action" and b.get("action") not in ACTS):
@@ -587,7 +593,7 @@ class H(BaseHTTPRequestHandler):
             return self._head_body(json.dumps(manifest("/"), ensure_ascii=False).encode(), "application/manifest+json", {"Cache-Control": "no-store"})
         if u.path == "/ping":                    # офис проверяет, что по адресу туннеля отвечает именно он
             return self._json({"ok": True, "ses": _h(ST["ses"] + str(q.get("n", ""))[:40])[:24]})
-        if u.path in ("/m", "/mh", "/mv", "/ma") and not GUARD:       # файлы ролика, картинки героя, пробы голосов, ролики каналов
+        if u.path in ("/m", "/mh", "/mv", "/ma", "/ml") and not GUARD:       # файлы ролика, картинки героя, пробы голосов, ролики каналов
             if not media_ok(q.get("t", "")):
                 return self._json({"msg": "нет доступа"}, 401)
             W, ws, f = O["studio_ws"], q.get("ws", ""), q.get("f", "")
@@ -598,6 +604,9 @@ class H(BaseHTTPRequestHandler):
                 p = W.hero_dir(ws, q.get("style", "")) / f
             elif u.path == "/mv" and W.ws_get(ws) and re.fullmatch(r"[\w\-]+", f):
                 p = W.vt_dir(ws) / f"{f}.mp3"
+            elif u.path == "/ml":
+                import learn
+                p = learn.file(q.get("id", ""), f)
             elif u.path == "/ma" and (a := _agent(q.get("a", ""))):
                 p = (O["video_thumb"] if q.get("th") else O["prepared_file"])(a, f)
             if p and p.is_file():
@@ -653,7 +662,7 @@ class H(BaseHTTPRequestHandler):
         except Exception as e:
             log(f"ошибка запроса {op}: {type(e).__name__}: {str(e)[:150]}")
             r = {"msg": "Не получилось — попробуй ещё раз"}
-        if op in ("home", "shop", "item", "channel"):
+        if op in ("home", "shop", "item", "channel", "learn", "learn1"):
             r["t"] = media_token(d["id"])
         self._json(r)
 
@@ -688,6 +697,14 @@ class H(BaseHTTPRequestHandler):
         import adbanner
         import examples
         ban = q.get("banner", "")
+        if q.get("learn"):                       # ролик, на котором учится агент
+            import learn
+            dst = learn.upload_path(q.get("name", "")) if 0 < n <= UP_MAX else None
+            if not dst:
+                return self._drop({"ok": False, "msg": "Нужно видео до 95 МБ — файл больше загрузи на ПК"}, 400)
+            if not self._save(dst, n):
+                return self._drop({"ok": False, "msg": "Загрузка оборвалась"}, 400)
+            return self._json({"ok": True, "file": dst.name})
         if q.get("ex"):                          # пример «хочу похоже» для нового цеха
             dst = examples.dst(q["ex"], q.get("name", ""))
             if not dst or not 0 < n <= UP_MAX:

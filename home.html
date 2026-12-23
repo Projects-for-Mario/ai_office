@@ -325,7 +325,7 @@ function chanHtml(c){
   const tip = n => [n.name, n.views == null ? "" : n.by ? "просмотры роликов, которые видит офис: " + n.by : "просмотры канала за всё время", n.last != null ? "последний ролик: " + (n.title ? "«" + n.title + "» — " : "") + short(n.last) : "", n.new ? "есть новые ролики, у них просмотров пока нет" : "", n.followers == null && !n.st ? "число подписчиков соцсеть не показывает: оно скрыто или их ещё нет" : "",
     n.at && !n.st ? "обновлено " + n.at.replace("T", " ") : "", n.err].filter(Boolean).join(" · ");
   const row = (n, k) => ["followers", "week", "month", "views"].map(x => `<b${k}>${short(n[x])}</b>`).join("");
-  return `<div class="cstat">${c.nets.some(n => !n.st) ? '<em></em><em>подпис.</em><em title="Просмотры с понедельника, в начале недели счёт начинается с нуля">👁 неделя</em><em title="Просмотры с первого числа месяца">👁 месяц</em><em title="Просмотры за всё время">👁 всего</em>' : ""}${c.nets.map(n => `<span title="${esc(tip(n))}">${NET_IC[n.net] || ""} ${esc(n.name)}</span>${
+  return `<div class="cstat">${c.nets.some(n => !n.st) ? '<em></em><em>подпис.</em><em title="Просмотры с понедельника, в начале недели счёт начинается с нуля">👁 неделя</em><em title="Просмотры с первого числа месяца">месяц</em><em title="Просмотры за всё время">всего</em>' : ""}${c.nets.map(n => `<span title="${esc(tip(n))}">${NET_IC[n.net] || ""} ${esc(n.name)}</span>${
     n.st ? `<u>${esc(netWhy(n))}</u>` : row(n, "")}`).join("")}${c.nets.filter(n => n.views != null).length > 1 ? '<span class="sum">Все вместе</span>' + row(c, ' class="sum"') : ""}</div>`;
 }
 function wsCard(w, box){

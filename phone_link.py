@@ -273,6 +273,18 @@ WAITING = ("review", "owner", "failed", "needs_login")
 UP_MAX = 95_000_000                              # через туннель больше 100 МБ за раз не проходит
 
 
+def _next(wid: str) -> dict:
+    """«Что сейчас» — та же строка, что на карточке цеха на ПК; кнопка — только если это можно сделать с телефона."""
+    x = dict(O["studio_ws"].ws_next(wid))
+    go = str(x.pop("go", ""))
+    x["item"] = go.rsplit("/", 1)[1] if "/open/" in go else ""
+    x["new"] = go.endswith("/new")
+    if not (x["item"] or x["new"] or x.get("act") == "resume"):
+        x["pc"] = x["k"] == "do" and "/settings" in go      # вход в соцсеть и установка — только на самом ПК
+        x["b"] = ""
+    return x
+
+
 def _shop(w: dict, its: list[dict]) -> dict:
     act = [i for i in its if i.get("status") not in ("done", "failed")]
     return {"id": w["id"], "name": w["name"], "emoji": w.get("emoji", "🏭"), "color": w.get("color", "#74b9ff"),
@@ -283,7 +295,7 @@ def _shop(w: dict, its: list[dict]) -> dict:
             "review": sum(1 for i in its if i.get("status") in ("review", "owner")),
             "failed": sum(1 for i in its if i.get("status") in ("failed", "needs_login")),
             "working": sum(1 for i in its if i.get("status") == "working"),
-            "queued": sum(1 for i in act if i.get("status") in ("queued", "pub_wait")),
+            "next": _next(w["id"]), "queued": sum(1 for i in act if i.get("status") in ("queued", "pub_wait")),
             "done": sum(1 for i in its if i.get("status") in ("done", "ready"))}
 
 
@@ -399,7 +411,7 @@ def view_office() -> dict:
     i, up = D.info(), D.STATE["update"] or {}
     return {"boot": BOOT, "version": i["version"].get("display", ""), "self": i["self"], "auto": i["auto"], "busy": i["busy"],
             "update": D.ver_str(up["version"]) if up.get("version") else "", "notes": str(up.get("notes") or "")[:400],
-            "msg": str(i["msg"] or "")[:300], "pending": bool(O["RELOAD"].get("pending"))}
+            "msg": str(i["msg"] or "")[:300], "pending": bool(O["RELOAD"].get("pending")), "news": O["changelog"]()[::-1][:6]}
 
 
 def office_do(b: dict) -> dict:
@@ -1093,7 +1105,7 @@ def _loop():
 def start(ns: dict):
     O.update({k: ns[k] for k in ("log", "studio_ws", "ws_post", "AI", "office_dist", "office_license", "license_ok", "notify_call", "net_online", "NET", "load_agents", "agent_pids",
                                  "videos_all", "clipq", "prepared_file", "video_thumb", "start_agent", "stop_agent", "caption_save", "publish_now", "chan_of",
-                                 "respawn", "bg", "RELOAD", "TT_LOCK")})
+                                 "respawn", "bg", "RELOAD", "TT_LOCK", "changelog")})
     if ST["started"]:
         return
     ST.update(started=True, ses=secrets.token_hex(16))

@@ -56,6 +56,8 @@ h2{font-size:17px;margin:24px 2px 10px}h2:first-child{margin-top:0}
 .hstep{display:flex;gap:12px;margin:0 0 14px}.hstep>b{flex:none;width:30px;height:30px;border-radius:50%;background:var(--accent);color:var(--on);display:grid;place-items:center}.hstep .t{font-size:17px}.hs img{border-radius:11px}
 .pill{font-size:12.5px;font-weight:700;border-radius:9px;padding:3px 9px;background:var(--panel2);white-space:nowrap;display:inline-block}
 .pill.review,.pill.owner{background:var(--warn);color:#2b2000}.pill.working{background:#2f6fd0;color:#fff}.pill.done,.pill.ready{background:#12875f;color:#fff}.pill.failed,.pill.needs_login{background:#b8323f;color:#fff}
+.now::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;vertical-align:1px;background:var(--muted)}.now.k-do{color:var(--txt)}.now.k-do::before,.now.k-wait::before{background:var(--warn)}.now.k-run::before{background:var(--accent2)}.now.k-ok::before{background:var(--ok)}
+.nw p{margin:8px 0 0;font-size:15px}.nw h4{margin:16px 0 4px;font-size:15.5px;display:flex;gap:8px}.nw ul{margin:0;padding:0;list-style:none}.nw li{position:relative;padding-left:15px;margin:6px 0;font-size:15px;line-height:1.45}.nw li::before{content:"";position:absolute;left:1px;top:.6em;width:5px;height:5px;border-radius:50%;background:var(--accent2)}.nw .d{color:var(--muted);font-size:13px;margin-top:2px}.nw details>summary{font-weight:700}
 .bar{height:6px;border-radius:4px;background:var(--panel2);overflow:hidden;margin-top:9px}.bar i{display:block;height:100%;background:var(--accent2);border-radius:4px}
 textarea,input[type=text],input[type=time],input[type=date],input[type=datetime-local],input[type=number],select{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:12px 14px;font-size:16px;min-height:48px;outline:none;-webkit-appearance:none;appearance:none}
 textarea{min-height:104px;resize:vertical;display:block}textarea:focus,input:focus,select:focus{border-color:var(--accent2)}
@@ -100,7 +102,7 @@ audio{width:100%;height:42px;margin-top:6px}
 <div id="sh" onclick="if(event.target===this)shut()"><div id="shb"></div></div>
 <div id="offs"><div><div style="font-size:56px" id="ofi">💤</div><h2 style="font-size:23px;margin:12px 0" id="oft"></h2><p class="m" id="ofd"></p><button class="btn p w" style="margin-top:18px;min-height:56px;font-size:18px" id="ofb" onclick="offStart(this)">▶ Включить офис</button></div></div>
 <div id="gate"><div style="text-align:center"><img src="/icon.png?v=2" alt="" width="72" height="72" style="border-radius:17px"><h2 style="font-size:23px;margin:10px 0">Подключи телефон к офису</h2>
-  <p class="m">На ПК: «Настройки» → «Телефон» → «По QR-коду». Наведи камеру на QR или введи 8 цифр с экрана.</p>
+  <p class="m">На ПК: «Настройки» → «Телефон и Telegram» → «По QR-коду». Наведи камеру на QR или введи 8 цифр с экрана.</p>
   <input type="text" id="code" placeholder="0000-0000" inputmode="numeric" autocomplete="one-time-code" autocorrect="off" spellcheck="false" maxlength="9" aria-label="Код с экрана ПК" oninput="codeIn(this)">
   <button class="btn p w" style="margin-top:14px" onclick="doPair($('#code').value)">Подключить</button>
   <button class="btn w" style="margin-top:10px" onclick="askLink(this)">Прислать ссылку в Telegram</button><p id="gm" style="color:var(--warn)"></p></div></div>
@@ -246,7 +248,7 @@ const vid = x => `<button class="vid" onclick="${open_(x)}"><div class="pic ${wi
 const num = n => n == null ? "—" : n >= 1e6 ? (n / 1e6).toFixed(1).replace(".0", "").replace(".", ",") + " млн" : n >= 1e4 ? Math.round(n / 1e3) + " тыс." : String(n).replace(/\B(?=(\d{3})+$)/g, " ");
 const NIC = { tiktok: "🎵", youtube: "▶️", instagram: "📸" }, NWHY = { wait: "собираю данные…", err: "пока не получил данные, повторю сам", login: "нужен вход заново", none: "роликов пока нет" };
 const nums = n => ["followers", "week", "month", "views"].map(k => `<b>${num(n[k])}</b>`).join("");
-const stat = c => c && c.nets && c.nets.length ? `<div class="cst">${c.nets.some(n => !n.st) ? "<em>просмотры</em><em>подпис.</em><em>неделя</em><em>месяц</em><em>всего</em>" : ""}${c.nets.map(n => `<span>${NIC[n.net] || ""} ${esc(n.name)}</span>${
+const stat = c => c && c.nets && c.nets.length ? `<div class="cst">${c.nets.some(n => !n.st) ? "<em></em><em>подпис.</em><em>👁 неделя</em><em>месяц</em><em>всего</em>" : ""}${c.nets.map(n => `<span>${NIC[n.net] || ""} ${esc(n.name)}</span>${
   n.st ? `<u>${esc(NWHY[n.st] || "")}</u>` : nums(n)}`).join("")}${c.nets.filter(n => n.views != null).length > 1 ? "<span>Все вместе</span>" + nums(c) : ""}</div>` : "";
 // просмотры ролика в каждой соцсети, где он вышел
 const clipV = x => { const l = Object.keys(NIC).filter(k => Object.entries(x.pub || {}).some(([p, v]) => p.startsWith(k + ":") && v.ok && !inSched(v))); return l.length ? `<div class="m cv">${l.map(k => `<span>${NIC[k]} ${num(((x.views || {})[k] || [])[0])}</span>`).join("")}</div>` : ""; };
@@ -290,6 +292,12 @@ function cqClip(cid, id) {
     <div class="two"><button class="btn ${k.top ? "" : "p"}" onclick="cq('${k.top ? "clip_first_off" : "clip_first"}',${id})">${k.top ? "Вернуть в очередь" : "⚡ Выпустить первым"}</button><button class="btn bad" onclick="ask('Убрать клип?','В TikTok он не пойдёт, файл удалю.','Убрать',()=>cq('clip_del',${id}),'bad')">✕ Убрать клип</button></div><button class="btn w" style="margin-top:10px" onclick="shut()">Закрыть</button>`);
 }
 // ---------- офис на ПК: версия, обновление, перезапуск
+const md = t => esc(window.T ? T(t) : t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+const newsBody = e => `${e.lead ? `<p data-raw>${md(e.lead)}</p>` : ""}${(e.parts || [["✨", "Новое", "new"], ["👍", "Стало лучше", "improve"], ["🔧", "Исправлено", "fix"]].map(([m, h, t]) => ({ e: m, h, x: (e.items || []).filter(i => (i.t || "new") === t).map(i => i.x) })).filter(p => p.x.length)).map(p => `<h4><span>${esc(p.e || "•")}</span><span>${esc(p.h)}</span></h4>${p.p ? `<p data-raw>${md(p.p)}</p>` : ""}${(p.x || []).length ? `<ul>${p.x.map(x => `<li data-raw>${md(x)}</li>`).join("")}</ul>` : ""}`).join("")}${e.end ? `<p class="m" data-raw>${md(e.end)}</p>` : ""}`;
+function newsDraw(l) {
+  const n = $("#nws"); if (!n || n.innerHTML || !l || !l.length) return;
+  n.innerHTML = `<h2>Что нового</h2><div class="card nw">${l.map((e, i) => `<details ${i ? 'style="margin-top:14px"' : "open"}><summary>${esc(e.title)}<div class="d">${esc(String(e.date || "").replace(/^(\d{4})-(\d\d)-(\d\d)$/, "$3.$2.$1"))}</div></summary>${newsBody(e)}</details>`).join("")}</div>`;
+}
 let OFC = null, OFW = null, OFT;                 // OFW — ждём, пока офис поднимется заново
 function offDraw() {
   const e = $("#ofc"), o = OFC; if (!e || !o) return;
@@ -301,7 +309,7 @@ function offDraw() {
 async function offLoad() {
   clearTimeout(OFT); if (!$("#ofc")) return;
   const o = await api("office", {}, true); if (!$("#ofc")) return;
-  if (o && o.boot) { if (OFW && o.boot !== OFW.boot) { OFW = null; toast("✅ Офис перезапущен"); } OFC = o; }
+  if (o && o.boot) { if (OFW && o.boot !== OFW.boot) { OFW = null; toast("✅ Офис перезапущен"); } OFC = o; newsDraw(o.news); }
   if (OFW && Date.now() - OFW.at > 180000) { OFW = null; toast("Офис долго не отвечает — загляни на ПК"); }
   offDraw(); clearTimeout(OFT); OFT = setTimeout(offLoad, OFW || (OFC && (OFC.busy || OFC.pending)) ? 3000 : 20000);
 }
@@ -325,14 +333,14 @@ const PAGE = {
   },
   shops(f) {
     put(`${HOME.shops.map(s => `<button class="card" style="width:100%;text-align:left" onclick="go('shop',{ws:'${esc(s.id)}',title:'Цех'})"><div class="row"><div style="font-size:32px">${esc(s.emoji)}</div><div class="g1"><div class="t">${esc(s.name)}</div>
-      <div class="m">${s.active ? "" : "⏸ на паузе · "}в работе ${s.working} · в очереди ${s.queued} · готово ${s.done}</div></div>${s.review ? `<span class="pill review">✋ ${s.review}</span>` : s.failed ? `<span class="pill failed">! ${s.failed}</span>` : '<span class="m">›</span>'}</div>${stat(s.chan)}</button>`).join("")}${(HOME.chans || []).map(c => `<button class="card" style="width:100%;text-align:left" onclick="go('channel',{a:'${esc(c.id)}',title:'Канал'})"><div class="row"><div style="font-size:32px">📸</div><div class="g1"><div class="t">${esc(c.name)}</div>
+      <div class="m now k-${s.next.k}">${esc(s.next.t)}</div></div>${s.review ? `<span class="pill review">✋ ${s.review}</span>` : s.failed ? `<span class="pill failed">! ${s.failed}</span>` : '<span class="m">›</span>'}</div>${stat(s.chan)}</button>`).join("")}${(HOME.chans || []).map(c => `<button class="card" style="width:100%;text-align:left" onclick="go('channel',{a:'${esc(c.id)}',title:'Канал'})"><div class="row"><div style="font-size:32px">📸</div><div class="g1"><div class="t">${esc(c.name)}</div>
       <div class="m">${c.on ? "🟢 работает" : "⚪ остановлен"} · готовых роликов ${c.ready}</div></div><span class="m">›</span></div>${stat(c.chan)}</button>`).join("")}${HOME.shops.length + (HOME.chans || []).length ? "" : '<div class="card"><div class="t">👋 Начни с первого цеха</div><div class="m" style="margin-top:4px">Цех — это команда ИИ-сотрудников, которая сама делает ролики одного вида: мультики, нарезки стримов, факты с голосом. Опиши, что хочешь, — остальное офис соберёт сам.</div></div>'}
       <button class="btn w" onclick="go('make')">＋ Новый цех по описанию</button>`, f);
   },
   ready(f) { const c = HOME.clips || []; put(HOME.ready.length + c.length ? `${HOME.ready.length ? `<div class="grid">${HOME.ready.map(vid).join("")}</div>` : ""}${c.length ? `<h2>Каналы — ждут публикации</h2><div class="grid">${c.map(clip).join("")}</div>` : ""}` : '<div class="empty">Готовых роликов пока нет</div>', f); },
   more(f) {
     put(`<div class="card"><button class="sw" onclick="homeScreen()">📲 <span>Значок на экран «Домой»</span></button><button class="sw" onclick="go('make')">🏭 <span>Новый цех по описанию</span></button><button class="sw" onclick="go('learn')">🎓 <span>Обучение ИИ</span></button><button class="sw" onclick="showAi()">🧠 <span>Какие ИИ подключены</span></button></div>
-    <h2>Офис на ПК</h2><div class="card" id="ofc"><div class="m">Загружаю…</div></div>
+    <h2>Офис на ПК</h2><div class="card" id="ofc"><div class="m">Загружаю…</div></div><div id="nws"></div>
     <h2>Язык</h2><div class="chips">${[["uk", "Українська"], ["ru", "Русский"]].map(([k, n]) => `<button class="chip ${PL === k ? "on" : ""}" onclick="setLang('${k}')">${n}</button>`).join("")}</div>
     <h2>Цвет</h2><div class="chips">${[["", "Фиолетовый"], ["red", "Красный"], ["ocean", "Синий"], ["emerald", "Зелёный"], ["graphite", "Графит"], ["yb_aqua", "Жёлто-синий, бирюза"], ["yb_coral", "Жёлто-синий, коралл"], ["yk_orange", "Жёлто-чёрный, оранжевый"], ["yk_cyan", "Жёлто-чёрный, голубой"]].map(([k, n]) => `<button class="chip ${theme() === k ? "on" : ""}" onclick="setTheme('${k}')">${n}</button>`).join("")}</div>
     <h2>Этот телефон</h2><div class="card"><div class="m">Подключён к ПК «${esc(HOME.pc)}», офис ${esc(HOME.version)}. Входы в соцсети, ключи ИИ и установка программ — только на самом ПК.</div>
@@ -382,8 +390,9 @@ const PAGE = {
   },
   shop(f, d) {
     const s = d.shop, t = CUR.tab || "items"; SHOP = d; $("#ti").textContent = s.name;
-    put(`<div class="card"><div class="row"><div style="font-size:34px">${esc(s.emoji)}</div><div class="g1"><div class="t">${esc(s.name)}</div><div class="m cl">${esc(s.goal)}</div></div></div>
-      <div class="two" style="margin-top:12px"><button class="btn p" onclick="go('new',{ws:'${esc(s.id)}'})">＋ Ролик</button><button class="btn" onclick="shopAct('${s.active ? "pause" : "resume"}')">${s.active ? "⏸ Пауза" : "▶ Включить"}</button></div></div>${shopTop(d)}
+    put(`<div class="card"><div class="row"><div style="font-size:34px">${esc(s.emoji)}</div><div class="g1"><div class="t">${esc(s.name)}</div><div class="m now k-${s.next.k}">${esc(s.next.t)}${s.next.pc ? " — это на ПК" : ""}</div></div></div>
+      ${s.next.item ? `<button class="btn p w" style="margin-top:12px" onclick="go('item',{ws:'${esc(s.id)}',id:'${esc(s.next.item)}',title:'Ролик'})">${esc(s.next.b)}</button>` : ""}
+      <div class="two" style="margin-top:${s.next.item ? 10 : 12}px"><button class="btn ${s.next.item ? "" : "p"}" onclick="go('new',{ws:'${esc(s.id)}'})">＋ Ролик</button><button class="btn" onclick="shopAct('${s.active ? "pause" : "resume"}')">${s.active ? "⏸ Пауза" : "▶ Включить"}</button></div></div>${shopTop(d)}
       <div class="seg">${[["items", "Ролики"], ["ideas", "Идеи"], ["set", "Настройки"]].map(([k, n]) => `<button class="${t === k ? "on" : ""}" onclick="CUR.tab='${k}';history.replaceState(CUR,'');LAST='';PAGE.shop(true,SHOP)">${n}</button>`).join("")}</div>${TAB[t](d)}`, f);
   },
   repost(f, d) {
@@ -533,7 +542,7 @@ const planLines = d => `${d.live ? `<div class="m" style="margin-top:12px">🔴 
 // что ставится со склада и выплаты — вверху страницы цеха
 function shopTop(d) {
   const L = d.lack || [], run = L.filter(x => ["queue", "work"].includes(x.state)), bad = L.filter(x => x.state === "bad"), now = run.find(x => x.state === "work") || run[0], p = d.pay || {}, R = p.rows || [], w = d.ws.watch || [];
-  return `${now ? `<div class="card"><div class="t">📦 Ставлю со склада то, что нужно цеху</div><div class="m"><span>${esc(now.name)}</span>: <span>${esc(now.msg || "в очереди")}</span>${run.length > 1 ? ` · <span>ещё ${run.length - 1}</span>` : ""}</div></div>` : ""}${bad.map(x => `<div class="card" style="border-color:var(--warn)"><div class="t">«${esc(x.name)}» не поставился</div><div class="m">${esc(x.msg)}</div><div class="m">На ПК: Склад → «Починить». Пока цех работает без него.</div></div>`).join("")}
+  return `${now ? `<div class="card"><div class="t">📦 Ставлю со склада то, что нужно цеху</div><div class="m"><span>${esc(now.name)}</span>: <span>${esc(now.msg || "в очереди")}</span>${run.length > 1 ? ` · <span>ещё ${run.length - 1}</span>` : ""}</div></div>` : ""}${bad.map(x => `<div class="card" style="border-color:var(--warn)"><div class="t">«${esc(x.name)}» не поставился</div><div class="m">${esc(x.msg)}</div><div class="m">На ПК: Настройки → Склад → «Починить». Пока цех работает без него.</div></div>`).join("")}
     ${!d.items.length && w.length ? `<div class="card"><div class="t">🚀 Запусти первый ролик</div><div class="m">Нарежь последнюю запись канала или дождись новой — цех возьмёт её сам.</div><button class="btn p w" style="margin-top:10px" onclick="watchDo('watch_last','${encodeURIComponent(w[0].url)}',this)">✂ Нарезать последнюю</button></div>` : ""}
     ${cutCard(d.cut)}
     ${p.tiers ? `<details class="card" ${R.some(x => x.state === "ready") ? "open" : ""}><summary>💰 Выплаты за просмотры${R.filter(x => x.state === "ready").length ? ` <span class="pill ready">можно забрать: ${R.filter(x => x.state === "ready").length}</span>` : ""}</summary><div class="m" data-raw style="margin-top:6px">${payTiers(p)}</div>${R.filter(x => x.state !== "late").slice(0, 12).map(x => `<div style="margin-top:12px"><b data-raw>${esc(x.title)}</b><div class="m">${x.views == null ? "просмотров пока не видно" : `${nsp(x.views)} просмотров`}${p.days && x.state !== "got" ? ` · осталось дней: ${Math.max(0, Math.ceil(x.left))}` : ""}</div>${x.how ? `<div class="m" style="color:var(--txt)">${esc(x.how)}</div>` : ""}${x.state === "ready" ? `<button class="btn ok w" style="margin-top:8px" onclick="payGot('${esc(x.k)}')">✓ Забрал ${esc(x.pay)}</button>` : x.state === "got" ? '<div class="m">✅ получено</div>' : ""}</div>`).join("") || '<div class="m" style="margin-top:6px">Выйдет первый ролик — здесь появятся его просмотры и сумма.</div>'}</details>` : ""}`;

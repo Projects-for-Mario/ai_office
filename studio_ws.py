@@ -2129,11 +2129,11 @@ def stage_cmd(tools: list[str], add_dirs: list[Path], cwd: Path, out_file: Path,
     fixed = cfg().get("WS_ENGINE")
     eid = pick["engine"] or (fixed if fixed in AI.ENGINES else "") or ai_team.pick(kind or "anim", ai_busy()) or AI.current()
     if not eid:
-        raise RuntimeError("ИИ-агент не подключён — нажми 🧠 в офисе")
+        raise RuntimeError("ИИ-агент не подключён — подключи его в «Настройки → Подключение ИИ»")
     if pick["engine"] and not AI.exe_of(eid):
         mine = bool(ai_clean((it or {}).get("ai"))["engine"])
         raise RuntimeError(f"Для этого {'ролика' if mine else 'цеха'} выбран {AI.ENGINES[eid]['name']}, но он не установлен — "
-                           f"подключи его в «Подключение ИИ» или выбери другой ИИ "
+                           f"подключи его в «Настройки → Подключение ИИ» или выбери другой ИИ "
                            f"{'в карточке ролика (🧠 ИИ этого ролика)' if mine else 'в настройках цеха (🧠 ИИ цеха)'}")
     model = pick["model"] if pick["engine"] == eid else ""
     if not model and eid == "claude":
@@ -3336,9 +3336,9 @@ def ig_auth(w: dict) -> tuple:
     sid = O["ws_ig_sessionid"](w["id"]) if own else ""
     err = ""
     if own and not sid and not sess.exists():
-        err = "нет входа в Instagram цеха: настройки цеха → «Куда публиковать» → Instagram → «Подключить»"
+        err = "нет входа в Instagram цеха: настройки цеха → «Публикация» → Instagram → «Подключить»"
     elif not own and (not ag or not sess.exists()):
-        err = "не выбран аккаунт Instagram: настройки цеха → «Куда публиковать» → Instagram → «Подключить»"
+        err = "не выбран аккаунт Instagram: настройки цеха → «Публикация» → Instagram → «Подключить»"
     elif not py:
         err = "модуль Instagram не скачался — проверь интернет, офис повторит сам"
     return py, sess, sid, err
@@ -3685,7 +3685,7 @@ def wait_blender(w: dict) -> bool:
     ok = sklad.JOBS.get("blender", {}).get("state") in ("queue", "work")
     if not ok and STATE.get("blender_note") != w["id"]:
         STATE["blender_note"] = w["id"]
-        _notify(f"🏭 {w['name']}: Blender не поставился, поэтому ролик выйдет рисованным. Склад → Blender → «Починить».")
+        _notify(f"🏭 {w['name']}: Blender не поставился, поэтому ролик выйдет рисованным. Настройки → Склад → Blender → «Починить».")
     return ok
 
 

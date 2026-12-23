@@ -180,7 +180,7 @@ def plan(wid: str, plat: str, ids=None, per_day: int = 2, times=None, order: str
         for it, s in zip(its, ss):
             edit(wid, it["id"], _put(plat, at=s.isoformat(timespec="minutes"), state="wait", tries=0, msg=""))
     W.log(f"{w['name']}: в {NETS[plat]} запланировано роликов: {len(ss)}")
-    tail = "" if ready(w, plat) else f". Теперь войди в {NETS[plat]}: «⚙ Настройки → Куда публиковать»"
+    tail = "" if ready(w, plat) else f". Теперь войди в {NETS[plat]}: «Настройки цеха → Публикация»"
     return (f"Запланировано: {len(ss)}. Первый выйдет {ss[0]:%d.%m в %H:%M}" + (f", последний — {ss[-1]:%d.%m}" if len(ss) > 1 else "")) + tail
 
 
@@ -354,7 +354,7 @@ def _run(wid: str, iid: str, plat: str, lane: str):
             edit(wid, iid, _put(plat, state="check", msg=msg))
         elif W.login_fail(msg):
             edit(wid, iid, _put(plat, state="login", msg=msg))
-            W._notify(f"🔑 {w['name']}: чтобы выложить «{title}» в {nm}, нужен вход — «Настройки цеха → Куда публиковать».")
+            W._notify(f"🔑 {w['name']}: чтобы выложить «{title}» в {nm}, нужен вход — «Настройки цеха → Публикация».")
         elif tries < 3:
             at = (dt.datetime.now() + dt.timedelta(minutes=40)).isoformat(timespec="minutes")
             edit(wid, iid, _put(plat, state="wait", at=at, tries=tries, msg=msg))

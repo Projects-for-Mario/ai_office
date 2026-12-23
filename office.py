@@ -135,9 +135,16 @@ def changelog_for_users(cl: list[dict]) -> list[dict]:
     out = []
     for e in cl:
         items = [it for it in e.get("items", []) if not it.get("dev")]
-        if items:
+        if items or e.get("parts"):
             out.append(dict(e, items=items))
     return out
+
+
+def changelog() -> list[dict]:
+    try:
+        return changelog_for_users(json.loads((BASE / "changelog.json").read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return []
 
 
 def load_agents() -> list[dict]:
@@ -6176,11 +6183,7 @@ class Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/prompts":
             self._json({"prompts": [{"id": k, "name": v[0], "ask": v[1]} for k, v in VIDEO_PROMPTS.items()]})
         elif u.path == "/api/changelog":
-            try:
-                cl = json.loads((BASE / "changelog.json").read_text(encoding="utf-8"))
-            except Exception:
-                cl = []
-            cl = changelog_for_users(cl)      # пользователю — только новое/фиксы в офисе, без «dev»-пунктов разработки
+            cl = changelog()                  # пользователю — только новое/фиксы в офисе, без «dev»-пунктов разработки
             seen = ometa("changelog_seen") or ""
             try:
                 import office_license as _ol
@@ -6629,7 +6632,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
         if u.path == "/api/brain/meeting":
             if not ai_ok():
-                return self._json({"msg": "ИИ не подключён — нажми 🧠 в офисе и выбери ИИ"})
+                return self._json({"msg": "ИИ не подключён — подключи его в «Настройки → Подключение ИИ»"})
             if MEETING["running"]:
                 return self._json({"msg": "Совещание уже идёт"})
             bg(brain_meeting)
@@ -6645,7 +6648,7 @@ class Handler(BaseHTTPRequestHandler):
                 bg(studio_job, old["agent_id"], "", "", BOT.get("bot"), old["data"])
                 return self._json({"msg": "🔁 Повторяю сборку по тому же сценарию"})
             if not ai_ok():
-                return self._json({"msg": "ИИ не подключён — нажми 🧠 в офисе и выбери ИИ"})
+                return self._json({"msg": "ИИ не подключён — подключи его в «Настройки → Подключение ИИ»"})
             bg(studio_job, b.get("agent", ""), b.get("topic", ""), b.get("script", ""), BOT.get("bot"))
             return self._json({"msg": "🎬 Видеостудия взялась за ролик — 3–10 минут"})
         if u.path == "/api/phone/send":
@@ -6803,7 +6806,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"msg": "Сохранено"})
         if u.path == "/api/marketing/run":
             if not ai_ok():
-                return self._json({"msg": "ИИ не подключён — нажми 🧠 в офисе и выбери ИИ"})
+                return self._json({"msg": "ИИ не подключён — подключи его в «Настройки → Подключение ИИ»"})
             bg(marketing_run, b.get("id", ""), BOT.get("bot"))
             return self._json({"msg": "Планёрка началась — результат появится в окне сотрудника и на доске задач"})
         if u.path == "/api/remotion/install":
@@ -6825,7 +6828,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"msg": studio_ws.tool_install("voice")})
         if u.path == "/api/roles/hire":
             if not ai_ok():
-                return self._json({"msg": "ИИ не подключён — нажми 🧠 в офисе и выбери ИИ"})
+                return self._json({"msg": "ИИ не подключён — подключи его в «Настройки → Подключение ИИ»"})
             req = (b.get("request") or "").strip()
             if len(req) < 3:
                 return self._json({"msg": "Опиши, кто нужен"})
@@ -6858,7 +6861,7 @@ class Handler(BaseHTTPRequestHandler):
             if not t or not t.get("agent"):
                 return self._json({"msg": "У задачи не выбран агент — выбери, для кого она"})
             if not ai_ok():
-                return self._json({"msg": "ИИ не подключён — нажми 🧠 в офисе и выбери ИИ"})
+                return self._json({"msg": "ИИ не подключён — подключи его в «Настройки → Подключение ИИ»"})
             if role_any(t["agent"]):
                 bg(run_role_task, t["id"], BOT.get("bot"))
                 return self._json({"msg": f"👤 {role_any(t['agent'])['name']}: задача принята, займёт несколько минут"})
@@ -7714,7 +7717,7 @@ def brain_ask(prompt: str, web: bool = False, timeout: int = 600, light: bool = 
     """Один текстовый запрос к ИИ офиса (Claude / ChatGPT / Gemini / Qwen / API-ключ — что выбрано в мастере 🧠).
     Текст задания идёт через stdin (длинные тексты в командную строку не влезают)."""
     if not ai_ok():
-        raise RuntimeError("ИИ не подключён — нажми 🧠 в офисе и выбери, какой ИИ работает в офисе")
+        raise RuntimeError("ИИ не подключён — подключи его в «Настройки → Подключение ИИ»")
     BRAIN_DIR.mkdir(parents=True, exist_ok=True)
     with _brain_lock:
         return AI.text(prompt, BRAIN_DIR, timeout, web=web, model=brain_model(light), role="text" if light else "script")
@@ -7888,7 +7891,7 @@ def run_dev_task(tid: int, bot=None):
 {("Конспекты обучения сотрудников этого цеха (учитывай):" + chr(10) + notes) if (notes := team_notes([f"ag_{a['id']}_{x}" for x in AGENT_ROLE_SLUG.values()], 600, 3000)) else ""}"""
     try:
         if not AI.agent_ready():
-            raise RuntimeError("ИИ-агент не подключён — нажми 🧠 в офисе")
+            raise RuntimeError("ИИ-агент не подключён — подключи его в «Настройки → Подключение ИИ»")
         with _brain_lock:
             out = AI.run_agent(prompt, ["Read", "Edit", "Write", "Glob", "Grep"], Path(a["folder"]), 1200, edit=True,
                                model=read_settings(SETTINGS).get("BRAIN_MODEL", ""))
@@ -8027,7 +8030,7 @@ def _claude(prompt: str, tools: list[str], cwd: Path, timeout: int = 1200, light
     if not AI.agent_ready():
         if not edit and AI.api_ready():
             return AI.api_chat(prompt, timeout)
-        raise RuntimeError("ИИ-агент не подключён — нажми 🧠 в офисе")
+        raise RuntimeError("ИИ-агент не подключён — подключи его в «Настройки → Подключение ИИ»")
     with _brain_lock:
         out = AI.run_agent(prompt, tools, cwd, timeout, edit=edit, model=brain_model(light), effort="" if light else AI.effort_default(),
                            role="" if edit else "text" if light else "script")
@@ -9238,7 +9241,7 @@ def _kept(key: str, sec: float, f):
 
 def _news_n() -> int:
     seen = ometa("changelog_seen") or ""
-    cl = changelog_for_users(json.loads((BASE / "changelog.json").read_text(encoding="utf-8")))
+    cl = changelog()
     return sum(1 for x in news_items() if not x.get("read")) + sum(1 for e in cl if e.get("id", "") > seen)
 
 

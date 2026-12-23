@@ -380,7 +380,7 @@ def agent_cmd(eid: str, tools: list[str] | None, cwd: Path, edit: bool, model: s
     parse: claude_json | gemini_json | file:<путь> | text."""
     exe = exe_of(eid)
     if not exe:
-        raise RuntimeError(f"{ENGINES.get(eid, {}).get('name', eid)} не установлен — подключи ИИ в мастере (кнопка 🧠)")
+        raise RuntimeError(f"{ENGINES.get(eid, {}).get('name', eid)} не установлен — поставь его в «Настройки → Подключение ИИ»")
     add_dirs = add_dirs or []
     env = {}
     model = fit_model(eid, model)
@@ -512,7 +512,7 @@ def _run_one(prompt: str, tools: list[str] | None, cwd: Path, timeout: int, edit
              eid: str, add_dirs: list[Path] | None, effort: str = "") -> str:
     eid = eid or current()
     if not eid:
-        raise RuntimeError("ИИ не подключён — нажми 🧠 в офисе и выбери ИИ")
+        raise RuntimeError("ИИ не подключён — подключи его в «Настройки → Подключение ИИ»")
     cmd, parse, env_x = agent_cmd(eid, tools, cwd, edit, fit_model(eid, model) or engine_model(eid), add_dirs, effort=effort)
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                          encoding="utf-8", errors="replace", cwd=str(cwd), creationflags=NOWIN, env=dict(os.environ, **env_x))

@@ -845,7 +845,7 @@ def tell(tid: str, why: str):
     ws = [w["name"] for w in W.ws_list() if w.get("active", True) and tid in needs(w)]
     if ws:
         db_set(tid, told=time.time())
-        W._notify(f"📦 «{name_of(tid)}» не поставился: {why[:160]}. Цех «{ws[0]}» пока работает без него. Склад → «Починить».")
+        W._notify(f"📦 «{name_of(tid)}» не поставился: {why[:160]}. Цех «{ws[0]}» пока работает без него. Настройки → Склад → «Починить».")
 
 
 def more_text() -> str:

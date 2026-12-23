@@ -802,7 +802,7 @@ def new(b: dict) -> dict:
     if up and not (src and src.is_file()):
         return {"msg": "Файл не найден — загрузи его ещё раз"}
     if not W.O["AI"].agent_ready():
-        return {"msg": "Сначала подключи ИИ в «Подключение ИИ»"}
+        return {"msg": "Сначала подключи ИИ в «Настройки → Подключение ИИ»"}
     if sum(t["status"] in ("queued", "work", "wait") for t in trainings()) >= 10:
         return {"msg": "В очереди уже 10 роликов — дождись, пока агент разберёт их"}
     ws = str(b.get("ws") or "")

@@ -15,10 +15,11 @@ HORIZON = {"tiktok": 9, "youtube": 14, "instagram": 14}        # дней впе
 SOON = 50                   # минут: ближе — в расписание соцсети уже не успеть, офис выложит сам
 TRY = (30, 75)              # Instagram проверяем на ролике, которому выходить через столько минут
 QUIET = 3                   # минут без правок: дать дописать название и описание
-MAX_DAY = 8                 # загрузок заранее в сутки в одну соцсеть
-TRIES = 3
-AGAIN = (30, 120, 180)      # через сколько минут пробуем снова после неудачи
-VER = 3                     # загрузчик исправлен — прежние неудачные попытки и паузы не в счёт
+MAX_DAY = {"tiktok": 15, "youtube": 10, "instagram": 8}         # роликов в сутки в расписание одной соцсети (только загруженные: сорванная попытка места не занимает)
+TRIES = 3                   # после стольких неудач подряд говорим владельцу, но пробуем дальше — до самого срока
+AGAIN = (10, 30, 60, 120, 180)          # через сколько минут пробуем этот ролик снова после неудачи
+REST = (3, 3, 3, 15, 40, 90)            # пауза соцсети: сколько неудач подряд — столько и отдыхаем (минут)
+VER = 4                     # загрузчик исправлен — прежние неудачные попытки и паузы не в счёт
 LANE = "ahead"
 LANE_IG = "ahead:ig"        # Instagram обходится без общего браузера и очереди за ним не ждёт
 WAIT = 3 * 3600             # сколько ждём, пока браузер освободят каналы
@@ -96,43 +97,68 @@ def _tried(it: dict, plat: str) -> dict:
     return a if a.get("v") == VER else {}
 
 
+def _full(s: dict, plat: str) -> str:
+    """За сутки уже положили в расписание сколько можно — когда продолжим (пусто — место есть)."""
+    day, ups = dt.timedelta(days=1), sorted(s.get("ups") or [])
+    k = MAX_DAY[plat]
+    at = _iso(dt.datetime.fromisoformat(ups[-k]) + day) if len(ups) >= k else ""
+    return at if at > _iso(_now()) else ""
+
+
+def wait_why(w: dict, it: dict, k: str, at: str, s: dict) -> dict:
+    """Ролик ещё не в расписании соцсети: когда туда встанет и что мешает."""
+    t, a, x = _now(), _tried(it, k), {"st": "soon", "at": "", "msg": ""}
+    try:
+        out = dt.datetime.fromisoformat(at)
+    except ValueError:
+        return x
+    left, cur = (out - t).total_seconds() / 60, CUR.get((w["id"], it["id"], k))
+    pause = str(s["pause"]) if _paused(s) else ""
+    if cur:
+        x["st"] = cur
+    elif not R.ready(w, k):
+        x["st"] = "login"
+    elif not on(w):
+        x.update(st="self", msg="планирование заранее выключено в настройках цеха")
+    elif left < SOON:
+        x.update(st="self", msg=str(a.get("msg") or ""))
+    elif k == "instagram" and s.get("can") != "yes":
+        x.update(st="self", msg="планировать Instagram пока не даёт — проверяю это раз в день" if s.get("can") == "no" else "проверяю, даёт ли Instagram планировать")
+    elif left > HORIZON[k] * 1440:
+        x.update(st="later", at=_iso(out - dt.timedelta(days=HORIZON[k])))
+    elif str(a.get("next") or "") > _iso(t) or pause > _iso(t + dt.timedelta(minutes=10)):
+        x.update(st="retry" if a.get("n") else "later", at=max(str(a.get("next") or ""), pause), msg=str(a.get("msg") or s.get("msg") or s.get("err") or ""))
+    elif not a.get("now") and _full(s, k):
+        x.update(st="later", at=_full(s, k), msg=f"за сутки в {R.NETS[k]} уже загружено роликов: {MAX_DAY[k]} — больше за раз соцсеть может принять за спам")
+    else:
+        x["msg"] = str(a.get("msg") or "")
+    if x["st"] in ("retry", "later") and x["at"] > _iso(out - dt.timedelta(minutes=SOON)):
+        x.update(st="self", at="")
+    return x
+
+
 def plan(w: dict, it: dict, st: dict | None = None) -> list[dict]:
     """Для карточки ролика, который ждёт выхода: что с ним в каждой соцсети прямо сейчас."""
     if it.get("status") != "pub_wait" or not it.get("pub_at"):
         return []
-    st, t, p = state(w["id"]) if st is None else st, _now(), W.ws_for(w, it).get("publish") or {}
+    st, p = state(w["id"]) if st is None else st, W.ws_for(w, it).get("publish") or {}
     try:
-        left = (dt.datetime.fromisoformat(it["pub_at"]) - t).total_seconds() / 60
+        dt.datetime.fromisoformat(it["pub_at"])
     except ValueError:
         return []
     out = []
     for k, name in R.NETS.items():
         if not p.get(k):
             continue
-        s, a, x = st.get(k) or {}, _tried(it, k), {"net": k, "name": name, "st": "soon", "at": "", "msg": ""}
+        x = {"net": k, "name": name, "st": "soon", "at": "", "msg": ""}
         have = [v for q, v in (it.get("pub") or {}).items() if q.startswith(k + ":") and v.get("ok")]
-        cur = CUR.get((w["id"], it["id"], k))
         if have and not R.missing(w, it, k):
             f = next((v for v in have if future(v)), None)
             x.update(st="check" if f and f.get("check") else "sched" if f else "out", at=(f or have[0]).get("slot") or have[0].get("at", ""), msg=f["msg"] if f and f.get("check") else "")
             if f and str(f.get("slot"))[:16] == it["pub_at"][:16]:
                 x["at"] = ""                                # время то же, что у ролика, — второй раз не пишем
-        elif cur:
-            x["st"] = cur
-        elif not R.ready(w, k):
-            x["st"] = "login"
-        elif not on(w):
-            x.update(st="self", msg="планирование заранее выключено в настройках цеха")
-        elif left < SOON:
-            x.update(st="self", msg=str(a.get("msg") or ""))
-        elif k == "instagram" and s.get("can") != "yes":
-            x.update(st="self", msg="планировать Instagram пока не даёт — проверяю это раз в день" if s.get("can") == "no" else "проверяю, даёт ли Instagram планировать")
-        elif left > HORIZON[k] * 1440:
-            x.update(st="later", at=_iso(dt.datetime.fromisoformat(it["pub_at"]) - dt.timedelta(days=HORIZON[k])))
-        elif a.get("n", 0) >= TRIES:
-            x.update(st="self", msg=str(a.get("msg") or ""))
-        elif a.get("n") or _paused(s) and str(s["pause"]) > _iso(t + dt.timedelta(minutes=10)):
-            x.update(st="retry", at=max(str(a.get("next") or ""), str(s.get("pause") or "") if _paused(s) else ""), msg=str(a.get("msg") or s.get("msg") or ""))
+        else:
+            x.update(wait_why(w, it, k, it["pub_at"], st.get(k) or {}))
         out.append(x)
     return out
 
@@ -149,7 +175,7 @@ def push(wid: str, iid: str) -> str:
         return "До выхода меньше часа — в назначенное время выложу сам"
     if all(x["st"] == "login" for x in todo):
         return "Сначала войди: " + ", ".join(x["name"] for x in todo) + " — «Настройки цеха → Куда публиковать»"
-    go = [x for x in todo if x["st"] not in ("login", "later")]
+    go = [x for x in todo if x["st"] != "login" and dt.datetime.fromisoformat(it["pub_at"]) <= _now() + dt.timedelta(days=HORIZON[x["net"]])]
     if not go:
         return "Так далеко вперёд соцсеть не планирует — поставлю в расписание ближе к дате"
 
@@ -158,8 +184,31 @@ def push(wid: str, iid: str) -> str:
             i.setdefault("ahead", {})[x["net"]] = {"v": VER, "now": True}
     R.edit(wid, iid, fn)
     for x in go:
-        _set(wid, x["net"], pause="", msg="")
+        _set(wid, x["net"], pause="", msg="", bad=0)
     return "Ставлю в расписание: " + ", ".join(x["name"] for x in go) + (". Браузер сейчас занят другой загрузкой — начну сразу после неё" if W.O["TT_LOCK"].locked() else ". Это займёт несколько минут")
+
+
+def push_more(wid: str, plat: str, iid: str = "") -> str:
+    """То же для допубликации: один ролик или все, что ждут своего времени в этой соцсети."""
+    w, nm = W.ws_get(wid), R.NETS[plat]
+    if not on(w):
+        return "Включи в настройках цеха «Ставить ролики в расписание соцсети заранее»"
+    if plat == "instagram" and (state(wid).get(plat) or {}).get("can") != "yes":
+        return "Instagram пока не даёт планировать — выложу сам в назначенное время"
+    if not R.ready(w, plat):
+        return f"Сначала войди: {nm} — «Настройки цеха → Куда публиковать»"
+    t = _now()
+    wait = [(at, it) for at, k, it, src in _pending(w) if k == plat and src == "more" and (not iid or it["id"] == iid)]
+    go = [it for at, it in wait if t + dt.timedelta(minutes=SOON) <= dt.datetime.fromisoformat(at) <= t + dt.timedelta(days=HORIZON[plat])]
+    if not go:
+        return "Ставить нечего: где можно, ролик уже в расписании" if not wait else \
+            "До выхода меньше часа — в назначенное время выложу сам" if dt.datetime.fromisoformat(wait[0][0]) < t + dt.timedelta(hours=1) else \
+            "Так далеко вперёд соцсеть не планирует — поставлю в расписание ближе к дате"
+    for it in go:
+        R.edit(wid, it["id"], lambda i: i.setdefault("ahead", {}).update({plat: {"v": VER, "now": True}}))
+    _set(wid, plat, pause="", msg="", bad=0)
+    return (f"Ставлю в расписание {nm}" + (f" роликов: {len(go)}, по одному" if len(go) > 1 else "")
+            + (". Браузер сейчас занят другой загрузкой — начну сразу после неё" if W.O["TT_LOCK"].locked() else ". На один ролик уходит несколько минут"))
 
 
 def _pending(w: dict) -> list[tuple]:
@@ -182,11 +231,11 @@ def _may(w: dict, st: dict, at: str, plat: str, it: dict, src: str, quiet: bool 
     except ValueError:
         return False
     a = _tried(it, plat)
-    if _paused(s) or a.get("n", 0) >= TRIES or str(a.get("next") or "") > _iso(t) or not R.ready(w, plat):
+    if _paused(s) or str(a.get("next") or "") > _iso(t) or not R.ready(w, plat):
         return False
     if a.get("now") and plat != "instagram":
         return SOON <= left <= HORIZON[plat] * 1440
-    if sum(1 for x in s.get("log") or [] if x > _iso(t - dt.timedelta(days=1))) >= MAX_DAY:
+    if _full(s, plat):
         return False
     if plat == "instagram" and s.get("can") != "yes":
         return s.get("can") != "wait" and str(s.get("next") or "") <= _iso(t) and TRY[0] <= left <= TRY[1]
@@ -213,8 +262,8 @@ def tick(ws: list[dict]):
                     _start(LANE_IG, _watch, w["id"], x)
                 break
     todo = [(at, plat, w, it, src) for w in ws if w.get("active", True) and on(w) for at, plat, it, src in _pending(w)]
-    if any(at <= _iso(t + dt.timedelta(minutes=10)) for at, *_ in todo):
-        return                                              # вот-вот публикация в срок — браузер нужен ей
+    if any(at <= _iso(t + dt.timedelta(minutes=10)) and plat != "instagram" for at, plat, *_ in todo):
+        return                                              # вот-вот публикация в срок — браузер нужен ей (Instagram выкладывается без него)
     sts = {}
     for at, plat, w, it, src in sorted(todo, key=lambda x: (not _tried(x[3], x[1]).get("now"), x[0])):
         lane = LANE_IG if plat == "instagram" else LANE
@@ -287,7 +336,7 @@ def _load(wid: str, iid: str, plat: str, src: str):
                 r = W.publish_one(w, it, n, fs[n], plat, when, True)
             except Exception as e:
                 r = {"ok": False, "msg": str(e)[:200]}
-            _log(wid, plat)
+            _log(wid, plat, None if r.get("late") else bool(r["ok"] or r.get("maybe")))
             if not r["ok"] and not r.get("maybe"):
                 bad = r
                 break
@@ -321,9 +370,12 @@ def _load(wid: str, iid: str, plat: str, src: str):
         W.STATE["publishing"].discard(key)
 
 
-def _log(wid: str, plat: str):
-    log = [x for x in (state(wid).get(plat) or {}).get("log") or [] if x > _iso(_now() - dt.timedelta(days=1))]
-    _set(wid, plat, pv=VER, log=log + [_iso(_now())], pause=_iso(_now() + dt.timedelta(minutes=3)))
+def _log(wid: str, plat: str, good: bool | None):
+    """good: ролик загружен · False — сорвалось · None — не успели и начать (ничья вина)."""
+    s, t = state(wid).get(plat) or {}, _now()
+    ups = [x for x in s.get("ups") or [] if x > _iso(t - dt.timedelta(days=1))] + ([_iso(t)] if good else [])
+    bad = 0 if good else int(s.get("bad") or 0) + (good is False)
+    _set(wid, plat, pv=VER, ups=ups, bad=bad, pause=_iso(t + dt.timedelta(minutes=REST[min(bad, len(REST) - 1)])))
 
 
 def _failed(w: dict, wid: str, iid: str, plat: str, src: str, msg: str, r: dict):
@@ -342,8 +394,11 @@ def _failed(w: dict, wid: str, iid: str, plat: str, src: str, msg: str, r: dict)
     if not r.get("late"):
         _set(wid, plat, err=msg, err_at=_iso(t))
         x = W.item_get(wid, iid) or {}
-        if plat != "instagram" and not W.login_fail(msg) and ((x.get("ahead") or {}).get(plat) or {}).get("n") == TRIES:
-            W._notify(f"⚠️ {w['name']}: «{x.get('title') or 'ролик'}» не встал в расписание {nm} после трёх попыток: {msg[:160]}. Выложу сам в назначенное время — ПК должен быть включён.")
+        if plat != "instagram" and not W.login_fail(msg) and ((x.get("ahead") or {}).get(plat) or {}).get("n") == TRIES \
+                and str((state(wid).get(plat) or {}).get("told") or "") < _iso(t - dt.timedelta(hours=6)):        # не по сообщению на каждый ролик
+            _set(wid, plat, told=_iso(t))
+            W._notify(f"⚠️ {w['name']}: «{x.get('title') or 'ролик'}» не встал в расписание {nm} после трёх попыток: {msg[:160]}. "
+                      "Пробую дальше, а не встанет — выложу сам в назначенное время, ПК должен быть включён.")
     if r.get("limit"):                                      # суточный лимит загрузок канала
         _set(wid, plat, pv=VER, pause=_iso(t + dt.timedelta(hours=24)), msg=msg)
     elif W.login_fail(msg):

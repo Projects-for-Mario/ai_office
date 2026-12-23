@@ -128,7 +128,7 @@ def view(wid: str) -> dict:
     if not w:
         return {"nets": []}
     import ahead
-    its, how = [i for i in W.items(wid) if can(i)], ahead.info(w)
+    its, how, sts = [i for i in W.items(wid) if can(i)], ahead.info(w), ahead.state(wid)
     nets = []
     for plat, name in NETS.items():
         rows, have = [], 0
@@ -142,9 +142,13 @@ def view(wid: str) -> dict:
                     have += 1
                     continue
                 m = {"at": v["slot"], "state": "sched", "msg": v["msg"] if v.get("check") else ""}
-            rows.append({"id": it["id"], "title": it.get("title") or (it.get("brief") or "")[:60] or "Ролик", "at": (m or {}).get("at", ""), "state": (m or {}).get("state", ""),
+            ah = ahead.wait_why(w, it, plat, m["at"], sts.get(plat) or {}) if m and m.get("state") == "wait" and m.get("at") else {}
+            rows.append({"ah": ah, "id": it["id"], "title": it.get("title") or (it.get("brief") or "")[:60] or "Ролик", "at": (m or {}).get("at", ""), "state": (m or {}).get("state", ""),
                          "msg": (m or {}).get("msg", ""), "day": _order(it)[:10], "cover": (W.item_dir(wid, it["id"]) / "cover.jpg").exists(),
                          "f": fs[0].name, "in": sorted({NETS[k.split(":")[0]] for k, v in (it.get("pub") or {}).items() if v.get("ok") and not ahead.future(v) and k.split(":")[0] in NETS})})
+        ns, nw = sum(1 for r in rows if r["state"] == "sched"), sum(1 for r in rows if r["ah"].get("st") in ("soon", "retry", "later", "up", "queue"))
+        if nw and plat != "instagram":
+            how[plat] = f"в расписании соцсети: {ns} из {ns + nw}. Остальные офис ставит туда сам, по одному — пока не поставит, ПК должен быть включён"
         nets.append(dict(conf(w, plat), id=plat, name=name, login=ready(w, plat), on=bool((w.get("publish") or {}).get(plat)), have=have, rows=rows,
                          free=sum(1 for r in rows if not r["state"]), wait=sum(1 for r in rows if r["state"] in ("wait", "busy", "sched")), how=how[plat],
                          bad=sum(1 for r in rows if r["state"] in ("login", "check", "failed"))))
@@ -184,6 +188,9 @@ def act(wid: str, iid: str, plat: str, what: str, text: str = "") -> str:
     w, it = W.ws_get(wid), W.item_get(wid, iid)
     if not w or plat not in NETS:
         return "Нет такого цеха или соцсети"
+    if what == "ahead":                             # в расписание соцсети прямо сейчас: один ролик или все
+        import ahead
+        return ahead.push_more(wid, plat, iid)
     if what == "cancel_all":
         n = 0
         for x in W.items(wid):

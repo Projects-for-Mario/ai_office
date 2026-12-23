@@ -2,108 +2,17 @@
 <html lang="ru">
 <head>
 <script src="/i18n.js"></script>
+<script src="/ui.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ИИ-офис</title>
+<link rel="stylesheet" href="/ui.css">
 <style>
-  /* ---------- Темы (цвета меняются одной строкой data-theme) ---------- */
-  :root{
-    --bg:#0e0c15; --bg2:#15121d; --panel:#1a1626; --panel2:#211c30; --line:#2c2740;
-    --txt:#ECEAF3; --muted:#9a93b5; --accent:#8b5cf6; --accent2:#a78bfa; --on-accent:#ffffff;
-    --ok:#34d399; --warn:#f6c652; --bad:#fb7185; --radius:16px;
-  }
-  [data-theme="red"]{
-    --bg:#0a0a0a; --bg2:#101010; --panel:#161616; --panel2:#1d1d1d; --line:#2a2a2a;
-    --txt:#ffffff; --muted:#b4b4b4; --accent:#e11d2a; --accent2:#f43f4b; --on-accent:#ffffff;
-    --ok:#3ddc84; --warn:#ffb020; --bad:#ff6b6b;
-  }
-  [data-theme="ocean"]{
-    --bg:#0a1018; --bg2:#0e1521; --panel:#121b2b; --panel2:#182438; --line:#243247;
-    --txt:#eaf1fb; --muted:#8ea3bf; --accent:#2f6df6; --accent2:#5b8dff; --on-accent:#ffffff;
-    --ok:#34d399; --warn:#f6c652; --bad:#fb7185;
-  }
-  [data-theme="emerald"]{
-    --bg:#081210; --bg2:#0b1a16; --panel:#0f2220; --panel2:#15302b; --line:#203f39;
-    --txt:#e8f5ef; --muted:#8fb6ab; --accent:#10b981; --accent2:#34d399; --on-accent:#04140f;
-    --ok:#34d399; --warn:#f6c652; --bad:#fb7185;
-  }
-  [data-theme="graphite"]{
-    --bg:#0c0d10; --bg2:#121318; --panel:#171a20; --panel2:#1e222a; --line:#2a2f3a;
-    --txt:#eef1f6; --muted:#9aa3b2; --accent:#5b8dff; --accent2:#89abff; --on-accent:#ffffff;
-    --ok:#34d399; --warn:#f6c652; --bad:#fb7185;
-  }
-  [data-theme="yb_aqua"]{
-    --bg:#061026; --bg2:#0a1836; --panel:#0f2147; --panel2:#162c5c; --line:#254079;
-    --txt:#f2f6ff; --muted:#9db3dc; --accent:#ffd52e; --accent2:#3fe0d0; --on-accent:#1a1400;
-    --ok:#34d399; --warn:#ffb648; --bad:#ff7d8f;
-  }
-  [data-theme="yb_coral"]{
-    --bg:#081233; --bg2:#0c1942; --panel:#122254; --panel2:#1a2e6b; --line:#2b4389;
-    --txt:#f4f6ff; --muted:#a5b4e0; --accent:#ffcf24; --accent2:#ff8f7a; --on-accent:#1a1400;
-    --ok:#34d399; --warn:#ffb648; --bad:#ff7d8f;
-  }
-  [data-theme="yk_orange"]{
-    --bg:#0a0a08; --bg2:#11110d; --panel:#181812; --panel2:#212118; --line:#34331f;
-    --txt:#fffdf2; --muted:#b9b59d; --accent:#ffd60a; --accent2:#ff9838; --on-accent:#1a1400;
-    --ok:#34d399; --warn:#ffb648; --bad:#ff7d8f;
-  }
-  [data-theme="yk_cyan"]{
-    --bg:#08090b; --bg2:#0f1114; --panel:#15181c; --panel2:#1e2227; --line:#2e343b;
-    --txt:#f7fafc; --muted:#a4aeb8; --accent:#ffe019; --accent2:#4cc9ff; --on-accent:#1a1400;
-    --ok:#34d399; --warn:#ffb648; --bad:#ff7d8f;
-  }
-
-  *{box-sizing:border-box}
-  html,body{margin:0;height:100%}
-  ::-webkit-scrollbar{width:10px;height:10px} ::-webkit-scrollbar-thumb{background:var(--line);border-radius:6px} ::-webkit-scrollbar-track{background:transparent}
-  body{background:var(--bg);color:var(--txt);font:15px/1.45 "Segoe UI",system-ui,Arial,sans-serif;
-       overflow:hidden;-webkit-user-select:none;user-select:none}
+  html,body{height:100%} body{overflow:hidden;-webkit-user-select:none;user-select:none}
   button{font:inherit;color:inherit;cursor:pointer}
-  .app{display:flex;flex-direction:column;height:100vh}
-
-  /* ---------- Шапка ---------- */
-  .top{display:flex;align-items:center;gap:14px;padding:12px 18px;background:var(--bg2);
-       border-bottom:1px solid var(--line);flex:0 0 auto}
-  .logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:19px;letter-spacing:.2px;white-space:nowrap}
-  .logo .mark{width:34px;height:34px;flex:none}
-  .ver{font-size:12px;color:var(--accent2);border:1px solid var(--line);border-radius:999px;padding:2px 9px;background:var(--panel)}
-  .tagline{color:var(--muted);font-size:13.5px}
-  .top .sp{flex:1}
-  .clock{color:var(--muted);font-variant-numeric:tabular-nums;font-size:15px}
-  .tbtn{display:flex;align-items:center;gap:7px;background:var(--panel);border:1px solid var(--line);
-        border-radius:11px;padding:9px 13px;color:var(--txt);cursor:pointer;width:100%;justify-content:flex-start;font-weight:600;
-        font-family:inherit;font-size:15px;line-height:1.45;outline:none}
-  .tbtn:hover{border-color:var(--accent)}
-  .side .brand{display:flex;align-items:center;gap:6px;padding:4px 6px 14px;flex:none}
-  .side .brand .logo{font-size:18px;gap:8px}
-  .sfoot{display:flex;flex-direction:column;gap:6px;margin-top:10px}
-
-  /* ---------- Каркас ---------- */
-  .body{display:flex;flex:1;min-height:0}
-  .side{flex:0 0 232px;width:232px;max-width:232px;background:var(--bg2);border-right:1px solid var(--line);
-        display:flex;flex-direction:column;padding:14px 12px;overflow-x:hidden;overflow-y:auto}
-  .nav{display:flex;flex-direction:column;gap:4px}
-  .nav button{display:flex;align-items:center;gap:12px;width:100%;text-align:left;
-       background:transparent;border:none;border-radius:12px;padding:11px 13px;color:var(--muted);font-weight:600;
-       font-family:inherit;font-size:15px;line-height:1.45;cursor:pointer;outline:none}
-  .nav button:focus-visible,.tbtn:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-  .nav button .ic{width:22px;text-align:center;font-size:17px}
-  .nav button:hover{background:var(--panel);color:var(--txt)}
-  .nav button.on{background:var(--panel2);color:var(--txt);box-shadow:inset 0 0 0 1px var(--line)}
-  .side .grow{flex:1}
-  /* блок статистики/лимитов внизу сайдбара */
-  .usage{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 13px}
-  .usage h4{margin:0 0 9px;font-size:12px;letter-spacing:.4px;color:var(--muted);text-transform:uppercase;font-weight:700}
-  .urow{display:flex;justify-content:space-between;align-items:center;margin:6px 0;font-size:13.5px}
-  .urow b{font-variant-numeric:tabular-nums}
-  .urow .dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:7px}
-  .uhint{margin-top:9px;font-size:11.5px;color:var(--muted);line-height:1.35}
-
-  /* ---------- Основная область ---------- */
-  .main{flex:1;min-width:0;overflow:auto;padding:22px 26px 40px}
-  .h1{font-size:23px;font-weight:800;margin:2px 0 4px}
-  .h1 b{color:var(--accent2)}
-  .sub{color:var(--muted);margin:0 0 20px;font-size:14px}
+  .body{display:flex;height:100vh}
+  .main{flex:1;min-width:0;overflow:auto;padding:24px 28px 40px}
+  .head{display:flex;align-items:flex-start;gap:16px;margin-bottom:18px;flex-wrap:wrap} .head>div:first-child{flex:1;min-width:260px} .head .sub{margin:0}
   .orow{display:flex;align-items:center;gap:14px;padding:11px 0;border-top:1px solid var(--line)} .orow:first-child{border-top:0}
   .orow>div{flex:1;min-width:0} .orow b{display:block;font-size:15px} .orow span,.rpair span{display:block;color:var(--muted);font-size:13px;margin-top:2px} .orow .inp{width:76px;flex:none}
   .opts,.rem{min-height:0;padding:6px 17px;max-width:860px} .opts .muted,.rem .muted{padding:8px 0;color:var(--muted)} .orow .rst{display:inline;font-size:12.5px;font-weight:600;margin-left:8px;color:var(--warn)} .orow .rst.ok{color:var(--ok)}
@@ -168,11 +77,18 @@
   .tile .ti{font-size:22px;width:30px;text-align:center;flex:0 0 auto}
   .tile b{display:block;font-size:15px}
   .tile span.td{display:block;color:var(--muted);font-size:12.5px;margin-top:2px;font-weight:400}
-  .nbadge{display:inline-block;min-width:8px;height:18px;line-height:18px;padding:0 6px;border-radius:9px;background:var(--bad);color:#fff;
-          font-size:11px;font-weight:800;margin-left:auto;text-align:center}
   .alert{display:flex;align-items:center;gap:12px;background:var(--panel);border:1px solid var(--warn);border-radius:14px;padding:12px 15px;margin:0 0 16px}
   .alert .grow{flex:1}
-  .aibox{user-select:text;-webkit-user-select:text;max-width:980px}
+  .aibox{user-select:text;-webkit-user-select:text;max-width:1080px} .aibox .grp{max-width:none} .aibox .grp .card{padding:15px 16px} .aibox .grp .opts{max-width:none;padding:6px 17px} .aibox .grp>.sub{margin:-4px 0 12px}
+  .ai3{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:12px} .ai3.one{grid-template-columns:repeat(auto-fill,minmax(310px,1fr))} .aic{gap:9px} .aic.rec{border-color:var(--accent)}
+  .aih{display:flex;gap:11px;align-items:center} .aih .em{font-size:22px} .aih b{font-size:16px} .aih em{font-style:normal;font-size:12px;font-weight:600;color:var(--accent2);margin-left:8px} .ait .aih em{display:block;margin:0 0 1px} .ait .aih>div{display:flex;flex-direction:column} .ait .aih em{order:-1}
+  .ais{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);margin-top:2px} .ais i{width:8px;height:8px;border-radius:50%;flex:none} .d-ok{background:var(--ok)} .d-warn{background:var(--warn)} .d-bad{background:var(--bad)} .d-off{background:var(--muted)}
+  .aia,.aic small{font-size:13px;line-height:1.45;color:var(--muted)} .aia a,.aik a{color:var(--accent2);font-weight:600} .air{display:flex;gap:10px;font-size:13px;line-height:1.4} .air span{color:var(--muted);flex:0 0 68px} .air b{font-weight:600}
+  .aib{margin-top:auto;padding-top:4px} .aik,.aim{border-top:1px solid var(--line);padding-top:11px;display:grid;gap:8px;font-size:13.5px} .aml{font-size:12.5px;color:var(--muted);margin-bottom:-4px}
+  .aiw{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px 22px;margin-bottom:12px} .aiw b{display:block;font-size:14.5px} .aiw span{display:block;color:var(--muted);font-size:13px;margin-top:3px;line-height:1.45}
+  .aibar{display:flex;gap:2px;height:10px;border-radius:5px;overflow:hidden} .aibar i{display:block} .ailg{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:9px;font-size:13px;color:var(--muted)} .orow .ailg span{display:flex;align-items:center;gap:7px;margin:0} .ailg i{width:9px;height:9px;border-radius:3px} .orow .ailg b{display:inline;font-size:13px;color:var(--txt)}
+  .aiapi summary{cursor:pointer;font-size:16px;font-weight:700;margin-bottom:10px} .aiapi summary span{font-weight:400;font-size:13px;color:var(--muted);margin-left:6px} .aig{display:grid;grid-template-columns:90px minmax(0,1fr);gap:8px;align-items:center;font-size:14px} .aich{display:flex;gap:7px;align-items:center;font-size:13.5px}
+  .btn.ghost{background:none} .btn.danger{color:var(--bad)} .btn[disabled]{opacity:.5;cursor:default}
   .aibox h3{font-size:16px}
   .aimsg{display:none;background:var(--panel2);border:1px solid var(--line);border-radius:11px;padding:9px 13px;margin:0 0 12px;font-weight:600}
   .ib{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line);background:var(--panel2);color:var(--txt);
@@ -198,96 +114,52 @@
   #infoBody{padding:4px 22px 18px;overflow:auto;line-height:1.55;font-size:14.5px;user-select:text;-webkit-user-select:text}
   #infoBody ol li{margin:6px 0}
   #infoFoot{padding:12px 20px;border-top:1px solid var(--line);display:flex;gap:10px;align-items:center}
+  .grp{max-width:860px;margin:0 0 26px} .grp>h3{margin:0 0 10px;font-size:16px;font-weight:700} .grp .card{min-height:0;padding:4px 17px} .grp .card:hover{border-color:var(--line)}
+  .seg{display:inline-flex;gap:3px;padding:3px;border-radius:11px;background:var(--bg)} .seg button{border:0;border-radius:8px;padding:6px 13px;background:none;color:var(--muted);font-size:13.5px;font-weight:600} .seg button.on{background:var(--panel2);color:var(--txt)}
   .hide{display:none!important}
   .empty{color:var(--muted);padding:30px;text-align:center;border:1px dashed var(--line);border-radius:14px}
+  .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);color:var(--txt);padding:11px 18px;border-radius:11px;z-index:80;display:none;max-width:90vw}
 </style>
 </head>
 <body>
-<div class="app">
-  <div class="body">
-    <aside class="side">
-      <div class="brand"><div class="logo"><img class="mark" src="/logo.png?v=2" alt="">ИИ-офис</div><span class="ver" id="ver"></span></div>
-      <nav class="nav" id="nav">
-        <button data-view="shops" class="on"><span class="ic">🏭</span>Цеха</button>
-        <button data-go="/studio#tools"><span class="ic">📦</span>Склад</button>
-        <button data-go="/studio#learn"><span class="ic">🎓</span>Обучение ИИ</button>
-        <button data-view="ai"><span class="ic">🧠</span>Подключение ИИ<span class="nbadge aiBadge" style="display:none">!</span></button>
-        <button data-view="settings"><span class="ic">⚙️</span>Настройки</button>
-      </nav>
-      <div class="grow"></div>
-      <div class="usage">
-        <h4>Загрузка офиса</h4>
-        <div class="urow"><span><span class="dot" style="background:var(--warn)"></span>Ждут тебя</span><b id="u-wait">0</b></div>
-        <div class="urow"><span><span class="dot" style="background:var(--accent2)"></span>В работе</span><b id="u-work">0</b></div>
-        <div class="urow"><span><span class="dot" style="background:var(--muted)"></span>В очереди</span><b id="u-queue">0</b></div>
-        <div class="urow"><span><span class="dot" style="background:var(--ok)"></span>Готово</span><b id="u-done">0</b></div>
-        <div class="urow"><span><span class="dot" style="background:var(--accent)"></span>Каналов активно</span><b id="u-ch">0</b></div>
-        <div class="uhint" id="u-hint">Лимиты ИИ — это лимиты твоей подписки Claude; офис их тратит, когда сотрудники думают.</div>
+<div class="body">
+  <aside id="side" class="side"></aside><script>UI.side();</script>
+  <main class="main">
+    <section id="v-shops">
+      <div class="head"><div><div class="h1">Цеха</div><p class="sub">Каждый цех сам придумывает, снимает и публикует ролики. Порядок карточек меняется перетаскиванием.</p></div>
+        <button class="btn primary" data-go="/studio#new">➕ Новый цех</button></div>
+      <div class="alert" id="aiBanner" style="display:none">
+        <div class="grow"><b>ИИ не подключён</b><div class="sub" style="margin:0">Без него сотрудники цехов не смогут работать. Подойдёт любой: Claude, ChatGPT, Gemini, Qwen или API-ключ.</div></div>
+        <button class="btn primary" onclick="UI.to('/#settings/ai')">Подключить ИИ</button></div>
+      <div class="grid" id="shops"><div class="empty">Загружаю цеха…</div></div>
+    </section>
+
+    <section id="v-settings" class="hide">
+      <div id="stabs"></div>
+      <div id="p-general">
+        <div class="grp"><h3>Внешний вид</h3><div class="themes" id="themes"></div></div>
+        <div class="grp"><h3>Окно и язык</h3><div class="card opts">
+          <div class="orow"><div><b>Полноэкранный режим</b><span>офис занимает весь экран, без рамки и панели задач. Включить и выключить можно и клавишей F11</span></div><label class="swt"><input type="checkbox" id="optFull" onchange="UI.full(this.checked)"><i></i></label></div>
+          <div class="orow"><div><b>Язык</b><span>меню, новые цеха и ответы Джарвиса. Язык роликов готового цеха меняется в настройках цеха</span></div><div class="seg" id="lngBox" style="flex:none"><button data-l="ru">Русский</button><button data-l="uk">Українська</button></div></div>
+          <div id="optWin"></div></div></div>
+        <div class="grp"><h3>Работа офиса</h3><div class="card opts" id="optWork"><div class="muted">Загружаю…</div></div></div>
+        <div class="grp" id="optChG"><h3>Каналы-нарезчики</h3><div class="card opts" id="optCh"></div></div>
       </div>
-      <div class="sfoot">
-        <button class="tbtn" id="btnTheme" title="Сменить цвета">🎨 Тема</button>
-        <button class="tbtn" data-go="/studio#office" title="Версия офиса и новости">🔄 Обновления<span class="nbadge newsBadge" style="display:none"></span></button>
-        <button class="tbtn" id="btnOff" title="Выключить офис">🔌 Выключить</button>
-        <span class="clock" id="clock" style="display:none">--:--</span>
-      </div>
-    </aside>
-
-    <main class="main">
-      <!-- ЦЕХА -->
-      <section id="v-shops">
-        <div class="h1"><b>Цеха</b> — автоматические ИИ-агенты для создания коротких видео</div>
-        <p class="sub">Генерация идей, сценариев, озвучки, монтажа и публикации в соцсети — полностью на автопилоте.</p>
-        <div class="alert" id="aiBanner" style="display:none"><span style="font-size:20px">⚠️</span>
-          <div class="grow"><b>ИИ не подключён</b><div class="sub" style="margin:0">Без него сотрудники цехов не смогут работать. Подойдёт любой: Claude, ChatGPT, Gemini, Qwen или API-ключ.</div></div>
-          <button class="btn primary" onclick="show('ai')">🧠 Подключить ИИ</button></div>
-        <div class="crow" style="margin-bottom:16px">
-          <button class="btn primary" data-go="/studio#new">➕ Новый цех</button>
-          <button class="btn" data-go="/studio#tools">📦 Склад</button>
-        </div>
-        <div class="grid" id="shops"><div class="empty">Загружаю цеха…</div></div>
-      </section>
-
-      <!-- ПОДКЛЮЧЕНИЕ ИИ -->
-      <section id="v-ai" class="hide">
-        <div class="h1"><b>Подключение ИИ</b></div>
-        <p class="sub">Какой ИИ работает в офисе: ИИ-агенты (Claude, ChatGPT, Gemini, Qwen…) и API-ключ для текстов. Можно подключить несколько и выбрать основной.</p>
-        <div class="aimsg" id="aiMsg"></div>
-        <div class="aibox" id="aiBody"><div class="empty">Загружаю…</div></div>
-      </section>
-
-      <!-- НАСТРОЙКИ -->
-      <section id="v-settings" class="hide">
-        <div class="h1"><b>Настройки</b></div>
-        <p class="sub">Внешний вид, голосовой помощник, промпты и помощь.</p>
-        <div class="sec"><span class="ic">🎨</span>Цветовая тема</div>
-        <div class="themes" id="themes"></div>
-        <div class="sec"><span class="ic">🌍</span>Язык</div>
-        <div class="crow" id="lngBox"><button class="btn" data-l="uk">Українська</button><button class="btn" data-l="ru">Русский</button></div>
-        <div class="muted" style="margin:8px 0 18px">Язык всего офиса, новых цехов и ответов Джарвиса. На телефоне язык можно выбрать отдельно. У готовых цехов язык роликов меняется в настройках цеха.</div>
-        <div class="sec"><span class="ic">📱</span>Телефон <small>управление цехами с iPhone и Android, пока ПК включён</small></div>
-        <div class="card rem" id="remBox"><div class="muted">Загружаю…</div></div>
-        <div class="sec"><span class="ic">🎛</span>Функции офиса</div>
-        <div class="card opts" id="optBox"><div class="muted">Загружаю…</div></div>
-        <div class="sec"><span class="ic">🧰</span>Инструменты офиса</div>
-        <div class="tiles">
-          <button class="tile" onclick="openJarvis()"><span class="ti">🎙</span><span><b>Джарвис</b><span class="td">голосовой помощник офиса: сводки и управление голосом</span></span></button>
+      <div id="p-ai"><div class="aibox" id="aiBody"><div class="empty">Загружаю…</div></div></div>
+      <div id="p-phone"><div class="grp"><h3>Телефон</h3><div class="card rem" id="remBox"><div class="muted">Загружаю…</div></div></div>
+        <div class="grp"><h3>Уведомления в Telegram</h3><div class="card opts" id="tgBox"><div class="muted">Загружаю…</div></div></div></div>
+      <div id="p-help"><div class="tiles">
+          <button class="tile" onclick="openHelp()"><span class="ti">❓</span><span><b>Как всё устроено</b><span class="td">первые шаги, кнопки, цеха и ролики</span></span></button>
+          <button class="tile" onclick="openHelp('help')"><span class="ti">💬</span><span><b>Связь с автором</b><span class="td">вопрос по настройке или что-то не работает</span></span></button>
+          <button class="tile" onclick="openJarvis()"><span class="ti">🎙</span><span><b>Джарвис</b><span class="td">голосовой помощник: сводки и управление офисом. Открывается и клавишами Alt+J</span></span></button>
           <button class="tile" onclick="openPrompts()"><span class="ti">✍️</span><span><b>Промпты для видео</b><span class="td">хук, названия, обложки, сценарий, 30 идей</span></span></button>
-          <button class="tile" onclick="openHelp()"><span class="ti">❓</span><span><b>Помощь</b><span class="td">как всё устроено и связь с автором</span></span></button>
-        </div>
-      </section>
+        </div></div>
+    </section>
 
-      <!-- ОБНОВЛЕНИЯ -->
-      <section id="v-updates" class="hide">
-        <div class="h1"><b>Обновления</b></div>
-        <p class="sub">Офис обновляется сам. Здесь — текущая версия и что нового.</p>
-        <div id="updbox" class="empty">Загружаю…</div>
-        <div class="crow" style="margin-top:16px">
-          <button class="btn" data-go="/studio#office">Подробнее в «Обновлениях»</button>
-        </div>
-      </section>
-    </main>
-  </div>
+    <section id="v-load" class="hide"><div id="loadBox"></div></section>
+  </main>
 </div>
+<div class="toast" id="toast"></div>
 
 <div class="ov" id="infoBox" onclick="if (event.target === this) closeInfo()">
   <div class="ovc">
@@ -318,11 +190,7 @@ const THEMES = [
   {id:"yk_orange", nm:"Жёлто-чёрная с оранжевым", a:"#ffd60a", b:"#181812", c:"#0a0a08", d:"#ff9838"},
   {id:"yk_cyan", nm:"Жёлто-чёрная с голубым", a:"#ffe019", b:"#15181c", c:"#08090b", d:"#4cc9ff"},
 ];
-function applyTheme(id){
-  document.documentElement.setAttribute("data-theme", id === "purple" ? "" : id);
-  try{ localStorage.setItem("aio_theme", id); }catch(e){}
-  document.querySelectorAll("#themes .th").forEach(t => t.classList.toggle("on", t.dataset.id === id));
-}
+function applyTheme(id){ UI.theme(id); document.querySelectorAll("#themes .th").forEach(t => t.classList.toggle("on", t.dataset.id === UI.theme())); }
 function buildThemes(){
   const box = $("#themes"); box.innerHTML = "";
   THEMES.forEach(t => {
@@ -331,40 +199,31 @@ function buildThemes(){
     b.onclick = () => applyTheme(t.id);
     box.appendChild(b);
   });
-}
-function cycleTheme(){
-  const cur = (localStorage.getItem("aio_theme") || "purple");
-  const i = Math.max(0, THEMES.findIndex(t => t.id === cur));
-  applyTheme(THEMES[(i + 1) % THEMES.length].id);
+  applyTheme();
 }
 
 /* ---------- Навигация ---------- */
-const VIEWS = ["shops","ai","settings","updates"];
-function show(view){
-  VIEWS.forEach(v => $("#v-" + v).classList.toggle("hide", v !== view));
-  document.querySelectorAll("#nav button[data-view]").forEach(b => b.classList.toggle("on", b.dataset.view === view));
-  if (view === "updates") loadUpdates();
-  if (view === "ai") aiOpen();
-  if (view === "settings") { remLoad(); optLoad(); }
-  // держим адрес в согласии с вкладкой: иначе после «Цеха» обновление страницы снова открывает /#settings
-  const want = view === "shops" ? "" : "#" + view;
+const OLD = {ai: "settings/ai", updates: "", office: ""};       // старые адреса страниц
+let VIEW = "", PANE = "";
+function showView(h){
+  const [v, p] = String(h || "shops").split("/");
+  VIEW = ["shops", "settings", "load"].includes(v) ? v : "shops"; PANE = VIEW === "settings" ? (["ai", "phone", "help"].includes(p) ? p : "general") : "";
+  ["shops", "settings", "load"].forEach(x => $("#v-" + x).classList.toggle("hide", x !== VIEW));
+  UI.nav(VIEW);
+  if (VIEW === "settings") {
+    $("#stabs").innerHTML = UI.tabs(PANE);
+    ["general", "ai", "phone", "help"].forEach(x => $("#p-" + x).classList.toggle("hide", x !== PANE));
+    ({general: optLoad, ai: aiOpen, phone: () => { remLoad(); tgLoad(); }, help: () => {}})[PANE]();
+  }
+  if (VIEW === "load") window.PcLoad ? PcLoad.open($("#loadBox")) : loadJs("/pcload.js", () => PcLoad.open($("#loadBox")));
+  $(".main").scrollTop = 0;
+  // держим адрес в согласии со страницей: иначе после «Цеха» обновление снова открывает настройки
+  const want = VIEW === "shops" ? "" : "#" + VIEW + (PANE && PANE !== "general" ? "/" + PANE : "");
   if (location.hash !== want) try { history.replaceState(null, "", location.pathname + location.search + want); } catch(e){}
 }
-$("#nav").addEventListener("click", e => {
-  const b = e.target.closest("button"); if (!b) return;
-  if (b.dataset.go) return;           // переход делает общий обработчик [data-go] ниже
-  if (b.dataset.scroll) { show("shops"); const t = document.getElementById(b.dataset.scroll); if (t) t.scrollIntoView({behavior:"smooth"}); return; }
-  if (b.dataset.view) show(b.dataset.view);
-});
-$("#btnTheme").onclick = cycleTheme;
-$("#btnOff").onclick = async () => {
-  if (!confirm("Выключить офис? Остановятся агенты, загрузки и рендеры роликов.\n\nВключить снова: ярлык, значок у часов или телефон.")) return;
-  try { await post("/api/shutdown", {}); } catch(e) {}
-  if (TIMER) clearInterval(TIMER);
-  document.body.innerHTML = '<div style="color:var(--txt);font:17px system-ui;padding:60px;text-align:center">🔌 Офис выключается…<div style="color:var(--muted);font-size:14px;margin-top:10px">Можно закрыть это окно. Чтобы снова запустить — ярлык «ИИ-офис» на рабочем столе.</div></div>';
-};
+const loadJs = (src, ok) => { const s = document.createElement("script"); s.src = src; s.onload = ok; document.head.appendChild(s); };
 document.addEventListener("click", e => { const b = e.target.closest("[data-go]"); if (b) location.href = b.dataset.go; });
-function openFromHash(){ const h = location.hash.replace("#",""); show(VIEWS.includes(h) ? h : "shops"); }
+function openFromHash(){ const h = location.hash.slice(1); if (h === "updates") return location.replace("/studio#office"); showView(OLD[h] || h); }
 window.addEventListener("hashchange", openFromHash);
 
 /* ---------- Статус цеха ---------- */
@@ -549,16 +408,28 @@ function renderShops(ws, agents){
 }
 
 /* ---------- Язык ---------- */
-document.querySelectorAll("#lngBox [data-l]").forEach(b => { b.classList.toggle("primary", b.dataset.l === (window.UIL || "ru")); b.onclick = async () => { await post("/api/ui_lang", {lang: b.dataset.l}); location.reload(); }; });
+document.querySelectorAll("#lngBox [data-l]").forEach(b => { b.classList.toggle("on", b.dataset.l === (window.UIL || "ru")); b.onclick = async () => { await post("/api/ui_lang", {lang: b.dataset.l}); location.reload(); }; });
 
 /* ---------- Функции офиса ---------- */
 const swt = (on, act, dis) => `<label class="swt"><input type="checkbox" ${on ? "checked" : ""} ${dis ? "disabled" : ""} onchange="${act}"><i></i></label>`;
+const optRow = o => `<div class="orow"><div><b>${esc(o.name)}</b><span>${esc(o.hint)}</span></div>${o.kind === "bool"
+    ? swt(o.value, `optSet('${o.key}',this.checked)`) : `<select class="inp" style="${o.names ? "width:auto" : ""}" onchange="optSet('${o.key}',this.value)">${(o.names || [1,2,3].map(n => [n, n])).map(([v, n]) => `<option value="${v}" ${String(v) === String(o.value) ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>`}</div>`;
 function optDraw(l){
-  $("#optBox").innerHTML = (l || []).map(o => `<div class="orow"><div><b>${esc(o.name)}</b><span>${esc(o.hint)}</span></div>${o.kind === "bool"
-    ? swt(o.value, `optSet('${o.key}',this.checked)`) : `<select class="inp" onchange="optSet('${o.key}',this.value)">${[1,2,3].map(n => `<option ${n === o.value ? "selected" : ""}>${n}</option>`).join("")}</select>`}</div>`).join("");
+  const put = (id, g) => { const x = (l || []).filter(o => o.group === g); $(id).innerHTML = x.map(optRow).join(""); return x.length; };
+  put("#optWin", "win"); put("#optWork", "work"); $("#optChG").classList.toggle("hide", !put("#optCh", "ch"));
+  $("#optFull").checked = UI.isFull();
 }
+window.addEventListener("aio-full", () => { $("#optFull").checked = UI.isFull(); });
 async function optLoad(){ try{ optDraw((await getJSON("/api/office_opts")).opts); }catch(e){} }
-async function optSet(key, value){ const r = await post("/api/office_opts", {key, value}); if (r.msg) toastAI(r.msg); if (r.opts) optDraw(r.opts); }
+async function optSet(key, value){ const r = await post("/api/office_opts", {key, value}); if (r.msg) toastAI(r.msg); if (r.opts) optDraw(r.opts); if (key === "UI_LITE") UI.poll(); }
+
+/* ---------- Telegram офиса: сюда приходят уведомления всех цехов ---------- */
+async function tgLoad(){
+  let t = {}; try{ t = await post("/api/ws/tg_status", {}); }catch(e){}
+  $("#tgBox").innerHTML = `<div class="orow"><div><b>${t.linked ? "Telegram подключён" : "Telegram не подключён"}</b><span>${t.linked ? "Сюда приходят ролики на проверку и сообщения всех цехов. Что именно присылать, выбирается в настройках цеха." : "Бот пришлёт готовые ролики на проверку: одобрить или вернуть на доработку можно прямо в чате."}</span></div>
+    <button class="btn" onclick="tgGo()">${t.linked ? "Подключить другой" : "Подключить"}</button></div>`;
+}
+async function tgGo(){ const r = await post("/api/ws/tg_link", {}); toastAI(r.url ? "Открыл Telegram: нажми там «Start» / «Запустить»" : r.msg); [6, 15, 30, 60].forEach(s => setTimeout(() => PANE === "phone" && tgLoad(), s * 1000)); }
 
 /* ---------- Телефон ---------- */
 let REM = null, remTimer = 0, remPair = null;
@@ -569,7 +440,7 @@ async function remLoad(){
   try{ REM = await getJSON("/api/remote"); }catch(e){ return; }
   if (remPair && Date.now() > remPair.end) remPair = null;
   remDraw();
-  if (!$("#v-settings").classList.contains("hide") && REM.on) remTimer = setTimeout(remLoad, REM.live && !remPair && !["scan", "send"].includes((REM.tg || {}).step) ? 15000 : 4000);
+  if (PANE === "phone" && REM.on) remTimer = setTimeout(remLoad, REM.live && !remPair && !["scan", "send"].includes((REM.tg || {}).step) ? 15000 : 4000);
 }
 function remDraw(){
   const r = REM, box = $("#remBox"), dev = r.devices || [], tg = r.tg || {step: ""};
@@ -607,64 +478,28 @@ async function remNew(lan){
 }
 async function remDel(id){ if (!confirm("Отключить этот телефон? Чтобы вернуть, понадобится новый код.")) return; const r = await post("/api/remote/revoke", {id}); toastAI(r.msg || "Готово"); remLoad(); }
 
-/* ---------- Обновления ---------- */
-async function loadUpdates(){
-  const box = $("#updbox");
-  try{
-    const d = await getJSON("/api/changelog");
-    const list = Array.isArray(d) ? d : (d.all || d.items || []);
-    const arr = Array.isArray(list) ? list.slice().reverse() : [];   // /api/changelog: новые сверху
-    if (!arr.length){ box.className = "empty"; box.textContent = "История обновлений недоступна."; return; }
-    box.className = "";
-    box.innerHTML = arr.slice(-6).reverse().map(e =>
-      `<div class="card" style="margin-bottom:12px"><div class="cname">${esc(e.title || ("Версия " + (e.version||e.id||"")))} <span class="sub" style="font-size:12px">${esc(e.date||"")}</span></div>
-       <div class="cdesc">${(Array.isArray(e.items) ? e.items.map(x => "• " + esc(x.x||x)).join("<br>") : esc(e.notes||""))}</div></div>`).join("");
-  }catch(e){ box.className = "empty"; box.textContent = "Не удалось загрузить историю обновлений."; }
-}
-async function loadVer(){
-  try{
-    const d = await getJSON("/api/dist");
-    const vo = (d.version && typeof d.version === "object") ? d.version : {};   // /api/dist: version = {version, display, date…}
-    const cand = [vo.display, vo.version, d.display, d.version, d.current, d.latest, d.now, (d.info && d.info.version)];
-    let v = cand.find(x => typeof x === "number" || (typeof x === "string" && /\d/.test(x)));
-    if (v != null) $("#ver").textContent = (/^\d/.test(String(v)) ? "v" + v : String(v));
-  }catch(e){}
-}
-
 /* ---------- Опрос состояния ---------- */
-let TIMER = null;
 async function tick(){
   try{
     const s = await getJSON("/api/state");
-    if (s.time) $("#clock").textContent = s.time.slice(0,5);
     const ws = s.ws || [];
     if (!DRAGGING) renderShops(ws, s.agents || []);
-    // статистика внизу сайдбара
-    let wait=0, work=0, queue=0, done=0;
-    ws.forEach(w => { wait += (w.review||0); work += (w.working||[]).length; queue += (w.queued||0); done += (w.done||0); });
-    $("#u-wait").textContent = wait; $("#u-work").textContent = work;
-    $("#u-queue").textContent = queue; $("#u-done").textContent = done;
-    $("#u-ch").textContent = (s.agents||[]).filter(a => a.running).length;
   }catch(e){ /* сервер мог перезапускаться — молча ждём следующий тик */ }
 }
 
 // ===== подключение ИИ =====
-let AIS = null, aiTimer = null, AIKEY = null;
+let AIS = null, aiTimer = null, AIKEY = null, AIAPI = false;
 const aiPost = (op, body) => fetch('/api/ai/' + op, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body || {})}).then(r => r.json()).catch(() => ({msg: 'Офис не ответил'}));
-async function aiLoad(){ try { AIS = await (await fetch('/api/ai', {cache:'no-store'})).json(); } catch {} document.querySelectorAll('.aiBadge').forEach(b => b.style.display = AIS && !AIS.ready ? 'inline-block' : 'none'); const nb = document.getElementById('aiBanner'); if (nb) nb.style.display = AIS && !AIS.ready ? 'flex' : 'none'; return AIS; }
+async function aiLoad(){ try { AIS = await (await fetch('/api/ai', {cache:'no-store'})).json(); } catch {} if (AIS) UI.nums({ai: !!AIS.ready}); const nb = document.getElementById('aiBanner'); if (nb) nb.style.display = AIS && !AIS.ready ? 'flex' : 'none'; return AIS; }
 function modelBlock(e){
   const cur = e.model || '';
   const known = e.models.some(m => m.id === cur);
   const opts = e.models.map(m => `<option value="${H(m.id)}" ${m.id === cur ? 'selected' : ''}>${H(m.name)} · расход ${H(m.cost)}${m.rec ? ' ★' : ''}</option>`).join('')
     + `<option value="__custom" ${(!known && cur) ? 'selected' : ''}>✏ своя модель…</option>`;
   const pick = e.models.find(m => m.id === cur) || e.models.find(m => m.rec) || e.models[0];
-  return `<div style="margin-top:8px;font-size:13px">
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-      <span style="color:var(--muted)">Модель</span>
-      <select class="inp" style="max-width:280px" id="mdl_${e.id}" onchange="aiModelPick('${e.id}')">${opts}</select></div>
-    <input class="inp" id="mdlc_${e.id}" style="display:${(!known && cur) ? '' : 'none'};margin-top:6px;max-width:280px" value="${H(!known ? cur : '')}" placeholder="точное имя модели из CLI, напр. gpt-6.3-astra">
-    <div id="mdlf_${e.id}" style="color:var(--muted);font-size:12px;margin-top:4px">${H(pick ? pick.for : 'впиши имя модели')}</div>
-    <button class="ib" style="margin-top:6px" onclick="aiModelSave('${e.id}')">💾 Сохранить модель</button></div>`;
+  return `<label class="aml">Модель</label><select class="inp" id="mdl_${e.id}" onchange="aiModelPick('${e.id}')">${opts}</select>
+    <input class="inp" id="mdlc_${e.id}" style="display:${(!known && cur) ? '' : 'none'};margin-top:6px" value="${H(!known ? cur : '')}" placeholder="точное имя модели, например gpt-6.3-astra" onchange="aiModelSave('${e.id}')">
+    <div id="mdlf_${e.id}" class="aia" style="margin-top:4px">${H(pick ? pick.for : 'впиши имя модели')}</div>`;
 }
 function aiModelPick(id){
   const sel = document.getElementById('mdl_' + id), inp = document.getElementById('mdlc_' + id);
@@ -674,70 +509,67 @@ function aiModelPick(id){
 async function aiModelSave(id, val){
   if (val === undefined){ const sel = document.getElementById('mdl_' + id); val = sel.value === '__custom' ? (document.getElementById('mdlc_' + id).value || '').trim() : sel.value; }
   const r = await aiPost('model', {id, model: val}); toastAI(r.msg); await aiLoad(); aiRender(); }
+const aiName = id => { const e = (AIS.engines || []).find(x => x.id === id); return e ? e.name.replace(" (Codex CLI)", "") : id; };
+/* состояние одного ИИ: точка, слова и одно действие, которое нужно сейчас */
+function aiState(e){
+  const m = e.msg || "", lim = ((AIS.team || {}).limit || {})[e.id];
+  if (e.busy || /⏳/.test(m)) return {c: "warn", t: m.replace(/^⏳\s*/, "") || "подожди…", wait: 1};
+  if (e.installed && lim) return {c: "warn", t: `лимит подписки, вернётся к работе в ${lim}`};
+  if (/⚠|ошибк|таймаут|не ответил|не удал|не поставил|не вышло/i.test(m)) return {c: "bad", t: m.replace(/^⚠️\s*/, "")};
+  if (e.installed && e.logged) return {c: "ok", t: /✅ работает/.test(m) ? "проверен, работает" : "подключён"};
+  if (e.installed) return {c: "warn", t: "установлен, осталось войти"};
+  return {c: "off", t: "не установлен"};
+}
+const aiMenu = {};
+function aiCard(e, rec){
+  const s = aiState(e), T = AIS.team || {}, roles = (T.roles || []).filter(r => r.engine === e.id && (T.team || []).includes(e.id)).map(r => r.name.toLowerCase()), n = (T.week || {})[e.id];
+  const next = !e.installed ? `<button class="btn primary" ${e.busy ? "disabled" : ""} onclick="aiAct('install','${e.id}')">Установить</button>`
+    : !e.logged ? (e.supports_key ? `<button class="btn primary" onclick="aiKeyForm('${e.id}')">Войти по ключу</button><button class="btn" onclick="aiAct('login','${e.id}')">Войти через аккаунт</button>` : `<button class="btn primary" onclick="aiAct('login','${e.id}')">Войти</button>`)
+    : e.update ? `<button class="btn primary" ${e.busy ? "disabled" : ""} onclick="aiAct('install','${e.id}')" title="Новые модели работают только в свежей версии">Обновить до ${H(e.latest)}</button>` : "";
+  return `<div class="card aic ${rec ? "rec" : ""}"><div class="aih"><span class="em">${e.emoji}</span><div><b>${H(aiName(e.id))}</b>${rec ? `<em>${rec}</em>` : e.current && (T.team || []).length > 1 ? "<em>основной</em>" : ""}<div class="ais"><i class="d-${s.c}"></i>${H(s.t)}</div></div></div>
+    <div class="aia">${H(e.about)}</div>
+    ${roles.length && (T.team || []).length > 1 ? `<div class="air"><span>Делает</span><b>${H(roles.join(", "))}</b></div>` : `<div class="air"><span>Силён</span><b>${H((T.best || {})[e.id] || "")}</b></div>`}
+    ${n ? `<div class="air"><span>За неделю</span><b>этапов: ${n}</b></div>` : ""}
+    ${!e.logged && e.installed && !e.supports_key ? `<div class="aia">${H(e.login_hint)}</div>` : ""}
+    ${AIKEY === e.id ? `<div class="aik"><div>${H(e.key_hint || "Вставь ключ.")} <a href="${H(e.key_url)}" target="_blank">Получить ключ</a></div>
+      <input id="aikeyinp_${e.id}" class="inp" type="password" placeholder="вставь ключ сюда" onkeydown="if(event.key==='Enter')aiSaveKey('${e.id}')"><div class="crow"><button class="btn primary" onclick="aiSaveKey('${e.id}')">Сохранить и проверить</button><button class="btn" onclick="AIKEY=null;aiRender()">Отмена</button></div><small>Ключ остаётся на этом ПК.</small></div>` : ""}
+    <div class="crow aib">${next}${e.installed ? `<button class="btn" ${s.wait ? "disabled" : ""} onclick="aiAct('test','${e.id}')">Проверить</button><button class="btn ghost" aria-expanded="${!!aiMenu[e.id]}" onclick="aiMenu['${e.id}']=!aiMenu['${e.id}'];aiRender()">${aiMenu[e.id] ? "Свернуть" : "Модель и вход"}</button>` : ""}</div>
+    ${e.installed && aiMenu[e.id] ? `<div class="aim">${e.models && e.models.length ? modelBlock(e) : ""}<div class="crow">${!e.current ? `<button class="btn" onclick="aiAct('use','${e.id}')">Сделать основным</button>` : ""}${e.supports_key && e.logged ? `<button class="btn" onclick="aiKeyForm('${e.id}')">Сменить ключ</button>` : ""}${e.logged ? `<button class="btn" onclick="aiAct('logout','${e.id}')">Выйти</button>` : ""}<button class="btn danger" ${e.busy ? "disabled" : ""} onclick="aiUninstall('${e.id}','${H(e.name)}',${e.current})">Удалить с ПК</button></div><small>${H(e.vendor)}${e.version ? " · версия " + H(e.version) : ""}</small></div>` : ""}</div>`;
+}
+/* первый экран зависит от того, сколько ИИ подключено: ни одного → с чего начать; один → зачем второй; несколько → кто что делает */
+function aiTop(){
+  const T = AIS.team || {}, team = T.team || [], E = id => (AIS.engines || []).find(x => x.id === id), ready = team.filter(id => (E(id) || {}).logged);
+  if (!ready.length) return `<div class="grp ait"><h3>С чего начать</h3><p class="sub">ИИ — это голова офиса: он придумывает, пишет и монтирует. Нужен хотя бы один. Выбери, что подходит тебе, дальше две кнопки: «Установить» и «Войти».</p>
+    <div class="ai3">${[["claude", "Лучшее качество", "Нужна подписка Claude Pro или Max"], ["codex", "Уже есть ChatGPT Plus", "Подписка ChatGPT включает его, ключ не нужен"], ["gemini", "Бесплатно", "Ключ Google с дневным лимитом: хватит попробовать"]].map(([id, h, t]) => { const e = E(id); return e ? aiCard(Object.assign({}, e, {about: t}), h) : ""; }).join("")}</div></div>`;
+  if (team.length < 2) { const x = (T.next || [])[0]; return x ? `<div class="grp"><h3>Зачем подключать второй ИИ</h3><div class="card aiw"><div><b>Работа не встанет из-за лимита</b><span>Один упёрся в лимит подписки, его этап сразу продолжает другой.</span></div><div><b>Нагрузка делится</b><span>Один пишет и монтирует, другой берёт графику, озвучку и описания.</span></div><div><b>Честная проверка</b><span>Качество оценивает не тот ИИ, который делал ролик.</span></div></div>
+    <div class="ai3 one">${(T.next || []).map((n, i) => E(n.id) ? aiCard(Object.assign({}, E(n.id), {about: n.why}), i ? "" : "Советуем вторым") : "").join("")}</div></div>` : ""; }
+  const col = ["var(--accent)", "var(--ok)", "var(--warn)", "var(--muted)"], auto = T.mode !== "main";
+  return `<div class="grp"><h3>Кто что делает</h3><div class="card opts">
+    <div class="orow"><div><b>Делить работу между всеми</b><span>офис раздаёт роли по сильным сторонам и следит, чтобы никто не был перегружен. Выключишь — всё делает основной, остальные ждут на случай лимита</span></div>${swt(auto, "aiTeam('mode',this.checked?'auto':'main')")}</div>
+    ${auto ? `<div class="orow" style="display:block"><div class="aibar">${team.map((id, i) => `<i style="flex:${(T.share || {})[id] || 1};background:${col[i % 4]}" title="${H(aiName(id))}: ${(T.share || {})[id]}% работы"></i>`).join("")}</div><div class="ailg">${team.map((id, i) => `<span><i style="background:${col[i % 4]}"></i>${H(aiName(id))} <b>${(T.share || {})[id]}%</b></span>`).join("")}</div></div>
+    ${(T.roles || []).map(r => `<div class="orow"><div><b>${r.emoji} ${H(r.name)}</b><span>${H(r.about)}</span></div><select class="inp" style="width:auto;max-width:230px" onchange="aiTeam('${r.id}',this.value)"><option value="">Сам: ${H(aiName(r.engine))}</option>${team.map(id => `<option value="${id}" ${r.mine === id ? "selected" : ""}>${H(aiName(id))}</option>`).join("")}</select></div>`).join("")}` : ""}</div>
+    <p class="sub" style="margin-top:10px">Для отдельного цеха или ролика можно выбрать свой ИИ: в настройках цеха и в карточке ролика.</p></div>`;
+}
+async function aiTeam(role, engine){ const r = await aiPost("team", {role, engine}); toastAI(r.msg); if (document.activeElement) document.activeElement.blur(); await aiLoad(); aiRender(); }
 function aiRender(){
-  const d = AIS; if (!d) return;
-  const engColor = e => {
-    const m = e.msg || '';
-    if (/⚠|ошибк|таймаут|не ответил|не удал|не поставил|не вышло/i.test(m)) return ['#e74c3c', '🔴 не работает'];   // красный — проблема
-    if (e.busy || /⏳|проверя|ставлю|удаля|сохран/i.test(m)) return ['#fdcb6e', '🟡 идёт проверка…'];               // жёлтый — в процессе
-    if (e.installed && e.logged) return ['#2ecc71', '🟢 подключён · вход выполнен'];                                  // зелёный — работает
-    if (e.installed) return ['#6b6680', '⚪ установлен · нужен вход'];                                                 // серый — нужен вход
-    return ['#6b6680', '⚪ не установлен'];                                                                            // серый — нет
-  };
-  const card = e => {
-    const [col, st] = engColor(e);
-    return `<div style="background:${e.current ? 'var(--panel2)' : 'var(--panel)'};border:2px solid ${col};border-radius:14px;padding:12px 14px;margin:8px 0;box-shadow:${e.current ? '0 0 0 1px ' + col + '55' : 'none'}">
-      <div style="display:flex;align-items:center;gap:8px"><b style="font-size:15px">${e.emoji} ${H(e.name)}</b><span style="color:var(--muted);font-size:12px">${H(e.vendor)}${e.version ? ' · версия ' + H(e.version) : ''}</span>
-        ${e.current ? '<span style="margin-left:auto;background:var(--accent);color:var(--on-accent);border-radius:8px;padding:2px 8px;font-size:12px;font-weight:700">основной</span>' : ''}</div>
-      <div style="color:var(--muted);font-size:13px;margin:4px 0">${H(e.about)}</div>
-      <div style="font-size:13px"><span style="color:${col};font-weight:600">${st}</span>${e.msg && !/вход выполнен/.test(st) ? ' · ' + H(e.msg) : ''}</div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
-        ${!e.installed ? `<button class="ib" ${e.busy ? 'disabled' : ''} onclick="aiAct('install','${e.id}')">⬇ Установить</button>` : ''}
-        ${e.installed && e.supports_key && !e.logged ? `<button class="ib main" onclick="aiKeyForm('${e.id}')">🔑 Войти по ключу</button>` : ''}
-        ${e.installed && e.supports_key && e.logged ? `<button class="ib" onclick="aiKeyForm('${e.id}')" title="Ввести другой ключ">🔑 Сменить ключ</button>` : ''}
-        ${e.installed && !e.logged && !e.supports_key ? `<button class="ib" onclick="aiAct('login','${e.id}')">🔑 Войти</button>` : ''}
-        ${e.installed && !e.current ? `<button class="ib main" onclick="aiAct('use','${e.id}')">Сделать основным</button>` : ''}
-        ${e.installed && e.update ? `<button class="ib main" ${e.busy ? 'disabled' : ''} onclick="aiAct('install','${e.id}')" title="Новые модели работают только в свежей версии">⬆ Обновить до ${H(e.latest)}</button>` : ''}
-        ${e.installed ? `<button class="ib" onclick="aiAct('test','${e.id}')">✔ Проверить</button>` : ''}
-        ${e.installed && e.logged ? `<button class="ib" onclick="aiAct('logout','${e.id}')">Отключить</button>` : ''}
-        ${e.installed ? `<button class="ib" style="background:transparent;border:1px solid var(--bad);color:var(--bad)" ${e.busy ? 'disabled' : ''} onclick="aiUninstall('${e.id}','${H(e.name)}',${e.current})" title="Удалить этот ИИ с ПК">🗑 Удалить</button>` : ''}
-      </div>
-      ${e.installed && e.models && e.models.length ? modelBlock(e) : ''}
-      ${AIKEY === e.id ? `<div style="margin-top:8px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px">
-        <div style="font-size:13px;margin-bottom:6px">${H(e.key_hint || 'Вставь API-ключ.')} <a href="${H(e.key_url)}" target="_blank" style="color:var(--accent2);font-weight:700">Получить ключ ↗</a></div>
-        <input id="aikeyinp_${e.id}" class="inp" type="password" placeholder="вставь ключ сюда" style="width:100%;box-sizing:border-box">
-        <div style="display:flex;gap:6px;margin-top:8px"><button class="ib main" onclick="aiSaveKey('${e.id}')">💾 Сохранить и проверить</button><button class="ib" onclick="AIKEY=null;aiRender()">Отмена</button></div>
-        <div style="color:var(--muted);font-size:12px;margin-top:6px">Ключ сохраняется только на твоём ПК. Офис его никуда не передаёт.</div>
-      </div>` : ''}</div>`; };
-  const a = d.api || {};
-  const opts = (d.providers || []).map(p => `<option value="${p.id}" ${p.id === a.provider ? 'selected' : ''}>${H(p.name)}</option>`).join('');
-  document.getElementById('aiBody').innerHTML = `
-    <p>Выбери, <b>какой ИИ будет работать в офисе</b>. Подойдёт любой — офис сам подстроится. Логины и пароли вводишь только ты, в окне входа самого ИИ: офис их не видит.</p>
-    ${d.ready ? '' : '<div class="hrow" style="border:1px solid var(--warn)">⚠️ ИИ пока не подключён — сотрудники офиса не смогут работать. Начни с любого варианта ниже.</div>'}
-    ${d.node ? '' : '<div class="hrow">⚠️ Не найден Node.js — без него ИИ-агенты не ставятся. Переустанови офис свежим установщиком.</div>'}
-    <h3 style="margin:18px 0 4px">ИИ-агенты <span style="color:var(--muted);font-weight:400;font-size:13px">— делают всё: цеха, монтаж, публикации, задачи</span></h3>
-    ${(d.engines || []).map(card).join('')}
-    <div style="background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin:8px 0">
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>⭐ Качество работы ИИ</b>
-        <select class="inp" style="max-width:260px" onchange="aiPost('effort',{effort:this.value}).then(r=>{toastAI(r.msg);aiLoad().then(aiRender)})">${[['low','⚡ Экономно — меньше расход лимита'],['high','⭐ Высокое — рекомендую'],['max','💎 Максимум — думает дольше всего']].map(o => `<option value="${o[0]}" ${o[0] === (d.effort || 'high') ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></div>
-      <div style="color:var(--muted);font-size:13px;margin-top:4px">Насколько глубоко ИИ продумывает сценарии и монтаж. ChatGPT без этой настройки работал на самом низком уровне. Для отдельного цеха или ролика можно выбрать своё.</div></div>
-    <p style="color:var(--muted);font-size:13px">Порядок: «Установить» → вход («Войти по ключу» — вставь ключ по ссылке, или «Войти» через аккаунт) → «Проверить» → «Сделать основным». Ненужный ИИ можно удалить с ПК кнопкой 🗑.</p>
-    <h3 style="margin:16px 0 4px">API-ключ <span style="color:var(--muted);font-weight:400;font-size:13px">— для текстов: подписи, идеи, сценарии (дешевле)</span></h3>
-    <div style="background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px">
-      <div style="display:grid;grid-template-columns:110px 1fr;gap:8px;align-items:center">
-        <span>Провайдер</span><select id="apiProv" class="inp" onchange="aiProvChange()">${opts}<option value="" ${a.provider ? '' : 'selected'}>— не использовать —</option></select>
+  const d = AIS; if (!d) return; const b = document.getElementById("aiBody"), T = d.team || {}, a = d.api || {};
+  const inTop = !(T.team || []).filter(id => ((d.engines || []).find(x => x.id === id) || {}).logged).length ? ["claude", "codex", "gemini"] : (T.team || []).length < 2 ? (T.next || []).map(x => x.id) : [];
+  const rest = (d.engines || []).filter(e => !inTop.includes(e.id)), on = rest.filter(e => e.installed), off = rest.filter(e => !e.installed);
+  const opts = (d.providers || []).map(p => `<option value="${p.id}" ${p.id === a.provider ? "selected" : ""}>${H(p.name)}</option>`).join("");
+  b.innerHTML = `${d.node ? "" : '<div class="alert"><div class="grow"><b>Не найден Node.js</b><div class="sub" style="margin:0">Без него ИИ не ставится. Переустанови офис свежим установщиком: цеха и настройки останутся.</div></div></div>'}
+    ${on.length ? `<div class="grp"><h3>${on.length > 1 ? "Подключённые ИИ" : "Твой ИИ"}</h3><div class="ai3 one">${on.map(e => aiCard(e)).join("")}</div></div>` : ""}
+    ${aiTop()}
+    <div class="grp"><h3>Качество</h3><div class="card opts"><div class="orow"><div><b>Насколько глубоко ИИ думает</b><span>выше — лучше сценарии и монтаж, но быстрее тратится лимит. Для цеха или ролика можно выбрать своё</span></div>
+      <select class="inp" style="width:auto;max-width:230px" onchange="aiPost('effort',{effort:this.value}).then(r=>{toastAI(r.msg);aiLoad().then(aiRender)})">${[["low", "Экономно"], ["high", "Высокое — советуем"], ["max", "Максимум"]].map(o => `<option value="${o[0]}" ${o[0] === (d.effort || "high") ? "selected" : ""}>${o[1]}</option>`).join("")}</select></div></div></div>
+    ${off.length ? `<div class="grp"><h3>Можно подключить ещё</h3><div class="ai3 one">${off.map(e => aiCard(e)).join("")}</div></div>` : ""}
+    <details class="grp aiapi" ${a.has_key || AIAPI ? "open" : ""} ontoggle="AIAPI=this.open"><summary>API-ключ для текстов <span>необязательно: описания и идеи пойдут через него и не потратят лимит подписки</span></summary>
+      <div class="card"><div class="aig"><span>Сервис</span><select id="apiProv" class="inp" onchange="aiProvChange()">${opts}<option value="" ${a.provider ? "" : "selected"}>— не использовать —</option></select>
         <span>Модель</span><div><select id="apiModelSel" class="inp" onchange="aiModelSel()"></select><input id="apiModel" class="inp" style="display:none;margin-top:6px" placeholder="своя модель, например gpt-4.1-mini"></div>
-        <span>Адрес</span><input id="apiBase" class="inp" value="${H(a.base || '')}" placeholder="https://…/v1">
-        <span>Ключ</span><input id="apiKey" class="inp" type="password" placeholder="${a.has_key ? 'сохранён (зашифрован) — впиши новый, чтобы заменить' : 'вставь ключ'}">
-      </div>
-      <div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap">
-        <button class="ib main" onclick="aiSaveApi()">💾 Сохранить и проверить</button>
-        <label style="font-size:13px"><input type="checkbox" id="apiText" ${d.text_mode === 'api' ? 'checked' : ''} onchange="aiPost('text',{mode:this.checked?'api':'agent'})"> тексты писать через API-ключ</label>
-        <span style="font-size:13px">${a.ready ? '<span style="color:var(--ok)">готов</span>' : ''} ${H(a.msg || '')}</span>
-      </div>
-      <div id="apiHint" style="color:var(--muted);font-size:12.5px;margin-top:8px"></div>
-      <div style="color:var(--muted);font-size:12.5px;margin-top:6px">Ключ хранится зашифрованным (Windows) и работает только на этом ПК. Экономия токенов: тексты (подписи, идеи, названия) пойдут через этот ключ, а Claude останется на монтаж.</div>
-    </div>`;
+        <span>Адрес</span><input id="apiBase" class="inp" value="${H(a.base || "")}" placeholder="https://…/v1">
+        <span>Ключ</span><input id="apiKey" class="inp" type="password" placeholder="${a.has_key ? "сохранён — впиши новый, чтобы заменить" : "вставь ключ"}"></div>
+      <div id="apiHint" class="aia" style="margin-top:8px"></div>
+      <div class="crow" style="align-items:center;margin-top:10px"><button class="btn primary" onclick="aiSaveApi()">Сохранить и проверить</button><label class="aich"><input type="checkbox" id="apiText" ${d.text_mode === "api" ? "checked" : ""} onchange="aiPost('text',{mode:this.checked?'api':'agent'})"> писать тексты через этот ключ</label><span class="ais">${a.ready ? '<i class="d-ok"></i>' : ""}${H((a.msg || (a.ready ? "готов" : "")).replace(/^(✅|⏳|⚠️)\s*/, ""))}</span></div></div></details>
+    <p class="sub">Логин и пароль вводишь только ты, в окне самого сервиса: офис их не видит. Ключи хранятся на этом ПК в зашифрованном виде.</p>`;
   setTimeout(aiProvChange, 0);
 }
 function aiProvChange(){ const p = (AIS.providers || []).find(x => x.id === document.getElementById('apiProv').value);
@@ -771,18 +603,11 @@ async function aiUninstall(id, name, isCurrent){
   if (!confirm(msg)) return;
   const r = await aiPost('uninstall', {id}); toastAI(r.msg); await aiLoad(); aiRender();
 }
-function toastAI(m){ const f = document.getElementById('aiMsg'); if (f) { f.textContent = m || ''; f.style.display = m ? 'block' : 'none'; } const p = document.querySelector('#infoFoot .aimsg'); if (p) p.textContent = m || ''; }
+function toastAI(m){ const f = document.getElementById('toast'); f.textContent = m || ''; f.style.display = m ? 'block' : 'none'; clearTimeout(f._h); f._h = setTimeout(() => f.style.display = 'none', 6000); const p = document.querySelector('#infoFoot .aimsg'); if (p) p.textContent = m || ''; }
 
 // ===== помощь, что нового, связь с автором =====
 let INFO = null;
-const TT = { new: ['🆕', 'Новое'], fix: ['🔧', 'Исправлено'], improve: ['✨', 'Улучшено'] };
 const H = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-function clHtml(list){
-  if (!list.length) return '<p>Пока нет записей.</p>';
-  return list.map(e => `<div style="background:var(--panel2);border-radius:12px;padding:12px 14px;margin:10px 0">
-    <div style="font-weight:800;margin-bottom:6px">${H(e.title || 'Обновление')} <span style="color:var(--muted);font-weight:500;font-size:13px">· ${H(e.date || '')}</span></div>
-    ${(e.items || []).map(i => `<div style="margin:3px 0">${(TT[i.t] || ['•'])[0]} ${H(i.x)}</div>`).join('')}</div>`).join('');
-}
 function contactHtml(c){
   const rows = [];
   if (c.telegram) rows.push(`<button class="ib" onclick="openLink('https://t.me/${H(c.telegram.replace(/^@/, ''))}')">✈️ Написать в Telegram: ${H(c.telegram)}</button>`);
@@ -807,7 +632,7 @@ const HELP = {
   start: ['🚀 Первые шаги', `
 <p><b>ИИ-офис</b> — твоя видео-студия: ИИ-сотрудники сами придумывают, монтируют и публикуют ролики. Ты ставишь задачи и проверяешь результат.</p>
 <ol style="padding-left:20px">
-<li><b>Подключи ИИ</b> — пункт «🧠 Подключение ИИ» слева. Подойдёт любой: Claude, ChatGPT, Gemini (бесплатно), Qwen (бесплатно) или API-ключ. Без ИИ сотрудники не смогут думать.</li>
+<li><b>Подключи ИИ</b> — «Настройки» → «Подключение ИИ». Подойдёт любой: Claude, ChatGPT, Gemini (бесплатно), Qwen (бесплатно) или API-ключ. Без ИИ сотрудники не смогут думать.</li>
 <li><b>Создай цех</b> — кнопка «➕ Новый цех» на главной. Опиши словами, что за ролики нужны (мультики, нарезки, перезалив, «мои видео»…) — ИИ-архитектор соберёт этапы и сотрудников.</li>
 <li><b>Подключи площадки</b> — в настройках цеха «Публикация»: войди в TikTok / YouTube (логин и пароль вводишь только ты, в открывшемся окне).</li>
 <li><b>Запусти</b> — «Новый ролик» в цехе. Карточка ролика сама пойдёт по этапам; на этапах с проверкой офис ждёт твоего «Одобрить».</li>
@@ -815,14 +640,12 @@ const HELP = {
 </ol>`],
   buttons: ['🧭 Кнопки', `
 <p>Слева всегда одно и то же меню — на главной, в цехах и в каналах:</p>
-<div class="hrow">🏭 <b>Цеха</b> — все цеха и каналы карточками: открыть, пауза/запуск, настройки. Порядок меняется перетаскиванием</div>
-<div class="hrow">📦 <b>Склад</b> — инструменты сотрудников: монтаж, голос, субтитры, рисование…</div>
-<div class="hrow">🎓 <b>Обучение ИИ</b> — дай ролик, качество которого нравится: агент разберёт его, снимет похожий и запомнит приёмы для цехов</div>
-<div class="hrow">🧠 <b>Подключение ИИ</b> — Claude, ChatGPT, Gemini, Qwen или свой API-ключ</div>
-<div class="hrow">⚙️ <b>Настройки</b> — тема, Джарвис, промпты, «что выполняется», пульт каналов, помощь</div>
-<div class="hrow">🔄 <b>Обновления</b> (внизу слева) — версия офиса, проверка обновлений, перезапуск</div>
-<div class="hrow">🎨 <b>Тема</b> — цвета офиса; 🔌 <b>Выключить</b> — полностью остановить офис</div>
-<p style="color:var(--muted)">Закрыть окно крестиком — офис продолжает работать в фоне (значок у часов Windows). Выключить — 🔌: значок останется, через него или с телефона офис можно включить снова.</p>`],
+<div class="hrow"><b>Цеха</b> — все цеха и каналы карточками: открыть, пауза/запуск, настройки. Порядок меняется перетаскиванием</div>
+<div class="hrow"><b>Обучение ИИ</b> — дай ролик, качество которого нравится: агент разберёт его, снимет похожий и запомнит приёмы для цехов</div>
+<div class="hrow"><b>Настройки</b> — всё про сам офис, по вкладкам: общие, подключение ИИ, склад, телефон и Telegram, обновления, помощь. Настройки цеха — внутри цеха</div>
+<div class="hrow"><b>Нагрузка ПК</b> — сколько памяти, процессора, видеокарты и интернета можно брать офису</div>
+<div class="hrow"><b>Выключить</b> — полностью остановить офис. <b>F11</b> — полный экран</div>
+<p style="color:var(--muted)">Закрыть окно крестиком — офис продолжает работать в фоне (значок у часов Windows). После «Выключить» значок останется, через него или с телефона офис можно включить снова.</p>`],
   ws: ['🏭 Цеха и ролики', `
 <p><b>Цех</b> — конвейер из этапов (идея → сценарий → озвучка → монтаж → проверка → публикация). На каждом этапе свой ИИ-сотрудник.</p>
 <div class="hrow">• <b>Новый ролик</b> — дай тему или загрузи своё видео и скажи, что с ним сделать</div>
@@ -836,14 +659,12 @@ const HELP = {
 <div class="hrow">«Поставь ролик в цех про машины: гонка на льду» · «пауза цеху мультиков» · «включи канал» · «открой настройки» · «запиши задачу …»</div>
 <div class="hrow">Включи <b>«Отзываться на имя»</b> — и руки не нужны: просто скажи «Джарвис, …».</div>
 <p style="color:var(--muted)">Голос распознаётся на твоём ПК, запись никуда не отправляется. При первой фразе один раз скачается модель распознавания (~500 МБ). Ничего не удаляет и не публикует сам.</p>`],
-  news: ['🆕 Что нового', ''],
   help: ['💬 Связь', ''],
 };
 async function loadInfo(){ try { INFO = await (await fetch('/api/changelog', {cache:'no-store'})).json(); } catch { INFO = INFO || {all: [], new: [], contacts: {}}; } return INFO; }
 function infoTab(k){
   document.querySelectorAll('#infoTabs .it').forEach(b => b.classList.toggle('on', b.dataset.k === k));
   let html = HELP[k][1];
-  if (k === 'news') html = clHtml(INFO.all || []);
   if (k === 'help') html = `<p>Что-то не работает, вопрос по настройке или активации — напиши автору программы:</p>${contactHtml(INFO.contacts || {})}
     <p style="color:var(--muted);margin-top:14px">Опиши, что делал и что пошло не так, приложи скриншот. Твой код компьютера для активации: <b>${H(INFO.code || '')}</b></p>`;
   document.getElementById('infoBody').innerHTML = html;
@@ -859,7 +680,7 @@ function showInfo(title, tabs, first, foot){
 let infoOnClose = null;
 function closeInfo(){ document.getElementById('infoBox').classList.remove('open'); if (infoOnClose) { const f = infoOnClose; infoOnClose = null; f(); } }
 const footContact = () => `<button class="ib" onclick="infoTab('help')">💬 Связь с автором</button><span style="flex:1"></span><button class="ib main" onclick="closeInfo()">Понятно</button>`;
-async function openHelp(first){ await loadInfo(); try { const l = await (await fetch('/api/license')).json(); INFO.code = l.code; } catch {} showInfo('Помощь — ИИ-офис', ['about', 'start', 'buttons', 'ws', 'jarvis', 'news', 'help'], first || 'about', footContact()); }
+async function openHelp(first){ await loadInfo(); try { const l = await (await fetch('/api/license')).json(); INFO.code = l.code; } catch {} showInfo('Помощь — ИИ-офис', ['about', 'start', 'buttons', 'ws', 'jarvis', 'help'], first || 'about', footContact()); }
 function openLink(u){ fetch('/api/open_url', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({url: u})}); }
 
 // ===== промпты для видео =====
@@ -894,7 +715,7 @@ async function aiOpen(){
   await aiLoad(); aiRender();
   clearInterval(aiPoll);
   aiPoll = setInterval(async () => {
-    if ($("#v-ai").classList.contains("hide")) { clearInterval(aiPoll); return; }
+    if (PANE !== "ai") { clearInterval(aiPoll); return; }
     const a = document.activeElement;
     const typing = a && (a.classList.contains("inp") || a.tagName === "SELECT" || a.tagName === "INPUT");
     await aiLoad(); if (!typing) aiRender();
@@ -908,45 +729,18 @@ function msgBox(title, html, foot){
   $("#infoFoot").firstElementChild && ($("#infoFoot").firstElementChild.style.display = "inline");
   $("#infoBox").classList.add("open");
 }
-async function newsBadge(){
-  try {
-    const N = await getJSON("/api/news");
-    const n = (N.items || []).filter(x => !x.read).length + (N.whatsnew ? 1 : 0);
-    document.querySelectorAll(".newsBadge").forEach(b => { b.textContent = n; b.style.display = n ? "inline-block" : "none"; });
-    return N;
-  } catch(e){ return {items: []}; }
-}
-async function openNews(){
-  const N = await newsBadge(); await loadInfo();
-  const own = (N.whatsnew ? `<div class="hrow"><b>🆕 Офис обновлён до версии ${H(N.whatsnew.version)}</b><div style="white-space:pre-wrap">${H(N.whatsnew.notes || "")}</div></div>` : "")
-    + (N.items || []).map(x => `<div class="hrow"><div style="color:var(--muted);font-size:12px">${H((x.at || "").replace("T", " "))}</div><div style="white-space:pre-wrap">${H(x.text)}</div></div>`).join("");
-  msgBox("📰 Новости и что нового", (own ? "<h3>📰 Новости</h3>" + own : "") + "<h3>🆕 Что нового в версиях</h3>" + clHtml(INFO.all || []));
-  infoOnClose = async () => { await post("/api/news/read", {}); newsBadge(); };
-}
 function openJarvis(){ if (window.Jarvis) Jarvis.open(); }
 
 /* ---------- Старт ---------- */
 window.__aioReady = true;   // метка для сторожа окна (launcher.pyw)
 buildThemes();
-applyTheme(localStorage.getItem("aio_theme") || "purple");
-loadVer();
 openFromHash();          // после объявления всего кода выше (в т.ч. перенесённого из 3D)
 aiLoad();
-newsBadge(); setInterval(newsBadge, 15 * 60 * 1000);
-// после обновления — «что нового» один раз; в первый запуск — помощь
-setTimeout(async () => {
-  const d = await loadInfo();
-  if (d.new && d.new.length){
-    const last = d.new[d.new.length - 1].id;
-    msgBox("🆕 Что нового в ИИ-офисе", clHtml(d.new.slice().reverse()), footContact());
-    infoOnClose = () => { post("/api/changelog/seen", {id: last}); if (d.first_run) { post("/api/changelog/seen", {help: 1}); openHelp(); } };
-  } else if (d.first_run){
-    post("/api/changelog/seen", {help: 1});
-    openHelp();
-  }
-}, 1500);
+UI.poll();
+// первый запуск — помощь. Новости и «что нового» — только на вкладке «Обновления», сами поверх работы не всплывают
+setTimeout(async () => { if ((await loadInfo()).first_run) { post("/api/changelog/seen", {help: 1}); openHelp(); } }, 1500);
 tick();
-TIMER = setInterval(() => { if (!document.hidden) tick(); }, 5000);      // свёрнутое окно сервер не дёргает
+setInterval(() => { if (!document.hidden && VIEW === "shops" && !window.__aioOff) tick(); }, UI.lite() ? 10000 : 5000);      // свёрнутое окно сервер не дёргает
 document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
 </script>
 <script src="/jarvis.js" defer></script>

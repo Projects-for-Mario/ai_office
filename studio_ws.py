@@ -25,6 +25,7 @@ BASE = Path(__file__).resolve().parent
 WS = BASE / "workshops"
 TOOLS = WS / "_tools"
 import i18n
+import pcload
 import pack_loader as PACK          # зашифрованный пакет ролей и навыков (pk/bundle.bin)
 P5B = (BASE / "tools" / "g1") if (BASE / "tools" / "g1").exists() else (BASE / "tools" / "p5brush")          # p5.brush: рисунок «от руки» → PNG/MP4
 CSK = BASE / "tools" / "contentskills"   # ContentSkills (blotato): видеоредактор для агентов, темы, эффекты, субтитры
@@ -114,26 +115,8 @@ def pid_alive(pid: int) -> bool:
 
 
 def kill_tree(pid: int):
-    if not pid:
-        return
-    if os.name == "nt":
-        try:
-            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=NOWIN, timeout=20)
-        except Exception:
-            try:
-                import ctypes
-                k = ctypes.WinDLL("kernel32", use_last_error=True)
-                h = k.OpenProcess(0x0001, False, int(pid))     # PROCESS_TERMINATE
-                if h:
-                    k.TerminateProcess(h, 1)
-                    k.CloseHandle(h)
-            except Exception:
-                pass
-    else:
-        try:
-            os.kill(pid, 9)
-        except OSError:
-            pass
+    if pid:
+        pcload.kill_tree(pid)
 
 
 # ======================================================================= склад инструментов
@@ -164,6 +147,11 @@ GPU: dict = {}
 
 
 def gpu_info() -> dict:
+    """Какой видеокартой можно пользоваться: в «Нагрузке ПК» её могли запретить."""
+    return {"nvidia": False, "name": "", "vram_gb": 0} if pcload.conf()["gpu"] <= 0 else gpu_real()
+
+
+def gpu_real() -> dict:
     """Какая видеокарта на ПК (NVIDIA — по nvidia-smi). Кэш на час."""
     if GPU.get("at", 0) > time.time() - 3600:
         return GPU
@@ -407,6 +395,18 @@ def ws_for(w: dict, it: dict | None) -> dict:
     if off:
         kw["publish"] = dict(p, **{k: False for k in off})
     return dict(w, **kw) if kw else w
+
+
+def cut_text(t: str, n: int) -> str:
+    """Короче n знаков, но не посреди слова: по концу фразы, если он недалеко, иначе по слову с многоточием"""
+    t = re.sub(r"\s+", " ", str(t or "")).strip()
+    if len(t) <= n:
+        return t
+    c = t[:n]
+    end = max(c.rfind(x) for x in (". ", "! ", "? ", "; "))
+    if end >= n * 0.6:
+        return c[:end + 1].rstrip("; ")
+    return c.rsplit(" ", 1)[0].rstrip(" ,;:—-(") + "…"
 
 
 def fit_size(text: str, f: str) -> str:
@@ -662,6 +662,10 @@ def builtin_tools() -> list[dict]:
                 f"Сначала отрендери 2–3 кадра (--render-frame) и посмотри их, потом весь ролик. Модель героя — hero/hero.blend "
                 f"(append), не моделируй заново.",
          "source": "https://www.blender.org"},
+        {"id": "eleven", "emoji": "⭐", "name": "ElevenLabs — самые естественные голоса", "ok": bool(os.environ.get("ELEVENLABS_API_KEY")),
+         "what": "озвучка голосами ElevenLabs владельца по его ключу", "how": f'"{sp}" "{TOOLS / "tts.py"}" --text-file реплика.txt --voice el_… --out реплика.mp3 (голоса: list); расходует платный лимит владельца, поэтому только готовый текст'},
+        {"id": "openai_tts", "emoji": "🤖", "name": "Голоса OpenAI", "ok": bool(os.environ.get("OPENAI_TTS_KEY")),
+         "what": "озвучка голосами OpenAI по ключу владельца, хорошо говорят по-русски", "how": f'"{sp}" "{TOOLS / "tts.py"}" --text-file реплика.txt --voice oa_… --out реплика.mp3 (голоса: list); расходует платный лимит владельца, поэтому только готовый текст'},
         {"id": "gpu", "emoji": "🎮", "name": "Видеокарта", "ok": True,
          "what": (f"{gpu_info().get('name')} ({gpu_info().get('vram_gb')} ГБ)" if gpu_info().get("nvidia") else "NVIDIA не найдена — рендер на процессоре"),
          "how": ("кодируй видео ffmpeg -c:v h264_nvenc -preset p5 -cq 19 (в разы быстрее), Blender — EEVEE/Cycles OptiX, "
@@ -738,6 +742,7 @@ ROUTE = {
     "skills": ("idea script art voice anim cut pick", "нужна готовая методика"), "agency": ("idea script", "этап работает в роли специалиста"), "contentskills": ("anim cut", "шортс «говорящая голова» или нарезка с темой, эффектами и субтитрами"),
     "p5brush": ("art anim", "акварель, карандаш, «рисуется на глазах», живые фоны"), "hyperframes": ("anim cut", "ролик из текста: титры, инфографика, моушн-дизайн на HTML"), "remotion_skills": ("anim cut", "перед любой работой в Remotion — прочитай правила"),
     "video_effects": ("anim cut", "человек говорит в камеру: графика за спиной, виджеты вокруг головы"), "ffmpeg_skill": ("cut anim", "нарезка, кадрирование 9:16, громкость, экспорт под площадки"), "blender": ("art anim", "своя 3D-сцена, которой нет в film3d.py"),
+    "eleven": ("voice", "персонажу или диктору выбран голос el_…, или владелец просит самое естественное звучание"), "openai_tts": ("voice", "выбран голос oa_…"),
     "gpu": ("anim cut", ""), "publish": ("anim cut", ""),
 }
 
@@ -758,14 +763,18 @@ def tools_all() -> list[dict]:
     return out
 
 
-def tools_text(kind: str = "") -> str:
-    """Что сотруднику дать в руки: только проверенное и подходящее его этапу (kind — смысл этапа), с подсказкой, когда что брать."""
-    out = []
+def tools_text(kind: str = "", w: dict | None = None) -> str:
+    """Что сотруднику дать в руки: только проверенное и подходящее его этапу (kind — смысл этапа), с подсказкой, когда что брать.
+    w — цех: подключённое к нему владельцем идёт первым и с пожеланием, отключённое не показываем вовсе."""
+    import shelf
+    out, off = [shelf.head(w, kind)] if w else [], set((w or {}).get("tools_off") or [])
     for t in tools_all():
+        if t["id"] in off:
+            continue
         ks = ROUTE.get(t["id"], ("", ""))[0]
         if t["work"] and (not kind or not ks or kind in ks.split()):
             out.append(f"- {t['emoji']} {t['name']}: {t['what']}." + (f" КОГДА БРАТЬ: {t['when']}." if t["when"] else "") + f" Как: {t['how']}")
-    return "\n".join(out)
+    return "\n".join(x for x in out if x)
 
 
 def tool_dirs() -> list[Path]:
@@ -1143,7 +1152,7 @@ def ws_create(data: dict) -> dict:
     w = ws_get(wid)
     if data.get("bible"):
         (ws_dir(wid) / "bible.md").write_text(str(data["bible"])[:20000], encoding="utf-8")
-    ws_update(wid, {k: data[k] for k in ("ideas_mode", "hero", "style_preset", "ai", "banners", "auto_wide", "duration_wide", "payout", "cuts", "tools", "sources", "live", "ex", "look") if data.get(k) is not None})
+    ws_update(wid, {k: data[k] for k in ("ideas_mode", "hero", "style_preset", "ai", "banners", "auto_wide", "duration_wide", "payout", "cuts", "tools", "tools_off", "tool_notes", "sources", "live", "ex", "look") if data.get(k) is not None})
     if (data.get("hero") or {}).get("img"):              # картинка героя от владельца — образец для эскиза
         hero_upload(wid, data["hero"]["img"])
     w = ws_get(wid)
@@ -1283,7 +1292,12 @@ def ws_update(wid: str, patch: dict) -> str:
         import cuts
         w["cuts"] = cuts.clean(patch["cuts"])
     if isinstance(patch.get("tools"), list):
-        w["tools"] = [str(t) for t in patch["tools"] if re.fullmatch(r"\w{2,30}", str(t))][:20]
+        w["tools"] = [str(t) for t in patch["tools"] if re.fullmatch(r"\w{2,30}|skill:[\w\-]{2,60}", str(t))][:20]
+        w["tool_notes"] = {k: v for k, v in (w.get("tool_notes") or {}).items() if k in w["tools"]}
+    if isinstance(patch.get("tool_notes"), dict):     # пожелания владельца к подключённым инструментам
+        w["tool_notes"] = {str(k): str(v)[:400] for k, v in patch["tool_notes"].items() if k in (w.get("tools") or []) and str(v).strip()}
+    if isinstance(patch.get("tools_off"), list):      # этим цех не пользуется
+        w["tools_off"] = [str(t) for t in patch["tools_off"] if re.fullmatch(r"\w{2,30}", str(t)) and t not in (w.get("tools") or [])][:40]
     if isinstance(patch.get("sources"), list):        # каналы, названные в описании: следим сразу, проверка — в фоне
         import streams
         streams.put(w, patch["sources"])
@@ -2111,7 +2125,9 @@ def stage_cmd(tools: list[str], add_dirs: list[Path], cwd: Path, out_file: Path,
     """Команда ИИ-этапа: ИИ, выбранный для ролика или цеха, иначе агент из мастера 🧠 (Claude / Codex / Gemini / Qwen)."""
     import ai_engines as AI
     pick = ai_of(w, it)
-    eid = pick["engine"] or cfg().get("WS_ENGINE") or AI.current()
+    import ai_team
+    fixed = cfg().get("WS_ENGINE")
+    eid = pick["engine"] or (fixed if fixed in AI.ENGINES else "") or ai_team.pick(kind or "anim", ai_busy()) or AI.current()
     if not eid:
         raise RuntimeError("ИИ-агент не подключён — нажми 🧠 в офисе")
     if pick["engine"] and not AI.exe_of(eid):
@@ -2130,7 +2146,18 @@ def stage_cmd(tools: list[str], add_dirs: list[Path], cwd: Path, out_file: Path,
     eff = pick["effort"] or AI.effort_default()
     if kind == "voice" and eff == "high":
         eff = "medium"                            # озвучка — запуск готовых команд, глубоко думать не о чем
-    return AI.agent_cmd(eid, tools, cwd, True, model, add_dirs, out_file, effort=eff)
+    c, parse, envx = AI.agent_cmd(eid, tools, cwd, True, model, add_dirs, out_file, effort=eff)
+    return c, parse, dict(envx, AIO_AI=eid)
+
+
+def ai_busy() -> dict:
+    """Сколько этапов прямо сейчас ведёт каждый ИИ"""
+    out: dict = {}
+    for w in ws_list():
+        for i in items(w["id"]):
+            if i.get("status") == "working" and i.get("eng"):
+                out[i["eng"]] = out.get(i["eng"], 0) + 1
+    return out
 
 
 def history_text(wid: str, it: dict) -> str:
@@ -2366,7 +2393,7 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 {streams.prompt(w, it, si)}{cuts.prompt(w, it, si)}{nets_prompt(w, si)}{banners.prompt(w, si)}Следующий этап: «{nxt}» — оставь ему всё нужное в файлах.
 
 # Склад инструментов на этом ПК (Windows) — подобрано под твой этап, всё проверено и работает. Бери готовое, а не пиши своё с нуля
-{fit_size(tools_text(stage_kind(s) or ('cut' if stage_needs_video(w, si) else '')), fmt(w)).replace(fmt(w) + "/1:1", "9:16/16:9/1:1")}
+{fit_size(tools_text(stage_kind(s) or ('cut' if stage_needs_video(w, si) else ''), w), fmt(w)).replace(fmt(w) + "/1:1", "9:16/16:9/1:1")}
 
 # Правила
 - Работай ТОЛЬКО в папке ролика: {d} (входные файлы владельца — input/). Чужие папки, офис и агентов не трогай.{many}
@@ -2405,7 +2432,8 @@ def start_stage(w: dict, it: dict):
     p = subprocess.Popen([sys.executable, str(TOOLS / "runner.py"), str(job)], cwd=str(d), env=env,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          creationflags=DETACH)
-    it.update(status="working", pid=p.pid, job=str(job), started=time.time(), error="")
+    pcload.label(p.pid, f"{w['name']}: {w['stages'][si]['name']}")
+    it.update(status="working", pid=p.pid, job=str(job), started=time.time(), error="", eng=envx_.get("AIO_AI", ""))
     took = False
     for c in it.get("comments", []):
         if c.get("state") == "new" and c.get("stage") in (si, None):
@@ -2618,7 +2646,11 @@ def finish_stage(w: dict, it: dict, res: dict):
         item_save(w["id"], it)
         _action(w["id"], it["id"], "delete", "", "office", None, None, False)
         return
+    import ai_engines as AI
+    import ai_team
     res = check_stage_result(w, it, res)
+    if not res.get("ok") and (h := pcload.crash_hint()):
+        res = dict(res, text=f"{res.get('text') or ''}\n{h}".strip())
     text = (res.get("text") or "").strip()
     m = re.search(r"УРОК:\s*(.+)$", text, re.M)
     if m and res.get("ok"):
@@ -2663,7 +2695,7 @@ def finish_stage(w: dict, it: dict, res: dict):
             banners.apply(w, k)
     it["history"].append({"stage": si, "stage_name": s["name"], "who": s["who"], "at": now(), "ok": bool(res.get("ok")),
                           "text": text[:6000], "sec": int((res.get("ended") or time.time()) - (res.get("started") or time.time())),
-                          "cost": res.get("cost")})
+                          "cost": res.get("cost"), "ai": it.get("eng", "")})
     it["pid"] = 0
     if res.get("ok"):
         it.pop("last_fail", None)
@@ -2671,6 +2703,17 @@ def finish_stage(w: dict, it: dict, res: dict):
             it.pop("qc_redo", None)
             it.pop("script_redo", None)
     lim = None if res.get("ok") else _limit_reset(text)
+    if res.get("ok"):
+        ai_team.note(it.get("eng", ""), stage_kind(s))
+    elif lim and it.get("eng"):
+        ai_team.limit(it["eng"], lim.timestamp())
+        free = "" if ai_of(w, it)["engine"] or cfg().get("WS_ENGINE") in AI.ENGINES else ai_team.spare(it["eng"], stage_kind(s) or "anim")
+        if free:                                          # есть кому продолжить прямо сейчас — цех не ждёт
+            it["status"], it["error"] = "queued", ""
+            log(f"{w['name']}: {AI.ENGINES[it['eng']]['name']} упёрся в лимит до {lim:%H:%M} — «{s['name']}» продолжает {AI.ENGINES[free]['name']}")
+            _staff(w, si, f"продолжает {AI.ENGINES[free]['name']}", 60)
+            item_save(w["id"], it)
+            return
     if lim:
         it["limit_waits"] = it.get("limit_waits", 0) + 1
         if it["limit_waits"] > 12:
@@ -3591,6 +3634,10 @@ def tick():
     queue.sort(key=lambda x: (*(-v for v in x[0]), x[1]))
     import sklad
     slots = max(0, par - working)
+    why = pcload.hold(working) if slots and queue else ""     # игра или занята вся память, выделенная офису
+    STATE["hold"] = why
+    if why:
+        slots = 0
     free = free_mem_mb()
     if free and free < 900 and working > 0:        # мало свободной памяти и что-то уже делается — новое не начинаем
         if not STATE.get("lowmem_note"):
@@ -4091,6 +4138,11 @@ def _with_plan(w: dict) -> dict:
     w["install"] = [x for x in sklad.lack(w) if x["state"] != "ok"]
     ids = {x["id"] for x in w["install"]}
     w["missing"] = [m for m in w.get("missing") or [] if not (isinstance(m, dict) and str(m.get("name") or "").lower() in {i.lower() for i in ids})]
+    try:                                                              # что будет работать и что ещё можно подключить — одним списком
+        import shelf
+        w["kitplan"] = shelf.plan(w)
+    except Exception as e:
+        log(f"склад: подсказка к новому цеху не вышла — {type(e).__name__}: {str(e)[:80]}")
     return w
 
 

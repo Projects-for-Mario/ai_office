@@ -16,6 +16,7 @@ from pathlib import Path
 
 import examples
 import i18n
+import pcload
 import studio_ws as W
 
 ROOT = W.WS / "_learn"
@@ -201,7 +202,8 @@ def _ai(t: dict, name: str, text: str, tools: list[str], timeout: int, cwd: Path
         env = dict(os.environ, PYTHONIOENCODING="utf-8", PIXABAY_KEY=W._pixabay(), HF_HOME=str(W.BASE / "tts" / "hf"), VIDEO_W=str(W.FORMATS[fmt][0]), VIDEO_H=str(W.FORMATS[fmt][1]), **envx)
         p = subprocess.Popen([sys.executable, str(W.TOOLS / "runner.py"), str(job)], cwd=str(cwd), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              creationflags=W.DETACH)
-        run = {"pid": p.pid, "at": time.time()}
+        pcload.label(p.pid, "Обучение ИИ")
+        run = {"pid": p.pid, "at": time.time(), "eng": envx.get("AIO_AI", "")}
         W.wj(job / "run.json", run)
         threading.Thread(target=p.wait, daemon=True).start()
     while not rf.exists():
@@ -224,6 +226,11 @@ def _ai(t: dict, name: str, text: str, tools: list[str], timeout: int, cwd: Path
         return out
     shutil.rmtree(job, ignore_errors=True)
     if lim := W._limit_reset(out):
+        import ai_engines as AI
+        import ai_team
+        ai_team.limit(run.get("eng", ""), lim.timestamp())
+        if run.get("eng") and W.cfg().get("WS_ENGINE") not in AI.ENGINES and ai_team.spare(run["eng"], kind or "anim"):      # продолжит другой подключённый ИИ
+            return _ai(t, name, text, tools, timeout, cwd, need, kind, fmt)
         raise Limit(lim)
     raise RuntimeError(re.sub(r"\s+", " ", out)[-240:].strip() or "ИИ ничего не ответил")
 

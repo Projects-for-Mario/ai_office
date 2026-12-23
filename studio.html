@@ -2,65 +2,24 @@
 <html lang="ru">
 <head>
 <script src="/i18n.js"></script>
-<script>window.__aioReady=1;try{var _t=localStorage.getItem('aio_theme');if(_t&&_t!=='purple')document.documentElement.setAttribute('data-theme',_t);}catch(e){}
-function cycleTheme(){var T=['purple','red','ocean','emerald','graphite','yb_aqua','yb_coral','yk_orange','yk_cyan'];var c='purple';try{c=localStorage.getItem('aio_theme')||'purple';}catch(e){}var n=T[(T.indexOf(c)+1)%T.length];try{localStorage.setItem('aio_theme',n);}catch(e){}document.documentElement.setAttribute('data-theme',n==='purple'?'':n);}</script>
+<script src="/ui.js"></script>
+<script>window.__aioReady=1;</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ИИ-студия</title>
+<link rel="stylesheet" href="/ui.css">
 <style>
-  :root { --bg:#0e0c15; --bg2:#15121d; --card:#1a1626; --card2:#211c30; --ink:#ECEAF3; --muted:#9a93b5; --line:#2c2740; --accent:#8b5cf6; --accent2:#a78bfa; --ok:#34d399; --warn:#f6c652; --rev:#fdcb6e; }
-  [data-theme="red"]      { --bg:#0a0a0a; --bg2:#101010; --card:#161616; --card2:#1d1d1d; --ink:#ffffff; --muted:#b4b4b4; --line:#2a2a2a; --accent:#e11d2a; --accent2:#f43f4b; }
-  [data-theme="ocean"]    { --bg:#0a1018; --bg2:#0e1521; --card:#121b2b; --card2:#182438; --ink:#eaf1fb; --muted:#8ea3bf; --line:#243247; --accent:#2f6df6; --accent2:#5b8dff; }
-  [data-theme="emerald"]  { --bg:#081210; --bg2:#0b1a16; --card:#0f2220; --card2:#15302b; --ink:#e8f5ef; --muted:#8fb6ab; --line:#203f39; --accent:#10b981; --accent2:#34d399; }
-  [data-theme="graphite"] { --bg:#0c0d10; --bg2:#121318; --card:#171a20; --card2:#1e222a; --ink:#eef1f6; --muted:#9aa3b2; --line:#2a2f3a; --accent:#5b8dff; --accent2:#89abff; }
-  [data-theme="yb_aqua"] { --bg:#061026; --bg2:#0a1836; --card:#0f2147; --card2:#162c5c; --ink:#f2f6ff; --muted:#9db3dc; --line:#254079; --accent:#ffd52e; --accent2:#3fe0d0; --on-accent:#1a1400; }
-  [data-theme="yb_coral"] { --bg:#081233; --bg2:#0c1942; --card:#122254; --card2:#1a2e6b; --ink:#f4f6ff; --muted:#a5b4e0; --line:#2b4389; --accent:#ffcf24; --accent2:#ff8f7a; --on-accent:#1a1400; }
-  [data-theme="yk_orange"] { --bg:#0a0a08; --bg2:#11110d; --card:#181812; --card2:#212118; --ink:#fffdf2; --muted:#b9b59d; --line:#34331f; --accent:#ffd60a; --accent2:#ff9838; --on-accent:#1a1400; }
-  [data-theme="yk_cyan"] { --bg:#08090b; --bg2:#0f1114; --card:#15181c; --card2:#1e2227; --ink:#f7fafc; --muted:#a4aeb8; --line:#2e343b; --accent:#ffe019; --accent2:#4cc9ff; --on-accent:#1a1400; }
-  * { box-sizing:border-box; }
-  html,body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 "Segoe UI", system-ui, sans-serif; }
   a { color:var(--accent2); }
-  ::-webkit-scrollbar { height:10px; width:10px; } ::-webkit-scrollbar-thumb { background:var(--line); border-radius:6px; } ::-webkit-scrollbar-track { background:transparent; }
   body { display:flex; min-height:100vh; align-items:flex-start; }
-  .sidebar { position:sticky; top:0; height:100vh; width:232px; flex:none; background:var(--bg2); border-right:1px solid var(--line); display:flex; flex-direction:column; padding:14px 12px; overflow-x:hidden; overflow-y:auto; z-index:5; }
-  .sidebar .brand { font-size:18px; font-weight:800; letter-spacing:.2px; padding:4px 6px 14px; display:flex; align-items:center; gap:6px; flex:none; }
-  .sidebar .navg { display:flex; flex-direction:column; gap:4px; }
-  .sidebar .brand .logo { display:flex; align-items:center; gap:8px; white-space:nowrap; }
-  .sidebar .brand .mark { width:34px; height:34px; flex:none; }
-  .sidebar .ver { font-size:12px; font-weight:400; color:var(--accent2); border:1px solid var(--line); border-radius:999px; padding:2px 9px; background:var(--card); }
-  .h1 { font-size:23px; font-weight:800; margin:2px 0 4px; color:var(--ink); }
-  .h1 b, .h1 span { color:var(--accent2); }
-  .sub { color:var(--muted); margin:0 0 20px; font-size:14px; }
-  .sidebar .sp { flex:1; }
-  .sidebar .nav { display:flex; align-items:center; gap:12px; border:0; border-radius:12px; padding:11px 13px; font-weight:600; cursor:pointer; background:transparent; color:var(--muted); font-family:inherit; font-size:15px; font-weight:600; line-height:1.45; text-align:left; text-decoration:none; width:100%; transition:background .1s; outline:none; }
-  .sidebar .nav:focus-visible, .sidebar .tbtn:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-  .nbadge { display:inline-block; min-width:8px; height:18px; line-height:18px; padding:0 6px; border-radius:9px; background:#e5484d; color:#fff; font-size:11px; font-weight:800; margin-left:auto; text-align:center; }
-  #setupMsg:empty { display:none; }
-  .sidebar .nav .ic { width:22px; text-align:center; font-size:17px; }
-  .sidebar .nav:hover { background:var(--card); color:var(--ink); }
-  .sidebar .nav.sel { background:var(--card2); color:var(--ink); box-shadow:inset 0 0 0 1px var(--line); }
-  .sidebar .usage { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px 13px; }
-  .sidebar .usage h4 { margin:0 0 9px; font-size:12px; letter-spacing:.4px; color:var(--muted); text-transform:uppercase; font-weight:700; }
-  .sidebar .urow { display:flex; justify-content:space-between; align-items:center; margin:6px 0; font-size:13.5px; color:var(--ink); }
-  .sidebar .urow b { font-variant-numeric:tabular-nums; }
-  .sidebar .uhint { margin-top:9px; font-size:11.5px; color:var(--muted); line-height:1.35; }
-  .sidebar .urow .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:7px; }
-  .sidebar .sfoot { display:flex; flex-direction:column; gap:6px; margin-top:10px; }
-  .sidebar .tbtn { display:flex; align-items:center; gap:7px; background:var(--card); border:1px solid var(--line); border-radius:11px; padding:9px 13px; color:var(--ink); cursor:pointer; width:100%; text-align:left; font-weight:600; font-size:15px; font-family:inherit; line-height:1.45; outline:none; }
-  .sidebar .tbtn:hover { border-color:var(--accent); } .sidebar .tbtn.sel { background:var(--card2); border-color:var(--accent); }
-  @media (max-width:760px){ body{display:block} .sidebar{position:sticky;flex-direction:row;flex-wrap:wrap;width:auto;height:auto;border-right:0;border-bottom:1px solid var(--line)} .sidebar .brand{display:none} .sidebar .sp{display:none} .sidebar .nav{width:auto} }
   .btn { border:1px solid var(--line); border-radius:11px; padding:9px 13px; font-family:inherit; font-size:13.5px; font-weight:600; line-height:1.3; cursor:pointer; background:var(--card2); color:var(--ink); transition:filter .1s, background .1s, border-color .1s; }
-  .btn:hover { border-color:var(--accent); }
-  .btn.go { border-color:transparent; }
-  .btn:hover { filter:brightness(1.15); }
-  .btn.go { background:linear-gradient(90deg,var(--accent2),var(--accent)); color:var(--on-accent,#fff); } .btn.ok { background:linear-gradient(90deg,#43e8b0,#1dd1a1); color:#06281f; } .btn.bad { background:#3a2130; color:#ff8da3; }
+  .btn:hover { border-color:var(--accent); } .btn.go,.btn.ok { border-color:transparent; } .btn.go:hover,.btn.ok:hover { filter:brightness(1.1); } .btn:disabled { opacity:.55; cursor:default; }
+  .btn.go { background:var(--accent); color:var(--on-accent); } .btn.ok { background:var(--ok); color:#06281f; } .btn.bad { background:color-mix(in srgb,var(--bad) 16%,var(--card)); color:var(--bad); }
   .btn.ghost { background:transparent; border:1px solid var(--line); color:var(--muted); }
-  header .btn { background:#ffffff14; color:#fff; } header .btn.sel { background:var(--accent); color:var(--on-accent,#fff); }
-  main { flex:1; min-width:0; overflow:auto; padding:22px 26px 40px; }
-  h2 { margin:2px 0 14px; font-size:23px; font-weight:800; } h3 { margin:18px 0 8px; font-size:15px; color:var(--ink); }
+  main { flex:1; min-width:0; overflow:auto; padding:24px 28px 40px; }
+  h2 { margin:0 0 14px; font-size:24px; font-weight:800; } h3 { margin:18px 0 8px; font-size:15px; color:var(--ink); }
   .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:14px; }
   .card { background:var(--card); border-radius:16px; padding:16px; border:1px solid var(--line); }
-  .card.click { cursor:pointer; transition:border-color .12s, transform .12s; } .card.click:hover { border-color:var(--accent2); transform:translateY(-2px); }
+  .card.click { cursor:pointer; } .card.click:hover { border-color:var(--accent2); }
   .ws-h { display:flex; align-items:center; gap:12px; } .ws-h .em { font-size:30px; width:52px; height:52px; display:grid; place-items:center; background:var(--card2); border-radius:13px; flex:none; }
   .muted { color:var(--muted); font-size:12.5px; }
   .pill { display:inline-block; padding:3px 10px; border-radius:20px; font-size:11px; font-weight:700; background:var(--card2); color:var(--muted); margin:2px 4px 2px 0; }
@@ -95,7 +54,7 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite','yb_aqu
   .dgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; }
   .dcard { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:8px; cursor:pointer; } .dcard:hover { border-color:var(--ok); }
   .acov.wide { width:150px; height:96px; } .fcov.wide { width:76px; height:44px; } .dgrid.wide { grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); } .dcov.wide { aspect-ratio:16/9; }
-  .seg { display:inline-flex; gap:4px; padding:4px; border-radius:12px; background:var(--panel2); flex-wrap:wrap; } .seg button { border:0; border-radius:9px; padding:8px 14px; background:none; color:var(--muted); font:inherit; font-weight:600; cursor:pointer; } .seg button.on { background:var(--accent); color:#fff; }
+  .seg { display:inline-flex; gap:4px; padding:4px; border-radius:12px; background:var(--bg2); border:1px solid var(--line); flex-wrap:wrap; } .seg button { border:0; border-radius:9px; padding:8px 14px; background:none; color:var(--muted); font:inherit; font-weight:600; cursor:pointer; } .seg button.on { background:var(--accent); color:var(--on-accent); }
   .dcov { width:100%; aspect-ratio:9/14; object-fit:cover; border-radius:9px; background:var(--card2); } .dcard b { display:block; font-size:12.5px; margin-top:6px; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
   .empty { background:var(--card); border:1px dashed var(--line); border-radius:12px; padding:16px; color:var(--muted); text-align:center; }
   .it { background:var(--card2); border-radius:11px; padding:10px 12px; margin-bottom:9px; cursor:pointer; border:1px solid transparent; transition:border-color .12s; }
@@ -138,9 +97,21 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite','yb_aqu
   .cqk { display:grid; grid-template-columns:repeat(auto-fill,minmax(132px,1fr)); gap:10px; margin-top:12px; } .cqk > div { min-width:0; display:flex; flex-direction:column; gap:5px; font-size:12.5px; }
   .cqk .pic { position:relative; aspect-ratio:9/16; border-radius:11px; overflow:hidden; background:var(--bg2); border:1px solid var(--line); padding:0; cursor:pointer; display:grid; place-items:center; font-size:24px; color:var(--muted); } .cqk .pic img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; } .cqk .pic:hover { border-color:var(--accent2); } .cqk .top .pic { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
   .cqk .pic .tag { position:absolute; left:6px; top:6px; background:#000c; color:#fff; border-radius:7px; padding:2px 7px; font-size:11.5px; font-weight:700; } .cqk .row { gap:6px; margin-top:auto; } .cqk .row .btn { flex:1; padding:7px 4px; }
-  .toast { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); background:var(--card2); color:#fff; padding:11px 18px; border-radius:11px; z-index:50; display:none; max-width:90vw; box-shadow:0 10px 30px #0008; }
+  .toast { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); background:var(--card2); color:#fff; padding:11px 18px; border-radius:11px; z-index:50; display:none; max-width:90vw; border:1px solid var(--line); }
   .tool { display:flex; gap:10px; align-items:flex-start; } .tool .em { font-size:22px; }
   .tst { overflow-wrap:anywhere; font-size:12.5px; margin:2px 0 4px; } .tool > div { min-width:0; flex:1; } .tool b { overflow-wrap:anywhere; } .bad-dot { color:#e5484d; font-weight:800; } .work-dot { color:var(--accent); font-weight:800; } .ok-dot { color:var(--ok); font-weight:800; } .no-dot { color:var(--warn); font-weight:800; }
+  .seg.wrap { display:flex; } .seg button:disabled { opacity:.4; cursor:default; }
+  .shh { margin:22px 0 10px; font-size:16px; } .grid.tools { grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr)); align-items:start; }
+  .tl { display:flex; flex-direction:column; gap:9px; } .tlh { display:flex; gap:11px; align-items:center; } .tlh .em { font-size:24px; width:32px; text-align:center; flex:none; } .tlh b { font-size:15.5px; overflow-wrap:anywhere; }
+  .tlh > div { min-width:0; } .tl .tst { margin:2px 0 0; color:var(--muted); display:flex; align-items:center; gap:6px; } .dotx { width:8px; height:8px; border-radius:50%; background:var(--muted); flex:none; } .dotx.ok-dot { background:var(--ok); } .dotx.bad-dot { background:var(--bad); } .dotx.work-dot { background:var(--warn); }
+  .tlm { font-size:13px; color:var(--bad); overflow-wrap:anywhere; } .tlp { font-size:14px; line-height:1.45; } .tlr { display:grid; grid-template-columns:88px 1fr; gap:10px; font-size:13px; line-height:1.45; } .tlr > span { color:var(--muted); } .tlr > * { min-width:0; }
+  .ask { border:0; background:none; padding:0; font:inherit; color:var(--ink); text-align:left; cursor:pointer; text-decoration:underline dotted var(--muted); text-underline-offset:3px; } .ask:hover { color:var(--accent2); }
+  .tlb { gap:6px; margin-top:auto; padding-top:3px; } .btn.on { border-color:var(--accent2); }
+  .kbox .row { gap:6px; margin-bottom:5px; } .kbox input { flex:1 1 auto; min-width:0; } .kbox .muted { font-size:12.5px; }
+  .shl { border-top:1px solid var(--line); padding-top:4px; } .shl h4 { margin:14px 0 2px; font-size:14px; } .shr { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; padding:9px 0; border-bottom:1px solid var(--line); } .shr:last-child { border-bottom:0; }
+  .shn { flex:1 1 150px; min-width:0; font-weight:600; font-size:14px; } .shn .muted { display:block; font-weight:400; font-size:12.5px; } .shr .seg { padding:3px; } .shr .seg button { padding:6px 10px; font-size:13px; }
+  .shw { flex:1 1 100%; display:flex; gap:6px; flex-wrap:wrap; } .shw input { flex:1 1 200px; width:auto; }
+  .tld { font-size:13.5px; } .tld summary { cursor:pointer; padding:7px 0; font-weight:600; } .skr { display:grid; gap:3px; padding:8px 0; border-top:1px solid var(--line); } .skr span { color:var(--muted); font-size:13px; line-height:1.4; } .skr select { margin-top:4px; }
   .bar { height:6px; background:var(--line); border-radius:6px; overflow:hidden; margin-top:6px; } .bar i { display:block; height:100%; background:var(--accent2); }
   .secnav { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:14px; }
   .secnav .btn { background:var(--card2); } .secnav .btn.sel { background:var(--accent); color:var(--on-accent,#fff); }
@@ -148,10 +119,10 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite','yb_aqu
   .step-chip { background:var(--card2); border:1px solid var(--line); border-radius:10px; padding:6px 11px; font-size:12.5px; display:flex; gap:6px; align-items:center }
   main.flush { padding:0; overflow:hidden; }
   .chframe { display:block; width:100%; height:100vh; border:0; background:var(--bg); }
-  body.embed .sidebar { display:none; }               /* в панели офиса своя шапка — боковое меню не нужно */
+  body.embed .side { display:none; }               /* в панели офиса своя шапка — боковое меню не нужно */
 .stgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
-.stcard{display:flex;flex-direction:column;text-align:left;padding:0;border:2px solid var(--line);border-radius:14px;overflow:hidden;background:var(--panel);color:inherit;font:inherit;cursor:pointer;transition:transform .15s,border-color .15s}
-.stcard:hover{transform:translateY(-2px);border-color:var(--accent)}
+.stcard{display:flex;flex-direction:column;text-align:left;padding:0;border:2px solid var(--line);border-radius:14px;overflow:hidden;background:var(--panel);color:inherit;font:inherit;cursor:pointer}
+.stcard:hover{border-color:var(--accent)}
 .stcard.on{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 35%,transparent)}
 .stimg{position:relative;display:block;aspect-ratio:16/9;overflow:hidden;background:var(--panel2)}
 .stimg img{width:100%;height:100%;object-fit:cover;display:block}
@@ -171,32 +142,7 @@ function cycleTheme(){var T=['purple','red','ocean','emerald','graphite','yb_aqu
 </style>
 </head>
 <body>
-<aside class="sidebar">
-  <div class="brand"><div class="logo"><img class="mark" src="/logo.png?v=2" alt="">ИИ-офис</div><span class="ver" id="ver"></span></div>
-  <nav class="navg">
-  <button class="nav" data-nav="ws" onclick="location.href='/'"><span class="ic">🏭</span>Цеха</button>
-  <button class="nav" data-nav="tools" onclick="go('tools')"><span class="ic">📦</span>Склад</button>
-  <button class="nav" data-nav="learn" onclick="go('learn')"><span class="ic">🎓</span>Обучение ИИ</button>
-  <button class="nav" data-nav="ai" onclick="location.href='/#ai'"><span class="ic">🧠</span>Подключение ИИ</button>
-  <button class="nav" data-nav="settings" onclick="location.href='/#settings'"><span class="ic">⚙️</span>Настройки</button>
-  </nav>
-  <div class="sp" style="flex:1"></div>
-  <div class="usage">
-    <h4>Загрузка офиса</h4>
-    <div class="urow"><span><span class="dot" style="background:var(--warn)"></span>Ждут тебя</span><b id="u-wait">0</b></div>
-    <div class="urow"><span><span class="dot" style="background:var(--accent2)"></span>В работе</span><b id="u-work">0</b></div>
-    <div class="urow"><span><span class="dot" style="background:var(--muted)"></span>В очереди</span><b id="u-queue">0</b></div>
-    <div class="urow"><span><span class="dot" style="background:var(--ok)"></span>Готово</span><b id="u-done">0</b></div>
-    <div class="urow"><span><span class="dot" style="background:var(--accent)"></span>Каналов активно</span><b id="u-ch">0</b></div>
-    <div class="uhint">Лимиты ИИ — это лимиты твоей подписки Claude; офис их тратит, когда сотрудники думают.</div>
-  </div>
-  <span id="setupMsg" class="muted" style="color:var(--warn);padding:8px 6px 0;font-size:12px"></span>
-  <div class="sfoot">
-    <button class="tbtn" onclick="cycleTheme()" title="Сменить цвета">🎨 Тема</button>
-    <button class="tbtn" data-nav="office" onclick="go('office')" title="Версия офиса и новости">🔄 Обновления<span class="nbadge newsBadge" style="display:none"></span></button>
-    <button class="tbtn" onclick="shutdownOffice()" title="Выключить офис">🔌 Выключить</button>
-  </div>
-</aside>
+<aside id="side" class="side"></aside><script>UI.side();</script>
 <main id="view">Загрузка…</main>
 
 <div class="modal" id="itemModal"><div class="card"><div id="itemBox"></div></div></div>
@@ -220,13 +166,14 @@ async function load(){ S = await api('/api/ws'); $('#setupMsg').textContent = S.
 
 async function route(){
   clearInterval(timer); $('#view').dataset.v = '';
+  { const h = location.hash.slice(1).split('/'), t = h[0] === 'tools' ? 'tools' : h[0] === 'office' ? (h[1] === 'keys' ? 'keys' : 'updates') : '';   // полоса вкладок — сразу, не ждём ответа офиса
+    if (t && !$('.stabs')) { $('#view').innerHTML = UI.tabs(t) + '<div class="muted">Загружаю…</div>'; UI.nav('settings'); } }
   $('#view').classList.toggle('flush', location.hash.startsWith('#ch/') || location.hash === '#ch');
   await load();
   if (!AIST) await aiStatus();
   const h = location.hash.slice(1).split('/');
-  // подсветка пункта бокового меню — как на главной
-  const navKey = h[0] === 'tools' ? 'tools' : h[0] === 'learn' ? 'learn' : h[0] === 'office' ? 'office' : 'ws';   // ch/… (каналы) — тоже «Цеха»
-  document.querySelectorAll('.sidebar [data-nav]').forEach(b => b.classList.toggle('sel', b.dataset.nav === navKey));
+  const tab = h[0] === 'tools' ? 'tools' : h[0] === 'office' ? (h[1] === 'keys' ? 'keys' : 'updates') : '';
+  UI.nav(tab ? 'settings' : h[0] === 'learn' ? 'learn' : 'shops');                     // каналы и цеха — «Цеха»; склад и обновления — вкладки «Настроек»
   if (!h[0] && S.first_run) return viewNew(true);
   // список цехов — один, на главной; старый список студии остаётся только для пустого офиса
   if (!h[0] && !document.body.classList.contains('embed') && (S.workshops.length || S.agents.length)) { location.replace('/'); return; }
@@ -235,7 +182,7 @@ async function route(){
   if (h[0] === 'new') return viewNew(false);
   if (h[0] === 'tools') return viewTools();
   if (h[0] === 'learn') return viewLearn();
-  if (h[0] === 'office') return viewOffice();
+  if (h[0] === 'office') return h[1] === 'keys' ? viewKeys() : viewOffice();
   if (h[0] === 'clips' && h[1]) return viewClips(decodeURIComponent(h[1]));
   return viewHome();
 }
@@ -259,7 +206,7 @@ function viewHome(){
   const act = ws.filter(w => w.active).length;
   if (!ws.length && !S.agents.length){            // совсем новый офис — приветствие и первые шаги
     $('#view').innerHTML = `
-      <div class="card" style="text-align:center;padding:30px 24px;background:linear-gradient(180deg,#201d2e,#1a1826)">
+      <div class="card" style="text-align:center;padding:30px 24px;background:var(--card)">
         <div style="font-size:46px">🏭</div>
         <h2 style="margin:8px 0 4px">Добро пожаловать в ИИ-офис</h2>
         <div class="muted" style="max-width:520px;margin:0 auto 20px">Это твоя студия: создаёшь «цех», словами описываешь, какие ролики нужны — и ИИ-сотрудники сами собирают видео по конвейеру. Два шага, чтобы начать:</div>
@@ -318,7 +265,7 @@ addEventListener('message', e => {
   if (d.closePanel) location.href = '/';
   else if (d.studio) go(String(d.studio).trim());
   else if (d.panel) go('ch/' + d.panel);
-  else if (d.aiwizard) location.href = '/#ai';
+  else if (d.aiwizard) location.href = '/#settings/ai';
 });
 function panel(goTo){   // старые панели (TikTok, YouTube, агенты) — внутри офиса
   if (parent !== window) parent.postMessage({ panel: goTo }, '*'); else go('ch/' + goTo);   // канал — внутри студии, с общим меню
@@ -453,7 +400,7 @@ async function clipWatch(id){
 }
 async function clipWatchDel(wid, id){ const r = await post('/api/watch/del', {id:wid}); clipMsg(id, r.msg); setTimeout(() => clipLoad(id), 800); }
 function openAIWizard(){   // мастер подключения ИИ живёт в самом офисе (3D)
-  if (parent !== window) parent.postMessage({ aiwizard: true }, '*'); else location.href = '/#ai';
+  if (parent !== window) parent.postMessage({ aiwizard: true }, '*'); else location.href = '/#settings/ai';
 }
 function verStr(n){ n = parseInt(n, 10); if (isNaN(n)) return ''; return '1.' + Math.floor(n / 100) + '.' + (n % 100); }
 
@@ -1867,37 +1814,83 @@ async function createWs(){
   else go('ws/' + r.id);
 }
 
-// ---------------- склад
-let STOCKQ = '', STOCKF = 'all';
-const TSTATE = { ok: ['ok-dot', '● работает'], none: ['no-dot', '● не установлен'], bad: ['bad-dot', '● не работает'], queue: ['work-dot', '⏳ в очереди'], work: ['work-dot', '⏳ ставится'] };
+// ---------------- склад: полки по назначению, простые слова и подключение к цехам
+let STOCKQ = '', STOCKC = 'all', SH = null, SHOPEN = '', PEOPLE = false;
+const TSTATE = { ok: ['ok-dot', 'Работает'], none: ['no-dot', 'Не установлен'], bad: ['bad-dot', 'Не работает'], queue: ['work-dot', 'В очереди на установку'], work: ['work-dot', 'Ставится'] };
+const SHUSE = { pin: 'всегда', auto: 'нужен этому цеху', fit: 'подойдёт этому цеху', off: 'не использует', '': 'вряд ли пригодится' };
+const tshort = x => String(x.name).split(' (')[0].split(' — ')[0];
+async function shelfLoad(){ try { SH = await post('/api/ws/shelf', {}); } catch (e) { SH = SH || { cats: [], items: {}, shops: [], skills: [], people: [] }; } }
+const shInfo = x => (SH && SH.items[x.id]) || { cat: 'craft', plain: x.what || '', who: [], ask: '', go: '' };
 function toolSearch(v){ STOCKQ = v; renderToolGrid(); }
-function toolFilter(v){ STOCKF = v; document.querySelectorAll('#toolF .btn').forEach(b => b.classList.toggle('go', b.dataset.f === v)); renderToolGrid(); }
+function toolCat(v){ STOCKC = v; SHOPEN = ''; toolCats(); renderToolGrid(true); }
+function toolCats(){ const b = $('#toolC'); if (!b || !SH) return; const n = {}; (S.tools || []).forEach(x => { const c = shInfo(x).cat; n[c] = (n[c] || 0) + 1; });
+  b.innerHTML = [['all', '', 'Все']].concat(SH.cats.map(c => [c.id, c.emoji, c.name])).filter(c => c[0] === 'all' || n[c[0]]).map(([k, e, t]) => `<button class="${STOCKC === k ? 'on' : ''}" onclick="toolCat('${k}')">${e ? e + ' ' : ''}${esc(t)}</button>`).join(''); }
+const keyBox = (id, ph, go, link, txt, x) => `<div class="kbox"><div class="row" style="flex-wrap:nowrap"><input type="password" id="${id}" autocomplete="off" placeholder="${x.ok ? 'Новый ключ, если нужно сменить' : ph}" onkeydown="if(event.key==='Enter')${go}"><button class="btn ${x.ok ? '' : 'go'}" onclick="${go}">Сохранить</button></div><div class="muted">${txt} <a href="${link}" target="_blank" rel="noopener">Где взять ключ</a></div></div>`;
+const KEYS = { stock: x => keyBox('pixKey', 'Ключ Pixabay', "keySave('pixabay_key','pixKey')", 'https://pixabay.com/api/docs/', 'Бесплатно: зарегистрируйся, и ключ появится в тексте страницы.', x),
+  eleven: x => keyBox('elKeyT', 'Ключ ElevenLabs (sk_…)', "keySave('eleven_key','elKeyT')", 'https://elevenlabs.io/app/settings/api-keys', 'Есть бесплатный лимит.', x),
+  openai_tts: x => keyBox('oaKeyT', 'Ключ OpenAI (sk-…)', "keySave('openai_tts_key','oaKeyT')", 'https://platform.openai.com/api-keys', 'Оплата по расходу.', x) };
+async function keySave(path, id){ const r = await post('/api/ws/' + path, { key: $('#' + id).value.trim() }); toast(r.msg); document.activeElement.blur(); await load(); renderToolGrid(true); }
 function toolBtns(x){
   if (x.state === 'queue' || x.state === 'work') return '';
-  const b = (path, t, go) => `<button class="btn ${go ? 'go' : ''}" onclick="toolAct('${path}','${esc(x.id)}')">${t}</button>`;
-  if (x.id === 'stock') return `<div style="flex:1 1 100%;min-width:0"><input type="password" id="pixKey" autocomplete="off" placeholder="${x.ok ? 'Новый ключ (если нужно сменить)' : 'Ключ Pixabay'}" style="width:100%;margin-bottom:6px"><div class="row"><button class="btn ${x.ok ? '' : 'go'}" onclick="pixSave()">Сохранить</button>${x.ok ? b('tool_test', 'Проверить') : ''}</div>
-    <div class="muted" style="margin-top:4px">Бесплатно: зарегистрируйся на <a href="https://pixabay.com/api/docs/" target="_blank" rel="noopener">pixabay.com/api/docs</a> — ключ будет в тексте страницы.</div></div>`;
-  if (!x.install) return x.test ? b('tool_test', 'Проверить') : '';
+  const b = (path, t, go) => `<button class="btn ${go ? 'go' : 'ghost'}" onclick="toolAct('${path}','${esc(x.id)}')">${t}</button>`;
+  if (!x.install) return x.test || x.id === 'stock' && x.ok ? b('tool_test', 'Проверить') : '';
   return x.state === 'bad' ? b('tool_install', 'Починить', 1) + b('tool_test', 'Проверить снова') : x.ok ? b('tool_test', 'Проверить') + b('tool_install', 'Переустановить') : b('tool_install', 'Установить', 1);
 }
-function renderToolGrid(){
-  const g = $('#toolGrid'); if (!g || g.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;      // не сбиваем ввод ключа
-  const q = STOCKQ.trim().toLowerCase(), rank = { work: 0, queue: 1, bad: 2, none: 3, ok: 4 };
-  const t = (S.tools || []).filter(x => (STOCKF === 'all' || (STOCKF === 'ok') === (x.state === 'ok')) && (!q || (x.name + ' ' + (x.what || '') + ' ' + (x.when || '')).toLowerCase().includes(q)))
-    .map((x, i) => [x, i]).sort((a, b) => (rank[a[0].state] - rank[b[0].state]) || a[1] - b[1]).map(x => x[0]);
-  g.innerHTML = t.length ? t.map(x => { const [c, n] = TSTATE[x.state] || TSTATE.none, lack = x.state === 'none' && !x.install;
-    return `<div class="card"><div class="tool"><span class="em">${esc(x.emoji)}</span><div><b>${esc(x.name)}</b>
-      <div class="tst"><span class="${c}">${lack ? (x.id === 'stock' ? '● нужен ключ' : '● нет на этом ПК') : n}</span>${x.msg && x.state !== 'queue' ? ` <span class="muted">— ${esc(x.msg)}</span>` : x.state === 'none' && x.size && x.install ? ` <span class="muted">— ${esc(x.size)}</span>` : ''}</div>
-      <div class="muted">${esc(x.what)}</div>${x.when ? `<div class="muted" style="margin-top:4px"><b>Когда берут:</b> ${esc(x.when)}</div>` : ''}
-      <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">${toolBtns(x)}</div></div></div></div>`; }).join('') : `<div class="empty">Ничего не найдено</div>`;
+// один инструмент в одном цехе: сам решает · всегда · никогда, и пожелание словами
+function shRow(w, tid, name, i){ const u = (w.tools || {})[tid] || { use: '', note: '' }, m = u.use === 'pin' ? 'on' : u.use === 'off' ? 'off' : 'auto', go = i && i.go;
+  return `<div class="shr"><div class="shn">${name}<span class="muted">${esc(SHUSE[u.use])}${u.why && u.use === 'fit' ? `: ${esc(u.why)}` : ''}</span></div>
+    <div class="seg">${[['auto', 'Сам решает'], ['on', 'Всегда'], ['off', 'Никогда']].map(([k, n]) => `<button class="${m === k ? 'on' : ''}" ${tid === 'ffmpeg' && k === 'off' ? 'disabled title="Без монтажа ролик не собрать"' : ''} onclick="shPut('${esc(w.id)}','${esc(tid)}','${k}')">${n}</button>`).join('')}</div>
+    ${m === 'on' ? `<div class="shw"><input type="text" id="sw_${esc(w.id)}_${esc(tid)}" value="${esc(u.note)}" placeholder="${esc(i && i.ask ? 'Пожелание, например: ' + i.ask : 'Пожелание словами: как им пользоваться')}" onkeydown="if(event.key==='Enter')shPut('${esc(w.id)}','${esc(tid)}','on',1)"><button class="btn" onclick="shPut('${esc(w.id)}','${esc(tid)}','on',1)">Сохранить</button>${go ? `<button class="btn ghost" onclick="go('ws/${esc(w.id)}/${go}')">${go === 'look' ? 'Стиль рисовки' : 'Выбрать голоса'}</button>` : ''}</div>` : ''}</div>`; }
+async function shPut(ws, id, act, note){ const e = $(`#sw_${CSS.escape(ws)}_${CSS.escape(id)}`); const r = await post('/api/ws/shelf', { ws, id, act, text: note || act === 'on' ? (e ? e.value : '') : '' });
+  toast(r.msg || 'Не получилось'); if (document.activeElement) document.activeElement.blur(); await shelfLoad(); await load(); if ($('#toolGrid')) { renderToolGrid(true); toolWatch(); } if ($('#wsTools')) shopTools(ws); }
+function toolCard(x){ const [c, n] = TSTATE[x.state] || TSTATE.none, i = shInfo(x), key = KEYS[x.id], lack = x.state === 'none' && !x.install, base = i.cat === 'base' || ['skills', 'agency'].includes(x.id);
+  const st = lack ? (key ? 'Нужен ключ' : 'Нет на этом ПК') : n, open = SHOPEN === x.id;
+  const used = (SH.shops || []).filter(w => ['pin', 'auto'].includes((w.tools[x.id] || {}).use)), fit = (SH.shops || []).filter(w => (w.tools[x.id] || {}).use === 'fit');
+  return `<div class="card tl"><div class="tlh"><span class="em">${esc(x.emoji)}</span><div><b>${esc(tshort(x))}</b><div class="tst"><span class="dotx ${c}"></span>${st}${x.state === 'none' && x.size && x.install ? ` · ${esc(x.size)}` : ''}</div></div></div>
+    ${x.msg && x.state !== 'queue' && x.state !== 'ok' ? `<div class="tlm">${esc(x.msg)}</div>` : ''}
+    <div class="tlp">${esc(i.plain)}</div>
+    ${i.who.length ? `<div class="tlr"><span>Для чего</span><div>${i.who.map(esc).join(', ')}</div></div>` : ''}
+    ${i.ask ? `<div class="tlr"><span>Как просить</span><button class="ask" title="Скопировать" onclick="copyAsk(this)">${esc(i.ask)}</button></div>` : ''}
+    ${!base && (SH.shops || []).length ? `<div class="tlr"><span>Цеха</span><div>${used.length ? used.map(w => `${esc(w.emoji)} ${esc(w.name)}`).join(', ') : 'пока не используют'}${fit.length ? `<div class="muted">Подойдёт: ${fit.map(w => esc(w.name)).join(', ')}</div>` : ''}</div></div>` : ''}
+    ${key ? key(x) : ''}
+    <div class="row tlb">${!base && (SH.shops || []).length ? `<button class="btn ${open ? 'on' : ''}" onclick="SHOPEN=${open ? "''" : `'${esc(x.id)}'`};renderToolGrid(true)">${open ? 'Свернуть' : 'Подключить к цеху'}</button>` : ''}${toolBtns(x)}</div>
+    ${open ? `<div class="shl">${SH.shops.map(w => shRow(w, x.id, `${esc(w.emoji)} ${esc(w.name)}`, i)).join('')}</div>` : ''}
+    ${x.id === 'skills' && SH.skills.length ? `<details class="tld"><summary>Какие есть: ${SH.skills.length}</summary>${SH.skills.map(k => `<div class="skr"><b>${esc(k.id)}</b><span>${esc(k.about || k.raw || '')}</span>${SH.shops.length ? `<select onchange="if(this.value)shPut(this.value,'skill:${esc(k.id)}','on');this.value=''"><option value="">Подключить к цеху…</option>${SH.shops.map(w => `<option value="${esc(w.id)}">${esc(w.emoji)} ${esc(w.name)}${(w.tools['skill:' + k.id] || {}).use === 'pin' ? ' — подключён' : ''}</option>`).join('')}</select>` : ''}</div>`).join('')}</details>` : ''}
+    ${x.id === 'agency' && SH.people.length ? `<details class="tld" ${PEOPLE ? 'open' : ''} ontoggle="PEOPLE=this.open"><summary>Кого можно позвать: ${SH.people.length}</summary>${SH.people.map(p => `<div class="skr"><b>${esc(p.emoji)} ${esc(p.name)}</b><span>${esc(p.description)}</span>${SH.shops.length ? `<select onchange="const v=this.value;this.value='';if(v)shPerson(v,'${esc(p.id)}')"><option value="">Поставить на этап…</option>${SH.shops.map(w => `<optgroup label="${esc(w.name)}">${w.stages.map((s, k) => `<option value="${esc(w.id)}|${k}">${esc(s.emoji)} ${esc(s.name)}${s.persona === p.id ? ' — уже работает' : ''}</option>`).join('')}</optgroup>`).join('')}</select>` : ''}</div>`).join('')}</details>` : ''}</div>`; }
+async function shPerson(v, id){ const [ws, stage] = v.split('|'); toast((await post('/api/ws/shelf', { act: 'person', ws, stage: +stage, id })).msg); await shelfLoad(); renderToolGrid(true); }
+function copyAsk(b){ const t = b.textContent, ok = () => toast('Скопировано. Вставь в «Описать изменения» нужного цеха или в новый цех'); navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(t).then(ok, () => {}) : 0; }
+function renderToolGrid(force){
+  const g = $('#toolGrid'); if (!g || !SH || !force && g.contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName)) return;      // не сбиваем ввод
+  const q = STOCKQ.trim().toLowerCase(), rank = { work: 0, queue: 1, bad: 2, none: 4, ok: 3 };
+  const T = (S.tools || []).map((x, i) => [x, i]).filter(([x]) => (q || STOCKC === 'all' || shInfo(x).cat === STOCKC) && (!q || [x.name, x.what, x.when, shInfo(x).plain, shInfo(x).ask, shInfo(x).who.join(' ')].join(' ').toLowerCase().includes(q)))
+    .sort((a, b) => (rank[a[0].state] - rank[b[0].state]) || a[1] - b[1]).map(x => x[0]);
+  const by = c => T.filter(x => shInfo(x).cat === c.id), box = t => `<div class="grid tools">${t.map(toolCard).join('')}</div>`;
+  g.innerHTML = !T.length ? `<div class="empty">Ничего не найдено</div>` : STOCKC === 'all' || q ? SH.cats.filter(c => by(c).length).map(c => `<h3 class="shh">${c.emoji} ${esc(c.name)}</h3>${box(by(c))}`).join('') : box(T);
 }
 function toolHead(){
   const T = (S.tools || []).filter(x => x.install || x.state === 'ok'), ok = T.filter(x => x.state === 'ok').length, bad = T.filter(x => x.state === 'bad').length, run = T.filter(x => x.state === 'work' || x.state === 'queue');
   const w = run.find(x => x.state === 'work');
-  return `<div class="row" style="justify-content:space-between;gap:10px"><div style="flex:1;min-width:min(100%,260px)"><b>${ok} из ${T.length} работают${bad ? ` · ⚠️ ${bad} сломано` : ''}</b>
-      <div class="muted">${run.length ? `⏳ ${w ? esc(w.name) + ': ' + esc(w.msg) : 'очередь'}${run.length > 1 ? ` · ещё в очереди: ${run.length - 1}` : ''}` : S.setup && S.setup.startsWith('⏳') ? esc(S.setup) : 'Установил — и цеха сразу начинают пользоваться: каждый инструмент проверяется в деле и сам попадает к нужным сотрудникам.'}</div></div>
-    ${!run.length ? `<button class="btn go" onclick="toolAct('tool_install','all')">⬇ Установить всё нужное</button>` : ''}</div>`;
+  return `<div class="row" style="justify-content:space-between;gap:12px"><div style="flex:1;min-width:min(100%,260px)"><b>${ok} из ${T.length} работают${bad ? ` · ${bad} сломано` : ''}</b>
+      <div class="muted">${run.length ? `${w ? esc(tshort(w)) + ': ' + esc(w.msg) : 'Очередь'}${run.length > 1 ? ` · ещё в очереди: ${run.length - 1}` : ''}` : S.setup && S.setup.startsWith('⏳') ? esc(S.setup) : 'Ничего настраивать не обязательно: сотрудники сами берут подходящее. Хочешь, чтобы цех пользовался инструментом всегда или никогда, нажми «Подключить к цеху».'}</div></div>
+    ${!run.length && T.length > ok ? `<button class="btn go" onclick="toolAct('tool_install','all')">Установить всё нужное</button>` : ''}</div>`;
 }
+async function viewTools(){
+  $('#view').innerHTML = `${UI.tabs('tools')}<div id="toolState" class="card" style="margin-bottom:14px">${toolHead()}</div>
+    <div class="row" style="margin-bottom:14px;gap:10px"><div class="seg wrap" id="toolC" style="flex:1 1 420px"></div><input type="text" id="toolQ" placeholder="Поиск: субтитры, музыка, голос…" value="${esc(STOCKQ)}" oninput="toolSearch(this.value)" style="flex:0 1 260px"></div>
+    <div id="toolGrid"><p class="muted">Загружаю…</p></div>
+    ${S.owner ? `<h3 class="shh">Подключить инструмент из GitHub</h3>
+    <div class="card"><label style="margin-top:0">Ссылка на репозиторий</label><input type="text" id="ghUrl" placeholder="https://github.com/автор/репозиторий">
+      <label>Зачем он (необязательно)</label><input type="text" id="ghNote" placeholder="Например: генерация музыки без авторских прав">
+      <div class="row" style="margin-top:10px"><button class="btn go" onclick="addGh()">Поручить ИИ-программисту</button></div>
+      <p class="muted">Программист изучит репозиторий, поставит его в отдельную папку склада (систему не трогает) и заведёт карточку. Установка начнётся, когда ты подтвердишь задачу на доске задач.</p></div>` : ''}`;
+  await shelfLoad(); if (location.hash.slice(1).split('/')[0] !== 'tools') return;
+  toolCats(); renderToolGrid(true); toolWatch();
+}
+// инструменты одного цеха — в его настройках
+async function shopTools(id){ const b = $('#wsTools'); if (!b) return; if (!SH) await shelfLoad(); const w = (SH.shops || []).find(x => x.id === id); if (!w) { b.innerHTML = '<p class="muted">Склад не ответил</p>'; return; }
+  const T = (S.tools || []).filter(x => w.tools[x.id]), of = u => T.filter(x => u.includes(w.tools[x.id].use)), row = x => shRow(w, x.id, `${esc(x.emoji)} ${esc(tshort(x))}`, shInfo(x)), sk = Object.keys(w.tools).filter(k => k.startsWith('skill:'));
+  const part = (h, t, open) => t.length ? open ? `<h4>${h}</h4>${t.map(row).join('')}` : `<details class="tld"><summary>${h}: ${t.length}</summary>${t.map(row).join('')}</details>` : '';
+  b.innerHTML = `<div class="shl" style="margin:0;border:0;padding:0">${part('Цех пользуется', of(['pin', 'auto']), 1)}${sk.map(k => shRow(w, k, `🧠 Навык ${esc(k.slice(6))}`, {})).join('')}${part('Можно добавить: подойдёт этому цеху', of(['fit']), 1)}${part('Не использует', of(['off']), 1)}${part('Остальное со склада', of(['']))}</div>`; }
 // ---------- обучение ИИ: ролик-образец → разбор → пробы → приёмы, общие для всех офисов
 const LRN = { tab: 'roll', d: null, up: null, prog: '', want: 2, open: new Set(), try: {}, q: '', kind: '', html: '' };
 const LSTEP = [['get facts', '⬇', 'Ролик'], ['study kit', '🔍', 'Разбор'], ['try', '🎬', 'Проба'], ['judge', '⚖️', 'Сравнение'], ['sum', '🎓', 'Приёмы']];
@@ -1988,19 +1981,6 @@ const lrnCards = (L, d) => L.map(x => `<div class="card"><b style="font-size:15.
     <div class="row" style="margin-top:10px"><button class="btn ${x.vote > 0 ? 'go' : ''}" title="Полезный урок" onclick="lrnDo({act:'vote',id:${x.id},v:${x.vote > 0 ? 0 : 1}})">👍 ${x.up || ''}</button><button class="btn ${x.vote < 0 ? 'bad' : ''}" title="Не использовать у меня" onclick="lrnDo({act:'vote',id:${x.id},v:${x.vote < 0 ? 0 : -1}})">👎 ${x.down || ''}</button></div></div>`).join('') || '<p class="muted">Ничего не нашлось.</p>';
 function lrnFind(){ const d = LRN.d, q = LRN.q.toLowerCase(); $('#lAll').innerHTML = lrnCards(d.shared.filter(x => (!LRN.kind || x.kind === LRN.kind) && (!q || JSON.stringify([x.title, x.tips]).toLowerCase().includes(q))), d); LRN.html = ''; }
 
-function viewTools(){
-  $('#view').innerHTML = `<div class="h1"><b>Склад</b> — инструменты сотрудников цехов</div><p class="sub">Всё, чем умеют пользоваться сотрудники цехов. ИИ-архитектор собирает цеха только из того, что здесь есть.</p>
-    <div id="toolState" class="card" style="margin-bottom:12px">${toolHead()}</div>
-    <input type="text" id="toolQ" placeholder="🔎 Поиск по складу: название или назначение" value="${esc(STOCKQ)}" oninput="toolSearch(this.value)" style="width:100%;margin-bottom:10px">
-    <div class="row" id="toolF" style="gap:6px;margin-bottom:12px;flex-wrap:wrap">${[['all', 'Все'], ['ok', 'Работают'], ['no', 'Не установлены']].map(([k, n]) => `<button class="btn ${STOCKF === k ? 'go' : ''}" data-f="${k}" onclick="toolFilter('${k}')">${n}</button>`).join('')}</div>
-    <div class="grid" id="toolGrid"></div>
-    ${S.owner ? `    <h3>➕ Подключить инструмент из GitHub</h3>
-    <div class="card"><label style="margin-top:0">Ссылка на репозиторий</label><input type="text" id="ghUrl" placeholder="https://github.com/автор/репозиторий">
-      <label>Зачем он (необязательно)</label><input type="text" id="ghNote" placeholder="Например: генерация музыки без авторских прав">
-      <div class="row" style="margin-top:10px"><button class="btn go" onclick="addGh()">Поручить ИИ-программисту</button></div>
-      <p class="muted">Программист изучит репозиторий, поставит его в отдельную папку склада (систему не трогает) и заведёт карточку. Установка начнётся, когда ты подтвердишь задачу на доске задач.</p></div>` : ''}`;
-  renderToolGrid(); toolWatch();
-}
 let toolTimer = null;
 const toolBusy = () => (S.tools || []).some(x => x.state === 'work' || x.state === 'queue');
 function toolWatch(){                            // пока что-то ставится — обновляем карточки, не трогая поиск и поля
@@ -2016,32 +1996,33 @@ async function toolAct(path, id){
   const r = await post('/api/ws/' + path, { id });
   toast(r.msg); await load();
   const h = $('#toolState'); if (h) h.innerHTML = toolHead();
-  renderToolGrid(); toolWatch();
+  renderToolGrid(true); toolWatch();
 }
-async function pixSave(){ const r = await post('/api/ws/pixabay_key', { key: $('#pixKey').value.trim() }); toast(r.msg); document.activeElement.blur(); await load(); viewTools(); }
 async function addGh(){ const r = await post('/api/ws/tool_github', { url: $('#ghUrl').value.trim(), note: $('#ghNote').value.trim() }); toast(r.msg); }
 
 // ---------------- офис: версия, раздача другим, обновления
-async function newsBadge(){   // число непрочитанных новостей — на пункте «Обновления»
-  try {
-    const N = await api('/api/news');
-    const n = (N.items || []).filter(x => !x.read).length + (N.whatsnew ? 1 : 0);
-    document.querySelectorAll('.newsBadge').forEach(b => { b.textContent = n; b.style.display = n ? 'inline-block' : 'none'; });
-  } catch (e) {}
-}
 async function viewOffice(){
+  const [d, N, c] = await Promise.all([api('/api/dist'), api('/api/news').catch(() => ({})), api('/api/changelog').catch(() => ({}))]);
+  if (location.hash !== '#office') return;
+  const v = d.version || {}, TT = { new: 'новое', fix: 'исправлено', improve: 'лучше' }, fresh = new Set((c.new || []).map(x => x.id)), nn = (N.items || []);
+  $('#view').innerHTML = `${UI.tabs('updates')}
+    <div class="card" style="max-width:860px"><div class="row" style="justify-content:space-between;gap:12px"><div style="flex:1 1 280px"><b style="font-size:17px">Версия ${v.display || verStr(v.version) || '—'}</b> <span class="muted">${v.date && v.date.length >= 16 ? esc(v.date.slice(8,10)+'.'+v.date.slice(5,7)+'.'+v.date.slice(0,4)+' '+v.date.slice(11,16)) : esc(v.date || '')}</span>
+      <div class="muted" style="margin-top:3px">${d.self ? 'Этот офис — источник обновлений: он сам не обновляется, а раздаёт новые версии другим.' : (d.auto ? 'Обновления приходят и ставятся сами.' : 'Обновления ставятся по кнопке.') + ' Цеха, агенты и настройки не меняются.'}</div></div>
+      <div class="row" style="gap:8px">${d.update ? `<button class="btn go" onclick="distAct('dist_apply')">Обновить до ${verStr(d.update.version)}</button>` : !d.self ? `<button class="btn" onclick="distAct('dist_check')">Проверить обновления</button>` : ''}
+        <button class="btn" onclick="restartOffice()" title="Окно и сервер поднимутся заново, агенты продолжат работу">Перезапустить офис</button></div></div>
+      ${d.update && d.update.notes ? `<p style="margin:10px 0 0">${esc(d.update.notes)}</p>` : ''}${d.msg ? `<p style="margin:10px 0 0"><b>${esc(d.msg)}</b></p>` : ''}</div>
+    ${nn.length ? `<h3>Новости</h3>${nn.slice(0, 8).map(x => `<div class="card" style="margin-bottom:10px;max-width:860px"><div class="muted">${esc((x.at || '').slice(0, 16).replace('T', ' '))}${x.read ? '' : ' <span class="pill" style="background:var(--accent);color:var(--on-accent)">новое</span>'}</div><div style="white-space:pre-wrap;margin-top:4px">${esc(x.text)}</div></div>`).join('')}` : ''}
+    <h3>Что нового в офисе</h3>
+    ${(c.all || []).slice(0, 15).map(e => `<div class="card" style="margin-bottom:10px;max-width:860px"><b>${esc(e.title || 'Обновление')}</b> <span class="muted">${esc(e.date || '')}</span>${fresh.has(e.id) ? ' <span class="pill" style="background:var(--accent);color:var(--on-accent)">новое</span>' : ''}
+      ${(e.items || []).map(i => `<div style="margin:7px 0 0;font-size:14px;display:grid;grid-template-columns:84px 1fr;gap:10px"><span class="muted">${TT[i.t] || ''}</span><span style="max-width:72ch">${esc(i.x)}</span></div>`).join('')}</div>`).join('') || '<div class="empty">Пока нет записей.</div>'}`;
+  // прочитано: число у «Настроек» гаснет
+  if (nn.some(x => !x.read) || N.whatsnew) post('/api/news/read', {}).then(UI.poll).catch(() => {});
+  if (fresh.size) post('/api/changelog/seen', { id: c.new[c.new.length - 1].id }).then(UI.poll).catch(() => {});
+}
+async function viewKeys(){                       // только у автора офиса: раздача, новости, ключи
   const d = await api('/api/dist');
-  const v = d.version || {};
-  $('#view').innerHTML = `<div class="h1"><b>Обновления</b></div><p class="sub">Версия офиса, обновления и перезапуск. Цеха, агенты и настройки при обновлении не меняются.</p>
-    <div class="card"><b>Версия офиса: ${v.display || verStr(v.version) || '—'}</b> <span class="muted">${v.date && v.date.length >= 16 ? esc(v.date.slice(8,10)+'.'+v.date.slice(5,7)+'.'+v.date.slice(0,4)+' '+v.date.slice(11,16)) : esc(v.date || '')}</span>
-      ${d.self ? '<p class="muted">Этот офис — <b>источник обновлений</b>: он сам не обновляется, а раздаёт новые версии другим.</p>'
-               : `<p class="muted">${d.auto ? 'Обновления приходят и ставятся сами.' : 'Обновления ставятся по кнопке.'}</p>`}
-      ${d.update ? `<p>🔔 Есть новая версия ${verStr(d.update.version)}: ${esc(d.update.notes || '')} <button class="btn go" onclick="distAct('dist_apply')">Обновить</button></p>` : ''}
-      <div class="row" style="margin-top:10px;gap:8px">
-        ${!d.self ? `<button class="btn" onclick="distAct('dist_check')">Проверить обновления</button>` : ''}
-        <button class="btn" onclick="restartOffice()" title="Перезапустить офис — окно и сервер поднимутся заново, агенты продолжат работу">🔄 Перезапустить офис</button>
-      </div></div>
-    ${d.self ? `<h3>Раздать офис другим людям</h3>
+  if (!d.self) return go('office');
+  $('#view').innerHTML = `${UI.tabs('keys')}<h3 style="margin-top:0">Раздать офис другим людям</h3>
     <div class="card"><p class="muted" style="margin-top:0">Собирается чистая копия: код, студия, шаблоны цехов и агентов, склад (библиотека специалистов, навыки).
       <b>Без</b> твоих паролей, сессий, ботов, роликов, баз и настроек каналов — перед упаковкой каждый файл проверяется на ключи.
       Новый владелец при первом запуске проходит мастер и собирает свои цеха.</p>
@@ -2054,9 +2035,8 @@ async function viewOffice(){
       <div class="row" style="margin-top:6px"><button class="btn" onclick="(async()=>{const r=await post('/api/ws/news_add',{text:$('#newsText').value});toast(r.msg)})()">📰 Отправить новость</button></div>
       <p class="muted">Установщик появится в папке офиса: dist\\AIOffice-Setup-vN.exe — его и отправляй (архив dist\\ai_office_vN.zip — запасной вариант).
       «Выпустить обновление» кладёт новую версию на твой сервер лицензий (Cloudflare): все копии с действующим ключом подхватят её сами в течение пары часов и увидят «Что нового». Их цеха, агенты и настройки не меняются.</p>
-      ${d.msg ? `<p><b>${esc(d.msg)}</b></p>` : ''}</div>` : ''}
-    ${!d.self && d.msg ? `<div class="card" style="margin-top:12px"><b>${esc(d.msg)}</b></div>` : ''}
-    ${d.self ? `<h3>🔑 Ключи активации</h3>
+      ${d.msg ? `<p><b>${esc(d.msg)}</b></p>` : ''}</div>
+    <h3>🔑 Ключи активации</h3>
     <div class="card"><p class="muted" style="margin-top:0">Копия офиса у другого человека не запустится без ключа. Он видит экран активации с кодом своего ПК
       и твоими контактами, присылает код — ты выпускаешь ключ здесь. Ключ работает только на том ПК: если он передаст программу дальше, у следующего человека нужен новый ключ.</p>
       <div class="two"><div><label>Код ПК (присылает человек)</label><input type="text" id="lcCode" placeholder="ABCD-EFGH-IJKL-MNOP"></div>
@@ -2072,25 +2052,8 @@ async function viewOffice(){
       <div class="two"><div><label>Telegram</label><input type="text" id="ctTg" placeholder="@логин"></div><div><label>Discord</label><input type="text" id="ctDc"></div></div>
       <div class="two"><div><label>Почта</label><input type="text" id="ctMail"></div><div><label>Цена / как купить</label><input type="text" id="ctPrice" placeholder="Например: бесплатно для своих / 20 € в месяц"></div></div>
       <label>Сайт</label><input type="text" id="ctSite">
-      <div class="row" style="margin-top:8px"><button class="btn" onclick="ctSave()">💾 Сохранить контакты</button></div></div>` : ''}
-    `;
-  // 📰 новости от автора (раньше — плитка в «Настройках»)
-  try {
-    const N = await api('/api/news');
-    const own = (N.whatsnew ? `<div class="card" style="margin-bottom:10px"><b>🆕 Офис обновлён до версии ${esc(N.whatsnew.version)}</b><div style="white-space:pre-wrap;margin-top:4px;font-size:13.5px">${esc(N.whatsnew.notes || '')}</div></div>` : '')
-      + (N.items || []).map(x => `<div class="card" style="margin-bottom:10px"><div class="muted" style="font-size:12px">${esc((x.at || '').replace('T', ' '))}${x.read ? '' : ' · <b style="color:var(--accent2)">новое</b>'}</div><div style="white-space:pre-wrap;margin-top:4px">${esc(x.text)}</div></div>`).join('');
-    if (own) { $('#view').insertAdjacentHTML('beforeend', '<h3>📰 Новости</h3>' + own); post('/api/news/read', {}).then(newsBadge).catch(() => {}); }
-  } catch (e) {}
-  $('#view').insertAdjacentHTML('beforeend', '<h3>🆕 Что нового</h3><div id="clBox" class="muted">Загружаю…</div>');
-  try {
-    const c = await api('/api/changelog');
-    const TT = { new: '🆕', fix: '🔧', improve: '✨' };
-    $('#clBox').className = '';
-    $('#clBox').innerHTML = (c.all || []).slice(0, 15).map(e => `<div class="card" style="margin-bottom:10px">
-      <b>${esc(e.title || 'Обновление')}</b> <span class="muted">· ${esc(e.date || '')}</span>
-      ${(e.items || []).map(i => `<div style="margin:3px 0;font-size:13.5px">${TT[i.t] || '•'} ${esc(i.x)}</div>`).join('')}</div>`).join('') || '<div class="empty">Пока нет записей.</div>';
-  } catch (e) { $('#clBox').textContent = 'История обновлений недоступна.'; }
-  if (d.self) lcLoad();
+      <div class="row" style="margin-top:8px"><button class="btn" onclick="ctSave()">💾 Сохранить контакты</button></div></div>`;
+  lcLoad();
 }
 async function lcLoad(){
   const L = await api('/api/license'); if (!L.owner) return;
@@ -2120,7 +2083,7 @@ async function srvDeploy(){
 async function lcIssue(){
   const r = await post('/api/license/issue', { code: $('#lcCode').value, name: $('#lcName').value, days: +$('#lcDays').value || 0 });
   toast(r.msg);
-  if (r.rec) { $('#lcOut').innerHTML = `<div class="card" style="margin-top:8px;background:#f1eef9"><b>Ключ для ${esc(r.rec.name)}:</b><div style="font:12px ui-monospace,monospace;word-break:break-all;margin:6px 0">${esc(r.rec.key)}</div>
+  if (r.rec) { $('#lcOut').innerHTML = `<div class="card" style="margin-top:8px;background:var(--card2)"><b>Ключ для ${esc(r.rec.name)}:</b><div style="font:12px ui-monospace,monospace;word-break:break-all;margin:6px 0">${esc(r.rec.key)}</div>
     <button class="btn go" onclick="navigator.clipboard.writeText('${esc(r.rec.key)}');toast('Скопировано — отправь человеку')">Копировать</button></div>`; lcLoad(); }
 }
 async function lcRevoke(id){ if (!confirm('Отозвать ключ #' + id + '? Офис у человека перестанет работать после ближайшего обновления.')) return; const r = await post('/api/license/revoke', { id }); toast(r.msg); lcLoad(); }
@@ -2132,24 +2095,13 @@ async function distAct(a){
     try { const j = JSON.parse(r.msg); msg = (j && j.update) ? '✅ Есть новая версия — ставится сама, подожди минуту' : '✔️ У тебя уже последняя версия'; }
     catch (e) { msg = 'Проверка обновлений выполнена'; }
   }
-  toast(msg); setTimeout(viewOffice, 2000);
+  toast(msg); setTimeout(() => location.hash === '#office/keys' ? viewKeys() : viewOffice(), 2000);
 }
 
-async function officeStats(){                 // та же статистика, что на главном экране — для единого вида
-  try{
-    const s = await api('/api/state');
-    const ws = s.ws || [];
-    let wait=0, work=0, queue=0, done=0;
-    ws.forEach(w => { wait += (w.review||0); work += (w.working||[]).length; queue += (w.queued||0); done += (w.done||0); });
-    const set = (id,v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
-    set('u-wait',wait); set('u-work',work); set('u-queue',queue); set('u-done',done);
-    set('u-ch',(s.agents||[]).filter(a => a.running).length);
-  }catch(e){}
-}
 async function restartOffice(){
   if (!confirm('Перезапустить офис? Сервер поднимется заново, агенты продолжат работу.')) return;
   try { await post('/api/office/restart', {}); } catch(e){}
-  $('#view').innerHTML = '<div style="padding:60px;text-align:center;color:var(--ink);font:17px system-ui">🔄 Офис перезапускается…<div style="color:var(--muted);font-size:14px;margin-top:10px">Страница обновится сама через несколько секунд.</div></div>';
+  $('#view').innerHTML = '<div style="padding:60px;text-align:center;color:var(--ink);font:17px system-ui">Офис перезапускается…<div style="color:var(--muted);font-size:14px;margin-top:10px">Страница обновится сама через несколько секунд.</div></div>';
   // ждём, пока новый бэкенд поднимется, затем перезагружаем страницу (без этого окно зависало на сообщении)
   let n = 0;
   const tryReload = async () => {
@@ -2159,24 +2111,8 @@ async function restartOffice(){
   };
   setTimeout(tryReload, 3000);
 }
-async function shutdownOffice(){
-  if (!confirm('Выключить офис? Агенты, загрузки и рендеры остановятся.\n\nВключить снова: ярлык, значок у часов или телефон.')) return;
-  try { await post('/api/shutdown', {}); document.body.innerHTML = '<div style="color:var(--ink);font:17px system-ui;padding:60px;text-align:center">🔌 Офис выключается…<div style="color:var(--muted);font-size:14px;margin-top:10px">Можно закрыть окно. Запустить снова — ярлык «ИИ-офис».</div></div>'; } catch(e){}
-}
-async function loadVer(){
-  try{
-    const d = await api('/api/dist');
-    const vo = (d.version && typeof d.version === 'object') ? d.version : {};
-    const cand = [vo.display, vo.version, d.display, d.version, d.current, d.latest, d.now, (d.info && d.info.version)];
-    const v = cand.find(x => typeof x === 'number' || (typeof x === 'string' && /\d/.test(x)));
-    const e = document.getElementById('ver');
-    if (e && v != null) e.textContent = (/^\d/.test(String(v)) ? 'v' + v : String(v));
-  }catch(e){}
-}
-loadVer();
-officeStats(); setInterval(officeStats, 5000);
 aiStatus();   // список ИИ и моделей — для выбора ИИ цеха и ролика
-if (!document.body.classList.contains("embed")) { newsBadge(); setInterval(newsBadge, 15 * 60 * 1000); }
+if (!document.body.classList.contains("embed")) UI.poll();
 
 (function start(n){ route().catch(() => { $('#view').textContent = 'Офис перезапускается…'; setTimeout(() => start(n + 1), 2500); }); })(0);
 </script>

@@ -35,6 +35,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
+import pcload  # noqa: E402  — ограничения нагрузки и учёт процессов
 import secure  # noqa: E402  — шифрование секретов (Windows DPAPI)
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -393,7 +394,7 @@ def stop_agent(a: dict, keep_want: bool = False) -> str:
     for pid in pids:
         try:
             if IS_WIN:
-                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=0x08000000)
+                pcload.kill_tree(pid)
             else:
                 os.kill(pid, 15)
         except Exception as e:
@@ -6133,8 +6134,20 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if u.path in ("/jarvis.js", "/qrcode.js"):
+        if u.path in ("/jarvis.js", "/qrcode.js", "/ui.js", "/pcload.js"):
             return self._js((BASE / u.path[1:]).read_bytes())
+        if u.path == "/ui.css":
+            body = (BASE / "ui.css").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/css; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            return self.wfile.write(body)
+        if u.path == "/api/ui":
+            return self._json(ui_state())
+        if u.path == "/api/load":
+            return self._json(pcload.view())
         if u.path == "/i18n.js":
             return self._js(i18n.js(i18n.ui_lang()))
         if u.path in ("/classic", "/index.html"):           # панель каналов — внутри студии (?embed=1)
@@ -6238,12 +6251,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_file(f_)
             self.send_error(404)
         elif u.path == "/api/news":
-            wn = {}
-            try:
-                wn = json.loads((BASE / "whatsnew.json").read_text(encoding="utf-8"))
-            except Exception:
-                pass
-            self._json({"items": office_dist.news(), "whatsnew": wn if wn and not wn.get("shown") else None,
+            self._json({"items": news_items(),
                         "version": office_dist.version().get("display") or office_dist.ver_str(office_dist.version().get("version", 0))})
         elif u.path == "/api/dist":
             mlog = MIGRATE["log"][-15:]
@@ -6575,6 +6583,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": True})
         if u.path.startswith("/api/remote/"):
             return self._json(phone_link.post(u.path[12:], b))
+        if u.path == "/api/load":
+            msg_ = pcload.put(b)
+            return self._json({"msg": msg_, "view": pcload.view()})
         if u.path == "/api/office_opts":
             return self._json({"msg": office_opt_set(str(b.get("key", "")), b.get("value")), "opts": office_opts()})
         if u.path.startswith("/api/ws/"):
@@ -6925,6 +6936,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"msg": "Модель: только латиница, цифры и . _ : / -"})
                 settings_set_office(f"AI_MODEL_{eid_}", m_)
                 return self._json({"msg": f"Модель: {m_ or 'по умолчанию'}"})
+            if op_ == "team":                    # кто из подключённых ИИ что делает
+                import ai_team
+                return self._json(ai_team.put(str(b.get("role", "")), str(b.get("engine", ""))))
             if op_ == "effort":
                 e_ = str(b.get("effort", ""))
                 if e_ not in AI.EFFORTS:
@@ -7168,7 +7182,7 @@ def kill_office_procs() -> int:
         c = cmd.lower()
         if not c.strip() or pid in mine or "launcher.pyw" in c or "cloudflared" in c or "app_window" in c or "\\data\\window" in c or not any(r in c for r in roots):
             continue
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=0x08000000)   # вместе с детьми (ffmpeg, claude, браузер)
+        pcload.kill_tree(pid)                    # вместе с детьми (ffmpeg, claude, браузер), но без окна и значка
         n += 1
     return n
 
@@ -7179,6 +7193,12 @@ def _kill_tray(windows: bool = False):
         return
     ps = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*launcher.pyw*' -and "
           "$_.CommandLine -like '*--tray*' } | ForEach-Object { $_.ProcessId }")
+    if windows:
+        try:                # окно закрывает сам офис — сторож у часов не должен открывать его снова
+            f_ = BASE / "runtime" / "window.json"
+            f_.write_text(json.dumps({**json.loads(f_.read_text(encoding="utf-8")), "state": "closed"}, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
     if windows:             # выключение: закрываем окно офиса (launcher.pyw + его WebView2); значок остаётся — через него и с телефона офис включают
         ps = ("Get-CimInstance Win32_Process | Where-Object { ($_.CommandLine -like '*launcher.pyw*' -and $_.CommandLine -notlike '*--tray*') -or "
               "$_.CommandLine -like '*app_window*' } | ForEach-Object { $_.ProcessId }")
@@ -7697,7 +7717,7 @@ def brain_ask(prompt: str, web: bool = False, timeout: int = 600, light: bool = 
         raise RuntimeError("ИИ не подключён — нажми 🧠 в офисе и выбери, какой ИИ работает в офисе")
     BRAIN_DIR.mkdir(parents=True, exist_ok=True)
     with _brain_lock:
-        return AI.text(prompt, BRAIN_DIR, timeout, web=web, model=brain_model(light))
+        return AI.text(prompt, BRAIN_DIR, timeout, web=web, model=brain_model(light), role="text" if light else "script")
 
 
 def _json_from(text: str):
@@ -8009,7 +8029,8 @@ def _claude(prompt: str, tools: list[str], cwd: Path, timeout: int = 1200, light
             return AI.api_chat(prompt, timeout)
         raise RuntimeError("ИИ-агент не подключён — нажми 🧠 в офисе")
     with _brain_lock:
-        out = AI.run_agent(prompt, tools, cwd, timeout, edit=edit, model=brain_model(light), effort="" if light else AI.effort_default())
+        out = AI.run_agent(prompt, tools, cwd, timeout, edit=edit, model=brain_model(light), effort="" if light else AI.effort_default(),
+                           role="" if edit else "text" if light else "script")
     # основной ИИ упёрся в лимит, а задача лёгкая (идея, описание, стиль — без правок файлов):
     # добираем запасным провайдером на ключе владельца, чтобы студия не вставала
     if not edit and not tools and AI._LIMIT_RX.search(out or "") and AI.api_ready():
@@ -8287,7 +8308,8 @@ def pixabay_video(term: str, dst: Path) -> Path | None:
             try:
                 with urllib.request.urlopen(urllib.request.Request(link, headers=UA), timeout=120) as r, \
                         open(dst, "wb") as fh:
-                    while chunk := r.read(1 << 20):
+                    while chunk := r.read(1 << 18):
+                        pcload.pace(len(chunk))
                         fh.write(chunk)
                 if dst.stat().st_size > 50000:
                     return dst
@@ -8939,10 +8961,10 @@ GPU_ENC = {"at": 0.0, "args": None}
 
 def gpu_encode_args(cq: str = "20") -> list[str]:
     """Кодек видео: на NVIDIA — h264_nvenc (видеокарта, быстрее в разы), иначе libx264. Кэш 1 час."""
-    if GPU_ENC["args"] is None or GPU_ENC["at"] < time.time() - 3600:
+    if GPU_ENC["args"] is None or GPU_ENC["at"] < time.time() - 60:
         nv = False
         try:
-            nv = bool(studio_ws.gpu_info().get("nvidia"))
+            nv = bool(studio_ws.gpu_info().get("nvidia"))              # «видеокарту не использовать» тоже учитывается
         except Exception:
             pass
         GPU_ENC["args"] = ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", cq] if nv \
@@ -9145,25 +9167,31 @@ def notify_loop():
 
 # ---------------------------------------------------------------- переключатели офиса: «Настройки → Функции офиса» и голос (Джарвис)
 OFFICE_OPTS = [
-    # ключ, название, пояснение, вид, по умолчанию
-    ("WS_PAUSE_ALL", "Пауза для всех цехов", "новые этапы не начинаются; то, что уже делается, доработает", "bool", "0"),
-    ("WS_PARALLEL", "Роликов одновременно", "больше — быстрее, но сильнее нагружает ПК и лимиты ИИ", "1-3", "1"),
-    ("WS_CLEAN", "Автоочистка", "ролик опубликован — кадры, черновики и скачанные исходники удаляются; готовое видео, обложка, тексты и твои файлы остаются", "bool", "1"),
-    ("AUTOSTART_PC", "Запускать вместе с Windows", "офис сам включается в фоне после входа в Windows, без окна: открыть — значок у часов", "bool", "1"),
-    ("AUTOSTART_AGENTS", "Запускать каналы вместе с офисом", "каналы-нарезчики включаются сами при старте", "bool", "1"),
-    ("AUTORESTART_AGENTS", "Поднимать упавшие каналы", "если канал неожиданно остановился, офис запустит его снова", "bool", "1"),
-    ("TIKTOK_SMART_CAPTIONS", "Умные подписи TikTok", "ИИ пишет подпись по содержанию ролика", "bool", "1"),
-    ("YT_AI_TITLES", "Умные названия YouTube", "ИИ придумывает название и описание", "bool", "1"),
+    # ключ, название, пояснение, вид, по умолчанию, раздел «Общих»: win — окно, work — работа офиса, ch — каналы-нарезчики
+    ("UI_LITE", "Лёгкий режим", "без плавных переходов и с редким обновлением цифр: для слабого ПК. «Сам» — офис включает его там, где он нужен", "auto", "auto", "win"),
+    ("WS_PAUSE_ALL", "Пауза для всех цехов", "новые этапы не начинаются; то, что уже делается, доработает", "bool", "0", "work"),
+    ("WS_PARALLEL", "Роликов одновременно", "больше — быстрее, но сильнее нагружает ПК и лимиты ИИ", "1-3", "1", "work"),
+    ("WS_CLEAN", "Автоочистка", "ролик опубликован — кадры, черновики и скачанные исходники удаляются; готовое видео, обложка, тексты и твои файлы остаются", "bool", "1", "work"),
+    ("AUTOSTART_PC", "Запускать вместе с Windows", "офис сам включается в фоне после входа в Windows, без окна: открыть — значок у часов", "bool", "1", "work"),
+    ("AUTOSTART_AGENTS", "Запускать каналы вместе с офисом", "каналы-нарезчики включаются сами при старте", "bool", "1", "ch"),
+    ("AUTORESTART_AGENTS", "Поднимать упавшие каналы", "если канал неожиданно остановился, офис запустит его снова", "bool", "1", "ch"),
+    ("TIKTOK_SMART_CAPTIONS", "Умные подписи TikTok", "ИИ пишет подпись по содержанию ролика", "bool", "1", "ch"),
+    ("YT_AI_TITLES", "Умные названия YouTube", "ИИ придумывает название и описание", "bool", "1", "ch"),
 ]
 
 
 def office_opts() -> list[dict]:
     cfg, out = read_settings(SETTINGS), []
-    for k, name, hint, kind, d in OFFICE_OPTS:
-        if k in ("AUTOSTART_AGENTS", "AUTORESTART_AGENTS", "TIKTOK_SMART_CAPTIONS", "YT_AI_TITLES") and not load_agents():
+    for k, name, hint, kind, d, g in OFFICE_OPTS:
+        if g == "ch" and not load_agents():
             continue                                    # у кого нет каналов-нарезчиков, тому эти строки ни к чему
         v = str(cfg.get(k) or d)
-        out.append({"key": k, "name": name, "hint": hint, "kind": kind, "value": v == "1" if kind == "bool" else int(v) if v.isdigit() else int(d)})
+        x = {"key": k, "name": name, "hint": hint, "kind": kind, "group": g, "value": v == "1" if kind == "bool" else int(v) if v.isdigit() and kind != "auto" else v if kind == "auto" else int(d)}
+        if kind == "auto":
+            x["names"] = [["auto", "Сам"], ["1", "Включён"], ["0", "Выключен"]]
+        if k == "WS_PARALLEL":
+            x["hint"] += f". Для этого ПК советуем: {pcload.rec()['parallel']}"
+        out.append(x)
     return out
 
 
@@ -9171,6 +9199,10 @@ def office_opt_set(key: str, value) -> str:
     o = next((x for x in OFFICE_OPTS if x[0] == key), None)
     if not o:
         return "Нет такой настройки"
+    if o[3] == "auto":
+        v = str(value).lower() if str(value).lower() in ("auto", "0", "1") else "1" if value is True else "0" if value is False else "auto"
+        settings_set_office(key, v)
+        return f"{o[1]}: { {'auto': 'офис решает сам', '1': 'включён', '0': 'выключен'}[v]}"
     if o[3] == "bool":
         on = value in (True, 1, "1", "true", "on", "да", "вкл")
         settings_set_office(key, "1" if on else "0")
@@ -9182,6 +9214,57 @@ def office_opt_set(key: str, value) -> str:
         return f"{o[1]}: нужно число от {lo} до {hi}"
     settings_set_office(key, str(n))
     return f"{o[1]}: {n}"
+
+
+def news_items() -> list:
+    """Новости автора. «🆕 Версия …» раньше приходила вдобавок к «Что нового» — один и тот же текст дважды не показываем."""
+    return [x for x in office_dist.news() if not str(x.get("text", "")).startswith("🆕 Версия")]
+
+
+UI_C: dict = {}
+
+
+def _kept(key: str, sec: float, f):
+    """Значение, которое дорого считать на каждый запрос меню."""
+    t, v = UI_C.get(key, (0, None))
+    if time.time() - t > sec:
+        try:
+            v = f()
+        except Exception:
+            pass
+        UI_C[key] = (time.time(), v)
+    return v
+
+
+def _news_n() -> int:
+    seen = ometa("changelog_seen") or ""
+    cl = changelog_for_users(json.loads((BASE / "changelog.json").read_text(encoding="utf-8")))
+    return sum(1 for x in news_items() if not x.get("read")) + sum(1 for e in cl if e.get("id", "") > seen)
+
+
+def ui_state() -> dict:
+    """Всё для бокового меню одним лёгким ответом: счётчики, версия, новости, ИИ, нагрузка."""
+    ws, ag = studio_ws.state_lite(), load_agents()
+    lite = str(read_settings(SETTINGS).get("UI_LITE") or "auto")
+    v = office_dist.version()
+    return {"ver": v.get("display") or office_dist.ver_str(v.get("version", 0)), "self": _kept("self", 60, lambda: bool(office_dist.info().get("self"))),
+            "ai": _kept("ai", 20, AI.ready), "news": _news_n(),
+            "n": {"wait": sum(w["review"] for w in ws), "work": sum(len(w["working"]) for w in ws), "queue": sum(w["queued"] for w in ws),
+                  "done": sum(w["done"] for w in ws), "ch": _kept("ch", 10, lambda: sum(1 for a in ag if agent_pids(a))) if ag else 0},
+            "chans": len(ag), "lite": lite == "1" or lite == "auto" and pcload.weak(), "cpu": pcload.sample().get("cpu")}
+
+
+def load_names() -> dict:
+    """pid → понятное имя для «Нагрузки ПК»: этапы цехов и каналы."""
+    out = {}
+    for w in studio_ws.ws_list():
+        for i in studio_ws.items(w["id"]):
+            if i.get("status") == "working" and i.get("pid"):
+                out[int(i["pid"])] = f"{w['name']}: {w['stages'][i['stage']]['name']}"
+    for a in load_agents():
+        for p in agent_pids(a):
+            out[p] = f"Канал {a['name']}"
+    return out
 
 
 def ws_post(path: str, b: dict) -> dict:
@@ -9396,6 +9479,13 @@ def ws_post(path: str, b: dict) -> dict:
         if path == "dist_apply":
             bg(office_dist.apply)
             return {"msg": "Ставлю обновление — офис перезапустится сам"}
+        if path == "shelf":                 # склад: полки, что в каком цехе работает; подключить, отключить, назначить специалиста
+            import shelf
+            if b.get("act") == "person":
+                return shelf.person(b.get("ws", ""), int(b.get("stage") or 0), str(b.get("id") or ""))
+            if b.get("act") in ("on", "off", "auto"):
+                return shelf.put(b.get("ws", ""), str(b.get("id") or ""), b["act"], str(b.get("text") or ""))
+            return shelf.view()
         if path == "tool_install":
             return {"msg": W.tool_install(b.get("id", "")), "state": W.STATE.get("install", "")}
         if path == "tool_test":
@@ -9668,6 +9758,7 @@ def main():
     crash_guard()
     try:
         eleven_env()
+        __import__("ai_team").load()
     except Exception:
         pass
     try:
@@ -9703,6 +9794,8 @@ def main():
     jarvis.O = globals()
     threading.Thread(target=jarvis.cleanup_old, args=(BASE,), daemon=True).start()
     if not locked:
+        pcload.O.update(log=log, names=load_names, gpu=studio_ws.gpu_real, venvs=lambda: [studio_ws.TOOLS / "venv", *(Path(a["folder"]) / "venv" for a in load_agents())])
+        pcload.start()
         studio_ws.start()
     office_dist.setup(globals())
     if ometa("dist_self") != "done":          # этот офис — источник обновлений, сам себя не обновляет

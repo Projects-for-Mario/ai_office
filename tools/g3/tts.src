@@ -209,7 +209,7 @@ def st_engine():
         f = lambda n: str(ST_DIR / n)
         m = so.OfflineTtsSupertonicModelConfig(duration_predictor=f("duration_predictor.int8.onnx"), text_encoder=f("text_encoder.int8.onnx"), vector_estimator=f("vector_estimator.int8.onnx"),
                                                vocoder=f("vocoder.int8.onnx"), tts_json=f("tts.json"), unicode_indexer=f("unicode_indexer.bin"), voice_style=f("voice.bin"))
-        _ST = (so, so.OfflineTts(so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(supertonic=m, num_threads=max(2, min(8, (os.cpu_count() or 4) - 1)), provider="cpu"))))
+        _ST = (so, so.OfflineTts(so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(supertonic=m, num_threads=max(2, min(8, (int(os.environ.get("AIO_CPUS") or 0) or os.cpu_count() or 4) - 1)), provider="cpu"))))
     return _ST
 
 

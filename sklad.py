@@ -17,6 +17,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+import pcload
 import studio_ws as W
 
 NT = os.name == "nt"
@@ -140,8 +141,9 @@ class Job:
                 try:
                     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "ai-office"}), timeout=60) as r, open(tmp, "wb") as f:
                         total, got = int(r.headers.get("Content-Length") or 0), 0
-                        while ch := r.read(1 << 20):
+                        while ch := r.read(1 << 18):
                             f.write(ch); got += len(ch)
+                            pcload.pace(len(ch))
                             if total:
                                 self.say(f"скачиваю {what}: {got * 100 // total}% ({got >> 20} из {total >> 20} МБ)")
                     if total and got != total or got < min_size:
@@ -789,6 +791,7 @@ def needs(w: dict) -> list[str]:
     if eng in ("real", "blender"):
         out.add("blender")
     out.discard("real3d")                                             # ставится вместе с Blender
+    out -= set(w.get("tools_off") or []) - {"ffmpeg", "python_media"}      # отключил владелец — не ставим и не ждём
     order = list(dict.fromkeys((*BASIC, *GOOD, *RECIPES)))
     return [t for t in order if t in out]
 

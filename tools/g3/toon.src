@@ -2236,7 +2236,8 @@ def render(path, out, workers=0):
     tmp = Path(tempfile.mkdtemp(prefix="toon_", dir=str(Path(out).resolve().parent)))
     try:
         enc = encoder()
-        w = workers or max(1, min(6, (os.cpu_count() or 2) - 1))
+        cpus, ram = int(os.environ.get("AIO_CPUS") or 0) or (os.cpu_count() or 2), int(os.environ.get("AIO_RAM_MB") or 0)      # «Нагрузка ПК» офиса
+        w = workers or max(1, min(6, cpus - 1, max(1, (ram - 900) // 600) if ram else 6))
         if "h264_nvenc" in enc:
             w = min(w, 3)                                 # у домашних видеокарт ограничено число одновременных кодирований
         w = min(w, max(1, n // 45))

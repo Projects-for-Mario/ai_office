@@ -84,6 +84,8 @@ def native_window(url: str) -> bool:
     except Exception:
         pass
     title = "ИИ-офис"
+    was = window_state()                            # что было до перезапуска окна: страница, полный экран, свёрнуто
+    again = "--reopen" in sys.argv
 
     def set_icon():
         try:
@@ -95,6 +97,10 @@ def native_window(url: str) -> bool:
                 if h:
                     ctypes.windll.user32.ShowWindow(ctypes.c_void_p(h), 3)        # SW_MAXIMIZE — на весь экран, но обычным окном
                     winicon.set_window_icon(h)
+                    if was.get("full"):
+                        api.full(True)
+                    if again and was.get("min"):                                   # окно было свёрнуто — не выскакиваем поверх чужой работы
+                        ctypes.windll.user32.ShowWindow(ctypes.c_void_p(h), 7)
                     return
                 time.sleep(0.2)
         except Exception:
@@ -117,26 +123,92 @@ def native_window(url: str) -> bool:
     try:
         prof = BASE / "data" / "app_window"
         prof.mkdir(parents=True, exist_ok=True)
-        class Api:
-            def close(self):
-                for w in list(webview.windows):
-                    w.destroy()
-
-            def full(self):          # кнопка ⛶ / F11 в офисе: полный экран ⇄ обычное окно
-                for w in list(webview.windows):
-                    w.toggle_fullscreen()
+        api = Api()
         # Обычное окно, развёрнутое на весь экран (с рамкой и панелью задач), а не режим киоска.
         # Разворачиваем его через Windows API в set_icon (там окно уже найдено) — не зависим от версии pywebview.
-        win = webview.create_window(title, url, width=1500, height=920, min_size=(900, 600), background_color="#15131D",
-                                    js_api=Api())
+        page = was.get("url", "") if again else ""
+        win = webview.create_window(title, page if page.startswith(url) else url, width=1500, height=920, min_size=(900, 600), background_color="#15131D",
+                                    js_api=api)
+        win.events.closing += lambda *a: window_save(state="respawn" if RESPAWN["on"] else "closed")
 
         def on_start():
+            window_save(state="open", pid=os.getpid(), min=False)
             set_icon()
             threading.Thread(target=guard, args=(win, url), daemon=True).start()
         webview.start(on_start, gui="edgechromium", private_mode=False, storage_path=str(prof))
+        window_save(state="respawn" if RESPAWN["on"] else "closed")
         return True
-    except Exception:
+    except Exception as e:
+        _note(f"своё окно не открылось: {type(e).__name__}: {str(e)[:160]}")
         return False
+
+
+RESPAWN = {"on": False}
+
+
+def window_state() -> dict:
+    """Окно офиса: чей процесс, закрыли его или оно пропало само, какая страница была открыта, полный ли экран."""
+    try:
+        return json.loads((BASE / "runtime" / "window.json").read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def window_save(**kw):
+    try:
+        d = {**window_state(), **kw}
+        f = BASE / "runtime" / "window.json"
+        f.parent.mkdir(exist_ok=True)
+        t = f.with_suffix(f".{os.getpid()}.tmp")
+        t.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        t.replace(f)
+    except Exception:
+        pass
+
+
+class Api:
+    """Что страница офиса может попросить у окна."""
+    def __init__(self):
+        self._dialog = 0.0                                    # открыт вопрос «Да/Нет»: страница в это время не отвечает — и это нормально
+
+    def _win(self):
+        import webview
+        return webview.windows[0] if webview.windows else None
+
+    def _form(self):
+        return self._win().native
+
+    def close(self):
+        w = self._win()
+        if w:
+            w.destroy()
+
+    def min(self):
+        w = self._win()
+        if w:
+            w.minimize()
+
+    def is_full(self) -> bool:
+        try:
+            return bool(self._form().is_fullscreen)
+        except Exception:
+            return False
+
+    def full(self, on=None) -> bool:
+        """Полный экран: включить, выключить или переключить. Выбор помнится до следующего раза."""
+        w = self._win()
+        if not w:
+            return False
+        want = (not self.is_full()) if on is None else bool(on)
+        if want != self.is_full():
+            w.toggle_fullscreen()
+            if not want:                                      # pywebview возвращает маленькое окно, а у офиса оно было развёрнуто
+                w.maximize()
+        window_save(full=want)
+        return want
+
+    def dialog(self, on: bool):
+        self._dialog = time.time() if on else 0.0
 
 
 def _note(msg: str):
@@ -152,30 +224,90 @@ RAF_JS = ("(function(){if(!window.__aioRaf){window.__aioRaf={n:0};(function f(){
           "(window.__aioReady?1:0)].join('|')})()")
 
 
+def user_here() -> bool:
+    """Человек за ПК: экран не заблокирован и мышь или клавиатуру трогали в последнюю минуту. Без него окно законно может не рисоваться."""
+    try:
+        import ctypes
+        u = ctypes.windll.user32
+        u.OpenInputDesktop.restype = ctypes.c_void_p
+        d = u.OpenInputDesktop(0, False, 0x0100)
+        if not d:                                              # экран блокировки или запрос прав администратора
+            return False
+        u.CloseDesktop(ctypes.c_void_p(d))
+
+        class LI(ctypes.Structure):
+            _fields_ = [("cb", ctypes.c_uint), ("t", ctypes.c_uint)]
+        li = LI(ctypes.sizeof(LI), 0)
+        u.GetLastInputInfo(ctypes.byref(li))
+        return ((ctypes.windll.kernel32.GetTickCount() - li.t) & 0xFFFFFFFF) < 60000
+    except Exception:
+        return True
+
+
+def is_min() -> bool:
+    try:
+        import ctypes
+        sys.path.insert(0, str(BASE))
+        import winicon
+        h = winicon.window()
+        return bool(h and ctypes.windll.user32.IsIconic(ctypes.c_void_p(h)))
+    except Exception:
+        return False
+
+
+FATAL, RELOAD = ("BrowserProcessExited",), ("RenderProcessExited",)
+FAILS: list = []                                               # (когда, что упало) — события WebView2
+
+
+def failed_action(kinds: list, renders: list, now_: float) -> str:
+    """Что делать с упавшим процессом WebView2. Видеокарту, звук и песочницу он поднимает сам — окно ради них не закрываем.
+    respawn — нужен новый браузер окна; reload — перезагрузить страницу; '' — ничего."""
+    if any(k in FATAL for k in kinds):
+        return "respawn"
+    if any(k in RELOAD for k in kinds):
+        renders.append(now_)
+        renders[:] = [t for t in renders if now_ - t < 180]
+        return "respawn" if len(renders) >= 3 else "reload"
+    return ""
+
+
 def guard(win, url: str):
-    """Окно офиса иногда «чернеет»: падает процесс отрисовки/видеокарты WebView2 (сон ПК, драйвер, смена мониторов).
-    Такой чёрный экран перезагрузкой страницы НЕ лечится — помогает только пересоздать окно, что мы и делаем сами.
-    Следим за тремя признаками: WebView2 сообщил о падении процесса; страница не отвечает; страница отвечает, но
-    перестала рисоваться (кадры стоят при видимом окне). При любом — пересоздаём окно. Офис и агенты работают дальше.
-    (С версии, где окно снято с видеокарты, этот сторож — подстраховка: чернеть окну почти неоткуда.)"""
+    """Следит за окном офиса: страница упала — перезагружает её; окно умерло — открывает заново на той же странице.
+    Раньше окно закрывалось и открывалось снова от любого сбоя видеокарты, при заблокированном экране, после сна ПК и пока на
+    экране стоял вопрос «Да/Нет». Теперь новое окно — только когда страницу спасти нельзя."""
     import webview                         # модуль окна импортирован только внутри native_window — без этого NameError
     time.sleep(30)                         # окно и WebView2 успевают подняться
-    failed = {"why": ""}
-    try:                                   # падение процесса WebView2 → флаг; перезагрузку делаем из этого потока
-        core = win.native.webview.CoreWebView2
+    api = win._js_api if hasattr(win, "_js_api") else None
 
-        def on_fail(s, a):
+    def on_fail(s, a):
+        def g(n):
             try:
-                failed["why"] = str(a.ProcessFailedKind)
+                return str(getattr(a, n))
             except Exception:
-                failed["why"] = "процесс WebView2 упал"
-        core.ProcessFailed += on_fail
+                return ""
+        kind = g("ProcessFailedKind")
+        _note(f"WebView2: {kind} {g('Reason')} {g('ExitCode')}".strip())
+        FAILS.append(kind)
+    try:                                   # событие можно подключить только из потока окна
+        import System
+        win.native.Invoke(System.Action(lambda: win.native.webview.CoreWebView2.add_ProcessFailed(on_fail)))
     except Exception:
-        pass
+        try:
+            win.native.webview.CoreWebView2.ProcessFailed += on_fail
+        except Exception as e:
+            _note(f"сбои WebView2 не отслеживаются: {type(e).__name__}")
+
+    def reload(why: str):
+        _note(f"{why} — перезагружаю страницу")
+        try:
+            win.load_url(window_state().get("url") or url)
+        except Exception:
+            pass
+
     def respawn(why: str):
-        # Чёрный экран от потери видеокарты перезагрузкой страницы НЕ лечится (её процесс уже мёртв) — только
-        # заново пересоздать окно. Делаем это сами: для пользователя — как полный перезапуск, но автоматически.
-        _note(f"{why} — пересоздаю окно офиса")
+        _note(f"{why} — открываю окно заново")
+        RESPAWN["on"] = True
+        window_save(state="respawn", min=is_min())
         try:
             subprocess.Popen([sys.executable, str(BASE / "launcher.pyw"), "--reopen"], cwd=str(BASE))
         except Exception:
@@ -183,57 +315,73 @@ def guard(win, url: str):
         try:
             win.destroy()
         except Exception:
-            os._exit(0)
+            pass
+        time.sleep(15)                     # окно не закрылось само — освобождаем место новому
+        os._exit(0)
 
-    bad, last_n, still, reloaded, noapp = 0, -1, 0, False, 0
+    renders, bad, last_n, still, noapp, tries, p = [], 0, -1, 0, 0, 0, port()
     while win in webview.windows:
+        t0 = time.time()
         time.sleep(10)
-        if failed["why"]:                      # упал процесс отрисовки/видеокарты — страницу перезагружать бесполезно
-            return respawn(f"WebView2: {failed['why']}")
+        if time.time() - t0 > 30:          # ПК спал — прошлые замеры ничего не значат, WebView2 нужно время проснуться
+            bad = still = noapp = 0
+            last_n = -1
+            time.sleep(20)
+            continue
+        kinds, FAILS[:] = list(FAILS), []
+        act = failed_action(kinds, renders, time.time())
+        if act == "respawn":
+            return respawn(f"WebView2: {', '.join(kinds)}")
+        if act == "reload":
+            reload("страница упала")
+            time.sleep(15)
+            last_n = -1
+            continue
+        if api is not None and api._dialog and time.time() - api._dialog < 3600:      # на экране вопрос «Да/Нет»
+            continue
         box = {}
 
         def ping(box=box):                 # своя коробка: зависший прошлый ping не допишет ответ в новую
             try:
                 box["v"] = win.evaluate_js(RAF_JS)
+                box["u"] = win.get_current_url()
             except Exception as e:
                 box["e"] = e
         t = threading.Thread(target=ping, daemon=True)
         t.start()
-        t.join(10)
+        t.join(20)
         parts = str(box.get("v") or "").split("|")
-        ok = len(parts) >= 3 and parts[0] in ("complete", "interactive")
-        if ok:
-            n, hidden = int(parts[1] or 0), parts[2] == "1"
-            app = len(parts) >= 4 and parts[3] == "1"
-            bad = 0
-            if not app and not hidden:         # страница отвечает, но это НЕ офис (экран «Out of Memory»/пустая) — пересоздаём
+        if len(parts) >= 3 and parts[0] in ("complete", "interactive"):
+            n, hidden, app, bad = int(parts[1] or 0), parts[2] == "1", len(parts) >= 4 and parts[3] == "1", 0
+            if app:
+                noapp = tries = 0
+                if box.get("u") and box["u"] != window_state().get("url"):
+                    window_save(url=box["u"])
+            elif not hidden:               # страница отвечает, но это не офис: «Out of Memory», «нет связи»
                 noapp += 1
-                if noapp >= 2:
-                    return respawn("окно офиса не загрузилось (мало памяти?)")
+                if noapp >= 2 and alive(p):            # сам офис работает — значит, дело в странице; не работает — ждём его
+                    noapp, tries = 0, tries + 1
+                    if tries > 2:
+                        return respawn("страница офиса не загружается")
+                    reload("вместо офиса пустая страница")
+                    time.sleep(10)
                 continue
-            noapp = 0
-            if hidden or n != last_n:          # свёрнуто — кадры и не должны идти; кадры идут — всё хорошо
-                still = 0 if not hidden or n != last_n else still
-                last_n = n
+            if hidden or n != last_n or not user_here() or is_min():
+                still, last_n = 0, n
                 continue
-            still += 1                         # страница жива, а кадры стоят ~30 с при видимом окне — чёрный экран
-            if still < 3:
-                continue
-            return respawn("окно перестало рисоваться (чёрный экран)")
-        bad += 1                               # страница не отвечает: один раз пробуем перезагрузить (вдруг завис скрипт)
-        if bad < 2:
+            still += 1                     # страница жива, человек за ПК, а кадры стоят минуту — чёрный экран
+            if still >= 5:
+                return respawn("окно перестало рисоваться")
             continue
-        if not reloaded:
-            reloaded = True
-            bad, last_n, still = 0, -1, 0
-            _note("страница не отвечает — перезагружаю")
-            try:
-                win.load_url(url)
-            except Exception:
-                pass
-            time.sleep(20)
+        bad += 1                           # страница не отвечает; на слабом ПК во время рендера бывает и минуту
+        if bad < 4 or not user_here():
             continue
-        return respawn("перезагрузка не помогла")
+        bad, tries = 0, tries + 1
+        if tries > 2:
+            return respawn("страница не отвечает, перезагрузка не помогла")
+        reload("страница не отвечает")
+        time.sleep(20)
+        last_n = -1
 
 
 def open_window(url: str):
@@ -310,6 +458,24 @@ def set_autostart(on: bool):
         _note(f"автозапуск с Windows не настроился: {e}")
 
 
+def proc_alive(pid: int) -> bool:
+    if os.name != "nt":
+        try:
+            os.kill(int(pid), 0)
+            return True
+        except OSError:
+            return False
+    import ctypes
+    k = ctypes.windll.kernel32
+    k.OpenProcess.restype = ctypes.c_void_p
+    h = k.OpenProcess(0x1000 | 0x100000, False, int(pid))
+    if not h:
+        return False
+    run = k.WaitForSingleObject(ctypes.c_void_p(h), 0) == 258          # WAIT_TIMEOUT: ещё работает
+    k.CloseHandle(ctypes.c_void_p(h))
+    return run
+
+
 class Guard:
     """Сторож офиса: отдельный лёгкий процесс со значком у часов. Поднимает упавший офис, а пока офис выключен — отвечает
     телефону вместо него, чтобы офис можно было включить с телефона."""
@@ -322,6 +488,7 @@ class Guard:
         self.restarts: list[float] = []
         self.want = threading.Event()              # попросили включить: телефон или меню значка
         self.over, self.shown = False, ""
+        self.seen, self.wins = 0, []               # окно, которое видели живым; когда открывали его заново
 
     def info(self) -> dict:
         s = "start" if self.want.is_set() else self.state
@@ -350,20 +517,7 @@ class Guard:
             import phone_link
 
             class Procs:                           # от модуля цехов нужна только проверка «жив ли процесс»
-                @staticmethod
-                def pid_alive(pid):
-                    if os.name != "nt":
-                        try:
-                            os.kill(int(pid), 0)
-                            return True
-                        except OSError:
-                            return False
-                    import ctypes
-                    k = ctypes.windll.kernel32
-                    h = k.OpenProcess(0x1000, False, int(pid))
-                    if h:
-                        k.CloseHandle(h)
-                    return bool(h)
+                pid_alive = staticmethod(proc_alive)
 
             def online():
                 try:
@@ -383,9 +537,28 @@ class Guard:
         except Exception as e:
             _note(f"запуск с телефона недоступен: {type(e).__name__}: {str(e)[:160]}")
 
+    def window(self, up: bool, now_: float):
+        """Окно офиса пропало само (его не закрывали) — открываем снова. Не чаще трёх раз за 15 минут."""
+        w = window_state()
+        pid = int(w.get("pid") or 0)
+        live = bool(pid) and proc_alive(pid)
+        if live and w.get("state") == "open":
+            self.seen = pid
+            return
+        if live or not pid or self.seen != pid or w.get("state") != "open" or not up:
+            return
+        self.seen = 0
+        self.wins = [t for t in self.wins if now_ - t < 900]
+        if len(self.wins) >= 3:
+            return
+        self.wins.append(now_)
+        _note("окно закрылось само — открываю снова (подробности: runtime\\window_crash.log)")
+        subprocess.Popen([pyw(), str(BASE / "launcher.pyw"), "--reopen"], cwd=str(BASE), creationflags=NOWIN if os.name == "nt" else 0)
+
     def step(self):
         up = alive(self.p)
         now_ = time.time()
+        self.window(up, now_)
         if up:
             self.want.clear()
             self.state, self.down, self.started = "run", 0.0, 0.0
@@ -462,6 +635,7 @@ def tray():
     else:                                                     # значок уже есть
         return
     (BASE / "runtime" / "tray.ver").write_text("2", encoding="utf-8")
+    (BASE / "runtime" / "tray.pid").write_text(str(os.getpid()), encoding="utf-8")
     g = Guard(p)
     try:
         import pystray
@@ -533,13 +707,60 @@ def first_window() -> bool:
         return True
 
 
+def show_open() -> bool:
+    """Офис уже открыт — показываем его окно: разворачиваем, если свёрнуто, и выводим вперёд."""
+    try:
+        import ctypes
+        sys.path.insert(0, str(BASE))
+        import winicon
+        u = ctypes.windll.user32
+        for _ in range(20):                      # окно могло только начать открываться
+            h = winicon.window()
+            if h:
+                h = ctypes.c_void_p(h)
+                if u.IsIconic(h):
+                    u.ShowWindow(h, 9)
+                u.SetForegroundWindow(h)
+                return True
+            time.sleep(0.5)
+    except Exception:
+        pass
+    return False
+
+
 def already_open_note():
+    if show_open():
+        return
     try:
         import ctypes
         # MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST
         ctypes.windll.user32.MessageBoxW(None, tr("ИИ-офис уже запущен.\n\nОкно офиса открыто (или открывается) — второй раз запускать не нужно. "
                                                   "Если окна не видно, найди его на панели задач или открой через значок у часов."),
                                          tr("ИИ-офис"), 0x40 | 0x10000 | 0x40000)
+    except Exception:
+        pass
+
+
+def crash_log():
+    """Если окно вылетит — останется след: чем и где."""
+    try:
+        import faulthandler
+        f = BASE / "runtime" / "window_crash.log"
+        f.parent.mkdir(exist_ok=True)
+        if f.exists() and f.stat().st_size > 300_000:
+            f.unlink()
+        fh = open(f, "a", encoding="utf-8")
+        fh.write(f"--- {time.strftime('%d.%m.%Y %H:%M:%S')} окно запущено, процесс {os.getpid()}\n")
+        fh.flush()
+        faulthandler.enable(fh, all_threads=True)
+
+        def hook(tp, e, tb):
+            import traceback
+            fh.write("".join(traceback.format_exception(tp, e, tb)))
+            fh.flush()
+        sys.excepthook = hook
+        threading.excepthook = lambda a: hook(a.exc_type, a.exc_value, a.exc_traceback)
+        globals()["_crash_fh"] = fh
     except Exception:
         pass
 
@@ -556,6 +777,7 @@ def ensure_pin():
 
 def main():
     threading.Thread(target=ensure_pin, daemon=True).start()
+    crash_log()
     if "--reopen" in sys.argv:             # окно открывается заново после «чёрного экрана»: ждём, пока старое закроется
         for _ in range(40):
             if first_window():

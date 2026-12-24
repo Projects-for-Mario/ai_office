@@ -273,6 +273,18 @@ WAITING = ("review", "owner", "failed", "needs_login")
 UP_MAX = 95_000_000                              # через туннель больше 100 МБ за раз не проходит
 
 
+def _next(wid: str) -> dict:
+    """«Что сейчас» — та же строка, что на карточке цеха на ПК; кнопка — только если это можно сделать с телефона."""
+    x = dict(O["studio_ws"].ws_next(wid))
+    go = str(x.pop("go", ""))
+    x["item"] = go.rsplit("/", 1)[1] if "/open/" in go else ""
+    x["new"] = go.endswith("/new")
+    if not (x["item"] or x["new"] or x.get("act") == "resume"):
+        x["pc"] = x["k"] == "do" and "/settings" in go      # вход в соцсеть и установка — только на самом ПК
+        x["b"] = ""
+    return x
+
+
 def _shop(w: dict, its: list[dict]) -> dict:
     act = [i for i in its if i.get("status") not in ("done", "failed")]
     return {"id": w["id"], "name": w["name"], "emoji": w.get("emoji", "🏭"), "color": w.get("color", "#74b9ff"),
@@ -283,7 +295,7 @@ def _shop(w: dict, its: list[dict]) -> dict:
             "review": sum(1 for i in its if i.get("status") in ("review", "owner")),
             "failed": sum(1 for i in its if i.get("status") in ("failed", "needs_login")),
             "working": sum(1 for i in its if i.get("status") == "working"),
-            "queued": sum(1 for i in act if i.get("status") in ("queued", "pub_wait")),
+            "next": _next(w["id"]), "queued": sum(1 for i in act if i.get("status") in ("queued", "pub_wait")),
             "done": sum(1 for i in its if i.get("status") in ("done", "ready"))}
 
 
@@ -399,7 +411,7 @@ def view_office() -> dict:
     i, up = D.info(), D.STATE["update"] or {}
     return {"boot": BOOT, "version": i["version"].get("display", ""), "self": i["self"], "auto": i["auto"], "busy": i["busy"],
             "update": D.ver_str(up["version"]) if up.get("version") else "", "notes": str(up.get("notes") or "")[:400],
-            "msg": str(i["msg"] or "")[:300], "pending": bool(O["RELOAD"].get("pending"))}
+            "msg": str(i["msg"] or "")[:300], "pending": bool(O["RELOAD"].get("pending")), "news": O["changelog"]()[::-1][:6]}
 
 
 def office_do(b: dict) -> dict:
@@ -449,7 +461,9 @@ def view_shop(ws: str) -> dict:
                 stages=w["stages"], cartoon=W._is_cartoon(w))
     return {"shop": _shop(w, W.items(ws)), "ws": keep, "items": _items(w), "more": repost.brief(ws), "ideas": W.ideas(ws)[-80:],
             "hero": W.hero_state(w), "pay": payouts.view(w), "cut": cuts.view(w), "best": besttime.view(w), "lack": [x for x in sklad.lack(w) if x["auto"]],
-            "presets": [{k: p[k] for k in ("id", "emoji", "name", "desc", "engine")} for p in W.STYLE_PRESETS] if keep["cartoon"] else []}
+            "presets": [dict({k: p[k] for k in ("id", "emoji", "name", "engine")},
+                             desc=p["desc"] + (("" if W.painter() else " Нужен ChatGPT: подключи его на ПК, Настройки → Подключение ИИ.") if p["engine"] == "live" else ""))
+                        for p in W.STYLE_PRESETS] if keep["cartoon"] else []}
 
 
 def view_item(ws: str, iid: str) -> dict:
@@ -459,7 +473,7 @@ def view_item(ws: str, iid: str) -> dict:
         return {"msg": "Ролик не найден — возможно, его убрали"}
     import ahead
     fl = W.files_cut([f for f in W.files_of(ws, iid) if MEDIA.search(f["f"]) or f["f"] in ("script.md", "idea.md")], 400)
-    return {"item": dict({k: v for k, v in it.items() if k != "pid"}, format=W.fmt(w, it), nets=ahead.plan(w, it)), "files": fl, "shop": _shop(w, W.items(ws)),
+    return {"item": dict({k: v for k, v in it.items() if k != "pid"}, format=W.fmt(w, it), nets=ahead.plan(w, it), views=O["chan_stats"].clip_views(ws).get(iid) or {}), "files": fl, "shop": _shop(w, W.items(ws)),
             "banners": len(w.get("banners") or []), "needs_video": W.stage_needs_video(w, it["stage"]) if it["stage"] < len(w["stages"]) else False}
 
 
@@ -1093,7 +1107,7 @@ def _loop():
 def start(ns: dict):
     O.update({k: ns[k] for k in ("log", "studio_ws", "ws_post", "AI", "office_dist", "office_license", "license_ok", "notify_call", "net_online", "NET", "load_agents", "agent_pids",
                                  "videos_all", "clipq", "prepared_file", "video_thumb", "start_agent", "stop_agent", "caption_save", "publish_now", "chan_of",
-                                 "respawn", "bg", "RELOAD", "TT_LOCK")})
+                                 "respawn", "bg", "RELOAD", "TT_LOCK", "changelog")})
     if ST["started"]:
         return
     ST.update(started=True, ses=secrets.token_hex(16))

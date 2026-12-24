@@ -1,0 +1,137 @@
+"""Слух офиса: русская речь → слова с точным временем. Работает на процессоре и без интернета (GigaAM v3, лицензия MIT).
+
+  ear.py звук.mp3 [--out words.json] [--srt subs.srt]     — расшифровать запись любой длины (берёт и видео)
+  ear.py check голос.mp3 --text "Что должно звучать"        — сверить озвучку с текстом: какие слова пропали или сказаны не так
+"""
+import argparse
+import difflib
+import json
+import os
+import re
+import subprocess
+import sys
+import wave
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+DIR = HERE / "voices" / "ear"
+NOWIN = 0x08000000 if os.name == "nt" else 0
+_E = None
+
+
+def ready():
+    return (DIR / "encoder.int8.onnx").exists() and (DIR / "tokens.txt").exists()
+
+
+def engine():
+    global _E
+    if _E is None:
+        import sherpa_onnx as so
+        f = lambda n: str(DIR / n)
+        _E = so.OfflineRecognizer.from_transducer(encoder=f("encoder.int8.onnx"), decoder=f("decoder.onnx"), joiner=f("joiner.onnx"), tokens=f("tokens.txt"), model_type="nemo_transducer", feature_dim=64,
+                                                  num_threads=max(2, min(6, (int(os.environ.get("AIO_CPUS") or 0) or os.cpu_count() or 4) - 1)))
+    return _E
+
+
+def _one(x, sr, at=0.0):
+    """[(слово, начало, конец, время каждой буквы)] для куска до 25 секунд"""
+    if sr != 16000:                                          # сами приводим к 16 кГц: библиотека при этом сыплет служебными строками
+        import numpy as np
+        n = int(len(x) * 16000 / sr); q = np.fft.rfft(x); x = (np.fft.irfft(q[:n // 2 + 1] if n < len(x) else np.pad(q, (0, n // 2 + 1 - len(q))), n) * n / len(x)).astype(np.float32); sr = 16000
+    e = engine(); s = e.create_stream(); s.accept_waveform(sr, x); e.decode_stream(s); r = s.result; out, w, a, b, q = [], "", 0, 0, []
+    for c, t in [*zip(r.tokens, r.timestamps), (" ", len(x) / sr)]:
+        c = c.replace("▁", " ")
+        if c.strip():
+            a = t if not w else a; w += c.strip(); b = t; q += [round(at + t, 3)] * len(c.strip())
+        elif w:
+            out.append((w, round(at + max(0, a - .04), 3), round(at + min(b + .10, max(b + .04, t)), 3), q)); w, q = "", []
+    return out
+
+
+def words(x, sr):
+    """Вся запись: режем по тишине на куски до 22 с, чтобы ни одно слово не попало на стык"""
+    import numpy as np
+    n, h = int(22 * sr), int(.02 * sr); out, p = [], 0
+    if len(x) <= int(25 * sr):
+        return _one(x, sr)
+    e = np.sqrt(np.convolve(x * x, np.ones(h * 5) / (h * 5), "same")[::h])
+    while p < len(x):
+        q = len(x) if len(x) - p <= n else int((p // h + (n // 2) // h + int(e[(p + n // 2) // h:(p + n) // h].argmin())) * h)
+        out += _one(x[p:q], sr, p / sr); p = q
+    return out
+
+
+def load(src, sr=16000):
+    import numpy as np
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(src), "-vn", "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"], capture_output=True, creationflags=NOWIN)
+    if not r.stdout:
+        raise RuntimeError("в файле нет звука")
+    return np.frombuffer(r.stdout, "<i2").astype(np.float32) / 32768
+
+
+def norm(t):
+    return re.sub(r"[^а-яіїєґa-z0-9 ]+", "", re.sub(r"[\s—–-]+", " ", t.lower().replace("ё", "е").replace("\u0301", ""))).split()
+
+
+def close(a, b):
+    """Одно и то же слово на слух: «конец» и «канец», «в» и «ф» — это не ошибка голоса"""
+    s = str.maketrans("оеэяыюдбгзвжйц", "аиииуутпксфшис"); f = lambda w: re.sub(r"(.)\1+", r"\1", re.sub("[ьъ]", "", w).translate(s))
+    return a == b or f(a) == f(b) or len(a) > 3 and difflib.SequenceMatcher(None, f(a), f(b)).ratio() >= .8
+
+
+def match(text, heard):
+    """Слова текста ↔ услышанные: (список времени для каждого слова текста или None, доля неверных слов, пропавшие слова)"""
+    A, B = norm(text), [norm(w[0])[0] if norm(w[0]) else "" for w in heard]; n, m = len(A), len(B); D = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(n + 1):
+        for j in range(m + 1):
+            D[i][j] = i or j if not i or not j else min(D[i - 1][j] + 1, D[i][j - 1] + 1, D[i - 1][j - 1] + (0 if close(A[i - 1], B[j - 1]) else 1))
+    i, j, at, lost = n, m, [None] * n, []
+    while i:
+        if j and D[i][j] == D[i - 1][j - 1] + (0 if close(A[i - 1], B[j - 1]) else 1):
+            i -= 1; j -= 1; at[i] = heard[j]
+            if not close(A[i], B[j]):
+                lost.append(A[i])
+        elif D[i][j] == D[i - 1][j] + 1:
+            i -= 1; lost.append(A[i])
+        else:
+            j -= 1
+    return at, D[n][m] / max(1, n), lost[::-1]
+
+
+def lines(ws, most=42):
+    """Слова → строки субтитров: новая строка после паузы или когда набралось букв"""
+    out, cur = [], []
+    for w in [*ws, None]:
+        if cur and (w is None or w[1] - cur[-1][2] > .6 or len(" ".join(q[0] for q in cur)) + len(w[0]) > most):
+            out.append({"start": cur[0][1], "end": cur[-1][2], "text": " ".join(q[0] for q in cur), "words": [{"w": q[0], "s": q[1], "e": q[2]} for q in cur]}); cur = []
+        if w:
+            cur.append(w)
+    return out
+
+
+def srt(ws, path, most=42):
+    f = lambda t: "%02d:%02d:%02d,%03d" % (t // 3600, t % 3600 // 60, t % 60, round(t % 1 * 1000) % 1000)
+    Path(path).write_text("\n".join(f"{i}\n{f(g['start'])} --> {f(g['end'])}\n{g['text']}\n" for i, g in enumerate(lines(ws, most), 1)), encoding="utf-8")
+
+
+def main():
+    try:
+        sys.stdout.reconfigure(encoding="utf-8"); sys.stderr.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    a = sys.argv[1:]; chk = a[:1] == ["check"]; p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); p.add_argument("src"); p.add_argument("--out"); p.add_argument("--srt"); p.add_argument("--text", default=""); p.add_argument("--lang", default="ru")
+    q = p.parse_args(a[1:] if chk else a)
+    if not ready():
+        sys.exit("слух не установлен (Склад → Озвучка → Установить)")
+    ws = words(load(q.src), 16000)
+    if chk:
+        _, bad, lost = match(q.text, ws); print("услышано:", " ".join(w[0] for w in ws)); print("всё сказано верно" if not lost else "не так прозвучало: " + ", ".join(lost)); return sys.exit(1 if bad > .2 else 0)
+    if q.srt:
+        srt(ws, q.srt)
+    if q.out:
+        Path(q.out).write_text(json.dumps({"lang": "ru", "segments": lines(ws)}, ensure_ascii=False), encoding="utf-8")
+    print(" ".join(w[0] for w in ws))
+
+
+if __name__ == "__main__":
+    main()

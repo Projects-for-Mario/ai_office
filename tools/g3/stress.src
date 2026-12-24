@@ -1,0 +1,249 @@
+"""Ударения и буква «ё» для озвучки: «за́мок» и «замо́к», «все́» и «всё», «звони́т», украинский тоже.
+
+Веса — открытая модель silero-stress (Silero Team, лицензия MIT). Файл качается один раз с PyPI и читается здесь без PyTorch: хватает numpy.
+
+  stress.py --text "На двери висел замок" [--lang uk]   — показать, где встанут ударения
+  stress.py get                                          — скачать модель заранее
+"""
+import hashlib
+import io
+import json
+import math
+import os
+import pickle
+import re
+import sys
+import unicodedata
+import zipfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PACK = HERE / "voices" / "stress"
+VER, SHA = "1.5", "408e333e67ebb407be656f32e8d5c46ad811c2598ebdbaed0e627ee980579e4a"
+URL = "https://files.pythonhosted.org/packages/d4/ca/e5af7cf4f85a1422824463ab885880f00ab39e0fe9589342eadfc98862de/silero_stress-1.5-py3-none-any.whl"
+MARK, VOW = "\u0301", "аоуыэиеяёюіїє"
+# где общая модель ошибается: слово → ударная гласная помечена «+»
+FIX = {w.replace("+", ""): w for w in """щав+ель щавел+я к+ухонный крас+ивее звон+ишь звон+ит звон+им звон+ят позвон+ит позвон+ишь перезвон+ит включ+ит включ+ишь включ+им включ+ат подключ+ит подключ+ишь догов+оры
+ т+орты т+ортов б+анты ш+арфы катал+ог кварт+ал жалюз+и ст+оляр сл+ивовый облегч+ить углуб+ить балов+ать созвон+имся откуп+орить тикт+ок +ютуб стр+имер стр+имы д+онат пр+анк лайфх+ак ч+еллендж""".split()}
+FIX_UK = {w.replace("+", ""): w for w in "роб+ота роб+оту роб+оти роб+оті вис+ить вис+ять чом+у завжд+и кор+ова вес+ело".split()}
+VAGUE_UK = set("замок замку замки замком замків мука муки муку мукою".split())      # два разных слова пишутся одинаково, а модель смысла для украинского нет — оставляем голосу
+HOME = re.compile(r"(?<![а-яё])(?:все|я|мы|ты|вы|он|она|они|мама|папа|кто|кто-то|никого|никого нет|сиди\w*|сижу|сидел\w*|был|была|были|буду|будет|будь|остал\w+|оставайся|один|одна|ночу\w+|забыл\w*|опять|снова) (дома)(?![а-яё])", re.I)
+_M = {}
+
+
+# ───────────────────────────── чтение весов: из чужого файла берём только числа и слова, исполнять его нельзя
+class _Any:
+    def __init__(self, *a, **k):
+        self.a = a
+
+    def __setstate__(self, st):
+        self.__dict__.update(st if isinstance(st, dict) else {"st": st})
+
+
+class _Pat:                                                   # заранее собранное правило: (текст, флаги)
+    def __init__(self, p="", f=0):
+        self.p, self.f = p, f
+
+
+class _Un(pickle.Unpickler):
+    def __init__(self, z, root, name):
+        super().__init__(io.BytesIO(z.read(f"{root}/{name}"))); self.z, self.root = z, root
+
+    def persistent_load(self, p):
+        if isinstance(p, tuple) and p and p[0] == "storage":
+            return p[1].__name__, str(p[2])
+        return None
+
+    def find_class(self, m, n):
+        if n.startswith("_rebuild_tensor"):
+            return self._ten
+        if n == "restore_type_tag":
+            return lambda v, t=None: v
+        if (m, n) == ("collections", "OrderedDict"):
+            return dict
+        if (m, n) == ("re", "_compile"):
+            return _Pat
+        if (m, n) in (("builtins", "set"), ("__builtin__", "set")):
+            return set
+        return type(n, (_Any,), {})
+
+    def _ten(self, st, off, size, step, *a):
+        import numpy as np
+        kind, key = st; t = {"FloatStorage": np.float32, "CharStorage": np.int8, "LongStorage": np.int64, "HalfStorage": np.float16, "ByteStorage": np.uint8}[kind]
+        key = key if key.endswith(".storage") else key + ".storage"; b = self.z.read(f"{self.root}/.data/{key}"); a_ = np.frombuffer(b, t)[off:]
+        n = math.prod(size) if size else 1
+        return a_[:n].reshape(size) if size else a_[0]
+
+
+def _file(lang):
+    return PACK / ("accentor.pt" if lang == "ru" else "accentor-ukr.pt")
+
+
+def ready(lang="ru"):
+    return _file(lang).exists()
+
+
+def get(say=print):
+    """Скачать модель (39 МБ, один раз). Проверяем отпечаток, чтобы не подсунули другой файл"""
+    if ready("ru") and ready("uk"):
+        return True
+    import urllib.request
+    PACK.mkdir(parents=True, exist_ok=True); say("качаю модель ударений (39 МБ, один раз)…")
+    b = urllib.request.urlopen(urllib.request.Request(URL, headers={"User-Agent": "ai-office"}), timeout=60).read()
+    if hashlib.sha256(b).hexdigest() != SHA:
+        raise RuntimeError("модель ударений скачалась повреждённой")
+    z = zipfile.ZipFile(io.BytesIO(b))
+    for n in ("accentor.pt", "accentor-ukr.pt"):
+        t = PACK / (n + ".tmp"); t.write_bytes(z.read(f"silero_stress/data/{n}")); os.replace(t, PACK / n)
+    (PACK / "LICENSE").write_bytes(z.read(f"silero_stress-{VER}.dist-info/licenses/LICENSE"))
+    return True
+
+
+def _load(lang):
+    if lang in _M:
+        return _M[lang]
+    import numpy as np
+    z = zipfile.ZipFile(_file(lang)); root = z.namelist()[0].split("/")[0]; o = _Un(z, root, "accentor_models/accentor").load(); parts = sorted({n.split("/")[3] for n in z.namelist() if n.startswith(f"{root}/.data/ts_code/") and n.endswith("data.pkl")})
+    nets = [_Un(z, root, f".data/ts_code/{p}/data.pkl").load() for p in parts]; ng = next(q for q in nets if hasattr(q, "stress_clf")); E = ng.embedding
+    seq = lambda s: [(np.array(v.weight, np.float32), np.array(v.bias, np.float32)) for k, v in sorted(((k, v) for k, v in s.__dict__.items() if k.isdigit() and hasattr(v, "weight")), key=lambda q: int(q[0]))]
+    m = {"emb": np.array(E.weight) if E.weight.dtype == np.float32 else (np.array(E.weight, np.float32) - float(ng.zero_point)) * float(ng.scale), "ng": E.ngram_dict, "st": seq(ng.stress_clf), "yo": seq(ng.yo_clf) if getattr(ng, "yo_clf", None) is not None else None, "exc": o.accentor.exceptions}
+    hs = next((q for q in nets if hasattr(q, "homo_clf")), None)
+    if hs is not None:
+        b, H = hs.bert, o.homosolver; L = lambda q: (np.array(q.weight, np.float32), np.array(q.bias, np.float32)); e = b.embeddings
+        ly = [getattr(b.encoder.layer, str(i)) for i in range(int(b.num_hidden_layers))]
+        m["bert"] = dict(w=e.word_embeddings.weight, s=float(b.scale), z=float(b.zero_point), pos=np.array(e.position_embeddings.weight, np.float32), typ=np.array(e.token_type_embeddings.weight, np.float32)[0], n0=L(e.LayerNorm),
+                         ly=[dict(h=int(q.attention.self.num_attention_heads), q=L(q.attention.self.query), k=L(q.attention.self.key), v=L(q.attention.self.value), o=L(q.attention.output.dense), n1=L(q.attention.output.LayerNorm), i=L(q.intermediate.dense), d=L(q.output.dense), n2=L(q.output.LayerNorm)) for q in ly])
+        m["clf"], m["homo"], m["voc"] = seq(hs.homo_clf), H.homodict, H.tokenizer.vocab
+        m["phr"] = {}
+        for w, p in (getattr(H, "compiled_phrases", None) or {}).items():
+            if isinstance(p, _Pat):
+                try:
+                    m["phr"][w] = re.compile(p.p, re.I)
+                except re.error:
+                    pass
+    _M[lang] = m
+    return m
+
+
+def _mlp(ls, x):
+    import numpy as np
+    for i, (w, b) in enumerate(ls):
+        x = x @ w.T + b
+        if i + 1 < len(ls):
+            x = np.maximum(x, 0)
+    return x
+
+
+def _soft(x):
+    import numpy as np
+    e = np.exp(x - x.max(-1, keepdims=True)); return e / e.sum(-1, keepdims=True)
+
+
+def _word(m, w):
+    """(ударная гласная по счёту, уверенность, какая по счёту «е» на самом деле «ё»)"""
+    s, ids = f"<{w}>", []
+    for n in range(1, len(w) + 4):
+        ids += [m["ng"][s[i:i + n]] for i in range(len(s) - n + 1) if s[i:i + n] in m["ng"]]
+    x = m["emb"][ids or [m["ng"].get("UNK", 0)]].mean(0); p = _soft(_mlp(m["st"], x)); y = _soft(_mlp(m["yo"], x)) if m["yo"] else None; k = int(p.argmax())
+    return k, float(p[k]), int(y.argmax()) if y is not None and y.max() > .5 else 0
+
+
+def _tokens(m, text):
+    out = []
+    for t in re.findall(r"\[/?HOMO\]|\w+|[^\w\s]", text):
+        if t in m["voc"]:
+            out.append(m["voc"][t]); continue
+        i, got = 0, []
+        while i < len(t):
+            j = next((j for j in range(len(t), i, -1) if ("##" if i else "") + t[i:j] in m["voc"]), 0)
+            if not j:
+                got = [m["voc"]["[UNK]"]]; break
+            got.append(m["voc"][("##" if i else "") + t[i:j]]); i = j
+        out += got
+    return [m["voc"]["[CLS]"], *out, m["voc"]["[SEP]"]]
+
+
+def _bert(b, ids):
+    import numpy as np
+    ids = ids[:512]; ln = lambda x, q: (x - x.mean(-1, keepdims=True)) / np.sqrt(x.var(-1, keepdims=True) + 1e-12) * q[0] + q[1]; f = lambda x, q: x @ q[0].T + q[1]
+    x = ln((np.asarray(b["w"][ids], np.float32) - b["z"]) * b["s"] + b["pos"][:len(ids)] + b["typ"], b["n0"])
+    for q in b["ly"]:
+        n, h = len(ids), q["h"]; sp = lambda y: y.reshape(n, h, -1).transpose(1, 0, 2); Q, K, V = (sp(f(x, q[k])) for k in "qkv"); a = _soft(Q @ K.transpose(0, 2, 1) / math.sqrt(Q.shape[-1])) @ V
+        x = ln(f(a.transpose(1, 0, 2).reshape(n, -1), q["o"]) + x, q["n1"]); y = f(x, q["i"]); y = .5 * y * (1 + np.vectorize(math.erf)(y / math.sqrt(2)).astype(np.float32)); x = ln(f(y, q["d"]) + x, q["n2"])
+    return x
+
+
+def _tidy(t, start):
+    t = re.sub(r"[^a-zA-Zа-яА-ЯёЁ0-9\s.!?,\-]", "", t); t = re.sub(r"-{2,}", " - ", re.sub(r"\s+", " ", t)); t = re.sub(r",{2,}", ",", re.sub(r"([.!?])\1+", r"\1", t)); t = re.sub(r"\s+([.,!?])", r"\1", t)
+    t = re.sub(r"\s+", " ", re.sub(r"([.,!?])(?=\S)", r"\1 ", t)).strip()
+    if start:
+        t = t.lstrip(" .,!?-"); return t[:1].upper() + t[1:].lower()
+    t = t[:1] + t[1:].lower()
+    return t if not t or t[-1] in ".!?" else t + "."
+
+
+def _homo(m, text, at, word):
+    """Слово, которое пишется одинаково, а читается по-разному: решает смысл всей фразы"""
+    import numpy as np
+    s = f"{_tidy(text[:at], True)[-150:]} [HOMO] {word} [/HOMO] {_tidy(text[at + len(word):], False)[:150]}".strip(); p = m["phr"].get(word); hit = p.search(s) if p else None
+    if hit:
+        g = next(k for k, v in hit.groupdict().items() if v is not None); i = next(i for i, c in enumerate(g) if c.isupper()); return g[:i] + "+" + g[i:].lower()
+    if word not in m["homo"]:
+        return None
+    ids = _tokens(m, s); a, b = ids.index(m["voc"]["[HOMO]"]), ids.index(m["voc"]["[/HOMO]"]); h = _bert(m["bert"], ids); v = float(np.ravel(_mlp(m["clf"], np.concatenate([h[a], h[a + 1:b].mean(0)])))[0])
+    return sorted(m["homo"][word])[int(v > 0)]
+
+
+def _put(raw, plus):
+    """«зам+ок» → «замо́к» с буквами и регистром исходного слова; в односложных словах и над «ё» знак не нужен"""
+    i = plus.find("+"); w = plus.replace("+", ""); out = "".join(c.upper() if r.isupper() else c for r, c in zip(raw, w)) + raw[len(w):]
+    return out if i < 0 or sum(c in VOW for c in w) < 2 or w[i:i + 1] == "ё" else out[:i + 1] + MARK + out[i + 1:]
+
+
+def accent(text, lang="ru"):
+    """Текст с ударениями. Где автор поставил ударение сам («замо́к» или «зам+ок»), слово не трогаем"""
+    text = re.sub(r"([аоуыэиеяюіїє])\+(?![аоуыэиеяёюіїє])", rf"\1{MARK}", text, flags=re.I); text = unicodedata.normalize("NFC", re.sub(r"\+([аоуыэиеяёюіїє])", lambda q: q[1] + MARK, text, flags=re.I)); m = _load(lang); plain = text.replace(MARK, ""); home = {q.start(1) for q in HOME.finditer(text)} if lang == "ru" else ()
+
+    def one(q):
+        raw = q[0]; w = raw.lower()
+        if MARK in raw or sum(c in VOW for c in w) < 1:
+            return raw
+        if lang == "ru":
+            if "ё" in w:
+                return raw
+            if w in FIX:
+                return _put(raw, FIX[w])
+            if q.start() in home:
+                return _put(raw, "д+ома")
+            if w == "все" and q.end() + 1 in home:           # «Все дома» — это люди, а не «всё»
+                return raw
+            if "homo" in m and (w in m["homo"] or w in m["phr"]):
+                v = _homo(m, plain, len(text[:q.start()].replace(MARK, "")), w)
+                if v:
+                    return _put(raw, v)
+        elif w in FIX_UK or w in VAGUE_UK:
+            return _put(raw, FIX_UK[w]) if w in FIX_UK else raw
+        if w in m["exc"]:
+            i, y = m["exc"][w]; w = w[:y] + "ё" + w[y + 1:] if y >= 0 else w; return _put(raw, w[:i] + "+" + w[i:])
+        k, p, y = _word(m, w); vs = [i for i, c in enumerate(w) if c in VOW]; es = [i for i, c in enumerate(w) if c == "е"]; i = vs[k] if k < len(vs) else vs[0]
+        if y and y <= len(es) and es[y - 1] == i:
+            w = w[:i] + "ё" + w[i + 1:]
+        return _put(raw, w[:i] + "+" + w[i:]) if p > (.5 if lang == "ru" else .75) or "ё" in w else raw
+    return re.sub(rf"(?<![а-яёіїєґ{MARK}'’-])(?:то|таки|нибудь|либо|ка)(?![а-яёіїєґ])|[а-яёіїєґ{MARK}'’]+", one, text, flags=re.I)
+
+
+def main():
+    try:
+        sys.stdout.reconfigure(encoding="utf-8"); sys.stderr.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    a = sys.argv[1:]
+    if a[:1] == ["get"]:
+        get(); return print("ударения: модель на месте")
+    if "--text" not in a:
+        return print(__doc__)
+    get(lambda s: print(s, file=sys.stderr)); print(accent(a[a.index("--text") + 1], a[a.index("--lang") + 1] if "--lang" in a else "ru"))
+
+
+if __name__ == "__main__":
+    main()

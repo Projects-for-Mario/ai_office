@@ -32,8 +32,8 @@ CODE = ["office.py", "studio_ws.py", "sklad.py", "office_dist.py", "home.html", 
         "youtube_worker.py", "longvid.py", "tts_setup.py", "ig_login.py", "ig_probe.py", "ig_fetch.py", "ig_publish.py", "banner_dl.py",
         "bleep.py", "budget_check.py", "ext_prep.py", "start_office.bat", "stop_office_force.bat", "office_license.py",
         "activate.html", "license_public.txt", "contacts.json", "revoked.json", "migrate_helper.py", "launcher.pyw",
-        "office.ico", "logo.ico", "office_icon.png", "phone_icon.png", "winicon.py", "setup.ico", "wizard_small.bmp", "changelog.json", "ai_engines.py", "secure.py", "license_server.txt", "pack_loader.py", "pack_key.py", "jarvis.py", "jarvis.js",
-        "phone_link.py", "phone.html", "qrcode.js", "chan_stats.py", "repost.py", "ahead.py", "adbanner.py", "streams.py", "payouts.py", "besttime.py", "cuts.py", "clipq.py", "examples.py", "learn.py", "i18n.py", "i18n.js", "uk.json"]
+        "AI-Office.exe", "office.ico", "logo.ico", "office_icon.png", "phone_icon.png", "winicon.py", "setup.ico", "wizard_small.bmp", "changelog.json", "ai_engines.py", "secure.py", "license_server.txt", "pack_loader.py", "pack_key.py", "jarvis.py", "jarvis.js",
+        "phone_link.py", "phone.html", "qrcode.js", "chan_stats.py", "repost.py", "ahead.py", "adbanner.py", "streams.py", "payouts.py", "besttime.py", "cuts.py", "clipq.py", "examples.py", "learn.py", "shelf.py", "nextstep.py", "ai_team.py", "pcload.py", "pcload.js", "presence.py", "discord_app.txt", "ui.js", "ui.css", "i18n.py", "i18n.js", "uk.json"]
 CODE_DIRS = ["design/setup_ui", "pk", "tools/g1", "tools/g3"]
 # шаблоны агентов-нарезчиков: только код и нужные картинки, без settings/.env/data/venv
 AGENT_TEMPLATE_EXT = (".py", ".onnx", ".txt", ".bat", ".jpg", ".png", ".md")
@@ -576,6 +576,8 @@ def check(force: bool = False) -> dict:
 def _put(dst: Path, data: bytes):
     """Записать файл обновления. Загруженный модуль ядра (.pyd) Windows перезаписать не даёт, но даёт переименовать:
     старый уходит в *.aio_old (удалится при следующем запуске), новый ложится на его место."""
+    if dst.name != "office.py" and dst.exists() and dst.read_bytes() == data:      # office.py пишем всегда: по его дате офис перезапускается
+        return
     tmp = dst.with_name(dst.name + ".aio_new")
     tmp.write_bytes(data)
     try:

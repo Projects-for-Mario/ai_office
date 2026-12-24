@@ -5,8 +5,12 @@
   tts.py movie movie.json [--force]   — озвучить ВЕСЬ мультик: голос каждого персонажа из chars.<имя>.voice (нет — подберётся сам),
                                         эмоция из реплики; файлы voice/NN_кто.mp3 и поле audio в movie.json запишутся сами
   tts.py list                         — все голоса и эмоции
+  tts.py stress --text "Старый замок" — показать, как встанут ударения
 
-Голос: st_0…st_9 — студийные (без интернета), ru-RU-…/en-US-…MultilingualNeural — Microsoft, cb_<голос> — Chatterbox, el_<id> — ElevenLabs, oa_<имя> — OpenAI.
+Ударения и «ё» ставятся сами по смыслу. Своё ударение — плюс перед гласной: «зам+ок». Главное слово фразы — в звёздочках: «Это *мой* сыр!» (в голосе — акцент).
+Интонация берётся из знаков и эмоции: «?» — подъём, «!» — нажим, «…» — затухание, запятая — короткая пауза. Дубль с проглоченным словом переговаривается сам.
+
+Голос: st_0…st_9 — студийные (без интернета), ru-RU-…/en-US-…MultilingualNeural — Microsoft, cb_<голос> — Chatterbox, el_<id> — ElevenLabs, gm_<имя> — Gemini, oa_<имя> — OpenAI.
 --emotion: имя эмоции (angry, happy, scared…) или число 0.3…1.0. --tone −4…+4 — мультяшный тембр в полутонах (+3 малыш, −3 великан).
 После синтеза — обработка: срез гула, тишина по краям, лёгкая компрессия, громкость −16 LUFS, 48 кГц (--raw — без неё).
 """
@@ -29,6 +33,42 @@ ST = [("Алиса", "ж", "звонкая, бойкая"), ("Вика", "ж", "
       ("Лёва", "м", "лёгкий, молодой"), ("Борис", "м", "низкий, уверенный"), ("Глеб", "м", "ровный, дикторский"), ("Тимур", "м", "живой, разговорный"), ("Захар", "м", "бас, солидный")]
 EDGE_M, EDGE_F = "ru-RU-DmitryNeural", "ru-RU-SvetlanaNeural"
 UK_EDGE = {"м": "uk-UA-OstapNeural", "ж": "uk-UA-PolinaNeural"}
+
+
+MARK, STAR, _OFF = "\u0301", "\u2060", {}                      # знак ударения; невидимая метка слова, выделенного автором
+
+
+def _mod(name):
+    """Соседний модуль (ударения, слух, интонация). Его нет или он не запустился — озвучка работает и без него"""
+    if name not in _OFF:
+        try:
+            if str(HERE) not in sys.path:
+                sys.path.insert(0, str(HERE))
+            _OFF[name] = __import__(name)
+        except Exception as x:
+            print(f"⚠ {name}: {str(x)[:120]}", file=sys.stderr); _OFF[name] = None
+    return _OFF[name]
+
+
+def stressed(t, lang="ru"):
+    """Расставить ударения и ё. Модель качается один раз; нет интернета — говорим без неё и попробуем снова через 6 часов"""
+    t = re.sub(r"\*([^*\n]{1,60})\*", lambda q: re.sub(r"(?<![\w-])(?=\w)", STAR, q[1]), t); s = _mod("stress") if lang in ("ru", "uk") else None; miss = HERE / "voices" / ".nostress"
+    if s and not s.ready(lang) and not (miss.exists() and time.time() - miss.stat().st_mtime < 21600):
+        try:
+            s.get(lambda q: print(q, file=sys.stderr))
+        except Exception as x:
+            miss.parent.mkdir(parents=True, exist_ok=True); miss.write_text(str(x)[:200], encoding="utf-8")
+    try:
+        if s and s.ready(lang):
+            return s.accent(t, lang)
+    except Exception as x:
+        print(f"⚠ ударения: {str(x)[:120]}", file=sys.stderr)
+    return re.sub(r"\+([аоуыэиеяёюіїє])", lambda q: q[1] + MARK, t, flags=re.I)
+
+
+def bare(t):
+    """Текст без наших пометок — для голосов, которые ставят ударения сами"""
+    return t.replace(MARK, "").replace(STAR, "")
 
 
 def lang_of(text, given=""):
@@ -121,7 +161,8 @@ _UNIT_UK = {"₴": ("гривня", "гривні", "гривень"), "грн":
             "кг": ("кілограм", "кілограми", "кілограмів"), "км": ("кілометр", "кілометри", "кілометрів"), "см": ("сантиметр", "сантиметри", "сантиметрів"), "хв": ("хвилина", "хвилини", "хвилин")}
 
 
-def spoken(t, lang="ru"):
+def numbers(t, lang="ru"):
+    """«45 ₽» → «сорок пять рублей»: до расстановки ударений, иначе у чисел их не будет"""
     uk = lang == "uk"; units, say_n = (_UNIT_UK, words_uk) if uk else (_UNIT, words); t = t.replace("’", "'").replace("ʼ", "'") if uk else t
     t = re.sub(r"(?<=\d)[ \u00a0](?=\d{3}\b)", "", t)
     t = re.sub(r"[$€₴№](\s?)(\d+)", lambda m: ("номер " + m[2]) if m[0][0] == "№" else m[2] + " " + m[0][0], t)
@@ -133,9 +174,19 @@ def spoken(t, lang="ru"):
             w += (" з половиною" if uk else " с половиной") if frac == "5" else (" і " if uk else " и ") + say_n(int(frac))
         return w + (" " + units[u][1 if frac else (0 if plural(a, 0, 1, 2) == 0 else plural(a, 0, 1, 2))] if u in units else (m[3] or ""))
     t = re.sub(r"(\d+)(?:[.,](\d+))?(\s?(?:₽|₴|руб\.?|грн\.?|\$|€|%|кг|км|см|мин|хв)(?![а-яёіїєґ]))?", num, t)
+    return t
+
+
+def spoken(t, lang="ru"):
+    t = numbers(t, lang)
     t = t.replace("—", ", ").replace("–", ", ").replace("…", "...")
-    t = re.sub(r"[«»\"“”*_#|<>\[\](){}]", " ", t); t = re.sub(r"\s+", " ", re.sub(r"\s+(?=[,.!?])", "", t)).strip()
+    t = re.sub(r"[«»\"“”*_#|<>\[\](){}\u2060]", " ", t); t = re.sub(r"\s+", " ", re.sub(r"\s+(?=[,.!?])", "", t)).strip()
     return t if re.search(r"[.!?]$", t) else t + "."
+
+
+def spoken_star(t, lang="ru"):
+    """spoken(), но метки слов, выделенных автором, остаются — их ждёт интонация"""
+    return re.sub(r"\ue000\s*", STAR, spoken(t.replace(STAR, "\ue000"), lang))
 
 
 _LAT = {"ok": "окей", "okay": "окей", "tiktok": "тикток", "youtube": "ютуб", "instagram": "инстаграм", "iphone": "айфон", "wifi": "вайфай", "wi-fi": "вайфай", "google": "гугл", "chatgpt": "чат джипити", "telegram": "телеграм", "whatsapp": "вотсап",
@@ -174,7 +225,7 @@ def readable(t, lang="ru"):
         def yo(m):
             y = _YO.get(m[0].lower())
             return m[0] if not y else y.capitalize() if m[0][0].isupper() else y
-        t = re.sub(r"[А-Яа-я]+", yo, t)
+        t = re.sub(r"(?<![+*\u0301])\b[А-Яа-я]+\b(?![+\u0301])", yo, t)
     t = re.sub(r"([а-яёіїєґ])\1{3,}", r"\1\1\1", t, flags=re.I)
     t = re.sub(r"\b[А-ЯЁІЇЄҐ]{3,}\b", lambda m: m[0].lower(), t)      # КАПС модель читает по буквам или с криком не там
     return re.sub(r"\s+", " ", t).strip()
@@ -209,36 +260,76 @@ def st_engine():
         f = lambda n: str(ST_DIR / n)
         m = so.OfflineTtsSupertonicModelConfig(duration_predictor=f("duration_predictor.int8.onnx"), text_encoder=f("text_encoder.int8.onnx"), vector_estimator=f("vector_estimator.int8.onnx"),
                                                vocoder=f("vocoder.int8.onnx"), tts_json=f("tts.json"), unicode_indexer=f("unicode_indexer.bin"), voice_style=f("voice.bin"))
-        _ST = (so, so.OfflineTts(so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(supertonic=m, num_threads=max(2, min(8, (os.cpu_count() or 4) - 1)), provider="cpu"))))
+        _ST = (so, so.OfflineTts(so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(supertonic=m, num_threads=max(2, min(8, (int(os.environ.get("AIO_CPUS") or 0) or os.cpu_count() or 4) - 1)), provider="cpu"))))
     return _ST
 
 
-def say_st(text, voice, e, tmp, lang="ru", rate=1.0):
+def say_st(text, voice, e, tmp, lang="ru", rate=1.0, name=""):
     import numpy as np
     if not st_ready():
         raise RuntimeError("студийные голоса не скачаны (Склад → Озвучка → Установить)")
-    so, t = st_engine(); ps = phrases(text); parts = []; sr = 44100
+    so, t = st_engine(); ps = phrases(text); parts = []; sr = 44100; pr, ear = _mod("prosody"), _mod("ear") if lang == "ru" else None; ear = ear if ear and ear.ready() else None; most = max(1, int(os.environ.get("AIO_VOICE_TAKES") or 3)); seed = int(hashlib.sha1((voice + text).encode()).hexdigest()[:6], 16)
     for i, p in enumerate(ps):
-        ask, shout = p.rstrip().endswith("?"), "!" in p[-3:]; say_ = (e[4] + " " if e[4] and not i else "") + (spoken(p, lang) if lang in ("ru", "uk") else p); letters = max(3, len(re.sub(r"\W", "", say_))); best = None
-        for k in range(3):                                      # сбойный дубль (проглотил или растянул слова) заметен по темпу — переговариваем
-            g = so.GenerationConfig(); g.sid = int(voice[3:]) % len(ST); g.num_steps = 16 + 4 * k; g.speed = (1.0 if len(p) > 14 else .92) * e[1] * rate * (1.03 if shout else .98 if ask else 1) * (1, .96, 1.05)[k]; g.extra["lang"] = lang
+        ask, shout = p.rstrip().endswith("?"), "!" in p[-3:]; core = spoken(p, lang) if lang in ("ru", "uk") else p; say_ = (e[4] + " " if e[4] and not i else "") + core; letters = max(3, len(re.sub(r"\W|_", "", bare(say_)))); best = None
+        for k in range(max(most, 3)):
+            g = so.GenerationConfig(); g.sid = int(voice[3:]) % len(ST); g.num_steps = 16 + 4 * k; g.speed = (1.0 if len(p) > 14 else .92) * e[1] * rate * (1.03 if shout else .98 if ask else 1) * (1, .96, 1.05)[k % 3]; g.extra["lang"] = lang
             a = t.generate(say_, g); x = np.asarray(a.samples, np.float32); sr = a.sample_rate; on = np.nonzero(np.abs(x) > .012)[0]
             if len(on) < 400:
                 continue
-            x = x[max(0, on[0] - int(.03 * sr)):on[-1] + int(.06 * sr)]; tempo = letters / (len(x) / sr); off = 0 if 7 <= tempo <= 21 or letters < 8 and tempo > 2.5 else min(abs(tempo - 7), abs(tempo - 21)) + 1
+            x = x[max(0, on[0] - int(.03 * sr)):on[-1] + int(.06 * sr)]; tempo = letters / (len(x) / sr); off = 0 if 7 <= tempo <= 21 or letters < 8 and tempo > 2.5 else min(abs(tempo - 7), abs(tempo - 21)) + 1; heard = None
+            if ear:                                         # слово пропало или прозвучало не так — такой дубль проигрывает
+                try:
+                    heard, bad, lost = ear.match(bare(core), ear.words(x, sr)); off += 3 * len(lost)
+                except Exception as z:
+                    print(f"⚠ слух: {str(z)[:100]}", file=sys.stderr); ear = None
+            if pr and not off:                              # из чистых дублей берём более живой
+                off = max(0, .5 - pr.stats(x, sr)[0] / 24)
             if best is None or off < best[0]:
-                best = (off, x)
-            if not off:
+                best = (off, x, heard)
+            if best[0] < 1 and (k + 1 >= most or k and best[0] < .5 or letters < 12 or most == 1):
                 break
         if best is None:
             raise RuntimeError("пустой звук")
-        x = best[1]; m = min(len(x) // 2, int(.006 * sr)); x[:m] *= np.linspace(0, 1, m); x[-m:] *= np.linspace(1, 0, m); parts.append(x)
+        x = best[1]
+        if pr:
+            try:
+                x = pr.alive(x, sr, spoken_star(p, lang), name or "neutral", best[2], i + 1 == len(ps) or p.rstrip()[-1:] in ".!?…", 1.0, seed + i)
+            except Exception as z:
+                print(f"⚠ интонация: {str(z)[:120]}", file=sys.stderr)
+        m = min(len(x) // 2, int(.006 * sr)); x = x.copy(); x[:m] *= np.linspace(0, 1, m); x[-m:] *= np.linspace(1, 0, m); parts.append(x)
         if i + 1 < len(ps):
             parts.append(np.zeros(int((.34 if p.rstrip().endswith(("…", "...")) else .24 if ask else .19) / e[1] * sr), np.float32))
-    a = type("A", (), dict(sample_rate=sr)); x = np.concatenate([*parts, np.zeros(int(.12 * sr), np.float32)]); f = tmp.with_suffix(".wav")
+    return _wav(np.concatenate([*parts, np.zeros(int(.12 * sr), np.float32)]), sr, tmp.with_suffix(".wav"))
+
+
+def _wav(x, sr, f):
+    import numpy as np
     with wave.open(str(f), "wb") as w:
-        w.setnchannels(1); w.setsampwidth(2); w.setframerate(a.sample_rate); w.writeframes((np.clip(x, -1, 1) * 32000).astype("<i2").tobytes())
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes((np.clip(x, -1, 1) * 32000).astype("<i2").tobytes())
     return f
+
+
+def lively(f, text, name, lang, power=.8):
+    """Голос Microsoft читает ровно — добавляем рисунок по смыслу фразы. Не вышло — остаётся запись как есть"""
+    pr, ear = _mod("prosody"), _mod("ear") if lang == "ru" else None
+    if not pr or lang not in ("ru", "uk"):
+        return f
+    try:
+        import numpy as np
+        sr = 48000; r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(f), "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"], capture_output=True, creationflags=NOWIN); x = np.frombuffer(r.stdout, "<i2").astype(np.float32) / 32768; ps = phrases(text); hear = ear.words(x, sr) if ear and ear.ready() else None; out = []
+        if hear is None and len(ps) > 1 or len(x) < sr * .3:
+            return f
+        A = [spoken(bare(p), lang) for p in ps]; at = ear.match(" ".join(A), hear)[0] if hear else None; j = 0; cut = [0]; use = []
+        for p, a in zip(ps, A):
+            n = len(ear.norm(a)) if hear else 0; use.append(at[j:j + n] if at else None); j += n; t = next((q[1] for q in (at or [])[j:] if q), None); z = next((q[2] for q in reversed((at or [])[:j]) if q), None); cut.append(int((t + z) / 2 * sr) if t is not None and z is not None and t > z else None)
+        cut[-1] = len(x)
+        if None in cut or sorted(cut) != cut:
+            return f
+        for i, p in enumerate(ps):
+            o = cut[i] / sr; h = [q and (q[0], q[1] - o, q[2] - o, [v - o for v in q[3]]) for q in use[i]] if use[i] else None; out.append(pr.alive(x[cut[i]:cut[i + 1]], sr, spoken_star(p, lang), name or "neutral", h, True, power, i))
+        return _wav(np.concatenate(out), sr, f.with_name(f.stem + "_l.wav"))
+    except Exception as z:
+        print(f"⚠ интонация: {str(z)[:120]}", file=sys.stderr); return f
 
 
 def say_edge(text, voice, e, tmp, rate="+0%", pitch="+0Hz"):
@@ -267,14 +358,46 @@ def _post(url, body, headers, f, who):
         raise RuntimeError(f"{who}: {str(x)[:160]}") from None
 
 
-def say_eleven(text, voice, e, tmp, stability=None):
+TAG = {"happy": "[happy]", "laugh": "[laughs]", "angry": "[angry]", "furious": "[shouting]", "surprised": "[surprised]", "shock": "[gasps]", "scared": "[nervous]", "sad": "[sad]", "cry": "[crying]", "smug": "[mischievously]", "think": "[thoughtful]", "tired": "[tired]",
+       "love": "[warmly]", "whisper": "[whispers]", "confused": "[confused]", "disgust": "[disgusted]", "shy": "[shyly]", "dead": "[exhausted]"}
+
+
+def _good(name, given, models, call):
+    """Самая новая модель сервиса, которая ответила на этом ключе. Запоминаем её на неделю, чтобы не спрашивать каждый раз"""
+    memo = HERE / "voices" / ".models.json"; err = None
+    try:
+        was = json.loads(memo.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        was = {}
+    if given:
+        models = [given]
+    elif name in was and was[name][0] in models and time.time() - was[name][1] < 604800:
+        models = [was[name][0]] + [m for m in models if m != was[name][0]]
+    for m in models:
+        try:
+            f = call(m)
+        except RuntimeError as x:
+            err = err or x
+            if not re.search(r": (400|403|404|422)\b", str(x)):      # ключ, лимит или связь — другая модель не поможет
+                raise
+            continue
+        if not given and (was.get(name) or [""])[0] != m:
+            memo.parent.mkdir(parents=True, exist_ok=True); memo.write_text(json.dumps({**was, name: [m, time.time()]}), encoding="utf-8")
+        return f
+    raise err
+
+
+def say_eleven(text, voice, e, tmp, stability=None, name=""):
     key = os.environ.get("ELEVENLABS_API_KEY", "")
     if not key:
         raise RuntimeError("нет ключа ElevenLabs (ввести: Голоса цеха → ElevenLabs)")
-    return _post(f"https://api.elevenlabs.io/v1/text-to-speech/{voice}?output_format=mp3_44100_192",
-                 {"text": text, "model_id": os.environ.get("ELEVENLABS_MODEL", "eleven_multilingual_v2"),
-                  "voice_settings": {"stability": stability if stability is not None else round(max(.2, .62 - e[0] * .42), 2), "similarity_boost": .8, "style": round(.2 + e[0] * .45, 2), "use_speaker_boost": True}},
-                 {"xi-api-key": key}, tmp.with_suffix(".mp3"), "ElevenLabs")
+
+    def call(m):
+        new = not re.search(r"v2|turbo|flash|v1", m); st = stability if stability is not None else round(max(.2, .62 - e[0] * .42), 2)       # новые модели понимают пометки-эмоции в скобках, а устойчивость — только 0, 0.5 и 1
+        return _post(f"https://api.elevenlabs.io/v1/text-to-speech/{voice}?output_format=mp3_44100_192",
+                     {"text": f"{TAG[name]} {text}" if new and name in TAG else text, "model_id": m, "voice_settings": {"stability": 0.0 if st < .3 else .5 if st < .75 else 1.0} if new else {"stability": st, "similarity_boost": .8, "style": round(.2 + e[0] * .45, 2), "use_speaker_boost": True}},
+                     {"xi-api-key": key}, tmp.with_suffix(".mp3"), "ElevenLabs")
+    return _good("eleven", os.environ.get("ELEVENLABS_MODEL", ""), ["eleven_v4", "eleven_v3", "eleven_multilingual_v2"], call)
 
 
 RU_EMO = {"happy": "радостно, с улыбкой", "laugh": "смеясь", "angry": "зло, с нажимом", "furious": "в ярости, почти кричит", "surprised": "очень удивлённо", "shock": "в шоке, на вдохе", "scared": "испуганно, дрожащим голосом",
@@ -282,12 +405,57 @@ RU_EMO = {"happy": "радостно, с улыбкой", "laugh": "смеясь
           "disgust": "с отвращением", "shy": "смущённо, тихо", "dead": "без сил, еле-еле"}
 
 
+def play_as(name, lang):
+    """Режиссёрское указание для голосов, которые понимают слова"""
+    return (f"Озвучь реплику персонажа мультфильма {'по-украински, с чистым украинским произношением' if lang == 'uk' else 'по-русски, с чистым русским произношением и верными ударениями' if lang == 'ru' else 'на языке реплики'}, как живой актёр: "
+            f"{RU_EMO.get(name, 'живо и естественно, с эмоцией по смыслу')}. Выдели голосом главное слово, на вопросе подними тон, перед важным сделай короткую паузу. Не читай ровно и не как диктор.")
+
+
+GM = {"м": ["Puck", "Charon", "Fenrir", "Orus", "Iapetus", "Algieba", "Rasalgethi", "Alnilam", "Achird", "Sadachbia"], "ж": ["Kore", "Zephyr", "Leda", "Aoede", "Callirrhoe", "Autonoe", "Despina", "Erinome", "Laomedeia", "Sulafat"]}
+
+
+def say_gemini(text, voice, e, tmp, name="", lang="ru"):
+    """Голоса Gemini: играют реплику по словесному указанию. Ответ — чистый звук 24 кГц"""
+    import base64
+    import urllib.request
+    key = os.environ.get("GEMINI_TTS_KEY", "")
+    if not key:
+        raise RuntimeError("нет ключа Gemini (ввести: Голоса цеха → Gemini)")
+    host = "https://generativelanguage.googleapis.com/v1beta/models"; given = os.environ.get("GEMINI_TTS_MODEL", ""); models = ["gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts"]
+    if not given:
+        try:
+            q = json.loads(urllib.request.urlopen(urllib.request.Request(host + "?pageSize=200", headers={"x-goog-api-key": key}), timeout=20).read()); have = sorted((m["name"].split("/")[-1] for m in q.get("models") or [] if re.search(r"flash.*tts|tts.*flash", m["name"])), reverse=True); models = have or models
+        except (OSError, ValueError):
+            pass
+
+    def call(m):
+        f = _post(f"{host}/{m}:generateContent", {"contents": [{"parts": [{"text": f"{play_as(name, lang)}\nСкажи только саму реплику, без пояснений:\n{text}"}]}],
+                  "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}}, {"x-goog-api-key": key}, tmp.with_suffix(".json"), "Gemini"); q = json.loads(f.read_text(encoding="utf-8")); f.unlink(missing_ok=True)
+        d = next((p["inlineData"] for c in q.get("candidates") or [] for p in (c.get("content") or {}).get("parts") or [] if p.get("inlineData")), None)
+        if not d:
+            raise RuntimeError("Gemini: ответил без звука")
+        sr = int((re.search(r"rate=(\d+)", d.get("mimeType", "")) or [0, 24000])[1]); w = tmp.with_suffix(".wav")
+        with wave.open(str(w), "wb") as o:
+            o.setnchannels(1); o.setsampwidth(2); o.setframerate(sr); o.writeframes(base64.b64decode(d["data"]))
+        return w
+    if _OFF.get("gemini", 0) > time.time():
+        raise RuntimeError("Gemini: лимит бесплатных реплик исчерпан")
+    for i in range(3):
+        try:
+            return _good("gemini", given, models, call)
+        except RuntimeError as x:                              # бесплатный тариф пускает несколько реплик в минуту — ждём своей очереди
+            if ": 429" not in str(x) or i == 2 or "PerDay" in str(x):
+                _OFF["gemini"] = time.time() + 600 if ": 429" in str(x) else 0
+                raise
+            print("Gemini просит подождать минуту…", flush=True); time.sleep(31)
+
+
 def say_openai(text, voice, e, tmp, name="", lang="ru"):
     key = os.environ.get("OPENAI_TTS_KEY", "")
     if not key:
         raise RuntimeError("нет ключа OpenAI (ввести: Голоса цеха → OpenAI)")
     return _post("https://api.openai.com/v1/audio/speech", {"model": os.environ.get("OPENAI_TTS_MODEL", "gpt-4o-mini-tts"), "voice": voice, "input": text, "response_format": "mp3",
-                 "instructions": f"Озвучь реплику персонажа мультфильма {'по-украински, с чистым украинским произношением' if lang == 'uk' else 'по-русски' if lang == 'ru' else 'на языке реплики'}, как актёр: {RU_EMO.get(name, 'живо и естественно, с эмоцией по смыслу')}. Не как диктор."},
+                 "instructions": play_as(name, lang)},
                  {"Authorization": "Bearer " + key}, tmp.with_suffix(".mp3"), "OpenAI TTS")
 
 
@@ -346,32 +514,36 @@ def master(src, out, tone=0.0, gain=0.0):
 def gender(voice):
     if voice.startswith("st_"):
         return ST[int(voice[3:]) % len(ST)][1]
+    if voice.startswith("gm_"):
+        return "ж" if voice[3:] in GM["ж"] else "м"
     return "ж" if re.search(r"Svetlana|Dariya|Polina|Ava|Emma|Jenny|coral|nova|sage|shimmer", voice) else "м"
 
 
 def say(text, voice, out, emotion="neutral", tone=0.0, ref=None, lang="ru", rate="+0%", pitch="+0Hz", stability=None, raw=False):
     """Одна фраза любым голосом. Голос не ответил — берём похожий, реплика не пропадёт. Возвращает голос, которым сказано."""
-    out = Path(out); out.parent.mkdir(parents=True, exist_ok=True); e = emo(emotion); tmp = out.with_name(out.stem + "_raw"); used = voice; name = emotion if emotion in EMO else ""; text = readable(text, lang)
+    out = Path(out); out.parent.mkdir(parents=True, exist_ok=True); e = emo(emotion); tmp = out.with_name(out.stem + "_raw"); used = voice; name = emotion if emotion in EMO else ""; text = readable(text, lang); full = stressed(numbers(text, lang) if lang in ("ru", "uk") else text, lang); text = bare(stressed(text, lang))
     try:
         if voice.startswith("st_"):
-            f = say_st(text, voice, e, tmp, lang, 1 + int(re.sub(r"[^\d+-]", "", rate) or 0) / 100)
+            f = say_st(full, voice, e, tmp, lang, 1 + int(re.sub(r"[^\d+-]", "", rate) or 0) / 100, name)
         elif voice.startswith("cb_") or voice == "chatterbox":
             if lang == "uk":
                 raise RuntimeError("Chatterbox не говорит по-украински")
-            f = say_cb(text, ref, e, tmp, lang)
+            f = say_cb(full.replace(STAR, "") if lang == "ru" else text, ref, e, tmp, lang)
         elif voice.startswith("el_"):
-            f = say_eleven(text, voice[3:], e, tmp, stability)
+            f = say_eleven(text, voice[3:], e, tmp, stability, name)
+        elif voice.startswith("gm_"):
+            f = say_gemini(text, voice[3:], e, tmp, name, lang)
         elif voice.startswith("oa_"):
             f = say_openai(text, voice[3:], e, tmp, name, lang)
         else:
             if lang == "uk" and voice.startswith("ru-"):       # русский голос украинский текст читает с ошибками
                 voice = used = UK_EDGE[gender(voice)]
-            f = say_edge(text, voice, e, tmp, rate, pitch)
+            f = lively(say_edge(text, voice, e, tmp, rate, pitch), full, name, lang)
     except Exception as x:
         g = gender(voice); alt = [v for v in ((f"st_{(1, 6)[g == 'м']}" if st_ready() else ""), edge_for(g, lang)) if v and v != voice]; f = None
         for v in alt:
             try:
-                f = say_st(text, v, e, tmp, lang) if v.startswith("st_") else say_edge(text, v, e, tmp, rate, pitch); used = v
+                f = say_st(full, v, e, tmp, lang, 1.0, name) if v.startswith("st_") else lively(say_edge(text, v, e, tmp, rate, pitch), full, name, lang); used = v
                 break
             except Exception:                              # noqa: S112 — пробуем следующий запасной голос
                 continue
@@ -381,8 +553,9 @@ def say(text, voice, out, emotion="neutral", tone=0.0, ref=None, lang="ru", rate
     if raw:
         os.replace(f, out)
     else:
-        master(f, out, tone + (e[2] if used.startswith("st_") else 0), e[3]); f.unlink(missing_ok=True)
-    (tmp.with_name(tmp.stem + "_ref.wav")).unlink(missing_ok=True)
+        master(f, out, tone + (e[2] if used.startswith("st_") and not _mod("prosody") else 0), e[3]); f.unlink(missing_ok=True)
+    for q in (tmp.with_name(tmp.stem + "_ref.wav"), tmp.with_suffix(".mp3"), tmp.with_name(tmp.stem + "_l.wav")):
+        q.unlink(missing_ok=True)
     return used
 
 
@@ -407,23 +580,27 @@ def cast(chars, lang="ru"):
     return chars
 
 
-def movie(path, force=False, refs=None):
-    p = Path(path).resolve(); m = json.loads(p.read_text(encoding="utf-8-sig")); chars = m.get("chars") or {}; lang = lang_of(" ".join(str(q.get("say") or q.get("text") or "") for z in m.get("scenes") or [] for q in z.get("lines") or []), m.get("lang") or ""); cast(chars, lang); vd = p.parent / "voice"; vd.mkdir(exist_ok=True); i = 0; made = 0
+def movie(path, force=False, refs=None, swap=None):
+    p = Path(path).resolve(); m = json.loads(p.read_text(encoding="utf-8-sig")); chars = m.get("chars") or {}; lang = lang_of(" ".join(str(q.get("say") or q.get("text") or "") for z in m.get("scenes") or [] for q in z.get("lines") or []), m.get("lang") or ""); cast(chars, lang); vd = p.parent / "voice"; vd.mkdir(exist_ok=True); i = 0; made = 0; swap = swap or {}; got = {}
     for s in m.get("scenes") or []:
         for ln in s.get("lines") or []:
             i += 1; who = ln.get("who") or "?"; c = chars.get(who) or {}; text = (ln.get("say") or ln.get("text") or "").strip()
             if not text or ln.get("silent"):
                 continue
-            voice = ln.get("voice") or c.get("voice") or (m.get("narrator") or ("st_7" if st_ready() else edge_for("м", lang))); tone = float(ln.get("tone", c.get("tone", 0)))
-            em = ln.get("emotion") or "neutral"; sig = hashlib.sha1(json.dumps([text, voice, tone, em, ln.get("rate", c.get("rate", "+0%"))], ensure_ascii=False).encode()).hexdigest()[:8]
+            voice = ln.get("voice") or c.get("voice") or (m.get("narrator") or ("st_7" if st_ready() else edge_for("м", lang))); voice = swap.get(voice, voice); tone = float(ln.get("tone", c.get("tone", 0)))
+            em = ln.get("emotion") or "neutral"; sig = hashlib.sha1(json.dumps([text, voice, tone, em, ln.get("rate", c.get("rate", "+0%")), "v3"], ensure_ascii=False).encode()).hexdigest()[:8]
             f = vd / f"{i:02d}_{re.sub(r'[^0-9A-Za-zА-Яа-яЁёІіЇїЄєҐґ]+', '_', who)}_{sig}.mp3"
-            if force or not f.exists():
+            if f.exists() and not force:
+                got.setdefault(voice, [False, ""])[0] = True
+            else:
                 for old in vd.glob(f"{i:02d}_*.mp3"):
                     old.unlink(missing_ok=True)
                 ref = (Path(refs) if refs else HERE.parent / "voices") / f"{voice[3:]}.mp3" if voice.startswith("cb_") else None
-                u = say(text, voice, f, em, max(-5, min(5, tone)), ref=str(ref) if ref and ref.exists() else None, lang=lang, rate=ln.get("rate", c.get("rate", "+0%"))); made += 1
+                u = say(text, voice, f, em, max(-5, min(5, tone)), ref=str(ref) if ref and ref.exists() else None, lang=lang, rate=ln.get("rate", c.get("rate", "+0%"))); made += 1; q = got.setdefault(voice, [False, ""]); q[0] |= u == voice; q[1] = u if u != voice else q[1]
                 print(f"{i:02d} {who} [{u}{f' {tone:+g}' if tone else ''}, {em}]: {text}", flush=True)
             ln["audio"] = f"voice/{f.name}"
+    if not swap and any(ok and alt for ok, alt in got.values()):                     # сервис отказал посреди ролика: у героя должен остаться один голос, поэтому все его реплики — запасным
+        print("голос пропал посреди ролика — переозвучиваю этого героя целиком одним голосом"); return movie(path, False, refs, {k: alt for k, (ok, alt) in got.items() if ok and alt})
     p.write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"готово: реплик {i}, озвучено сейчас {made}. Голоса:", ", ".join(f"{n} — {c.get('voice')}" for n, c in chars.items()))
 
@@ -434,7 +611,7 @@ def main():
     except Exception:
         pass
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("cmd", nargs="?", choices=["movie", "list"]); p.add_argument("path", nargs="?")
+    p.add_argument("cmd", nargs="?", choices=["movie", "list", "stress"]); p.add_argument("path", nargs="?")
     p.add_argument("--text"); p.add_argument("--text-file"); p.add_argument("--out"); p.add_argument("--voice", default=""); p.add_argument("--rate", default="+0%"); p.add_argument("--pitch", default="+0Hz")
     p.add_argument("--engine", default=""); p.add_argument("--ref"); p.add_argument("--refs"); p.add_argument("--lang", default=""); p.add_argument("--emotion", default="neutral"); p.add_argument("--tone", type=float, default=0)
     p.add_argument("--raw", action="store_true"); p.add_argument("--force", action="store_true"); p.add_argument("--stability", type=float)
@@ -442,6 +619,8 @@ def main():
     if a.cmd == "list":
         print("Студийные (без интернета)" + ("" if st_ready() else " — не установлены") + ":"); print("\n".join(f"  st_{i} — {n}, {g}, {d}" for i, (n, g, d) in enumerate(ST)))
         print("Microsoft (нужен интернет): ru-RU-DmitryNeural, ru-RU-SvetlanaNeural; українські uk-UA-OstapNeural, uk-UA-PolinaNeural; en-US-Andrew/Brian/Ava/EmmaMultilingualNeural"); return print("Эмоции:", ", ".join(EMO))
+    if a.cmd == "stress":
+        q = a.text or a.path or ""; return print(stressed(readable(q, lang_of(q, a.lang)), lang_of(q, a.lang)).replace(STAR, "*"))
     if a.cmd == "movie":
         return movie(a.path or "movie.json", a.force, a.refs)
     if not a.out or not (a.text or a.text_file):
@@ -449,8 +628,8 @@ def main():
     text = (a.text or Path(a.text_file).read_text(encoding="utf-8")).strip()
     lang = lang_of(text, a.lang)
     v = a.voice or (("st_7" if st_ready() else edge_for("м", lang)) if a.engine in ("", "st") else edge_for("м", lang))
-    if a.engine in ("eleven", "openai", "chatterbox"):     # прежний вид команд цехов
-        v = {"eleven": "el_", "openai": "oa_", "chatterbox": "cb_"}[a.engine] + v.removeprefix("el_").removeprefix("oa_").removeprefix("cb_")
+    if a.engine in ("eleven", "openai", "chatterbox", "gemini"):     # прежний вид команд цехов
+        v = {"eleven": "el_", "openai": "oa_", "chatterbox": "cb_", "gemini": "gm_"}[a.engine] + re.sub(r"^(el|oa|cb|gm)_", "", v)
     u = say(text, v, a.out, a.emotion, max(-5, min(5, a.tone)), a.ref, lang, a.rate, a.pitch, a.stability, a.raw)
     print("ok", a.out, u)
 

@@ -1,0 +1,193 @@
+"""Интонация: размах голоса под чувство, логическое ударение, подъём вопроса и спад в конце мысли.
+
+Меняем высоту и длительность прямо в записи (TD-PSOLA: звук режется по периодам голоса и собирается заново), поэтому тембр и разборчивость остаются прежними.
+Нужен только numpy. Зовёт tts.py; отдельно:  prosody.py вход.wav выход.wav [--emotion angry] [--words '[["весь",0.8,1.1,1]]']
+"""
+import json
+import math
+import re
+import sys
+import wave
+
+import numpy as np
+
+# чувство → размах тона (во сколько раз), сдвиг всего голоса, наклон фразы (полутонов от начала к концу), сила ударных слов (полутонов), неровность, дрожь
+FEEL = {"neutral": (1.20, 0, -1.0, 2.0, .3, 0), "happy": (1.55, .8, -.3, 3.2, .5, 0), "laugh": (1.6, 1.0, -.2, 3.2, .7, 0), "angry": (1.45, .5, -1.8, 3.6, .4, 0), "furious": (1.6, 1.4, -1.6, 4.2, .6, 0),
+        "surprised": (1.7, 1.2, 1.2, 4.0, .4, 0), "shock": (1.6, 1.4, .8, 4.0, .5, .2), "scared": (1.35, 1.6, .6, 2.6, .8, .55), "sad": (.85, -.8, -2.2, 1.2, .2, .1), "cry": (1.1, .4, -1.8, 2.0, .6, .6), "smug": (1.45, -.4, -.8, 3.0, .3, 0),
+        "think": (1.05, -.3, .2, 1.8, .3, 0), "tired": (.80, -.8, -2.4, 1.0, .2, 0), "love": (1.25, .2, -.8, 2.0, .3, 0), "whisper": (1, 0, 0, 1.0, .2, 0), "confused": (1.4, .4, 1.4, 2.6, .5, .1), "disgust": (1.4, -.4, -1.8, 3.0, .4, 0),
+        "shy": (1.05, .5, .3, 1.4, .4, .15), "dead": (.7, -1.2, -2.0, .6, .1, 0)}
+LIM = 5.0                                                     # сильнее пяти полутонов голос не тянем: дальше слышна обработка
+
+
+MARK, STAR, VOW = "\u0301", "\u2060", "аоуыэиеяёюіїє"            # ударная гласная; слово, которое автор выделил звёздочками
+STRONG = set("""очень весь вся всё всю всех всем всего никогда никто ничего нигде никуда опять снова самый самая самое самые самого совсем вообще точно только даже сам сама сами столько такой такая такое такие настоящий огромный огромная огромное целый целая каждый
+ единственный единственная немедленно срочно сейчас сегодня прямо именно конечно абсолютно невероятно ужасно страшно дико слишком хватит нет никакой никакая никаких дуже увесь ніколи ніхто нічого знову зовсім взагалі точно тільки навіть негайно зараз саме звичайно надто досить""".split())
+ASK = set("кто что чего кому кем чем где куда откуда когда почему зачем отчего как сколько какой какая какое какие какого чей чья чьё чьи хто що чого кому де куди звідки коли чому навіщо як скільки який яка яке які чий чия чиє".split())
+SMALL = set("""и а но да или что чтобы как если то же бы ли не ни в во на за под над от до из к ко с со у о об про для при без через между я ты он она оно мы вы они мне тебе ему ей нам вам им меня тебя его её нас вас их мой моя моё мои твой твоя твоё твои свой своя свои этот эта это эти тот та те
+ там тут здесь вот вон ну уж ведь мол был была было были есть будет по й та але або щоб якщо не ні від з із зі про для без через я ти він вона воно ми ви вони мені тобі йому їй нам вам їм мене тебе його її нас вас їх це цей ця ці там тут ось ну є був була було були буде""".split())
+
+
+def split(text):
+    """Фраза → слова как их произнесут: [(чистое слово, номер ударной гласной или −1, выделено автором, знак после слова)]"""
+    out = []
+    for w, tail in re.findall(rf"([{STAR}{MARK}\w'’]+)([^\w{STAR}]*)", text):
+        c = w.replace(STAR, "").lower(); i = c.find(MARK); n = sum(q in VOW for q in c[:i]) - 1 if i > 0 else next((sum(q in VOW for q in c[:k]) for k, q in enumerate(c) if q == "ё"), 0 if sum(q in VOW for q in c) == 1 else -1)
+        out.append((c.replace(MARK, ""), n, STAR in w, tail.strip()))
+    return out
+
+
+def focus(ws, kind):
+    """Сила логического ударения для каждого слова. Правило живой речи: на одну мысль — одно главное слово, остальные под ним"""
+    w8 = [0.0] * len(ws); a = 0
+    for b in range(1, len(ws) + 1):
+        if b < len(ws) and not re.search(r"[,;:.!?…—–]", ws[b - 1][3]):
+            continue
+        part = range(a, b); a = b; end = b == len(ws); mine = [i for i in part if ws[i][2]]
+        if mine:
+            for i in mine:
+                w8[i] = 1.0
+            continue
+        full = [i for i in part if ws[i][0] not in SMALL and ws[i][0] not in ASK]; hot = [i for i in part if ws[i][0] in STRONG]; ask = [i for i in part if ws[i][0] in ASK]
+        if kind == "?" and end:
+            i = ask[0] if ask and ask[0] - part[0] < 2 else next((k - 1 for k in part if ws[k][0] == "ли" and k > part[0]), (hot or full or [part[-1]])[-1]); w8[i] = .9
+        elif hot or full:
+            i = (hot or full)[-1]; w8[i] = (.95 if kind == "!" else .75) if end else .5
+    return w8
+
+
+def times(ws, heard, x, sr):
+    """Где в записи звучит каждое слово и его ударная гласная. heard — слова со слуха (ear.match) или None: тогда считаем по длине слов и громкости"""
+    out = []
+    if heard is None or len(heard) != len(ws):
+        h = int(.01 * sr); e = np.sqrt(np.add.reduceat(x * x, np.arange(0, len(x), h)) / h); on = np.cumsum(e > max(.01, np.percentile(e, 90) * .12)); size = [sum(1.7 if c in VOW else 1 for c in w[0]) + .8 for w in ws]; p = np.cumsum([0, *size]) / sum(size) * on[-1]; heard = []
+        for i, w in enumerate(ws):
+            a, b = (float(np.searchsorted(on, q)) * .01 for q in p[i:i + 2]); k = np.cumsum([0, *(1.7 if c in VOW else 1 for c in w[0])]); heard.append((w[0], a, b, [a + (b - a) * float(q) / k[-1] for q in k[:-1]]))
+    for w, q in zip(ws, heard):
+        if q is None:
+            out.append(None); continue
+        v = [t for c, t in zip(q[0], q[3]) if c in VOW]; k = w[1]
+        out.append((q[1], q[2], v[k] - .02, v[k] + .09) if 0 <= k < len(v) else (q[1], q[2], q[1] + (q[2] - q[1]) * .3, q[1] + (q[2] - q[1]) * .7))
+    return out
+
+
+def alive(x, sr, text, emotion="neutral", heard=None, last=True, power=1.0, seed=0):
+    """Готовая запись фразы → та же фраза с живой интонацией. text — с ударениями и звёздочками"""
+    ws = split(text); kind = next((k for k in ("?", "…", "!") if k in text.replace("...", "…")[-3:]), "," if not last else "."); w8 = focus(ws, kind); at = times(ws, heard, x, sr); wh = kind == "?" and any(w[0] in ASK for w in ws[:3])
+    return play(x, sr, emotion, [(w[0], *t[:2], g, *t[2:]) for w, t, g in zip(ws, at, w8) if t], "?w" if wh else kind, True, last, power, seed)
+
+
+def track(x, sr, lo=62, hi=460):
+    """Высота голоса каждые 5 мс (0 — глухой звук или тишина): автокорреляция + поиск самой гладкой линии, без скачков на октаву"""
+    d = max(1, int(sr // 11025)); m = len(x) // d; y = x[:m * d].reshape(m, d).mean(1); r = sr / d; n, h = int(.045 * r), .005 * r; N = max(1, int((len(y) - n) / h)); w = np.hanning(n); L = 1 << (2 * n - 1).bit_length()
+    a, b = int(r / hi), min(n - 2, int(r / lo)); F = np.stack([y[int(i * h):int(i * h) + n] for i in range(N)]) if len(y) > n else np.zeros((1, n)); e = np.sqrt((F ** 2).mean(1)); F = (F - F.mean(1, keepdims=True)) * w
+    A = np.fft.irfft(np.abs(np.fft.rfft(F, L)) ** 2)[:, :b + 2]; W = np.fft.irfft(np.abs(np.fft.rfft(w, L)) ** 2)[:b + 2]; A = A / (A[:, :1] + 1e-9) / (W / W[0]); gate = max(.006, np.percentile(e, 95) * .06); K = 5; cost, cand = [], []
+    for i in range(len(A)):
+        q = A[i]; k = np.nonzero((q[a:b] > q[a - 1:b - 1]) & (q[a:b] >= q[a + 1:b + 1]))[0] + a
+        k = k[np.argsort(-(q[k] - .02 * np.log2(k / a)))][:K - 1] if e[i] > gate else k[:0]; f, c = [0.0], [.44 if e[i] > gate else 0.0]
+        for j in k:
+            u, v, z = q[j - 1], q[j], q[j + 1]; s = .5 * (u - z) / (u - 2 * v + z + 1e-12); f.append(r / (j + s)); c.append(1 - v + .02 * math.log2(j / a))
+        cand.append(np.array(f)); cost.append(np.array(c))
+    D, B = [cost[0]], []
+    for i in range(1, len(cand)):
+        p, q = cand[i - 1][:, None], cand[i][None]; v = (p > 0) & (q > 0); t = np.where(v, 1.3 * np.abs(np.log2(np.where(v, q / np.maximum(p, 1), 1))), np.where((p > 0) != (q > 0), .10, 0)); z = D[-1][:, None] + t; B.append(z.argmin(0)); D.append(z.min(0) + cost[i])
+    k = int(D[-1].argmin()); out = [k]
+    for b_ in reversed(B):
+        k = int(b_[k]); out.append(k)
+    f = np.array([c[k] for c, k in zip(cand, reversed(out))]); t = (np.arange(len(f)) * h + n / 2) / r
+    i = 0                                                    # обрывки короче 25 мс — не голос
+    while i < len(f):
+        j = i
+        while j < len(f) and (f[j] > 0) == (f[i] > 0):
+            j += 1
+        if f[i] > 0 and j - i < 5:
+            f[i:j] = 0
+        i = j
+    return t, f
+
+
+def _marks(x, sr, t, f):
+    """Метки периодов. В голосе каждая следующая ставится там, где волна больше всего похожа на предыдущий период, — без дрожания, иначе голос хрипит. В шуме — каждые 5 мс"""
+    out, p, n = [], int(.002 * sr), len(x); s = np.convolve(x, np.ones(9) / 9, "same"); sg = 1 if (np.abs(np.clip(s, 0, None)).max() if n else 0) >= np.abs(np.clip(s, None, 0)).max() else -1; prev = False
+    while p < n - 1:
+        i = min(len(f) - 1, max(0, int((p / sr - t[0]) / .005 + .5))); v = f[i] > 0; T = int(sr / f[i]) if v else int(.005 * sr)
+        if v and not prev:                                   # начало голоса — с вершины волны
+            q = s[p:min(n, p + T)] * sg; p += int(q.argmax()) if len(q) else 0
+        elif v:
+            h = T // 2; k = T // 6; a, b = p - h - k, p + h + k; q0 = p0 - h
+            if q0 >= 0 and a >= 0 and b < n:
+                u = s[q0:q0 + 2 * h]; z = np.lib.stride_tricks.sliding_window_view(s[a:b], 2 * h); c = z @ u / np.sqrt((z * z).sum(1) + 1e-9); j = np.arange(len(c)) - k; p += int(j[(c / (np.sqrt((u * u).sum()) + 1e-9) - .15 * (j / T) ** 2).argmax()])
+        out.append((p, T, v)); prev = v; p0 = p; p += T
+    return out
+
+
+def shape(x, sr, ratio, slow=None):
+    """ratio(t) — во сколько раз поднять тон, slow(t) — во сколько раз растянуть время (1 — как было)"""
+    t, f = track(x, sr); M = _marks(x, sr, t, f)
+    if len(M) < 4 or not (f > 0).any():
+        return x
+    P = np.array([m[0] for m in M], float); tt = P / sr; R = np.where([m[2] for m in M], ratio(tt), 1.0); S = np.ones(len(M)) if slow is None else slow(tt); G = np.diff(np.append(P, P[-1] + M[-1][1])) * S; Q = np.concatenate([[P[0]], P[0] + np.cumsum(G)])
+    out = np.zeros(int(Q[-1]) + int(.03 * sr)); wt = np.zeros_like(out); q = Q[0]; i = 0
+    while q < Q[-1] - 1:
+        while i + 1 < len(M) and Q[i + 1] <= q:
+            i += 1
+        j = i + 1 if i + 1 < len(M) and Q[i + 1] - q < q - Q[i] and M[i + 1][2] == M[i][2] else i; p, T, v = M[j]; h = T if v else int(1.5 * T); a, b = max(0, p - h), min(len(x), p + h); w = np.hanning(2 * h + 1)[a - p + h:b - p + h]; o = int(q) - (p - a)
+        if o < 0:
+            w, a, o = w[-o:], a - o, 0
+        e = min(len(out), o + b - a); g = x[a:a + e - o] * w[:e - o]; out[o:e] += g; wt[o:e] += w[:e - o]; q += max(24, (P[j + 1] - p if j + 1 < len(M) and .6 * T < P[j + 1] - p < 2.1 * T else T) / R[j])
+    return (out / np.maximum(wt, .55)).astype(np.float32)[:int(Q[-1])]
+
+
+def play(x, sr, emotion="neutral", words=(), kind=".", first=True, last=True, power=1.0, seed=0):
+    """Интонация фразы. words — [(слово, начало, конец, вес, начало ударной гласной, конец)], вес 1 — логическое ударение; kind — «.», «!», «?», «…», «,»"""
+    E = FEEL.get(emotion, FEEL["neutral"]); t, f = track(x, sr); v = f > 0
+    if v.sum() < 12:
+        return x
+    st = 12 * np.log2(np.maximum(f, 1)); tv = t[v]; med = float(np.median(st[v])); c = np.interp(t, tv, st[v]); k = np.hanning(9); k /= k.sum(); c = np.convolve(np.pad(c, 4, "edge"), k, "valid"); a, b = tv[0], tv[-1]; u = np.clip((t - a) / max(.15, b - a), 0, 1)
+    have = float(np.percentile(c[v], 90) - np.percentile(c[v], 10)); wide = 1 + (E[0] - 1) * power; wide = 1 + (wide - 1) * float(np.clip((11 - have) / 6, 0, 1)) if wide > 1 else wide      # живая сама по себе фраза в раскачке не нуждается
+    add = E[1] * power + (c - med) * (wide - 1) + E[2] * power * (u - .4); rnd = np.random.default_rng(seed)
+    for j in range(2):                                       # лёгкая неровность: два одинаковых предложения не звучат под копирку
+        add += E[4] * .5 * np.sin(2 * math.pi * (u * rnd.uniform(.6, 1.6) + rnd.uniform()))
+    if E[5]:                                                 # дрожь в голосе
+        add += E[5] * np.sin(2 * math.pi * 6.3 * t + rnd.uniform(0, 6)) * np.clip(u * 3, .3, 1)
+    hill = lambda m, w: np.exp(-.5 * ((t - m) / w) ** 2); slow = np.ones(len(t)); amp = np.zeros(len(t)); foc = [w for w in words if len(w) > 3 and w[3]]
+    for w in foc:                                            # логическое ударение: выше, громче и чуть длиннее; слово сразу после — ниже, чтобы акцент был слышен
+        m, s = ((w[4] + w[5]) / 2, max(.045, (w[5] - w[4]) * .55)) if len(w) > 5 else ((w[1] + w[2]) / 2, max(.06, (w[2] - w[1]) * .28)); g = float(w[3]) * power
+        add += g * E[3] * hill(m, s * 1.25); add -= g * .8 * hill(w[2] + .14, .10); slow += .16 * g * hill(m, s * 1.2); amp += 2.2 * g * hill(m, s * 1.6)
+    if kind == "?":                                          # вопрос: без вопросительного слова тон взлетает на главном слове, иначе — мягкий подъём в конце
+        end = c[v][-8:].mean() - med
+        if foc:
+            m = (foc[-1][4] + foc[-1][5]) / 2 if len(foc[-1]) > 5 else (foc[-1][1] + foc[-1][2]) / 2; add += 1.6 * power * hill(m + .02, .09); add -= 1.4 * power * np.clip((t - m - .22) / .25, 0, 1) * (1 if b - m > .45 else 0)
+        if not foc or foc[-1][2] > b - .3:
+            add += max(0, 2.6 - max(0, end)) * power * hill(b, .11)
+    elif kind == "?w":                                       # «Кто съел сыр?» — тон высоко на вопросительном слове и плавно вниз
+        add += (1.4 - 2.6 * u) * power
+    elif kind in ("…", ","):
+        add += (1.2 if kind == "," else -.4) * power * hill(b, .10); slow += .18 * hill(b, .14)
+    elif last:                                               # точка: голос опускается — мысль закончена
+        end = c[v][-8:].mean() - med; add -= float(np.clip(end + 3.0, 0, 3.0)) * (.75 if kind == "." else .4) * power * np.clip((t - b + .22) / .2, 0, 1); slow += .10 * hill(b, .12)
+    add = LIM * np.tanh(add / LIM); low = max(12 * math.log2(76), med - 7); z = c + add; z = np.where(z < low + 2, low + 2 * np.exp((z - low - 2) / 2), z); add = np.minimum(np.maximum(z - c, -LIM), LIM); add = np.where(c < low, np.maximum(add, 0), add)      # ниже своего регистра голос скрипит — мягкий предел
+    y = shape(x, sr, lambda q: 2 ** (np.interp(q, t, add) / 12), lambda q: np.interp(q, t, slow)); n = len(y)
+    T = np.concatenate([[0], np.cumsum(slow) * .005]); g = np.interp(np.arange(n) / sr, T[1:] + t[0] - .005, amp); return (y * 10 ** (g / 20)).astype(np.float32)
+
+
+def stats(x, sr):
+    """Живость голоса: размах тона (полутонов, 10–90 %) и средняя высота"""
+    t, f = track(x, sr); v = f[f > 0]
+    if len(v) < 10:
+        return 0.0, 0.0
+    s = 12 * np.log2(v); return float(np.percentile(s, 90) - np.percentile(s, 10)), float(np.median(v))
+
+
+def main():
+    a = sys.argv[1:]
+    if len(a) < 2:
+        return print(__doc__)
+    w = wave.open(a[0], "rb"); sr = w.getframerate(); x = np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(np.float32).reshape(-1, w.getnchannels()).mean(1) / 32768
+    y = play(x, sr, a[a.index("--emotion") + 1] if "--emotion" in a else "neutral", json.loads(a[a.index("--words") + 1]) if "--words" in a else ())
+    with wave.open(a[1], "wb") as o:
+        o.setnchannels(1); o.setsampwidth(2); o.setframerate(sr); o.writeframes((np.clip(y, -1, 1) * 32000).astype("<i2").tobytes())
+    print("размах тона, полутонов: %.1f → %.1f" % (stats(x, sr)[0], stats(y, sr)[0]))
+
+
+if __name__ == "__main__":
+    main()

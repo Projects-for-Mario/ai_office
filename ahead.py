@@ -174,7 +174,7 @@ def push(wid: str, iid: str) -> str:
     if dt.datetime.fromisoformat(it["pub_at"]) < _now() + dt.timedelta(minutes=SOON):
         return "До выхода меньше часа — в назначенное время выложу сам"
     if all(x["st"] == "login" for x in todo):
-        return "Сначала войди: " + ", ".join(x["name"] for x in todo) + " — «Настройки цеха → Куда публиковать»"
+        return "Сначала войди: " + ", ".join(x["name"] for x in todo) + " — «Настройки цеха → Публикация»"
     go = [x for x in todo if x["st"] != "login" and dt.datetime.fromisoformat(it["pub_at"]) <= _now() + dt.timedelta(days=HORIZON[x["net"]])]
     if not go:
         return "Так далеко вперёд соцсеть не планирует — поставлю в расписание ближе к дате"
@@ -196,7 +196,7 @@ def push_more(wid: str, plat: str, iid: str = "") -> str:
     if plat == "instagram" and (state(wid).get(plat) or {}).get("can") != "yes":
         return "Instagram пока не даёт планировать — выложу сам в назначенное время"
     if not R.ready(w, plat):
-        return f"Сначала войди: {nm} — «Настройки цеха → Куда публиковать»"
+        return f"Сначала войди: {nm} — «Настройки цеха → Публикация»"
     t = _now()
     wait = [(at, it) for at, k, it, src in _pending(w) if k == plat and src == "more" and (not iid or it["id"] == iid)]
     go = [it for at, it in wait if t + dt.timedelta(minutes=SOON) <= dt.datetime.fromisoformat(at) <= t + dt.timedelta(days=HORIZON[plat])]
@@ -403,7 +403,7 @@ def _failed(w: dict, wid: str, iid: str, plat: str, src: str, msg: str, r: dict)
         _set(wid, plat, pv=VER, pause=_iso(t + dt.timedelta(hours=24)), msg=msg)
     elif W.login_fail(msg):
         _set(wid, plat, pv=VER, pause=_iso(t + dt.timedelta(hours=6)), msg=msg)
-        W._notify(f"🔑 {w['name']}: чтобы поставить ролики в расписание {nm}, нужен вход — «Настройки цеха → Куда публиковать».")
+        W._notify(f"🔑 {w['name']}: чтобы поставить ролики в расписание {nm}, нужен вход — «Настройки цеха → Публикация».")
     elif plat == "instagram" and not r.get("late"):
         _set(wid, plat, can="no", next=_tomorrow(), msg=msg)
     W.log(f"{w['name']}: {nm} — в расписание не встал, выложу сам в назначенное время ({msg[:120]})")

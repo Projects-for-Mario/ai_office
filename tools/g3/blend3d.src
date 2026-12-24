@@ -462,8 +462,9 @@ class Head:
         if self.muz[0]:
             r = r + bump(self.muz[2], self.muz[1], self.muz[0])
         if self.ch.kind in ("human", "blob"):
-            r = r * (1 - .13 * sstep(.15, .95, -z) * np.abs(x) ** .5)                  # к подбородку уже
-            r = r + bump([0, -.72, -.70], .22, .035 * k) + bump([.62, -.66, -.28], .30, .028 * k) + bump([-.62, -.66, -.28], .30, .028 * k)   # подбородок, щёки
+            r = r * (1 - .05 * sstep(.15, .95, -z) * np.abs(x) ** .5)                  # к подбородку уже
+            r = r + bump([.40, -.52, -.76], .34, .040 * k) + bump([-.40, -.52, -.76], .34, .040 * k)             # челюсть
+            r = r + bump([0, -.74, -.67], .26, .022 * k) + bump([.62, -.66, -.28], .30, .028 * k) + bump([-.62, -.66, -.28], .30, .028 * k)   # подбородок, щёки
             r = r - bump([.40, -.88, .13], .20, .030 * k) - bump([-.40, -.88, .13], .20, .030 * k)                       # глазницы
             if self.ch.kind == "human":
                 r = r + bump([0, -.985, -.10], .095, .085 * k) + bump([0, -.99, .06], .07, .030 * k) \
@@ -635,11 +636,11 @@ class Head:
                     a = np.linspace(PI + .25, 2 * PI - .25, 26)
                     root = np.stack([R * 1.03 * np.cos(a), R * 1.03 * np.sin(a), np.zeros(26)], 1)
                     out = unit(root)
-                    L_ = re * (.42 if long_ else .16) * (.6 + .4 * np.abs(np.cos(a)) if long_ else 1)
+                    L_ = re * (.30 if long_ else .14) * (.6 + .4 * np.abs(np.cos(a)) if long_ else 1)
                     s_ = np.linspace(0, 1, 6)
                     paths = root[:, None] + out[:, None] * (np.asarray(L_).reshape(-1, 1, 1) * s_[None, :, None]) + np.array([0, 0, 1]) * (np.asarray(L_).reshape(-1, 1, 1) * (s_ ** 2)[None, :, None] * .8)
-                    v, f, c = locks(paths, re * (.05 if long_ else .035), "#1a1012")
-                    q = mesh_obj("lash", v, f, mat("#140c0e", .5), True, ch.coll); q.parent = l
+                    v, f, c = locks(paths, re * (.062 if long_ else .05), "#1a1012")
+                    q = mesh_obj("lash", v, f, mat("#0a0506", .95), True, ch.coll); q.parent = l
                 lids.append(l)
             self.eye.append((pv, ball, lids))
         # брови
@@ -647,12 +648,12 @@ class Head:
         bc = sp.get("brow_color") or (dark(ch.hairc, .25) if ch.kind == "human" else dark(ch.skin, .55))
         rng = np.random.default_rng(ch.seed + 3)
         for i, e in enumerate(self.ed):
-            sd = (-1, 1)[i]; n = 260
-            x = rng.uniform(-1, 1, n); w = self.re * 1.15
-            y0 = np.stack([x * w * sd, np.zeros(n), (.11 * (1 - x ** 2) - .03) * self.re * 2 + rng.normal(0, .028, n) * self.re * 2 * (1.1 - .6 * np.maximum(0, x))], 1)
+            sd = (-1, 1)[i]; n = 220
+            x = rng.uniform(-1, 1, n); w = self.re * (.98 if ch.kind == "human" else .86)
+            y0 = np.stack([x * w * sd, np.zeros(n), (.11 * (1 - x ** 2) - .03) * self.re * 2 + rng.normal(0, .022, n) * self.re * 2 * (1.1 - .6 * np.maximum(0, x))], 1)
             s_ = np.linspace(0, 1, 5)
             di = np.stack([np.full(n, sd * .8), np.full(n, -.25), np.where(x < 0, .55, .05) + rng.normal(0, .15, n)], 1)
-            paths = y0[:, None] + di[:, None] * (s_[None, :, None] * self.re * .42)
+            paths = y0[:, None] + di[:, None] * (s_[None, :, None] * self.re * (.34 if ch.kind == "human" else .26))
             v, f, c = locks(paths, .0065 * ch.hs, bc)
             o = mesh_obj("brow", v, f, mat(bc, .6, kind="vcol"), True, ch.coll, c); o.parent = ch.head; o.rotation_mode = "QUATERNION"
             self.brow.append(o)
@@ -1443,7 +1444,9 @@ class Char:
         if st in ("long", "bob"):                             # после укладки ещё раз: лицо открыто, пряди снаружи головы
             q = P.reshape(-1, 3); az = np.arctan2(np.abs(q[:, 0]), -q[:, 1]); h = np.hypot(q[:, 0], q[:, 1]); lim_ = np.interp(q[:, 2] / k, [-.1, .2, .42], [1.32, 1.22, 0])
             fr = (az < lim_) & (q[:, 2] > -1.1 * k); q[fr, 0] = np.sign(q[fr, 0] + 1e-6) * h[fr] * np.sin(lim_[fr]); q[fr, 1] = -h[fr] * np.cos(lim_[fr])
-            dq = unit(q); lim_ = np.linalg.norm(H.surf(dq), axis=1) + .022 * k; rr = np.linalg.norm(q, axis=1); lo = rr < lim_; q[lo] = dq[lo] * lim_[lo][:, None]; P = q.reshape(P.shape)
+            dq = unit(q); lim_ = np.linalg.norm(H.surf(dq), axis=1) + .022 * k; rr = np.linalg.norm(q, axis=1); lo = rr < lim_; q[lo] = dq[lo] * lim_[lo][:, None]
+            hi = lim_ + np.interp(q[:, 2] / k, [-.9, -.45, 0, .28, .55], [.60, .22, .11, .055, .09]) * k; rr = np.linalg.norm(q, axis=1); up_ = (rr > hi) & (q[:, 2] > -.9 * k); q[up_] = dq[up_] * hi[up_][:, None]     # пряди облегают голову, а не торчат в стороны
+            P = q.reshape(P.shape)
         v, f, c = locks(P, (.0072 if st != "afro" else .010) * k, self.hairc)
         hm = mat(self.hairc, .58, kind="vcol", sheen=.15)
         mesh_obj("hair", v, f, hm, True, self.coll, c).parent = self.head
@@ -1732,7 +1735,10 @@ class Char:
 SKY = {"day": ("#6fb4f2", "#dcefff"), "morning": ("#8fb6e8", "#ffdcb0"), "evening": ("#3f3d7a", "#ff9a5c"), "night": ("#060a1c", "#1b2750")}
 
 
-def world(top, bot, power):
+SEEN = {"day": ("#0b57cc", "#7fc0f5"), "morning": ("#2a72d4", "#ffc07a"), "evening": ("#1f2270", "#ff6a2c"), "night": ("#050818", "#1b2750")}      # небо в кадре насыщеннее, чем свет от него
+
+
+def world(top, bot, power, seen=None, see=1.0, hi=.34):
     w = bpy.context.scene.world or bpy.data.worlds.new("w"); bpy.context.scene.world = w
     w.use_nodes = True; nt = w.node_tree; nt.nodes.clear()
     o = nt.nodes.new("ShaderNodeOutputWorld"); b = nt.nodes.new("ShaderNodeBackground"); b.inputs[1].default_value = power
@@ -1740,13 +1746,50 @@ def world(top, bot, power):
     r.color_ramp.elements[0].color, r.color_ramp.elements[1].color = (*rgb(bot), 1), (*rgb(top), 1)
     r.color_ramp.elements[0].position, r.color_ramp.elements[1].position = .02, .45
     L = nt.links; L.new(t.outputs["Generated"], s.inputs[0]); L.new(s.outputs[2], r.inputs[0]); L.new(r.outputs[0], b.inputs[0]); L.new(b.outputs[0], o.inputs[0])
+    if seen:                                                 # заполняющий свет слабее, а само небо в кадре остаётся чистым: тени глубокие, картинка не блёклая
+        r2 = nt.nodes.new("ShaderNodeValToRGB"); b2 = nt.nodes.new("ShaderNodeBackground"); b2.inputs[1].default_value = see
+        r2.color_ramp.elements[0].color, r2.color_ramp.elements[1].color = (*rgb(seen[1]), 1), (*rgb(seen[0]), 1)
+        r2.color_ramp.elements[0].position, r2.color_ramp.elements[1].position = 0, hi
+        lp, mx = nt.nodes.new("ShaderNodeLightPath"), nt.nodes.new("ShaderNodeMixShader")
+        L.new(s.outputs[2], r2.inputs[0]); L.new(r2.outputs[0], b2.inputs[0]); L.new(lp.outputs["Is Camera Ray"], mx.inputs[0]); L.new(b.outputs[0], mx.inputs[1]); L.new(b2.outputs[0], mx.inputs[2]); L.new(mx.outputs[0], o.inputs[0])
+
+
+def unseen(o):
+    """Предмет только отбрасывает тень: в кадре и в отражениях его нет"""
+    o.visible_camera = o.visible_glossy = o.visible_diffuse = o.visible_transmission = False
+    return o
+
+
+def sunbeam(K, time_, to=(1.0, 2.5, 2.5)):
+    """Солнце из окна за кадром: косой переплёт света на стене позади героев, лиц не касается"""
+    c, e = {"day": ("#fff0d2", 1.0), "morning": ("#ffd294", 1.25), "evening": ("#ff9a52", 1.1), "night": ("#8fb0ff", .22)}[time_]
+    at, to = Vector((-4.1, .3, 6.3)), Vector(to); d = (to - at).normalized(); q = d.to_track_quat("-Z", "Y")
+    o = K.light(at, 1500 * e, .022, c, to, "SPOT", glossy=False); o.data.spot_size = math.radians(46); o.data.spot_blend = .05
+    m = mat("#000000", 1); ctr = at + d * .9
+    for x, y, w, h in ((0, 0, .022, .8), (0, .10, .8, .022), (-.52, 0, .5, 1.6), (.52, 0, .5, 1.6), (0, .58, 1.6, .5), (0, -.58, 1.6, .5)):      # переплёт и рама
+        b = unseen(K.box((0, 0, 0), (w, h, .01), m, 0)); b.rotation_mode = "QUATERNION"; b.rotation_quaternion = q; b.location = ctr + q @ Vector((x, y, 0))
 
 
 def lights(K, time_, inside, focus=(0, 0, 1.9)):
-    """Киношный свет: рисующий, заполняющий, контровой + солнце/луна по времени суток"""
+    """Киношный свет: рисующий, заполняющий, контровой + солнце/луна по времени суток. Тени глубокие и чёткие: ровный свет делает картинку пластмассовой"""
     c = {"day": ("#fff1dc", "#cfe3ff", "#ffffff"), "morning": ("#ffd9a8", "#cfdcff", "#ffe6c0"), "evening": ("#ffb070", "#8f9dff", "#ff8a4a"), "night": ("#9fb8ff", "#40508f", "#7fa0ff")}[time_]
     k = {"day": 1.0, "morning": .95, "evening": .85, "night": .55}[time_]
-    if inside:
+    if inside and not VOX["on"]:
+        k = max(k, .72)                                      # ночью в комнате темно за окном, а лица читаются
+        ev = time_ == "evening"; c = ("#ffdcb8", "#7f95ff", "#ff9c5e") if ev else c                     # вечер: тёплая лампа, прохладные тени, закат только контуром
+        K.light((-3.7, -3.9, 4.7), 560 * k, 1.0, c[0], focus)
+        K.light((3.6, -5.2, 2.6), (190 if ev else 58) * k, 3.4, c[1], focus, glossy=False)
+        K.light((2.3, 1.9, 4.6), 520 * k, .8, c[2], focus)
+        K.light((-2.4, 1.9, 4.2), 190 * k, .8, c[1], focus)
+        if time_ in ("evening", "night"):
+            K.light((0, .4, 5.4), 150 if ev else 210, .5, "#ffdcb0" if ev else "#ffc98a", (0, 0, 0))
+    elif not inside and not VOX["on"]:
+        d = {"day": (-7, -3.6, 6.4), "morning": (-8, -3, 4.2), "evening": (7, 2.6, 3.2), "night": (-5, 3, 8)}[time_]
+        K.light(d, {"day": 6.2, "morning": 5.4, "evening": 5.6, "night": 1.0}[time_], .011, {"day": "#fff0d6"}.get(time_, c[0]), (0, 0, 1), "SUN")
+        K.light((-3.6, -6, 4.4), {"evening": 460, "night": 640, "day": 110}.get(time_, 300) * k, 2.4, {"evening": "#ffd9b8"}.get(time_, c[0]), focus)
+        K.light((2.8, 3.2, 4.4), 330 * k, 1.2, c[2], focus)
+        K.light((4, -6, 2), (150 if time_ == "evening" else 60) * k, 4, c[1], focus, glossy=False)
+    elif inside:
         K.light((-3.1, -4.6, 5.0), 430 * k, 2.2, c[0], focus)
         K.light((3.6, -5.2, 2.6), 130 * k, 3.4, c[1], focus, glossy=False)
         K.light((1.6, 2.0, 4.9), 300 * k, 1.4, c[2], focus)
@@ -1777,7 +1820,9 @@ def window(K, x, z, w, h, t, y=2.52, frame="#f6f2ea", curtain=None):
     else:
         K.ball((x + w * .22, y, z + h * .22), (.13, .01, .13), mat("#fff3c8", 1, emit=5))
     for i, (dx, rr, col) in enumerate(((-.30, .42, "#5f9e57"), (.28, .5, "#4a8a4c"))):
-        K.ball((x + dx * w, y + .005, z - h * .52), (rr * w, .01, h * .24), mat(mixc(col, bot, .25), 1, emit={"night": .03}.get(t, .35)))
+        q = np.linspace(max(-.49, dx - rr * .999), min(.49, dx + rr * .999), 25); top_ = -.52 + .24 * np.sqrt(np.maximum(0, 1 - ((q - dx) / rr) ** 2)); top_ = np.maximum(top_, -.499)      # холм обрезан рамой
+        V = [(x + a * w, y - .004 - i * .004, z + b * h) for b_ in (np.full(25, -.5), top_) for a, b in zip(q, b_)]
+        K.put(mesh_obj("hill", V, [(j, j + 1, 26 + j, 25 + j) for j in range(24)], mat(mixc(col, bot, .25), 1, emit={"night": .03}.get(t, .35)), False, K.coll))
     f = mat(frame, .4, coat=.3)
     for dx in (-.5, 0, .5):
         K.box((x + dx * w, y - .04, z), (.09 if dx else .055, .12, h + .10), f, .015)
@@ -1822,7 +1867,9 @@ def room(K, wall, floor, fkind="wood", t="day", trim="#f6f2ea", fscale=1.0, wkin
             K.box((i * .7, 2.52, .75), (.05, .05, 1.45), mat(light(wainscot, .12), .5), .012)
         K.box((0, 2.50, 1.53), (8.9, .10, .08), mat(light(wainscot, .2), .4), .02)
     lights(K, t, True)
-    world(*{"day": ("#dfe9ff", "#fff1e0"), "morning": ("#dfe4ff", "#ffe2c0"), "evening": ("#6a6aa8", "#ffb88a"), "night": ("#1c2450", "#2a2f55")}[t], {"day": .38, "morning": .34, "evening": .26, "night": .16}[t])
+    world(*{"day": ("#dfe9ff", "#fff1e0"), "morning": ("#dfe4ff", "#ffe2c0"), "evening": ("#8088c8", "#ffd8bc"), "night": ("#1c2450", "#2a2f55")}[t], {"day": .38, "morning": .34, "evening": .26, "night": .16}[t] * (1 if VOX["on"] else .5))
+    if not VOX["on"]:
+        sunbeam(K, t)
 
 
 def books(K, x, y, z, w, seed=0, h=.42):
@@ -1885,17 +1932,18 @@ def tree(K, x, y, h=4.0, c="#4f9a48", seed=1, pine=False):
         leaves(K, (x + math.cos(a) * r, y + math.sin(a) * r * .8, h * (.62 + .06 * rng.uniform(-1, 2.4))), h * rng.uniform(.14, .20), c, seed * 10 + i)
 
 
-def leaves(K, loc, r, c, seed, n=900, size=.075):
+def leaves(K, loc, r, c, seed, n=2300, size=.058):
     """Крона из настоящих листиков, а не гладкий шар"""
-    K.blob(loc, r * .86, mat(dark(c, .45), .9), seed, .3)
-    rng = np.random.default_rng(seed); d = unit(rng.normal(size=(n, 3))); p = np.array(loc) + d * (r * rng.uniform(.80, 1.12, n) * (1 + .15 * np.sin(d @ np.array([5, 3, 4]) + seed)))[:, None]
+    core = K.blob(loc, r * .70, mat(dark(c, .62), .95), seed, .3)
+    rng = np.random.default_rng(seed); d = unit(rng.normal(size=(n, 3))); p = np.array(loc) + d * (r * rng.uniform(.66, 1.16, n) * (1 + .15 * np.sin(d @ np.array([5, 3, 4]) + seed)))[:, None]
     u = unit(np.cross(d, rng.normal(size=(n, 3)))); w = unit(np.cross(d, u) + d * .5); s = (size * rng.uniform(.7, 1.3, n) * max(.6, r / .7))[:, None]
     V = np.stack([p - u * s, p + w * s * .5, p + u * s, p - w * s * .5], 1).reshape(-1, 3); b = np.arange(n)[:, None] * 4
-    C = np.repeat(np.array(rgb(c))[None] * rng.uniform(.6, 1.45, (n, 1)) * (.75 + .35 * d[:, 2:3]), 4, 0)
-    K.put(mesh_obj("leaves", V, b + np.arange(4), mat(c, .55, kind="vcol", sss=.12), False, K.coll, np.clip(C, 0, 1)))
+    sun = np.array([[1.35, 1.12, .55]]); k = rng.uniform(0, 1, (n, 1)) ** 2                 # часть листвы тёплая, просвеченная солнцем
+    C = np.repeat(np.array(rgb(c))[None] * (1 - k + k * sun) * rng.uniform(.55, 1.5, (n, 1)) * (.72 + .38 * d[:, 2:3]), 4, 0)
+    return core, K.put(mesh_obj("leaves", V, b + np.arange(4), mat(c, .55, kind="vcol", sss=.12), False, K.coll, np.clip(C, 0, 1)))
 
 
-def grass(K, c="#5da548", y0=-6.5, y1=6, w=9, n=26000, h=.17, path=None):
+def grass(K, c="#5da548", y0=-6.5, y1=6, w=9, n=46000, h=.17, path=None):
     if VOX["on"]:                                                    # редкие пучки травы крестиком
         q = random.Random(4); m = vox_mat(c, "grass")
         for _ in range(46):
@@ -1907,9 +1955,13 @@ def grass(K, c="#5da548", y0=-6.5, y1=6, w=9, n=26000, h=.17, path=None):
     rng = np.random.default_rng(2); x, y = rng.uniform(-w, w, n), rng.uniform(y0, y1, n)
     if path:
         k = np.abs(x - .5 * np.sin(y * .8)) > path; x, y = x[k], y[k]
-    n = len(x); a = rng.uniform(0, 2 * PI, n); s = np.linspace(0, 1, 4)[None, :, None]; L_ = (h * rng.uniform(.5, 1.3, n))[:, None, None]
+    n = len(x); a = rng.uniform(0, 2 * PI, n); s = np.linspace(0, 1, 4)[None, :, None]
+    cl = .5 + .5 * np.sin(x * 1.7 + np.sin(y * 1.3) * 1.4) * np.sin(y * 2.1 + np.cos(x * .9) * 1.7)      # трава растёт куртинами: где-то выше и гуще
+    L_ = (h * rng.uniform(.5, 1.3, n) * (.62 + .85 * cl))[:, None, None]
     P = np.stack([x, y, 0 * x], 1)[:, None] + s * L_ * np.array([0, 0, 1.0]) + s ** 2 * L_ * .7 * np.stack([np.cos(a), np.sin(a), -.3 + 0 * a], 1)[:, None]
-    v, f, col = locks(P, .009, c, 3); K.put(mesh_obj("grass", v, f, mat(c, .6, kind="vcol", sss=.05), True, K.coll, col))
+    v, f, col = locks(P, .009, c, 3)
+    k = np.repeat(np.where(rng.random(n) < .14, 1.0, .28 * (1 - cl)), 12)[:, None]                       # сухие травинки и тёплые места
+    col = np.clip(col * (1 - k + k * np.array([[1.9, 1.22, .75]])), 0, 1); K.put(mesh_obj("grass", v, f, mat(c, .6, kind="vcol", sss=.05), True, K.coll, col))
 
 
 def ground(K, c, kind="grass", rough=.95, c2=None, scale=1.0, bump=0):
@@ -2063,7 +2115,16 @@ def bg_night_city(K, t):
 
 
 def outdoor(K, t):
-    lights(K, t, False); world(*SKY[t], {"day": .85, "morning": .75, "evening": .55, "night": .30}[t])
+    lights(K, t, False); p = {"day": .85, "morning": .75, "evening": .55, "night": .30}[t]
+    if VOX["on"]:
+        world(*SKY[t], p)
+    else:
+        world(*SKY[t], p * .55, SEEN[t], {"day": .80, "morning": .85, "evening": .8, "night": .5}[t], .15 if t == "evening" else .34)
+        if t in ("day", "morning"):                          # тень кроны за кадром на переднем плане: глубина и живой свет
+            dr = Vector({"day": (7, 3.6, -5.4), "morning": (8, 3, -3.2)}[t]); u = 5 / -dr.z
+            for i, (x, y) in enumerate(((-2.2, -3.4), (.4, -4.3), (3.0, -3.6))):
+                for o in leaves(K, Vector((x, y, 0)) - dr * u, .95, "#3f7a35", 70 + i, 700, .12):
+                    unseen(o)
     if t == "night":
         rng = random.Random(1); m = mat("#ffffff", 1, emit=6)
         for _ in range(70):

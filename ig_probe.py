@@ -32,7 +32,7 @@ def shop(sess: Path) -> dict:
     me = cl.account_info()
     u = cl.user_info(me.pk)
     vids = [{"title": (m.caption_text or "")[:90], "views": int(m.play_count or m.view_count or 0) or (None if m.like_count else 0), "at": m.taken_at.isoformat()[:16],
-             "url": f"https://www.instagram.com/reel/{m.code}/"} for m in cl.user_clips(me.pk, 12)]
+             "url": f"https://www.instagram.com/reel/{m.code}/"} for m in cl.user_clips(me.pk, 36)]
     cl.dump_settings(sess)
     return {"username": u.username, "followers": u.follower_count, "videos": sorted(vids, key=lambda v: v["at"], reverse=True)}
 

@@ -25,6 +25,7 @@ BASE = Path(__file__).resolve().parent
 WS = BASE / "workshops"
 TOOLS = WS / "_tools"
 import i18n
+import pcload
 import pack_loader as PACK          # зашифрованный пакет ролей и навыков (pk/bundle.bin)
 P5B = (BASE / "tools" / "g1") if (BASE / "tools" / "g1").exists() else (BASE / "tools" / "p5brush")          # p5.brush: рисунок «от руки» → PNG/MP4
 CSK = BASE / "tools" / "contentskills"   # ContentSkills (blotato): видеоредактор для агентов, темы, эффекты, субтитры
@@ -114,26 +115,8 @@ def pid_alive(pid: int) -> bool:
 
 
 def kill_tree(pid: int):
-    if not pid:
-        return
-    if os.name == "nt":
-        try:
-            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=NOWIN, timeout=20)
-        except Exception:
-            try:
-                import ctypes
-                k = ctypes.WinDLL("kernel32", use_last_error=True)
-                h = k.OpenProcess(0x0001, False, int(pid))     # PROCESS_TERMINATE
-                if h:
-                    k.TerminateProcess(h, 1)
-                    k.CloseHandle(h)
-            except Exception:
-                pass
-    else:
-        try:
-            os.kill(pid, 9)
-        except OSError:
-            pass
+    if pid:
+        pcload.kill_tree(pid)
 
 
 # ======================================================================= склад инструментов
@@ -164,6 +147,11 @@ GPU: dict = {}
 
 
 def gpu_info() -> dict:
+    """Какой видеокартой можно пользоваться: в «Нагрузке ПК» её могли запретить."""
+    return {"nvidia": False, "name": "", "vram_gb": 0} if pcload.conf()["gpu"] <= 0 else gpu_real()
+
+
+def gpu_real() -> dict:
     """Какая видеокарта на ПК (NVIDIA — по nvidia-smi). Кэш на час."""
     if GPU.get("at", 0) > time.time() - 3600:
         return GPU
@@ -369,6 +357,22 @@ STYLE_PRESETS = [
     {"id": "neon", "emoji": "🌃", "name": "Неон", "engine": "toon", "toon": "neon",
      "desc": "Ночной неон: свечение, фиолетово-синий город.",
      "prompt": "Неоновая ночь: night_city, lab, space; светлая одежда героев, киберпанк-настроение."},
+    {"id": "live_film", "emoji": "🎬", "name": "Кукольное кино", "engine": "live", "toon": "soft",
+     "desc": "Как кадр из большого анимационного фильма: выразительные герои, мягкий свет, шерсть и дерево, которые хочется потрогать.",
+     "prompt": "Кукольное кино: выразительные герои с характером, богатые материалы (шерсть, дерево, ткань), мягкий кинематографический свет, глубина. Мало мест и героев, зато каждый кадр хочется рассматривать.",
+     "look": "high-end 3D animated feature film still, sculpted stylised characters with big expressive eyes, tactile materials (wool, wood, brushed fabric), soft cinematic key light with gentle rim light, shallow depth of field, rich but natural colours"},
+    {"id": "live_paint", "emoji": "🖼️", "name": "Ожившая картина", "engine": "live", "toon": "watercolor",
+     "desc": "Густые мазки маслом или гуашью, тёплый свет, герои оживают прямо на холсте. Для сказок, притч и красивых историй.",
+     "prompt": "Ожившая картина: видимые мазки, тёплый свет одного источника, цельная палитра из 4–5 цветов, спокойный ритм, выразительные лица.",
+     "look": "gouache and oil painting, visible confident brush strokes, painterly edges, limited warm palette of 4-5 colours, one warm light source, storybook mood"},
+    {"id": "live_felt", "emoji": "🧶", "name": "Войлочные игрушки", "engine": "live", "toon": "cutout",
+     "desc": "Герои сваляны из шерсти, вокруг миниатюрный мир из ткани и дерева. Уютно и необычно.",
+     "prompt": "Мир войлочных игрушек: герои из валяной шерсти, пуговицы, вышивка, миниатюрные декорации из ткани, картона и дерева, тёплый настольный свет, добрый юмор.",
+     "look": "needle-felted wool characters in a handmade miniature set of fabric, cardboard and wood, visible fibres and stitches, macro photography of a tabletop diorama, warm soft lamp light"},
+    {"id": "live_book", "emoji": "📖", "name": "Книжная иллюстрация", "engine": "live", "toon": "doodle",
+     "desc": "Тонкая линия тушью и акварель на бумаге, как в хорошей детской книге.",
+     "prompt": "Книжная иллюстрация: живая линия тушью, прозрачная акварель, фактура бумаги, много воздуха, точные детали, тихий умный юмор.",
+     "look": "classic children's book illustration, fine ink line, transparent watercolour washes on textured paper, airy composition, delicate precise details"},
 ]
 STYLE_IDS = {x["id"] for x in STYLE_PRESETS}
 
@@ -407,6 +411,18 @@ def ws_for(w: dict, it: dict | None) -> dict:
     if off:
         kw["publish"] = dict(p, **{k: False for k in off})
     return dict(w, **kw) if kw else w
+
+
+def cut_text(t: str, n: int) -> str:
+    """Короче n знаков, но не посреди слова: по концу фразы, если он недалеко, иначе по слову с многоточием"""
+    t = re.sub(r"\s+", " ", str(t or "")).strip()
+    if len(t) <= n:
+        return t
+    c = t[:n]
+    end = max(c.rfind(x) for x in (". ", "! ", "? ", "; "))
+    if end >= n * 0.6:
+        return c[:end + 1].rstrip("; ")
+    return c.rsplit(" ", 1)[0].rstrip(" ,;:—-(") + "…"
 
 
 def fit_size(text: str, f: str) -> str:
@@ -461,7 +477,21 @@ def is_toon(w: dict) -> bool:
     """Цех рисует мультики встроенным 2D-движком toon.py."""
     if not w.get("style_preset") and not _cartoon_strict(w):
         return False
-    return _is_cartoon(w) and style_preset_of(w).get("engine") == "toon"
+    e = style_preset_of(w).get("engine")
+    return _is_cartoon(w) and (e == "toon" or e == "live" and not painter())      # рисовать некому — тот же мультик делает встроенный движок
+
+
+def painter() -> str:
+    """Кто сейчас рисует картинки (codex / openai / gemini); '' — некому"""
+    import ai_team
+    return ai_team.painter()
+
+
+def is_live(w: dict) -> bool:
+    """Цех делает мультики «живыми кадрами»: картинки рисует ИИ-художник (picture.py), оживляет live.py."""
+    if not w.get("style_preset") and not _cartoon_strict(w):
+        return False
+    return _is_cartoon(w) and style_preset_of(w).get("engine") == "live" and bool(painter())
 
 
 def is_real(w: dict) -> bool:
@@ -472,7 +502,7 @@ def is_real(w: dict) -> bool:
 
 
 def stage_timeout(w: dict) -> int:
-    return 5 * 3600 if is_real(w) else STAGE_TIMEOUT
+    return 5 * 3600 if is_real(w) else 3 * 3600 if is_live(w) else STAGE_TIMEOUT
 
 
 def _cartoon_strict(w: dict) -> bool:
@@ -498,7 +528,8 @@ def style_engine(w: dict) -> str:
     """Движок выбранного стиля: 'toon' (рисованный), 'real' (реалистичный 3D), 'blender' (сцены пишет сам ИИ) или '2d'."""
     if not w.get("style_preset") and not _cartoon_strict(w):
         return "2d"
-    return style_preset_of(w).get("engine") or "2d"
+    e = style_preset_of(w).get("engine") or "2d"
+    return "toon" if e == "live" and not painter() else e
 
 
 def style_preset_prompt(w: dict) -> str:
@@ -548,15 +579,21 @@ def builtin_tools() -> list[dict]:
          "what": "рисованные 2D-мультики целиком: персонажи (люди, звери, роботы) с мимикой, позами и губами по голосу, 17 фонов, "
                  "12 стилей, камера и смена планов, эффекты, субтитры по словам, музыка и звуки. Описываешь ролик в movie.json — движок рисует",
          "how": f'"{sp}" "{TOOLS / "toon.py"}" docs — полная инструкция; check | chars | sheet | render movie.json --out final.mp4'},
+        {"id": "live", "emoji": "🎬", "name": "Живые кадры: ИИ-художник", "ok": bool(painter()) and sp.exists() and toon_ready(),
+         "what": "мультик из готовых картинок: ИИ-художник рисует лист героя, место и кадры, движок оживляет их — губы по голосу, моргание, взгляд, дыхание, камера, свет, звук",
+         "how": f'картинки — "{sp}" "{TOOLS / "picture.py"}" --help (образцы манеры, лист героя, место, кадры, правка, прозрачный вырез); оживить — "{sp}" "{TOOLS / "live.py"}" docs'},
         {"id": "real3d", "emoji": "🎥", "name": "Реалистичные 3D-мультики", "ok": bool(blender_exe()) and sp.exists() and toon_ready(),
          "what": "тот же movie.json, что у toon.py, но картинку снимает Blender: герои с мехом, волосами и кожей, комнаты и улицы с настоящим светом, "
                  "глубина резкости, губы по голосу. Режиссура, звук и субтитры — автоматически",
          "how": f'"{sp}" "{TOOLS / "film3d.py"}" docs — инструкция; check | chars | sheet | render (в фоне) | wait movie.json --out final.mp4'},
         {"id": "voice", "emoji": "🎙", "name": "Озвучка (живые голоса)", "ok": sp.exists() and (TOOLS / "voices" / "supertonic3" / "voice.bin").exists(),
          "what": "10 студийных голосов без интернета (st_0…st_9) с эмоциями, голоса Microsoft (ru-RU-DmitryNeural, ru-RU-SvetlanaNeural, украинские uk-UA-OstapNeural, uk-UA-PolinaNeural, en-US-AndrewMultilingualNeural…), "
-                 "ElevenLabs и OpenAI по ключу владельца. Целый мультик озвучивается одной командой, мультяшный тембр — --tone",
+                 "ElevenLabs, Gemini и OpenAI по ключу владельца. Ударения и ё ставятся сами по смыслу, главное слово — в *звёздочках*. Целый мультик озвучивается одной командой, мультяшный тембр — --tone",
          "how": f'весь мультик: "{sp}" "{TOOLS / "tts.py"}" movie movie.json; одна фраза: "{sp}" "{TOOLS / "tts.py"}" --text-file реплика.txt --voice st_6 --emotion happy --out реплика.mp3; '
                 f'список голосов и эмоций: "{sp}" "{TOOLS / "tts.py"}" list'},
+        {"id": "ear", "emoji": "👂", "name": "Слух: проверка озвучки", "ok": sp.exists() and (TOOLS / "voices" / "ear" / "encoder.int8.onnx").exists(),
+         "what": "слышит русскую речь и точное время каждого слова на процессоре, без интернета: проверяет озвучку, расшифровывает видео",
+         "how": f'проверить озвучку: "{sp}" "{TOOLS / "ear.py"}" check реплика.mp3 --text "что должно звучать"; расшифровать запись по словам: "{sp}" "{TOOLS / "ear.py"}" видео.mp4 --out words.json --srt subs.srt (без знаков препинания)'},
         {"id": "sound", "emoji": "🎼", "name": "Музыка и звуки (живые инструменты)", "ok": sp.exists() and (TOOLS / "sounds" / "GeneralUser-GS.sf2").exists(),
          "what": "своя музыка любой длины без авторских прав (весёлая, спокойная, грустная, тревожная, эпичная, хитрая, фанк, сказочная, погоня), 40 звуков действий "
                  "(дверь, шаги, фанфары, смех, взрыв…) и атмосфера места (улица, парк, море)",
@@ -662,6 +699,12 @@ def builtin_tools() -> list[dict]:
                 f"Сначала отрендери 2–3 кадра (--render-frame) и посмотри их, потом весь ролик. Модель героя — hero/hero.blend "
                 f"(append), не моделируй заново.",
          "source": "https://www.blender.org"},
+        {"id": "eleven", "emoji": "⭐", "name": "ElevenLabs — самые естественные голоса", "ok": bool(os.environ.get("ELEVENLABS_API_KEY")),
+         "what": "озвучка голосами ElevenLabs владельца по его ключу", "how": f'"{sp}" "{TOOLS / "tts.py"}" --text-file реплика.txt --voice el_… --out реплика.mp3 (голоса: list); расходует платный лимит владельца, поэтому только готовый текст'},
+        {"id": "gemini_tts", "emoji": "✨", "name": "Голоса Gemini", "ok": bool(os.environ.get("GEMINI_TTS_KEY")),
+         "what": "озвучка голосами Google Gemini по ключу владельца: голос играет реплику как актёр", "how": f'"{sp}" "{TOOLS / "tts.py"}" --text-file реплика.txt --voice gm_Puck --emotion angry --out реплика.mp3; лимит небольшой, поэтому только готовый текст'},
+        {"id": "openai_tts", "emoji": "🤖", "name": "Голоса OpenAI", "ok": bool(os.environ.get("OPENAI_TTS_KEY")),
+         "what": "озвучка голосами OpenAI по ключу владельца, хорошо говорят по-русски", "how": f'"{sp}" "{TOOLS / "tts.py"}" --text-file реплика.txt --voice oa_… --out реплика.mp3 (голоса: list); расходует платный лимит владельца, поэтому только готовый текст'},
         {"id": "gpu", "emoji": "🎮", "name": "Видеокарта", "ok": True,
          "what": (f"{gpu_info().get('name')} ({gpu_info().get('vram_gb')} ГБ)" if gpu_info().get("nvidia") else "NVIDIA не найдена — рендер на процессоре"),
          "how": ("кодируй видео ffmpeg -c:v h264_nvenc -preset p5 -cq 19 (в разы быстрее), Blender — EEVEE/Cycles OptiX, "
@@ -732,12 +775,15 @@ def _pixabay() -> str:
 ROUTE = {
     "ffmpeg": ("art voice anim cut", "любой монтаж, склейка, звук, проверка готового файла"), "python_media": ("art anim cut", "своя графика и расчёты, когда нет готового инструмента"),
     "toon": ("script art voice anim", "ЛЮБОЙ рисованный мультик — всегда вместо рисования кадров кодом"), "real3d": ("script art voice anim", "объёмный, реалистичный мультик"),
+    "live": ("art anim cut", "в стиле цеха написано «живые кадры» или нужна красивая картинка: обложка, фон, иллюстрация. Каждая картинка тратит лимит владельца — рисуй только нужное"),
     "voice": ("voice anim cut", "вся речь в роликах"), "sound": ("voice anim cut", "музыка и звуки в ЛЮБОМ ролике вместо поиска чужих треков"), "voice_clone": ("voice", "нужен голос по образцу владельца или сильные эмоции"),
     "subs": ("anim cut pick", "субтитры и поиск моментов по речи"), "remotion": ("art anim cut", "титры, графика, субтитры со стилем, заставки"), "sculta": ("art", "3D-предмет или превью без видеокарты"),
     "stock": ("art anim cut", "ролики о реальном мире, закадровый рассказ"), "download": ("idea pick cut", "в задании есть ссылка на видео"), "stream": ("anim cut pick", "в задании запись трансляции или канал Twitch, видео длиннее часа"), "web": ("idea script pick", "факты, тренды, проверка"),
     "skills": ("idea script art voice anim cut pick", "нужна готовая методика"), "agency": ("idea script", "этап работает в роли специалиста"), "contentskills": ("anim cut", "шортс «говорящая голова» или нарезка с темой, эффектами и субтитрами"),
     "p5brush": ("art anim", "акварель, карандаш, «рисуется на глазах», живые фоны"), "hyperframes": ("anim cut", "ролик из текста: титры, инфографика, моушн-дизайн на HTML"), "remotion_skills": ("anim cut", "перед любой работой в Remotion — прочитай правила"),
     "video_effects": ("anim cut", "человек говорит в камеру: графика за спиной, виджеты вокруг головы"), "ffmpeg_skill": ("cut anim", "нарезка, кадрирование 9:16, громкость, экспорт под площадки"), "blender": ("art anim", "своя 3D-сцена, которой нет в film3d.py"),
+    "ear": ("voice", "готовая озвучка — сверить, что все слова прозвучали; русская запись — узнать, что и когда сказано"), "gemini_tts": ("voice", "персонажу или диктору выбран голос gm_…"),
+    "eleven": ("voice", "персонажу или диктору выбран голос el_…, или владелец просит самое естественное звучание"), "openai_tts": ("voice", "выбран голос oa_…"),
     "gpu": ("anim cut", ""), "publish": ("anim cut", ""),
 }
 
@@ -758,14 +804,18 @@ def tools_all() -> list[dict]:
     return out
 
 
-def tools_text(kind: str = "") -> str:
-    """Что сотруднику дать в руки: только проверенное и подходящее его этапу (kind — смысл этапа), с подсказкой, когда что брать."""
-    out = []
+def tools_text(kind: str = "", w: dict | None = None) -> str:
+    """Что сотруднику дать в руки: только проверенное и подходящее его этапу (kind — смысл этапа), с подсказкой, когда что брать.
+    w — цех: подключённое к нему владельцем идёт первым и с пожеланием, отключённое не показываем вовсе."""
+    import shelf
+    out, off = [shelf.head(w, kind)] if w else [], set((w or {}).get("tools_off") or [])
     for t in tools_all():
+        if t["id"] in off:
+            continue
         ks = ROUTE.get(t["id"], ("", ""))[0]
         if t["work"] and (not kind or not ks or kind in ks.split()):
             out.append(f"- {t['emoji']} {t['name']}: {t['what']}." + (f" КОГДА БРАТЬ: {t['when']}." if t["when"] else "") + f" Как: {t['how']}")
-    return "\n".join(out)
+    return "\n".join(x for x in out if x)
 
 
 def tool_dirs() -> list[Path]:
@@ -898,7 +948,7 @@ def tool_test(tid: str) -> str:
 def copy_engines():
     """Движки студии (мультики, 3D, голоса, музыка) — из поставки в рабочую папку склада; Blender прописываем движку 3D."""
     TOOLS.mkdir(parents=True, exist_ok=True)
-    for n in ("toon", "film3d", "blend3d", "sound", "tts", "stream"):
+    for n in ("toon", "live", "picture", "film3d", "blend3d", "sound", "tts", "stress", "ear", "prosody", "stream", "look"):
         try:
             src, dst = (BASE / "tools" / "g3" / f"{n}.src").read_text(encoding="utf-8"), TOOLS / f"{n}.py"
             if not dst.exists() or dst.read_text(encoding="utf-8") != src:
@@ -1143,7 +1193,7 @@ def ws_create(data: dict) -> dict:
     w = ws_get(wid)
     if data.get("bible"):
         (ws_dir(wid) / "bible.md").write_text(str(data["bible"])[:20000], encoding="utf-8")
-    ws_update(wid, {k: data[k] for k in ("ideas_mode", "hero", "style_preset", "ai", "banners", "auto_wide", "duration_wide", "payout", "cuts", "tools", "sources", "live", "ex", "look") if data.get(k) is not None})
+    ws_update(wid, {k: data[k] for k in ("ideas_mode", "hero", "style_preset", "ai", "banners", "auto_wide", "duration_wide", "payout", "cuts", "tools", "tools_off", "tool_notes", "sources", "live", "ex", "look") if data.get(k) is not None})
     if (data.get("hero") or {}).get("img"):              # картинка героя от владельца — образец для эскиза
         hero_upload(wid, data["hero"]["img"])
     w = ws_get(wid)
@@ -1283,7 +1333,12 @@ def ws_update(wid: str, patch: dict) -> str:
         import cuts
         w["cuts"] = cuts.clean(patch["cuts"])
     if isinstance(patch.get("tools"), list):
-        w["tools"] = [str(t) for t in patch["tools"] if re.fullmatch(r"\w{2,30}", str(t))][:20]
+        w["tools"] = [str(t) for t in patch["tools"] if re.fullmatch(r"\w{2,30}|skill:[\w\-]{2,60}", str(t))][:20]
+        w["tool_notes"] = {k: v for k, v in (w.get("tool_notes") or {}).items() if k in w["tools"]}
+    if isinstance(patch.get("tool_notes"), dict):     # пожелания владельца к подключённым инструментам
+        w["tool_notes"] = {str(k): str(v)[:400] for k, v in patch["tool_notes"].items() if k in (w.get("tools") or []) and str(v).strip()}
+    if isinstance(patch.get("tools_off"), list):      # этим цех не пользуется
+        w["tools_off"] = [str(t) for t in patch["tools_off"] if re.fullmatch(r"\w{2,30}", str(t)) and t not in (w.get("tools") or [])][:40]
     if isinstance(patch.get("sources"), list):        # каналы, названные в описании: следим сразу, проверка — в фоне
         import streams
         streams.put(w, patch["sources"])
@@ -1546,6 +1601,15 @@ exec(open(r"{TOOLS / 'blender_gpu.py'}", encoding="utf-8").read()); setup_render
 - сохрани hero.blend в текущей папке (весь герой в коллекции "Hero");
 - hero_main.png 800×800 — рендер героя крупно, спокойная поза, мягкий свет;
 - hero_sheet.png 1600×900 — 4 рендера: анфас, три четверти, радость, испуг;"""
+    if is_live(w):
+        run = f'"{studio_py()}" "{TOOLS / "picture.py"}"'; look = style_preset_of(w).get("look", "").replace('"', "")
+        have = [cast_look(w) / f"style_{i}.png" for i in (1, 2)]; got = all(f.exists() for f in have)
+        return f"""Героя рисует ИИ-художник командой picture.py (не Pillow, не SVG, не Blender). Описания — по-английски, без чужих персонажей, брендов и имён художников.
+{f'- образцы манеры цеха уже есть: --ref "{have[0]}" --ref "{have[1]}";' if got else f'- сначала два образца манеры: {run} style --what "…" --out style_1.png --look "{look}" и второй, другой натюрморт — style_2.png;'}
+- лист героя: {run} sheet --who "подробное описание" --out hero_sheet.png {'' if got else '--ref style_1.png --ref style_2.png '}--look "{look}" (образцы от владельца, если есть, — тоже в --ref; зверушка, робот или предмет — добавь --creature: рот нарисует движок);
+- ОТКРОЙ лист и сравни с описанием и образцами: три вида одного героя, ничего не обрезано, нет текста. Не так — {run} fix hero_sheet.png --what "одна правка";
+- hero_main.png 800×800 — вырежи из листа вид анфас, крупно голова и плечи (Pillow, только обрезка);
+- команде ставь таймаут 600000 мс, картинка рисуется 1–3 минуты;"""
     if is_toon(w) or is_real(w):
         run = f'"{studio_py()}" "{TOOLS / ("film3d.py" if is_real(w) and blender_exe() else "toon.py")}"'
         return f"""Героя рисует встроенный движок (не Pillow, не SVG и не свой скрипт Blender). Сначала прочитай: {run} docs
@@ -1592,7 +1656,14 @@ def hero_sketch(wid: str, comment: str = "", sid: str = ""):
 - hero.md — описание внешности словами (рост, формы, цвета HEX, одежда, причёска, отличительные черты), чтобы любой художник повторил.
 Простые узнаваемые формы, чёткий контур, 3–4 основных цвета. Не трогай файлы ref_*. Ответь одной строкой: что нарисовал."""
     try:
-        O["_claude"](prompt, ["Bash", "Read", "Write", "Edit"], d, 900, light=False)
+        if is_live(w):                                    # picture.py читает, чем рисовать, из окружения
+            import ai_team
+            os.environ.update(ai_team.paint_env())
+        O["_claude"](prompt, ["Bash", "Read", "Write", "Edit"], d, 2400 if is_live(w) else 900, light=False)
+        if is_live(w):
+            for i in (1, 2):
+                if (d / f"style_{i}.png").exists() and not (cast_look(w) / f"style_{i}.png").exists():
+                    cast_look(w).mkdir(parents=True, exist_ok=True); shutil.copy2(d / f"style_{i}.png", cast_look(w) / f"style_{i}.png")
         ok = (d / "hero_main.png").exists() or (d / "hero_sheet.png").exists()
         hero_set(wid, sid, busy=False, status="review" if ok else "none",
                  note="" if ok else "Художник не сохранил эскиз — нажми «Нарисовать» ещё раз")
@@ -1850,6 +1921,15 @@ def openai_voices() -> list[tuple[str, str]]:
     return [(f"oa_{v}", f"{n} (OpenAI)") for v, n in OPENAI_VOICES]
 
 
+GEMINI_VOICES = [("Puck", "Puck — мужской, задорный"), ("Charon", "Charon — мужской, рассказчик"), ("Fenrir", "Fenrir — мужской, напористый"), ("Algieba", "Algieba — мужской, мягкий"),
+                 ("Kore", "Kore — женский, уверенный"), ("Leda", "Leda — женский, юный"), ("Aoede", "Aoede — женский, лёгкий"), ("Sulafat", "Sulafat — женский, тёплый")]
+
+
+def gemini_voices() -> list[tuple[str, str]]:
+    """Голоса Gemini: играют реплику по словесному указанию. Нужен ключ владельца (есть бесплатный лимит)."""
+    return [(f"gm_{v}", f"{n} (Gemini)") for v, n in GEMINI_VOICES] if os.environ.get("GEMINI_TTS_KEY") else []
+
+
 def voice_candidates() -> list[tuple[str, str]]:
     st = [(f"st_{i}", f"{n} — {k}, {d} (студийный)") for i, (n, k, d) in enumerate((
         ("Алиса", "женский", "звонкая, бойкая"), ("Вика", "женский", "высокая, юная"), ("Соня", "женский", "мягкая, тёплая"), ("Лара", "женский", "яркая, уверенная"),
@@ -1861,7 +1941,7 @@ def voice_candidates() -> list[tuple[str, str]]:
                 ("cb_en-US-BrianMultilingualNeural", "Брайан — живой, с эмоциями (Chatterbox, видеокарта)"),
                 ("cb_ru-RU-SvetlanaNeural", "Светлана — живая, с эмоциями (Chatterbox, видеокарта)"),
                 ("cb_en-US-AvaMultilingualNeural", "Ава — живая, с эмоциями (Chatterbox, видеокарта)")]
-    return out + eleven_voices() + openai_voices()
+    return out + eleven_voices() + gemini_voices() + openai_voices()
 
 
 def vt_dir(wid: str) -> Path:
@@ -1897,7 +1977,7 @@ def voice_test(wid: str, text: str):
 
 
 def voice_cmd(v: str, text_file: Path, out: Path, ref_dir: Path, rate: str = "+0%", lang: str = "") -> list[str]:
-    """Команда озвучки для голоса v: st_N — студийные без интернета, edge (ru-RU-…Neural), cb_<edge> — Chatterbox с тембром этого голоса, el_<id> — ElevenLabs, oa_<voice> — OpenAI."""
+    """Команда озвучки для голоса v: st_N — студийные без интернета, edge (ru-RU-…Neural), cb_<edge> — Chatterbox с тембром этого голоса, el_<id> — ElevenLabs, gm_<имя> — Gemini, oa_<voice> — OpenAI."""
     tts = str(TOOLS / "tts.py")
     more = ["--lang", lang] if lang else []
     if v.startswith("cb_"):
@@ -1906,6 +1986,8 @@ def voice_cmd(v: str, text_file: Path, out: Path, ref_dir: Path, rate: str = "+0
                 "--text-file", str(text_file), "--out", str(out)]
     if v.startswith("el_"):
         return [str(studio_py()), tts, "--engine", "eleven", "--voice", v[3:], "--text-file", str(text_file), "--out", str(out), *more]
+    if v.startswith("gm_"):
+        return [str(studio_py()), tts, "--engine", "gemini", "--voice", v[3:], "--text-file", str(text_file), "--out", str(out), *more]
     if v.startswith("oa_"):
         return [str(studio_py()), tts, "--engine", "openai", "--voice", v[3:], "--text-file", str(text_file), "--out", str(out)]
     return [str(studio_py()), tts, "--text-file", str(text_file), "--voice", v, "--rate", rate, "--out", str(out), *more]
@@ -1918,10 +2000,19 @@ def voice_test_state(wid: str) -> dict:
     st["voices"] = [{"id": v, "name": n, "ok": v in have} for v, n in voice_candidates()]
     st["eleven"] = bool(os.environ.get("ELEVENLABS_API_KEY"))
     st["openai"] = bool(os.environ.get("OPENAI_TTS_KEY"))
+    st["gemini"] = bool(os.environ.get("GEMINI_TTS_KEY"))
     st["chatterbox"] = tts_py().exists()
     st["gpu"] = gpu_info().get("name", "")
     st["text"] = (d / "text.txt").read_text(encoding="utf-8") if (d / "text.txt").exists() else ""
     return st
+
+
+VOICE_ACT = """Как получить живую речь:
+- Главное слово фразы возьми в *звёздочки* в поле "say": «Ты опять съел *весь* сыр?». Одно слово на фразу; без звёздочек голос выберет его сам.
+- Ударения и «ё» ставятся сами по смыслу. Редкое имя, фамилия или шуточное слово — поставь ударение плюсом перед гласной: «Кузьм+ич». Проверить: tts.py stress --text "…".
+- Пиши, как говорят: фраза до 12 слов, одна мысль. Вопрос — с «?», нажим — «!», оборванная мысль — «…», перечисление — запятые: по знакам голос строит рисунок.
+- Субтитры берут "text", голос — "say": в "text" звёздочек, плюсов и слов «как звучит» быть не должно.
+- Озвученный дубль офис слушает сам и переговаривает, если слово пропало. Сверить вручную: ear.py check реплика.mp3 --text "…"."""
 
 
 def voices_prompt(w: dict) -> str:
@@ -1940,10 +2031,11 @@ def voices_prompt(w: dict) -> str:
 Отдельные реплики — готовые команды, меняй только файлы и --emotion:
 {lines}
 Студийные (st_) и мультики понимают --emotion именем: angry, happy, scared, sad, laugh, surprised, love, shy… Chatterbox (--engine chatterbox) — играет эмоции, --emotion 0.4 спокойно …
-0.9 крик/истерика: подбирай под эмоцию реплики. ElevenLabs (--engine eleven) — самый живой; --stability 0.25 для сильных эмоций. OpenAI (--engine openai) — живой, ровный.
+0.9 крик/истерика: подбирай под эмоцию реплики. ElevenLabs, Gemini и OpenAI играют эмоцию сами — передавай её тем же --emotion.
 Если команда голоса упала (нет ключа, лимит, нет видеокарты) — озвучь эту реплику голосом st_6/st_1 или {'uk-UA-OstapNeural/PolinaNeural' if lang_code(w) == 'uk' else 'ru-RU-DmitryNeural/SvetlanaNeural'}
 и напиши в отчёте, что случилось. Все команды сами чистят звук и выравнивают громкость. Мультяшный тембр — только --tone −4…+4 (или chars.<имя>.tone);
 эхо и свои фильтры не добавляй — от этого голос звучит роботом. Эмоцию передавай текстом: восклицания, многоточия, короткие фразы.
+{VOICE_ACT}
 """
 
 
@@ -2111,13 +2203,15 @@ def stage_cmd(tools: list[str], add_dirs: list[Path], cwd: Path, out_file: Path,
     """Команда ИИ-этапа: ИИ, выбранный для ролика или цеха, иначе агент из мастера 🧠 (Claude / Codex / Gemini / Qwen)."""
     import ai_engines as AI
     pick = ai_of(w, it)
-    eid = pick["engine"] or cfg().get("WS_ENGINE") or AI.current()
+    import ai_team
+    fixed = cfg().get("WS_ENGINE")
+    eid = pick["engine"] or (fixed if fixed in AI.ENGINES else "") or ai_team.pick(kind or "anim", ai_busy()) or AI.current()
     if not eid:
-        raise RuntimeError("ИИ-агент не подключён — нажми 🧠 в офисе")
+        raise RuntimeError("ИИ-агент не подключён — подключи его в «Настройки → Подключение ИИ»")
     if pick["engine"] and not AI.exe_of(eid):
         mine = bool(ai_clean((it or {}).get("ai"))["engine"])
         raise RuntimeError(f"Для этого {'ролика' if mine else 'цеха'} выбран {AI.ENGINES[eid]['name']}, но он не установлен — "
-                           f"подключи его в «Подключение ИИ» или выбери другой ИИ "
+                           f"подключи его в «Настройки → Подключение ИИ» или выбери другой ИИ "
                            f"{'в карточке ролика (🧠 ИИ этого ролика)' if mine else 'в настройках цеха (🧠 ИИ цеха)'}")
     model = pick["model"] if pick["engine"] == eid else ""
     if not model and eid == "claude":
@@ -2130,7 +2224,18 @@ def stage_cmd(tools: list[str], add_dirs: list[Path], cwd: Path, out_file: Path,
     eff = pick["effort"] or AI.effort_default()
     if kind == "voice" and eff == "high":
         eff = "medium"                            # озвучка — запуск готовых команд, глубоко думать не о чем
-    return AI.agent_cmd(eid, tools, cwd, True, model, add_dirs, out_file, effort=eff)
+    c, parse, envx = AI.agent_cmd(eid, tools, cwd, True, model, add_dirs, out_file, effort=eff)
+    return c, parse, dict(envx, AIO_AI=eid)
+
+
+def ai_busy() -> dict:
+    """Сколько этапов прямо сейчас ведёт каждый ИИ"""
+    out: dict = {}
+    for w in ws_list():
+        for i in items(w["id"]):
+            if i.get("status") == "working" and i.get("eng"):
+                out[i["eng"]] = out.get(i["eng"], 0) + 1
+    return out
 
 
 def history_text(wid: str, it: dict) -> str:
@@ -2214,6 +2319,99 @@ def persona_block(w: dict, si: int) -> str:
     return f"# Твоя экспертиза (методика специалиста — применяй её к задаче этапа)\n{t}\n" if t else ""
 
 
+# Режиссура любого мультика: четыре дорожки, которые отличают живой кадр от куклы
+_DIRECT = """
+Четыре дорожки кадра — проверь каждую сцену по всем четырём:
+- ДВИЖЕНИЕ. Ничто не едет с одной скоростью: разгон, рывок, мягкая остановка. Перед сильным действием — короткий замах в другую сторону, после — перелёт и успокоение. Руки, уши, хвост, волосы догоняют тело. Молчащий герой дышит, моргает, реагирует.
+- СВЕТ. Глаз ищет самое яркое: в кадре одна яркая точка внимания (лицо того, кто говорит, или важный предмет), остальное темнее и спокойнее. Свет приходит из видимого места: окно, лампа, экран.
+- КАМЕРА. Крупность меняется вместе с чувством: общий — где мы, средний — разговор, крупный — решение или боль. Камера трогается и останавливается плавно; рывок — только на ударе. Герой крупный: лицо и плечи занимают больше половины высоты кадра, пустого пола почти нет.
+- ЗВУК — половина мультика. У каждого удара, шага, хлопка, поворота есть свой звук точно в кадр, у места — свой фон, перед шуткой — тишина. Нет звука — нет веса."""
+
+
+def cast_dir(wid: str) -> Path:
+    """Листы героев и образцы манеры цеха: один раз нарисованы — служат всем роликам"""
+    return ws_dir(wid) / "cast"
+
+
+def cast_look(w: dict) -> Path:
+    return cast_dir(w["id"]) / style_preset_of(w)["id"]
+
+
+def cast_give(w: dict, d: Path):
+    """Перед этапом: листы героев и образцы манеры — в папку ролика (сотрудник работает только в ней)"""
+    src = cast_look(w); h, hd = hero_of(w), hero_dir(w["id"], hero_look(w))
+    try:
+        for f in src.glob("*.png") if src.exists() else ():
+            if not (d / "cast" / f.name).exists():
+                (d / "cast").mkdir(parents=True, exist_ok=True); shutil.copy2(f, d / "cast" / f.name)
+        sheet, nm = hd / "hero_sheet.png", re.sub(r'[\\/:*?"<>|]+', "", h.get("name") or "").strip() or "Герой"
+        if h.get("on") and h.get("status") == "approved" and sheet.exists() and hero_drawn_in(w) == style_preset_of(w)["id"]:
+            (d / "cast").mkdir(parents=True, exist_ok=True); shutil.copy2(sheet, d / "cast" / f"{nm}.png")
+    except OSError as e:
+        log(f"{w['name']}: листы героев не скопировались — {e}")
+
+
+def hero_drawn_in(w: dict) -> str:
+    """В каком стиле нарисован герой, который пойдёт в ролик"""
+    return hero_look(w) or hero_main_style(w)
+
+
+def cast_keep(w: dict, d: Path):
+    """После этапа: новые листы и образцы — в постоянный набор цеха. Уже лежащие не меняем: герой обязан быть одинаковым во всех роликах"""
+    try:
+        for f in sorted((d / "cast").glob("*.png")) if (d / "cast").exists() else ():
+            if re.search(r"_v\d+$", f.stem) or (cast_look(w) / f.name).exists():
+                continue
+            cast_look(w).mkdir(parents=True, exist_ok=True); shutil.copy2(f, cast_look(w) / f.name)
+    except OSError as e:
+        log(f"{w['name']}: листы героев не сохранились — {e}")
+
+
+def pictures_wait(d: Path, since: float) -> dt.datetime | None:
+    """Закончился лимит картинок: когда пробовать снова (None — дело не в картинках)"""
+    p = (rj(d / "pictures.json", {}) or {}).get("limit") or {}
+    if not p or p.get("at", 0) < since:
+        return None
+    return _limit_reset(f"usage limit reached {p.get('text') or ''}") or dt.datetime.now() + dt.timedelta(hours=1)
+
+
+def craft_live(w: dict, kind: str) -> str:
+    """Мультик живыми кадрами: картинки рисует ИИ-художник по листам героев, движок их оживляет"""
+    sp, pic, live = studio_py(), TOOLS / "picture.py", TOOLS / "live.py"; P, L, f = f'"{sp}" "{pic}"', f'"{sp}" "{live}"', fmt(w)
+    if kind == "script":
+        return """
+Мультик собирается из нарисованных кадров: 2–3 героя, 1–2 места, 20–50 секунд. Герои говорят, смотрят, замирают, поворачиваются, держат предмет — это выходит отлично. Не пиши того, что в готовой картинке не показать:
+бег, драку, танец, превращение на глазах. Нужно такое событие — покажи его последствие: звук за кадром и лица тех, кто видел.
+Герои сидят или стоят рядом и видят друг друга: взгляды и паузы держат сцену. Первое место действия — самое красивое. Для каждой сцены перечисли 5–8 кадров: общий, средний на каждого, крупный, реакция молчащего, деталь."""
+    if kind == "art":
+        return f"""
+Этот мультик собирается из ГОТОВЫХ КАРТИНОК: их рисует ИИ-художник, а оживляет движок. Кодом (Pillow, SVG, cairo, toon.py, Blender) не рисуй ничего.
+Сначала прочитай: {P} --help и {L} docs. Манера цеха уже включена в художника, описывать её каждый раз не нужно. Описания картинок пиши по-английски: внешность, поза, взгляд, свет. Чужих персонажей, брендов и имён художников не называй.
+Порядок — именно такой, каждый шаг опирается на прошлый:
+1) ОБРАЗЦЫ МАНЕРЫ. В cast/ нет style_1.png и style_2.png — нарисуй два разных натюрморта (picture.py style): обычные предметы, без людей и текста. Есть — бери их, новых не рисуй.
+2) ЛИСТЫ ГЕРОЕВ cast/Имя.png (picture.py sheet, оба образца в --ref): один герой, три вида рядом — анфас, три четверти, профиль. Лист уже лежит — герой утверждён, не перерисовывай. Герой-зверушка, робот или предмет — с --creature: рта на картинке нет, его рисует движок.
+   Герои отличаются силуэтом, ростом и цветом, у каждого одна запоминающаяся деталь. Открой лист: три вида, один и тот же герой, ничего не обрезано.
+3) ПУСТОЕ МЕСТО art/place.png (picture.py place, образцы в --ref): без героев, один источник тёплого света, верхняя треть спокойная.
+4) ОБЩИЙ ПЛАН art/plan.png (picture.py plan): --ref art/place.png, потом листы. Герои крупные, 55–70% высоты кадра, лица видны, рты закрыты. Это главный кадр сцены: открой и доведи до хорошего (picture.py fix — ОДНА правка за раз).
+5) ОСТАЛЬНЫЕ КАДРЫ — 5–8 штук того же места, одной командой picture.py batch: средний и крупный на каждого героя, реакция молчащего, крупно в самый сильный момент, деталь. В --ref всегда общий план, потом листы. Меняется только камера.
+   Для каждого нового места — свой пустой кадр, свой общий план и свои кадры.
+6) ОТКРОЙ КАЖДУЮ картинку и сверь: тот же герой, та же одежда и цвета; размеры героев как на общем плане; рот закрыт; нет текста и лишних пальцев; верхняя треть свободна. Не так — fix, не больше трёх правок на картинку, потом лучше нарисовать кадр заново. Манера поплыла — добавь образцы в --ref.
+7) movie.json: chars (голос, пол), frames (картинки, role, of, light), scenes с репликами. Метки лица снимай с сетки: {L} zoom art/plan.png --out z.png, затем лицо крупно --at x,y,300. Потом {L} marks movie.json --out marks.png и {L} faces movie.json --out faces.png — ОТКРОЙ: рот на месте, веки закрывают глаз.
+Всего не больше 25 картинок на ролик. В bible_update.md запиши имена героев и что они нарисованы в cast/.
+Художник ответил «лимит картинок» — не заменяй картинки рисованием кодом. Если готовы общий план и по кадру на героя, собирай из них; нет — закончи этап одной строкой: ЖДУ КАРТИНКИ. Офис продолжит сам, готовые картинки останутся."""
+    if kind == "anim":
+        return f"""
+Мультик собирается из готовых картинок art/ и cast/, оживляет их движок {L}. Сначала прочитай {L} docs. Кодом кадры не рисуй, Blender и toon.py не нужны.
+1) Возьми movie.json прошлого этапа. Поля audio у реплик заполнила команда озвучки; нет — {f'"{sp}" "{TOOLS / "tts.py"}"'} movie movie.json. Проверь {L} marks и {L} faces: ОТКРОЙ, метки на лицах, рот и веки не съехали.
+2) Твоя работа — режиссура: "hook" (3–5 слов), эмоция каждой реплики, пауза 0.3–0.6 с перед шуткой, "light" у кадра (где в кадре лампа или окно), fx и sfx на ударах и испугах, cards — если ролик объясняет шаги. Планы движок ставит сам: говорящий, реакция, крупно на сильном чувстве; свой shots — только для особого кадра.
+3) Не хватает кадра (реакции, детали, нового места) — дорисуй: {P} frame --ref art/plan.png --ref cast/Имя.png. Не больше 8 новых.
+{_DIRECT.strip()}
+4) {L} check movie.json — исправь ВСЕ «ОШИБКА» и «СОВЕТ». 5) {L} sheet movie.json --out sheet.png — ОТКРОЙ: разные планы подряд, лица не закрыты, субтитры и карточки мимо лиц, взгляды в сторону собеседника. Найди минимум 3 слабых места, исправь, посмотри снова.
+6) {L} render movie.json --out final.mp4 (ставь команде таймаут 600000 мс). 7) Открой сетку из 12 кадров готового видео (ffmpeg, fps + scale + tile): тело и фон не гнутся волной, губы двигаются на репликах. Гнётся — уменьши head или limbs у метки.
+8) {L} cover movie.json --t СЕКУНДА --text "ДВА-ТРИ СЛОВА" --out cover.jpg. 9) publish.json."""
+    return ""
+
+
 def craft(w: dict, si: int) -> str:
     """Как сделать этап хорошо. Важнее старых описаний этапов: цеха, созданные раньше, тоже должны работать по-новому."""
     kind = stage_kind(w["stages"][si])
@@ -2235,6 +2433,7 @@ def craft(w: dict, si: int) -> str:
         return f"\n# КАК СДЕЛАТЬ ЭТОТ ЭТАП ХОРОШО\n{t.strip()}\n{own}\n" if t else ""
     real = is_real(w) and bool(blender_exe())
     toon, sp, tp = is_toon(w) or is_real(w), studio_py(), TOOLS / ("film3d.py" if real else "toon.py")      # Blender ещё не встал — тот же фильм рисуем в 2D
+    live = is_live(w)
     run = f'"{sp}" "{tp}"'
     style = style_preset_of(w).get("film") or style_preset_of(w).get("toon", "classic")
     t = ""
@@ -2252,13 +2451,16 @@ def craft(w: dict, si: int) -> str:
 Для каждой сцены: место и время суток, кто где стоит, действие, план камеры, реплики «Имя (эмоция): текст», звуки и эффекты.
 voice.json — [{"n":1,"scene":1,"who":"Имя","text":"…","emotion":"…"}]. Эмоции: neutral happy laugh sad cry angry furious scared surprised smug
 think love tired disgust shy dead — у соседних реплик одного героя по возможности разные. Всего 9–18 реплик, 2–3 героя, 3–6 сцен, 25–60 секунд."""
+        t += craft_live(w, "script") if live else ""
         if toon:
             t += f"\nСцены пиши под возможности движка (фоны, позы, эффекты): {run} docs"
         if real:
             t += """
 Картинку снимает Blender (реалистичный 3D), рендер дорогой: 2–3 героя, 1–3 места действия, 20–40 секунд. Смешное строй на мимике, паузах и предметах, а не на толпе и погонях.
 Любимые планы: глаза крупно, медленный наезд, утренний или вечерний свет, герой, который замер и понял."""
-    elif kind == "voice" and toon and (TOOLS / "voices" / "supertonic3" / "voice.bin").exists():
+    elif kind in ("art", "anim") and live:
+        t = craft_live(w, kind)
+    elif kind == "voice" and (toon or live) and (TOOLS / "voices" / "supertonic3" / "voice.bin").exists():
         t = f"""
 Весь мультик озвучивает ОДНА команда: "{sp}" "{TOOLS / 'tts.py'}" movie movie.json{f' --refs "{ws_dir(w["id"]) / "voices"}"' if w.get("voices") else ''}
 Она сама подберёт каждому герою свой голос, сыграет эмоцию из поля emotion, выровняет громкость и запишет voice/NN_кто.mp3 и поле audio в movie.json.
@@ -2266,7 +2468,8 @@ think love tired disgust shy dead — у соседних реплик одно�
 мультяшный тембр — "tone": от −4 (великан) до +4 (малыш). Голоса и эмоции: "{sp}" "{TOOLS / 'tts.py'}" list. Голоса владельца, если выбраны, обязательны.
 2) Перечитай реплики как актёр: у каждой своя эмоция, знаки «?!», «…» расставлены по игре, {'буква ё везде, ' if lang_code(w) == 'ru' else ''}аббревиатуры и иностранные слова записаны {'русскими' if lang_code(w) == 'ru' else 'украинскими' if lang_code(w) == 'uk' else 'обычными'} буквами так, как звучат.
 3) Озвучь, проверь ffprobe: пустых и длиннее 6 секунд быть не должно (длинную реплику раздели на две). Не понравилась одна — поправь текст/эмоцию, удали её mp3 и запусти команду снова.
-4) timeline.json и сведение с музыкой не нужны: паузы, музыку, шаги, звуки и атмосферу места движок сводит сам."""
+4) timeline.json и сведение с музыкой не нужны: паузы, музыку, шаги, звуки и атмосферу места движок сводит сам.
+{VOICE_ACT}"""
     elif kind == "voice":
         t = """
 - Каждому герою — свой голос, заметно отличающийся (мужской/женский, темп). Один и тот же голос во всём ролике — брак.
@@ -2294,6 +2497,7 @@ think love tired disgust shy dead — у соседних реплик одно�
 чужой реплики); пауза 0.3–0.6 с перед панчлайном (pause); fx и sfx на каждом ударе, испуге и шутке (но не чаще раза в 2 секунды);
 каждый герой в сцене что-то ДЕЛАЕТ: берёт, прячет, показывает, уходит (keys с hold, pose, x) — а не стоит и говорит; смена фона или времени суток между сценами.
 Планы (shots) не расписывай: режиссёр движка сам чередует ракурсы, реакции и планы через плечо и не повторяется; свой shots — только для особого кадра (предмет крупно, важная деталь).
+{_DIRECT.strip()}
 Музыка по смыслу: "music":"auto" сам меняет настроение по сценам; нужна точность — своя music у сцены и music_cues (смена, тишина перед шуткой); не нужна ролику — "none".
 4) {run} check movie.json — исправь ВСЕ «ОШИБКА» и «СОВЕТ». 5) {run} sheet movie.json --out sheet.png — ОТКРОЙ и посмотри каждый план придирчиво:
 понятно ли без звука, что происходит? читается ли эмоция? нет ли пустых, одинаковых подряд, обрезанных планов, лиц за другими героями, рук сквозь предметы, предметов в воздухе? Запиши минимум 3 слабых места, исправь, посмотри снова.
@@ -2366,7 +2570,7 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 {streams.prompt(w, it, si)}{cuts.prompt(w, it, si)}{nets_prompt(w, si)}{banners.prompt(w, si)}Следующий этап: «{nxt}» — оставь ему всё нужное в файлах.
 
 # Склад инструментов на этом ПК (Windows) — подобрано под твой этап, всё проверено и работает. Бери готовое, а не пиши своё с нуля
-{fit_size(tools_text(stage_kind(s) or ('cut' if stage_needs_video(w, si) else '')), fmt(w)).replace(fmt(w) + "/1:1", "9:16/16:9/1:1")}
+{fit_size(tools_text(stage_kind(s) or ('cut' if stage_needs_video(w, si) else ''), w), fmt(w)).replace(fmt(w) + "/1:1", "9:16/16:9/1:1")}
 
 # Правила
 - Работай ТОЛЬКО в папке ролика: {d} (входные файлы владельца — input/). Чужие папки, офис и агентов не трогай.{many}
@@ -2389,7 +2593,7 @@ def start_stage(w: dict, it: dict):
     it.pop("retry_at", None)
     it.pop("limit_requeued", None)
     it.pop("empty_requeued", None)
-    if (it.get("error") or "").startswith("ИИ упёрся в лимит"):
+    if (it.get("error") or "").startswith(("ИИ упёрся в лимит", "Лимит картинок")):
         it["error"] = ""
     it["format"] = fmt(w)                                # дальше формат цеха можно менять — этот ролик останется каким начат
     d = item_dir(w["id"], it["id"])
@@ -2398,14 +2602,21 @@ def start_stage(w: dict, it: dict):
     (job / "prompt.txt").write_text(build_prompt(w, it, si), encoding="utf-8")
     tools = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite"]
     adds = tool_dirs()
+    if is_live(w) and stage_kind(w["stages"][si]) in ("script", "art", "voice", "anim", ""):
+        import ai_team
+        cast_give(w, d)
+        paint = dict(ai_team.paint_env(), AIO_LOOK=style_preset_of(w).get("look", ""))
+    else:
+        paint = {}
     cmd_, parse_, envx_ = stage_cmd(tools, adds, d, job / "last_message.txt", w, it, stage_kind(w["stages"][si]))
     wj(job / "job.json", {"cmd": cmd_, "parse": parse_, "cwd": str(d), "timeout": stage_timeout(w)})
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PIXABAY_KEY=_pixabay(), HF_HOME=str(BASE / "tts" / "hf"),
-               VIDEO_W=str(FORMATS[fmt(w)][0]), VIDEO_H=str(FORMATS[fmt(w)][1]), **envx_)
+               VIDEO_W=str(FORMATS[fmt(w)][0]), VIDEO_H=str(FORMATS[fmt(w)][1]), **paint, **envx_)
     p = subprocess.Popen([sys.executable, str(TOOLS / "runner.py"), str(job)], cwd=str(d), env=env,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          creationflags=DETACH)
-    it.update(status="working", pid=p.pid, job=str(job), started=time.time(), error="")
+    pcload.label(p.pid, f"{w['name']}: {w['stages'][si]['name']}")
+    it.update(status="working", pid=p.pid, job=str(job), started=time.time(), error="", eng=envx_.get("AIO_AI", ""))
     took = False
     for c in it.get("comments", []):
         if c.get("state") == "new" and c.get("stage") in (si, None):
@@ -2580,6 +2791,8 @@ def check_stage_result(w: dict, it: dict, res: dict) -> dict:
     if not res.get("ok"):
         return res
     si, text = it["stage"], (res.get("text") or "")
+    if re.search(r"ЖДУ КАРТИНКИ", text):
+        return dict(res, ok=False)
     if len(text) < 1500 and _LIMIT_HARD_RX.search(text):
         return dict(res, ok=False)                # ИИ вернул «успех», но на деле упёрся в лимит — ждём сброса
     if _NO_ACCESS_RX.search(text):
@@ -2618,7 +2831,11 @@ def finish_stage(w: dict, it: dict, res: dict):
         item_save(w["id"], it)
         _action(w["id"], it["id"], "delete", "", "office", None, None, False)
         return
+    import ai_engines as AI
+    import ai_team
     res = check_stage_result(w, it, res)
+    if not res.get("ok") and (h := pcload.crash_hint()):
+        res = dict(res, text=f"{res.get('text') or ''}\n{h}".strip())
     text = (res.get("text") or "").strip()
     m = re.search(r"УРОК:\s*(.+)$", text, re.M)
     if m and res.get("ok"):
@@ -2637,6 +2854,8 @@ def finish_stage(w: dict, it: dict, res: dict):
             os.replace(bu, d / f"bible_update_{si}.md")   # перезапись, не падаем если файл уже есть (переработка)
         except OSError:
             bu.unlink(missing_ok=True)
+    if res.get("ok") and style_preset_of(ws_for(w, it)).get("engine") == "live":
+        cast_keep(ws_for(w, it), d)
     if res.get("ok"):
         fx = re.search(r"ИСПРАВЛЕНО:\s*(.+?)(?:\n\s*\n|\nУРОК:|$)", text, re.S)
         fixed = False
@@ -2663,14 +2882,26 @@ def finish_stage(w: dict, it: dict, res: dict):
             banners.apply(w, k)
     it["history"].append({"stage": si, "stage_name": s["name"], "who": s["who"], "at": now(), "ok": bool(res.get("ok")),
                           "text": text[:6000], "sec": int((res.get("ended") or time.time()) - (res.get("started") or time.time())),
-                          "cost": res.get("cost")})
+                          "cost": res.get("cost"), "ai": it.get("eng", "")})
     it["pid"] = 0
     if res.get("ok"):
         it.pop("last_fail", None)
         if stage_needs_video(w, si):
             it.pop("qc_redo", None)
             it.pop("script_redo", None)
-    lim = None if res.get("ok") else _limit_reset(text)
+    pic = None if res.get("ok") or it.get("eng") == "codex" and _LIMIT_HARD_RX.search(text) else pictures_wait(d, float(res.get("started") or it.get("started") or 0))
+    lim = None if res.get("ok") else pic or _limit_reset(text)
+    if res.get("ok"):
+        ai_team.note(it.get("eng", ""), stage_kind(s))
+    elif lim and it.get("eng") and not pic:
+        ai_team.limit(it["eng"], lim.timestamp())
+        free = "" if ai_of(w, it)["engine"] or cfg().get("WS_ENGINE") in AI.ENGINES else ai_team.spare(it["eng"], stage_kind(s) or "anim")
+        if free:                                          # есть кому продолжить прямо сейчас — цех не ждёт
+            it["status"], it["error"] = "queued", ""
+            log(f"{w['name']}: {AI.ENGINES[it['eng']]['name']} упёрся в лимит до {lim:%H:%M} — «{s['name']}» продолжает {AI.ENGINES[free]['name']}")
+            _staff(w, si, f"продолжает {AI.ENGINES[free]['name']}", 60)
+            item_save(w["id"], it)
+            return
     if lim:
         it["limit_waits"] = it.get("limit_waits", 0) + 1
         if it["limit_waits"] > 12:
@@ -2683,8 +2914,8 @@ def finish_stage(w: dict, it: dict, res: dict):
         else:
             # ИИ упёрся в лимит подписки — это не ошибка ролика: ждём сброса и продолжаем сами
             it["status"], it["retry_at"] = "queued", lim.isoformat(timespec="minutes")
-            it["error"] = f"ИИ упёрся в лимит подписки — продолжу сам после {lim:%H:%M}"
-            _staff(w, si, f"жду сброса лимита ИИ до {lim:%H:%M}", 60)
+            it["error"] = f"{'Лимит картинок ChatGPT закончился' if pic else 'ИИ упёрся в лимит подписки'} — продолжу сам после {lim:%H:%M}"
+            _staff(w, si, f"жду сброса лимита {'картинок' if pic else 'ИИ'} до {lim:%H:%M}", 60)
             log(f"{w['name']}: лимит ИИ — «{s['name']}» продолжится после {lim:%H:%M}")
     elif not res.get("ok"):
         it["tries"] = it.get("tries", 0) + 1
@@ -3293,9 +3524,9 @@ def ig_auth(w: dict) -> tuple:
     sid = O["ws_ig_sessionid"](w["id"]) if own else ""
     err = ""
     if own and not sid and not sess.exists():
-        err = "нет входа в Instagram цеха: настройки цеха → «Куда публиковать» → Instagram → «Подключить»"
+        err = "нет входа в Instagram цеха: настройки цеха → «Публикация» → Instagram → «Подключить»"
     elif not own and (not ag or not sess.exists()):
-        err = "не выбран аккаунт Instagram: настройки цеха → «Куда публиковать» → Instagram → «Подключить»"
+        err = "не выбран аккаунт Instagram: настройки цеха → «Публикация» → Instagram → «Подключить»"
     elif not py:
         err = "модуль Instagram не скачался — проверь интернет, офис повторит сам"
     return py, sess, sid, err
@@ -3591,6 +3822,10 @@ def tick():
     queue.sort(key=lambda x: (*(-v for v in x[0]), x[1]))
     import sklad
     slots = max(0, par - working)
+    why = pcload.hold(working) if slots and queue else ""     # игра или занята вся память, выделенная офису
+    STATE["hold"] = why
+    if why:
+        slots = 0
     free = free_mem_mb()
     if free and free < 900 and working > 0:        # мало свободной памяти и что-то уже делается — новое не начинаем
         if not STATE.get("lowmem_note"):
@@ -3638,7 +3873,7 @@ def wait_blender(w: dict) -> bool:
     ok = sklad.JOBS.get("blender", {}).get("state") in ("queue", "work")
     if not ok and STATE.get("blender_note") != w["id"]:
         STATE["blender_note"] = w["id"]
-        _notify(f"🏭 {w['name']}: Blender не поставился, поэтому ролик выйдет рисованным. Склад → Blender → «Починить».")
+        _notify(f"🏭 {w['name']}: Blender не поставился, поэтому ролик выйдет рисованным. Настройки → Склад → Blender → «Починить».")
     return ok
 
 
@@ -4091,6 +4326,11 @@ def _with_plan(w: dict) -> dict:
     w["install"] = [x for x in sklad.lack(w) if x["state"] != "ok"]
     ids = {x["id"] for x in w["install"]}
     w["missing"] = [m for m in w.get("missing") or [] if not (isinstance(m, dict) and str(m.get("name") or "").lower() in {i.lower() for i in ids})]
+    try:                                                              # что будет работать и что ещё можно подключить — одним списком
+        import shelf
+        w["kitplan"] = shelf.plan(w)
+    except Exception as e:
+        log(f"склад: подсказка к новому цеху не вышла — {type(e).__name__}: {str(e)[:80]}")
     return w
 
 
@@ -4173,8 +4413,10 @@ def _design(jid: str, text: str, base: str, ex: str = ""):
     else:
         start = """Готовой основы нет: собери цех с нуля под это описание, не под образец. Вид одного этапа (только форма, не содержание):
 {"key":"латиницей","name":"…","who":"должность","emoji":"…","do":"подробная инструкция","approve":false,"type":"ai","persona":""}"""
+    live_ = (" Самая красивая картинка — «живые кадры» (рисует ИИ-художник, движок оживляет; бери, когда владелец хочет красиво, как в большом мультфильме, картиной, войлоком или книжной иллюстрацией): "
+             + ", ".join(x["id"] + "=" + x["name"].lower() for x in STYLE_PRESETS if x["engine"] == "live") + ".") if painter() else ""
     cartoon = f"""
-"style_preset" — стиль мультиков. Рисованные, быстрый движок со склада (toon.py): {', '.join(x['id'] + '=' + x['name'].lower() for x in STYLE_PRESETS if x['engine'] == 'toon')}.
+"style_preset" — стиль мультиков.{live_} Рисованные, быстрый движок со склада (toon.py): {', '.join(x['id'] + '=' + x['name'].lower() for x in STYLE_PRESETS if x['engine'] == 'toon')}.
 Объёмный мультик, «как в кино», «реалистичный», «3D», «Pixar» — "real" (движок film3d.py: Blender внутри, те же этапы, что у рисованных; рендер долгий, лучше с видеокартой).
 Прочие 3D-стили (сцены Blender пишет сам ИИ; только если владелец прямо просит такой вид): {', '.join(x['id'] + '=' + x['name'].lower() for x in STYLE_PRESETS if x['engine'] == 'blender')}. По умолчанию classic.
 Для мультиков (рисованных и real) обычно нужны этапы: идея, сценарий, персонажи и сцены, озвучка (если герои говорят), анимация и монтаж — рисует toon.py или film3d.py, а не Pillow/SVG и не свои сцены Blender.
@@ -4309,10 +4551,19 @@ def summary() -> dict:
             "first_run": not out and not agents}
 
 
+def ws_next(wid: str) -> dict:
+    """Что сейчас в цехе и что нажать — для страницы цеха"""
+    import nextstep
+    import sklad
+    w = ws_get(wid)
+    return nextstep.of(w, [i for i in items(wid) if not i.get("draft")], sklad.lack(w), O["chan_of"](w), STATE.get("hold") or "") if w else {}
+
+
 def ws_items_view(wid: str, limit: int = 60) -> list[dict]:
     import ahead
+    import chan_stats
     out, w = [], ws_get(wid) or {}
-    st = ahead.state(wid)
+    st, seen = ahead.state(wid), chan_stats.clip_views(wid)
     for i in items(wid)[:limit]:
         x = {k: i.get(k) for k in ("id", "title", "brief", "stage", "status", "created", "updated", "error", "source",
                                    "pub_at", "pub", "done_at", "retry_at", "top", "prio", "more")}
@@ -4321,6 +4572,7 @@ def ws_items_view(wid: str, limit: int = 60) -> list[dict]:
         x["finals"] = [f.name for f in finals(wid, i["id"])]
         x["cover"] = (item_dir(wid, i["id"]) / "cover.jpg").exists()
         x["last"] = (i.get("history") or [{}])[-1].get("text", "")[:300] if i.get("history") else ""
+        x["views"] = seen.get(i["id"]) or {}               # {соцсеть: [просмотры, ссылка]}
         out.append(x)
     return out
 
@@ -4330,17 +4582,21 @@ def state_lite() -> list[dict]:
     c = STATE.get("lite")
     if c and time.time() - c[0] < 2:                    # страниц открыто несколько — считаем один раз
         return [dict(x) for x in c[1]]
+    import nextstep
+    import sklad
     out = []
     try:
+        tools = tools_all()
         for w in ws_list():
-            its = items(w["id"])
+            its = [i for i in items(w["id"]) if not i.get("draft")]
             out.append({"id": w["id"], "name": w["name"], "emoji": w.get("emoji", "🏭"), "active": w.get("active", True),
                         "color": w.get("color", "#74b9ff"),
                         "stages": [{"who": s["who"], "emoji": s.get("emoji", ""), "name": s["name"]} for s in w["stages"]],
                         "working": [{"stage": i["stage"], "title": i.get("title", "")} for i in its if i.get("status") == "working"],
                         "review": sum(1 for i in its if i.get("status") in ("review", "owner")),
                         "queued": sum(1 for i in its if i.get("status") in ("queued", "pub_wait")),
-                        "done": sum(1 for i in its if i.get("status") == "done")})
+                        "done": sum(1 for i in its if i.get("status") == "done"), "total": len(its),
+                        "next": nextstep.of(w, its, sklad.lack(w, tools), O["chan_of"](w), STATE.get("hold") or "")})
         STATE["lite"] = (time.time(), out)
     except Exception:
         pass

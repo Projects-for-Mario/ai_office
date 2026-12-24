@@ -381,7 +381,8 @@ def draw_char(c, spec, st, style, t=0.0, seed=0):
     # тень на полу
     if not st.get("noshadow"):
         k = 1 - min(.6, hop / 320)
-        c.drawOval(skia.Rect.MakeLTRB(-165 * bw * k, -18, 165 * bw * k, 26), fill("#1c1030", .26 * k, 10))
+        c.drawOval(skia.Rect.MakeLTRB(-150 * bw * k, -22, 300 * bw * k, 40), fill("#1c1030", .17 * k, 22))          # мягкая тень уходит от света
+        c.drawOval(skia.Rect.MakeLTRB(-135 * bw * k, -15, 140 * bw * k, 21), fill("#1c1030", .34 * k, 8))            # плотная — под самыми ступнями
     c.scale(face, 1)
     c.translate(shake, -hop)
     if p["lie"] > .5:
@@ -530,6 +531,12 @@ def draw_char(c, spec, st, style, t=0.0, seed=0):
         if kind == "human" or spec.get("bottom"):
             b.shape(smooth([(-whp, -40), (whp, -40), (whp + 3, 6), (hipx + 38, 48), (0, 34), (-hipx - 38, 48), (-whp - 3, 6)]), bottom)
         b.shape(tpath, tc, off=(24, 10))
+        if S["shade"] in ("cel", "soft"):                       # второй тон: голова бросает тень на грудь, низ тела темнее
+            q = 12 if S["shade"] == "soft" else 0
+            c.save(); c.clipPath(tpath, skia.ClipOp.kIntersect, True)
+            c.drawPath(oval(14, shy - 34, 132 * hs, 84 * hs), fill(shadow_of(tc, .62), .34, q))
+            c.drawPaint(skia.Paint(Shader=skia.GradientShader.MakeLinear([skia.Point(0, lerp(shy, 0, .45)), skia.Point(0, 40)], [C4(shadow_of(tc, .6), 0), C4(shadow_of(tc, .6), .34)])))
+            c.restore(); b.outline(tpath, tc)
         c.save(); c.clipPath(tpath, skia.ClipOp.kIntersect, True)
         pat = spec.get("pattern")
         pc = spec.get("pattern_color", light_of(tc, .65))
@@ -1842,7 +1849,7 @@ def camera(film, sc, t, st):
     elif kind == "over" and who in names:                   # разговор: говорящий и плечо собеседника
         z, x, y = (1.14 if lo else 1.42) / max(.8, sc_), hx, hy + (160 if lo else 200)
     elif kind == "two":
-        z, x, y = (.94, hx, hy + 260) if lo else (1.1, hx, hy + 330)
+        z, x, y = (.94, hx, hy + 260) if lo else (1.24, hx, hy + 290)
     else:
         xs = [st[n]["x"] for n in names if not st[n]["hidden"] and (-420 if wide else -100) < st[n]["x"] < (1500 if wide else 1180)] or [540]
         if lo:
@@ -1877,6 +1884,29 @@ def camera(film, sc, t, st):
     if kind in ("close", "medium", "over") and dt < .13:             # лёгкий «наезд» на склейке — монтаж живее
         z *= 1 + .045 * (1 - dt / .13)
     return x, y, z, rot, kind
+
+
+_LINK = set("""а и но да в во на с со к ко о об обо от до по под подо над за из изо у без для при про через перед между не ни что чтобы как если когда то же ли бы или либо раз вот это этот эта эти мой моя моё мои
+твой твоя твоё твои наш ваш свой своя своё свои я ты он она оно мы вы они очень самый так такой такая какой какая весь вся всё все й та чи що щоб як якщо коли це цей ця ці мій моя моє мої твій у від до під над із зі без для про
+через не ні дуже такий така який яка весь a an the of to in on at for and or but with from by is are was my your his her our their its this that very so not no i you he she we they it""".split())
+
+
+def phrases(ws, most=4, wide=19):
+    """Субтитры по 2–4 слова: строка не кончается предлогом или «не», одно слово не остаётся в хвосте"""
+    n, best = len(ws), [(0, 0)]
+    for j in range(1, n + 1):
+        out = []
+        for i in range(max(0, j - most), j):
+            part, last = ws[i:j], ws[j - 1]; ln = sum(map(len, part)) + len(part) - 1; end = last[-1] in ".!?…"
+            v = best[i][0] + 1 + max(0, ln - wide) * .8 + abs(ln - 12) * .05 + (1.2 if len(part) == 1 and n > 1 and not end else .5 if len(part) == 1 and n > 1 else 0)
+            v += 2.4 if j < n and not end and last.strip(",:;—–-«»\"").lower() in _LINK else 0
+            v += 1.6 * sum(w[-1] in ".!?…" for w in part[:-1]) + .5 * sum(w[-1] in ",:;—" for w in part[:-1]) - (.5 if last[-1] in ",:;—" or end else 0)
+            out.append((v, i))
+        best.append(min(out))
+    cut, j = [], n
+    while j:
+        cut.append(ws[best[j][1]:j]); j = best[j][1]
+    return cut[::-1]
 
 
 # ─────────────────────────────────────────────────────────── кадр
@@ -1981,7 +2011,10 @@ class Painter:
             if g not in world and g["type"] != "shake" and 0 <= u < g.get("dur", 1.4):
                 screen_fx(c, b, g, u, g.get("dur", 1.4))
         if style not in ("flat", "doodle", "cutout", "stickman"):
-            c.drawRect(skia.Rect.MakeWH(W, H), rgrad(W / 2, H * .46, H * .72, ["#140a28", "#140a28", "#140a28"], [0, 0, .42]))
+            fx, fy = self.focus(sc, t, st, x, y, z)
+            c.drawRect(skia.Rect.MakeWH(W, H), rgrad(fx, fy, H * .74, ["#140a28"] * 4, [0, 0, .24, .52] if (dusk := sc.get("time") in ("evening", "night")) else [0, 0, .15, .42]))
+            if dusk:              # вечером и ночью лицо говорящего — самое светлое место кадра
+                q = rgrad(fx, fy, H * .34, ["#fff0d0", "#fff0d0"], [.42, 0]); q.setBlendMode(skia.BlendMode.kSoftLight); c.drawRect(skia.Rect.MakeWH(W, H), q)
         # переход между сценами
         tr = sc.get("transition", "cut" if sc["i"] % 3 else "wipe")
         if sc["i"] > 0 and t < .22 and tr == "wipe":
@@ -1991,6 +2024,18 @@ class Painter:
         self.posts(c)
         self.titles(c, sc, t, T)
         return self.surf
+
+    def focus(self, sc, t, st, x, y, z):
+        """Куда смотрит зритель: голова говорящего на экране; к новому говорящему свет переходит плавно"""
+        def at(n):
+            if n not in st or st[n]["hidden"]:
+                return W / 2, H * .42
+            hx, hy, _ = head_xy(self.f["chars"].get(n, {}), st[n])
+            return clamp(W / 2 + (hx - x) * z, W * .2, W * .8), clamp(H / 2 + (hy - y) * z, H * .2, H * .62)
+        L = [q for q in sc["L"] if q["start"] <= t]
+        a = at(L[-1]["who"]) if L else (W / 2, H * .42)
+        o = at(L[-2]["who"]) if len(L) > 1 else (W / 2, H * .42); k = ease(clamp((t - L[-1]["start"]) / .4)) if L else 1
+        return lerp(o[0], a[0], k), lerp(o[1], a[1], k)
 
     def posts(self, c):
         p = self.post
@@ -2061,15 +2106,7 @@ class Painter:
             return
         ws = l["text"].replace("\n", " ").split()
         tot = sum(len(w) + 1.6 for w in ws)
-        chunks, cur = [], []
-        for w in ws:                                     # по 2–4 слова: коротко и крупно
-            if cur and (len(cur) >= 4 or sum(len(q) for q in cur) + len(w) > 17):
-                chunks.append(cur); cur = []
-            cur.append(w)
-            if w[-1] in ".!?…" and len(cur) > 1:
-                chunks.append(cur); cur = []
-        if cur:
-            chunks.append(cur)
+        chunks = phrases(ws)
         u = (t - l["start"]) / max(.1, l["end"] - l["start"]) * tot
         acc = 0.0
         for ch in chunks:
@@ -2080,7 +2117,7 @@ class Painter:
                 while text_w(txt, size) > wmax and size > 50:
                     size -= 4
                 k = lerp(.86, 1, back(clamp((u - acc) / max(1, tot) * (l["end"] - l["start"]) / .13)))
-                c.save(); c.translate(W / 2, H - 96 if lo else 1500); c.scale(k, k)
+                c.save(); c.translate(W / 2, f.get("subs_y") or (H - 96 if lo else 1500)); c.scale(k, k)
                 x, a2 = -text_w(txt, size) / 2, acc
                 for w in ch:
                     on = a2 <= u < a2 + len(w) + 1.6
@@ -2212,10 +2249,10 @@ def encoder():
     return ["-c:v", "libx264", "-preset", "medium", "-crf", "17"]
 
 
-def chunk(path, a, b, out, enc):
-    movie, root = load(path)
-    film = build(movie, root)
-    pt = Painter(film)
+def chunk(path, a, b, out, enc, eng=None):
+    eng = eng or sys.modules[__name__]; movie, root = load(path)
+    film = eng.build(movie, root)
+    pt = eng.Painter(film)
     p = subprocess.Popen([ffmpeg(), "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{W}x{H}", "-r", str(film["fps"]), "-i", "-",
                           *enc, "-pix_fmt", "yuv420p", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-vf", "scale=out_color_matrix=bt709", str(out)], stdin=subprocess.PIPE, creationflags=NOWIN)
     for i in range(a, b):
@@ -2225,23 +2262,67 @@ def chunk(path, a, b, out, enc):
         raise SystemExit("кодирование не удалось")
 
 
+def _grow(n, m):
+    """Матрица плавного увеличения m → n точек"""
+    k = ("grow", n, m)
+    if k not in FONT:
+        x = np.clip((np.arange(n) + .5) * m / n - .5, 0, m - 1); i = np.minimum(x.astype(int), m - 2); g = np.zeros((n, m), np.float32); g[np.arange(n), i] = 1 - (x - i); g[np.arange(n), i + 1] += x - i; FONT[k] = g
+    return FONT[k]
+
+
+def _gauss(m, sig):
+    """Матрица размытия m точек, края продолжаются"""
+    k = ("gauss", m, round(sig, 3))
+    if k not in FONT:
+        r = int(sig * 3) + 1; g = np.zeros((m, m), np.float32); w = np.exp(-.5 * (np.arange(-r, r + 1) / sig) ** 2); w /= w.sum()
+        for j, v in zip(range(-r, r + 1), w):
+            g[np.arange(m), np.clip(np.arange(m) + j, 0, m - 1)] += v
+        FONT[k] = g
+    return FONT[k]
+
+
+def develop(c, surf, full, power=1.0):
+    """Проявка кадра: местный контраст, резкость, плотные тени и тёплый свет. Светятся только яркие места, общей дымки нет.
+    Широкие размытия считаются на картинке в 8 раз меньше — так в десять раз быстрее, а разницы не видно"""
+    if ("curve", power) not in FONT:                         # power — сила: готовой картинке художника нужно меньше, чем сырому рендеру
+        FONT["curve", power] = _curve(power)
+    k, a, z, q = max(W, H) / 1920, .20 * power, .55 * power, lambda v: np.int16(round(v * 64)); px = surf.makeImageSnapshot().toarray(colorType=skia.kRGBA_8888_ColorType).astype(np.int16)
+    h8, w8 = H // 8, W // 8; low = px[:h8 * 8, :w8 * 8].reshape(h8, 8, w8 * 8, 4).sum(1, dtype=np.int16).reshape(h8, w8, 8, 4).sum(2, dtype=np.int32)[..., :3].astype(np.float32) / 64
+    wide = lambda t, sig: np.einsum("ij,jkc->ikc", _gauss(h8, sig / 8), np.einsum("kj,ijc->ikc", _gauss(w8, sig / 8), t, optimize=True), optimize=True)
+    up = lambda t: (_grow(H, h8) @ (t.transpose(2, 0, 1) @ _grow(W, w8).T)).astype(np.int16)                 # (цвет, строка, столбец)
+    big, hot = up(wide(low, 38 * k) * (64 * a)), up(wide(np.clip(low * 2.6 - 1.72 * 255, 0, 255), 24 * k) * .30 * power); out = np.empty((H, W, 4), np.uint8); out[..., 3] = 255
+    for i in range(3):
+        x = np.ascontiguousarray(px[..., i]); y = np.pad(x, 2, "edge"); y = y[:-4] + y[4:] + (y[1:-3] + y[3:-1]) * np.int16(4) + y[2:-2] * np.int16(6); y >>= 2; y = y[:, :-4] + y[:, 4:] + (y[:, 1:-3] + y[:, 3:-1]) * np.int16(4) + y[:, 2:-2] * np.int16(6); y >>= 6
+        x = x * q((1 + a) * (1 + z)); x -= y * q((1 + a) * z); x -= big[i]; x += np.int16(32); x >>= 6; np.clip(x, 0, 255, x)      # мелкие детали и объём крупных форм
+        w = (np.uint8(255) - FONT["curve", power][i][x.astype(np.uint8)]).astype(np.uint16) * (np.uint16(255) - hot[i].astype(np.uint16)); w += np.uint16(255); w >>= 8; out[..., i] = np.uint8(255) - w.astype(np.uint8)
+    c.drawImageRect(skia.Image.fromarray(out, colorType=skia.kRGBA_8888_ColorType), full, skia.SamplingOptions(), skia.Paint(BlendMode=skia.BlendMode.kSrc))
+
+
+def _curve(p=1.0):
+    """Кривые: глубже тени, чище свет, тени чуть холоднее, света теплее"""
+    x = np.arange(256) / 255; s = x + .11 * p * (x * x * (3 - 2 * x) - x)
+    return [np.round(255 * np.clip(s + w * p * (.030 * s * s - .012 * (1 - s) ** 2 * np.minimum(1, s * 5)), 0, 1)).astype(np.uint8) for w in (1, .12, -1)]
+
+
 def frame_bytes(surf):
     return surf.makeImageSnapshot().toarray(colorType=skia.kRGBA_8888_ColorType).tobytes()
 
 
-def render(path, out, workers=0):
-    movie, root = load(path)
-    film = build(movie, root)
+def render(path, out, workers=0, eng=None):
+    """eng — другой движок с теми же build и Painter (live.py): кадры его, звук и сборка общие"""
+    eng = eng or sys.modules[__name__]; movie, root = load(path)
+    film = eng.build(movie, root)
     n = max(1, int(film["total"] * film["fps"]))
     tmp = Path(tempfile.mkdtemp(prefix="toon_", dir=str(Path(out).resolve().parent)))
     try:
         enc = encoder()
-        w = workers or max(1, min(6, (os.cpu_count() or 2) - 1))
+        cpus, ram = int(os.environ.get("AIO_CPUS") or 0) or (os.cpu_count() or 2), int(os.environ.get("AIO_RAM_MB") or 0)      # «Нагрузка ПК» офиса
+        w = workers or max(1, min(6, cpus - 1, max(1, (ram - 900) // 600) if ram else 6))
         if "h264_nvenc" in enc:
             w = min(w, 3)                                 # у домашних видеокарт ограничено число одновременных кодирований
         w = min(w, max(1, n // 45))
         cut = [n * i // w for i in range(w + 1)]
-        ps = [subprocess.Popen([sys.executable, __file__, "_chunk", str(path), "--a", str(cut[i]), "--b", str(cut[i + 1]), "--out", str(tmp / f"p{i}.mp4"), "--enc", json.dumps(enc)], creationflags=NOWIN) for i in range(w)]
+        ps = [subprocess.Popen([sys.executable, eng.__file__, "_chunk", str(path), "--a", str(cut[i]), "--b", str(cut[i + 1]), "--out", str(tmp / f"p{i}.mp4"), "--enc", json.dumps(enc)], creationflags=NOWIN, env=dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")) for i in range(w)]
         bad = [p.wait() for p in ps]
         if any(bad):
             raise SystemExit("рендер не удался — смотри ошибку выше")
@@ -2263,13 +2344,13 @@ def save_png(surf, out, scale=1.0):
     im.save(str(out), skia.kJPEG if str(out).lower().endswith((".jpg", ".jpeg")) else skia.kPNG)
 
 
-def sheet(film, out):
+def sheet(film, out, eng=None):
     ts = [sc["t0"] + min(s["end"] - .05, s["t"] + min(.75, (s["end"] - s["t"]) * .55)) for sc in film["scenes"] for s in sc["S"]][:40]
     cols = min(6, max(3, math.ceil(math.sqrt(len(ts) * 1.8)))); rows = math.ceil(len(ts) / cols)
     w = 480 if W > H else 300; h = w * H // W
     cols = min(cols, 4) if W > H else cols; rows = math.ceil(len(ts) / cols)
     s = skia.Surface(cols * (w + 8), rows * (h + 34)); c = s.getCanvas(); c.clear(C4("#17131f"))
-    pt = Painter(film)
+    pt = (eng or sys.modules[__name__]).Painter(film)
     for i, t in enumerate(ts):
         x, y = i % cols * (w + 8), i // cols * (h + 34)
         c.drawImageRect(pt.draw(t).makeImageSnapshot(), skia.Rect.MakeXYWH(x, y, w, h), skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kLinear))
@@ -2278,10 +2359,10 @@ def sheet(film, out):
     print(f"раскадровка: {out} · планов {len(ts)}")
 
 
-def cover(film, t, text, out):
+def cover(film, t, text, out, eng=None):
     """Обложка: самый яркий кадр без субтитров + крупный крючок в 1–3 строки."""
     f = dict(film, subs=False, hook=None, scenes=[dict(s, fx=[x for x in s.get("fx") or [] if x["type"] not in ("boom", "flash")]) for s in film["scenes"]])
-    s = Painter(f).draw(t)
+    s = (eng or sys.modules[__name__]).Painter(f).draw(t)
     cover_text(s.getCanvas(), text)
     save_png(s, out)
     print(f"обложка: {out}")

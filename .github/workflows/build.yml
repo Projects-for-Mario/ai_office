@@ -39,7 +39,6 @@ jobs:
     timeout-minutes: 60
     env:
       PYTHONUTF8: "1"
-      HAS_SETUP_KEY: ${{ secrets.SETUP_KEY != '' }}
       # выпуск — только явно: кнопкой (publish = true) или коммитом, сообщение которого начинается с [publish]
       PUBLISH: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish]')) }}
     steps:
@@ -59,17 +58,28 @@ jobs:
           "UV_EXE=$uv" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           choco install innosetup -y --no-progress
 
+      # AI-Office.exe: окно офиса под своим именем и знаком. Исходник — build/exe
+      - name: Программа окна (AI-Office.exe)
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cd build\exe
+          rc /nologo /c 65001 /fo aioffice.res aioffice.rc || exit /b 1
+          cl /nologo /O1 /MT /W3 /utf-8 /DNDEBUG /D_CRT_SECURE_NO_WARNINGS aioffice.c aioffice.res /Fe:..\..\AI-Office.exe /link /SUBSYSTEM:WINDOWS /MANIFEST:NO /Brepro user32.lib kernel32.lib || exit /b 1
+          del aioffice.obj aioffice.res
+          dir ..\..\AI-Office.exe
+
       - name: Что нового (из changelog.json, без пунктов для разработки)
         shell: python
         run: |
-          import json, os
+          import json
           cl = json.load(open("changelog.json", encoding="utf-8"))
           e = cl[-1] if cl else {}
           items = [i["x"] for i in e.get("items", []) if not i.get("dev")]
-          notes = (e.get("title", "") + ": " + "; ".join(items)).strip(": ")[:1500]
+          # подробности офис показывает сам, на странице «Обновления»: здесь — коротко, о чём выпуск
+          notes = (e["title"] + ". " + e["lead"] if e.get("lead") else e.get("title", "") + ": " + "; ".join(items)).strip(": ").replace("**", "")[:1500]
           open("dist_notes.txt", "w", encoding="utf-8").write(notes)
-          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
-              f.write("RELEASE_NOTES<<EOF_NOTES\n" + notes + "\nEOF_NOTES\n")
 
       - name: Сборка (защита кода + установщик)
         shell: pwsh
@@ -124,20 +134,6 @@ jobs:
           npx --yes wrangler@3 kv key put --namespace-id $kv latest.json --path ../dist/latest.json
           if ($LASTEXITCODE) { throw "не выложил latest.json" }
           Pop-Location
-
-      - name: Новость в офисы
-        if: env.PUBLISH == 'true' && env.HAS_SETUP_KEY == 'true'
-        shell: python
-        env:
-          SETUP_KEY: ${{ secrets.SETUP_KEY }}
-        run: |
-          import json, os, urllib.request
-          url = open("license_server.txt", encoding="utf-8").read().strip().rstrip("/")
-          text = f"🆕 Версия ${{ steps.res.outputs.display }}: " + os.environ.get("RELEASE_NOTES", "")
-          req = urllib.request.Request(f"{url}/api/news/add?key={os.environ['SETUP_KEY']}", method="POST",
-                                       data=json.dumps({"text": text[:3000]}).encode(),
-                                       headers={"content-type": "application/json", "User-Agent": "ai-office-ci"})
-          print(urllib.request.urlopen(req, timeout=30).status)
 
       - name: Номер версии — в репозиторий
         if: env.PUBLISH == 'true'

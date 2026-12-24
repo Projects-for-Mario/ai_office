@@ -17,6 +17,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+import pcload
 import studio_ws as W
 
 NT = os.name == "nt"
@@ -140,8 +141,9 @@ class Job:
                 try:
                     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "ai-office"}), timeout=60) as r, open(tmp, "wb") as f:
                         total, got = int(r.headers.get("Content-Length") or 0), 0
-                        while ch := r.read(1 << 20):
+                        while ch := r.read(1 << 18):
                             f.write(ch); got += len(ch)
+                            pcload.pace(len(ch))
                             if total:
                                 self.say(f"скачиваю {what}: {got * 100 // total}% ({got >> 20} из {total >> 20} МБ)")
                     if total and got != total or got < min_size:
@@ -349,6 +351,27 @@ def in_voice(j):
     W.copy_engines(); need_ffmpeg(j); j.pip("edge-tts", "sherpa-onnx", "numpy")
     if not (ST_DIR / "voice.bin").exists():
         f = OWN / "voices.tar.bz2"; j.get(ST_URL, f, "студийные голоса", 50_000_000); j.say("распаковываю голоса…"); unzip_top(f, ST_DIR)
+
+
+EAR_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-transducer-giga-am-v3-russian-2025-12-16.tar.bz2"
+
+
+def in_ear(j):
+    """Слух и ударения: ими озвучка проверяет себя"""
+    W.copy_engines(); need_ffmpeg(j); j.pip("sherpa-onnx", "numpy"); d = TOOLS / "voices" / "ear"
+    if not (d / "encoder.int8.onnx").exists():
+        f = OWN / "ear.tar.bz2"; j.get(EAR_URL, f, "модель слуха", 100_000_000); j.say("распаковываю…"); unzip_top(f, d)
+    j.say("качаю словарь ударений…"); j.sh([W.studio_py(), TOOLS / "stress.py", "get"], ok=True)
+
+
+def ck_ear():
+    d = t_dir(); f = d / "ear.mp3"; f.unlink(missing_ok=True); t = "На двери висит замок"; env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    if not (TOOLS / "voices" / "supertonic3" / "voice.bin").exists():
+        must(py("import sherpa_onnx, sys; sys.path.insert(0, r'%s'); import ear; ear.engine()" % TOOLS), "слух не запускается"); return "модель на месте"
+    must(subprocess.run([str(W.studio_py()), str(TOOLS / "tts.py"), "--text", t, "--voice", "st_6", "--out", str(f)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240, creationflags=W.NOWIN, env=env), "фраза не озвучилась")
+    r = subprocess.run([str(W.studio_py()), str(TOOLS / "ear.py"), "check", str(f), "--text", t], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240, creationflags=W.NOWIN, env=env)
+    must(r, "слух не разобрал фразу")
+    return "фразу услышал верно"
 
 
 def ck_voice():
@@ -666,12 +689,12 @@ def ck_content():
 # id: (установка, проверка, сколько места/времени)
 RECIPES = {
     "ffmpeg": (in_ffmpeg, ck_ffmpeg, "~100 МБ"), "python_media": (in_python, ck_python, "~300 МБ"), "toon": (in_toon, ck_toon, "~20 МБ"), "real3d": (in_blender, ck_blender, "~400 МБ"),
-    "voice": (in_voice, ck_voice, "~150 МБ"), "sound": (in_sound, ck_sound, "~35 МБ"), "voice_clone": (in_clone, ck_clone, "~6 ГБ, видеокарта NVIDIA"), "subs": (in_subs, ck_subs, "~500 МБ"),
+    "voice": (in_voice, ck_voice, "~150 МБ"), "ear": (in_ear, ck_ear, "~210 МБ"), "sound": (in_sound, ck_sound, "~35 МБ"), "voice_clone": (in_clone, ck_clone, "~6 ГБ, видеокарта NVIDIA"), "subs": (in_subs, ck_subs, "~500 МБ"),
     "remotion": (in_remotion, ck_remotion, "~400 МБ"), "sculta": (in_sculta, ck_sculta, "~60 МБ"), "stock": (None, ck_stock, "нужен бесплатный ключ"), "download": (in_download, ck_download, "~5 МБ"), "stream": (in_stream, ck_stream, "~5 МБ"),
     "p5brush": (in_p5, ck_p5, "~50 МБ"), "hyperframes": (in_hyper, ck_skill("hyperframes"), "~100 МБ"), "remotion_skills": (in_rskills, ck_skill("remotion"), "~5 МБ"), "video_effects": (in_effects, ck_effects, "~700 МБ"),
     "ffmpeg_skill": (in_ffskill, ck_ffskill, "~5 МБ"), "skills": (in_find, ck_skill("find-skills"), "мгновенно"), "contentskills": (in_content, ck_content, "~1.5 ГБ, 10–30 минут"), "blender": (in_blender, ck_blender, "~400 МБ"),
 }
-BASIC = ("ffmpeg", "python_media", "toon", "voice", "sound", "download", "stream", "skills")          # без них цеха не работают — офис ставит сам
+BASIC = ("ffmpeg", "python_media", "toon", "voice", "ear", "sound", "download", "stream", "skills")          # без них цеха не работают — офис ставит сам
 GOOD = (*BASIC, "subs", "sculta", "remotion", "remotion_skills", "p5brush", "ffmpeg_skill", "blender")      # кнопка «Установить всё нужное»
 
 
@@ -784,11 +807,12 @@ def needs(w: dict) -> list[str]:
     if streams.is_stream(w):
         out |= {"stream", "download", "subs"}
     eng = W.style_engine(w)
-    if eng in ("toon", "real"):
+    if eng in ("toon", "real", "live"):
         out |= {"toon", "sound"}
     if eng in ("real", "blender"):
         out.add("blender")
     out.discard("real3d")                                             # ставится вместе с Blender
+    out -= set(w.get("tools_off") or []) - {"ffmpeg", "python_media"}      # отключил владелец — не ставим и не ждём
     order = list(dict.fromkeys((*BASIC, *GOOD, *RECIPES)))
     return [t for t in order if t in out]
 
@@ -842,7 +866,7 @@ def tell(tid: str, why: str):
     ws = [w["name"] for w in W.ws_list() if w.get("active", True) and tid in needs(w)]
     if ws:
         db_set(tid, told=time.time())
-        W._notify(f"📦 «{name_of(tid)}» не поставился: {why[:160]}. Цех «{ws[0]}» пока работает без него. Склад → «Починить».")
+        W._notify(f"📦 «{name_of(tid)}» не поставился: {why[:160]}. Цех «{ws[0]}» пока работает без него. Настройки → Склад → «Починить».")
 
 
 def more_text() -> str:

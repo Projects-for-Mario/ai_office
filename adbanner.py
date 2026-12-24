@@ -367,7 +367,7 @@ def item_act(wid: str, iid: str, what: str) -> str:
             W.wj(W.item_dir(wid, iid) / "item.json", it)
         return "Баннеры из этого ролика убраны"
     if not active(w):
-        return "Сначала добавь баннер: «⚙ Настройки → Баннеры и вставки»"
+        return "Сначала добавь баннер: «⚙ Настройки → Вид и звук → Баннеры и вставки»"
     BUSY.add(key)
 
     def go():

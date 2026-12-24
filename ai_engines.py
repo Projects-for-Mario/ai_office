@@ -22,6 +22,7 @@ import urllib.request
 from pathlib import Path
 
 import i18n
+import pcload
 
 IS_WIN = os.name == "nt"
 NOWIN = 0x08000000 if IS_WIN else 0
@@ -379,7 +380,7 @@ def agent_cmd(eid: str, tools: list[str] | None, cwd: Path, edit: bool, model: s
     parse: claude_json | gemini_json | file:<путь> | text."""
     exe = exe_of(eid)
     if not exe:
-        raise RuntimeError(f"{ENGINES.get(eid, {}).get('name', eid)} не установлен — подключи ИИ в мастере (кнопка 🧠)")
+        raise RuntimeError(f"{ENGINES.get(eid, {}).get('name', eid)} не установлен — поставь его в «Настройки → Подключение ИИ»")
     add_dirs = add_dirs or []
     env = {}
     model = fit_model(eid, model)
@@ -461,20 +462,7 @@ def parse_out(parse: str, stdout: str, stderr: str, rc: int) -> tuple[bool, str,
 
 
 def _kill_tree(pid: int):
-    try:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=NOWIN, timeout=20)
-        else:
-            import signal
-            os.killpg(os.getpgid(pid), signal.SIGKILL)
-    except Exception:
-        try:
-            import ctypes
-            h = ctypes.WinDLL("kernel32", use_last_error=True).OpenProcess(0x0001, False, int(pid))
-            if h:
-                ctypes.WinDLL("kernel32").TerminateProcess(h, 1)
-        except Exception:
-            pass
+    pcload.kill_tree(pid)
 
 
 _LIMIT_RX = re.compile(r"(usage.limit|hit your (?:usage |session |weekly |daily )?limit|limit reached|rate.?limit|5-hour limit|"
@@ -483,21 +471,25 @@ _LIMIT_RX = re.compile(r"(usage.limit|hit your (?:usage |session |weekly |daily 
 LIMITED: dict[str, float] = {}      # агент → до какого времени не трогаем (упёрся в лимит)
 
 
-def agent_order() -> list[str]:
-    """Порядок агентов для задачи: основной, затем остальные установленные и не упёршиеся в лимит."""
+def agent_order(role: str = "") -> list[str]:
+    """Порядок агентов для задачи: кому она назначена (ai_team), затем остальные; без роли — основной первым."""
+    if role:
+        import ai_team
+        if t := ai_team.order(role):
+            return t
     first = current()
     rest = [e for e in ENGINES if e != first and exe_of(e) and logged_hint(e) is not False]
     return [x for x in [first, *rest] if x]
 
 
 def run_agent(prompt: str, tools: list[str] | None, cwd: Path, timeout: int = 1200, edit: bool = False, model: str = "",
-              eid: str = "", add_dirs: list[Path] | None = None, effort: str = "") -> str:
+              eid: str = "", add_dirs: list[Path] | None = None, effort: str = "", role: str = "") -> str:
     """Запуск агента. Если явно не выбран другой — при лимите основного берём следующего установленного агента,
     чтобы офис не вставал. Если все упёрлись в лимит — вернём текст последнего (там его поймает очередь студии)."""
     if eid:
         return _run_one(prompt, tools, cwd, timeout, edit, model, eid, add_dirs, effort)
     last = ""
-    for cand in agent_order():
+    for cand in agent_order(role):
         if LIMITED.get(cand, 0) > time.time():
             continue
         try:
@@ -520,7 +512,7 @@ def _run_one(prompt: str, tools: list[str] | None, cwd: Path, timeout: int, edit
              eid: str, add_dirs: list[Path] | None, effort: str = "") -> str:
     eid = eid or current()
     if not eid:
-        raise RuntimeError("ИИ не подключён — нажми 🧠 в офисе и выбери ИИ")
+        raise RuntimeError("ИИ не подключён — подключи его в «Настройки → Подключение ИИ»")
     cmd, parse, env_x = agent_cmd(eid, tools, cwd, edit, fit_model(eid, model) or engine_model(eid), add_dirs, effort=effort)
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                          encoding="utf-8", errors="replace", cwd=str(cwd), creationflags=NOWIN, env=dict(os.environ, **env_x))
@@ -564,7 +556,7 @@ def api_chat(prompt: str, timeout: int = 300, conf: dict | None = None) -> str:
     return d["choices"][0]["message"]["content"]
 
 
-def text(prompt: str, cwd: Path, timeout: int = 600, web: bool = False, model: str = "") -> str:
+def text(prompt: str, cwd: Path, timeout: int = 600, web: bool = False, model: str = "", role: str = "text") -> str:
     """Текстовая задача (подписи, идеи, сценарии). Цепочка: сначала дешёвые API (экономия токенов Claude),
     потом основной агент. Если один ИИ упёрся в лимит или не ответил — берём следующий, офис не встаёт."""
     steps = []
@@ -580,7 +572,7 @@ def text(prompt: str, cwd: Path, timeout: int = 600, web: bool = False, model: s
         try:
             if kind == "api":
                 return api_chat(prompt, timeout, conf)
-            return run_agent(prompt, ["WebSearch", "WebFetch"] if web else [], cwd, timeout, edit=False, model=model)
+            return run_agent(prompt, ["WebSearch", "WebFetch"] if web else [], cwd, timeout, edit=False, model=model, role=role)
         except Exception as e:
             errors.append(f"{conf['provider'] if conf else 'агент'}: {str(e)[:160]}")
     raise RuntimeError("ни один ИИ не ответил — " + " | ".join(errors) if errors else "нет готового ИИ: подключи агента или API-ключ")
@@ -589,6 +581,7 @@ def text(prompt: str, cwd: Path, timeout: int = 600, web: bool = False, model: s
 # ----------------------------------------------------------------------------- мастер: установка, вход, проверка
 
 def status() -> dict:
+    import ai_team
     out = []
     cur = current()
     versions_refresh()
@@ -607,7 +600,7 @@ def status() -> dict:
             "api": {"provider": a["provider"], "base": a["base"], "model": a["model"], "has_key": bool(a["key"]),
                     "ready": api_ready(), "msg": STATE["msg"].get("api", "")},
             "providers": [{"id": k, **{x: v[x] for x in ("name", "base", "model", "key")}, "url": v.get("url", ""), "hint": v.get("hint", ""),
-                           "models": API_MODELS.get(k, []), "cur_model": api_conf_for(k)["model"]} for k, v in API_PROVIDERS.items()],
+                           "models": API_MODELS.get(k, []), "cur_model": api_conf_for(k)["model"]} for k, v in API_PROVIDERS.items()], "team": ai_team.view(),
             "node": bool(node), "ready": ready()}
 
 

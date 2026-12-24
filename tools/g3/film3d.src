@@ -156,9 +156,8 @@ class Post(toon.Painter):
     def frame(self, n, T, titles=True):
         c = self.surf.getCanvas(); f = self.f
         img = skia.Image.open(str(self.dir / f"{n:05d}.png")); full = skia.Rect.MakeWH(W, H)
-        c.drawImageRect(img, full, skia.SamplingOptions(skia.CubicResampler.Mitchell()))
-        im = self.surf.makeImageSnapshot()
-        c.drawImageRect(im, full, skia.SamplingOptions(skia.FilterMode.kLinear), skia.Paint(Alphaf=.08, BlendMode=skia.BlendMode.kScreen, ImageFilter=skia.ImageFilters.Blur(26, 26, skia.TileMode.kClamp)))
+        c.drawImageRect(img, full, skia.SamplingOptions(skia.CubicResampler.CatmullRom()))
+        toon.develop(c, self.surf, full)
         sc = next((s for s in f["scenes"] if s["t0"] <= T < s["t0"] + s["dur"]), f["scenes"][-1]); t = T - sc["t0"]
         try:
             heads = json.loads((self.dir / f"{n:05d}.json").read_text(encoding="utf-8"))
@@ -175,7 +174,7 @@ class Post(toon.Painter):
                 c.save(); c.translate(hx, hy); c.scale(k, k); toon.draw_fx(c, b, g, u, d, 0, 0); c.restore()
             elif g.get("who") not in st:
                 toon.screen_fx(c, b, g, u, d)
-        c.drawRect(full, toon.rgrad(W / 2, H * .46, H * .74, ["#0a0614"] * 3, [0, 0, .36]))
+        c.drawRect(full, toon.rgrad(W / 2, H * .46, H * .78, ["#0a0614"] * 3, [0, 0, .30]))
         tr = sc.get("transition", "cut")
         if sc["i"] > 0 and t < .22 and tr == "wipe":
             c.drawRect(full, toon.fill("#000000", 1 - toon.ease(t / .22)))
@@ -257,7 +256,7 @@ def work(path, out, budget, quality):
             half = (W // 2, H // 2); tst = d / "test"; shutil.rmtree(tst, ignore_errors=True)
             log = run(plan(film, root, [(i, film["total"] * (i + .5) / 3) for i in range(3)], d, *half, samples=32, engine="film"), d, tst)
             gp = "GPU: None" not in log; tt = min(float(x.split()[2]) for x in log.splitlines() if x.startswith("FRAME "))
-            cand = [("film", W, H, 64, 1), ("film", W * 3 // 4, H * 3 // 4, 56, 1), ("film", W * 2 // 3, H * 2 // 3, 40, 1), ("film", W * 2 // 3, H * 2 // 3, 32, 2), ("film", *half, 28, 2)]
+            cand = [("film", W, H, 64, 1), ("film", W, H, 40, 1), ("film", W * 3 // 4, H * 3 // 4, 56, 1), ("film", W * 3 // 4, H * 3 // 4, 40, 1), ("film", W * 2 // 3, H * 2 // 3, 40, 1), ("film", W * 2 // 3, H * 2 // 3, 32, 2), ("film", *half, 28, 2)]
             if quality == "fast" and gp:
                 cand = [("fast", W, H, 48, 1)]
             est = 0

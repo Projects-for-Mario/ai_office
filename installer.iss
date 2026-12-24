@@ -166,7 +166,7 @@ begin
   Ps := '-NoProfile -ExecutionPolicy Bypass -Command "'
       + 'try { Invoke-WebRequest -UseBasicParsing -Method POST -TimeoutSec 5 http://127.0.0.1:8765/api/shutdown | Out-Null } catch {}; '
       + 'Start-Sleep 2; '
-      + 'Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains(' + Q + AppDir + Q + ') } '
+      + 'Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.ProcessId -ne $PID -and $_.CommandLine.Contains(' + Q + AppDir + Q + ') } '
       + '| ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; '
       + 'Start-Sleep 1"';
   Exec('powershell.exe', Ps, '', SW_HIDE, ewWaitUntilTerminated, Code);

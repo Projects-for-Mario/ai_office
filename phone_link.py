@@ -461,7 +461,9 @@ def view_shop(ws: str) -> dict:
                 stages=w["stages"], cartoon=W._is_cartoon(w))
     return {"shop": _shop(w, W.items(ws)), "ws": keep, "items": _items(w), "more": repost.brief(ws), "ideas": W.ideas(ws)[-80:],
             "hero": W.hero_state(w), "pay": payouts.view(w), "cut": cuts.view(w), "best": besttime.view(w), "lack": [x for x in sklad.lack(w) if x["auto"]],
-            "presets": [{k: p[k] for k in ("id", "emoji", "name", "desc", "engine")} for p in W.STYLE_PRESETS] if keep["cartoon"] else []}
+            "presets": [dict({k: p[k] for k in ("id", "emoji", "name", "engine")},
+                             desc=p["desc"] + (("" if W.painter() else " Нужен ChatGPT: подключи его на ПК, Настройки → Подключение ИИ.") if p["engine"] == "live" else ""))
+                        for p in W.STYLE_PRESETS] if keep["cartoon"] else []}
 
 
 def view_item(ws: str, iid: str) -> dict:

@@ -9309,7 +9309,7 @@ def ws_post(path: str, b: dict) -> dict:
             threading.Thread(target=W.voice_test, args=(wid_, txt), daemon=True).start()
             return {"msg": "Озвучиваю фразу всеми голосами — примерно минута"}
         if path == "style_presets":
-            return {"presets": studio_ws.STYLE_PRESETS,
+            return {"presets": [{k: v for k, v in x.items() if k not in ("prompt", "look")} for x in studio_ws.STYLE_PRESETS], "painter": studio_ws.painter(),
                     "current": studio_ws.style_preset_of(W.ws_get(b.get("ws", "")) or {})["id"]}
         if path == "style_state":
             return W.style_state(b.get("ws", ""))

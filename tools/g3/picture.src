@@ -58,7 +58,7 @@ def refs_text(roles):
 
 def ask(cmd, a, refs, size):
     """Задание художнику. Правила метода зашиты сюда: сотруднику остаётся описать героя, место и действие."""
-    look = f"Overall look: {a.get('look')}." if a.get("look") else ""
+    look = a.get("look") or os.environ.get("AIO_LOOK") or ""; look = f"Overall look: {look}." if look else ""
     what, who, orient = (a.get("what") or "").strip(), (a.get("who") or "").strip(), {"9:16": "VERTICAL 9:16 portrait picture", "16:9": "HORIZONTAL 16:9 picture", "1:1": "SQUARE picture"}[size]
     n, free = len(refs), "Keep the upper third of the frame calm, simple and free of faces and important objects. Keep everything important inside the central 80% of the width."
     same = "Copy only the technique from the style pictures: materials, brushwork or surface texture, colour treatment and the way light falls. Do not copy their objects."
@@ -281,6 +281,8 @@ def draw(cmd, a):
                     f, bk = book(root); bk.setdefault("done", {})[sig] = str(out); f.write_text(json.dumps(bk, ensure_ascii=False, indent=1), encoding="utf-8")
                 return f"готово: {out}"
         except Limit as x:
+            with LOCK:                                                 # офис прочитает и продолжит сам, когда лимит сбросится
+                f, bk = book(root); bk["limit"] = {"at": time.time(), "text": str(x)[:300], "by": use[0]}; f.write_text(json.dumps(bk, ensure_ascii=False, indent=1), encoding="utf-8")
             raise RuntimeError(f"лимит картинок ({NAME[use[0]]}), usage limit reached: {x}") from None
         except subprocess.TimeoutExpired:
             err = "художник не ответил за 9 минут"

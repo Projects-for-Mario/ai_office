@@ -153,6 +153,42 @@ def spare(eid: str, kind: str = "") -> str:
     return next((e for e in order(kind) if e != eid and AI.LIMITED.get(e, 0) <= time.time()), "")
 
 
+# ─────────────────────────────────────────── художник: кто рисует картинки для мультиков «живые кадры»
+PAINT = {"codex": ("ChatGPT по подписке", "картинки уже входят в подписку, отдельно платить не нужно"),
+         "openai": ("Ключ OpenAI", "платно, за каждую картинку: примерно 5–20 центов"),
+         "gemini": ("Ключ Google Gemini", "платно, за каждую картинку: около 4 центов"),
+         "off": ("Не рисовать", "живые кадры выключены, мультики рисует встроенный движок")}
+_PAINT = {"at": 0.0, "v": ""}
+
+
+def painters() -> dict:
+    """{кто: можно ли им рисовать прямо сейчас}"""
+    import os
+    return {"codex": bool(AI.exe_of("codex") and AI.logged_hint("codex")), "openai": bool(os.environ.get("OPENAI_TTS_KEY")), "gemini": bool(os.environ.get("GEMINI_TTS_KEY"))}
+
+
+def painter(fresh: bool = False) -> str:
+    """Кто рисует ('' — некому). Сам офис берёт только подписку ChatGPT: ключи платные, их включает владелец."""
+    if fresh or time.time() - _PAINT["at"] > 20:
+        want, have = AI.cfg().get("PIC_BY", ""), painters()
+        _PAINT.update(at=time.time(), v="" if want == "off" else want if have.get(want) else "codex" if have["codex"] and want in ("", "codex") else "")
+    return _PAINT["v"]
+
+
+def paint_env() -> dict:
+    """Переменные для picture.py: чем рисовать. Ключи берутся из тех, что владелец вписал для голосов"""
+    import os
+    p, out = painter(), {"AIO_PIC": "", "AIO_CODEX": "", "GEMINI_IMG_KEY": ""}
+    if p:
+        out.update(AIO_PIC=p, AIO_CODEX=AI.exe_of("codex") or "" if p == "codex" else "", GEMINI_IMG_KEY=os.environ.get("GEMINI_TTS_KEY", "") if p == "gemini" else "")
+    return out
+
+
+def paint_view() -> dict:
+    have, want = painters(), AI.cfg().get("PIC_BY", "")
+    return {"now": painter(True), "mine": want if want in PAINT else "", "ways": [{"id": k, "name": n, "about": a, "ok": k == "off" or have[k]} for k, (n, a) in PAINT.items()]}
+
+
 NEXT = {"claude": "Самый сильный в сценариях и монтаже: с ним ролики заметно лучше.", "codex": "Подписка ChatGPT Plus уже включает его. Сильный в графике и монтаже: возьмёт на себя половину работы.",
         "gemini": "Подключается бесплатно, по ключу Google. Возьмёт описания, озвучку и проверку и сбережёт лимит главного ИИ."}
 
@@ -164,7 +200,7 @@ def view() -> dict:
     total = sum(load_.values()) or 1
     c = AI.cfg()
     want = [e for e in ("claude", "codex", "gemini") if e not in T]
-    return {"team": T, "mode": mode(), "week": n, "best": BEST, "share": {e: round(v * 100 / total) for e, v in load_.items()},
+    return {"team": T, "mode": mode(), "paint": paint_view(), "week": n, "best": BEST, "share": {e: round(v * 100 / total) for e, v in load_.items()},
             "limit": {e: f"{dt.datetime.fromtimestamp(t):%H:%M}" if t < time.time() + 72000 else f"{dt.datetime.fromtimestamp(t):%d.%m %H:%M}" for e, t in AI.LIMITED.items() if t > time.time()},
             "roles": [{"id": r, "emoji": e, "name": nm, "about": ab, "engine": p.get(r, ""), "mine": c.get(f"AI_ROLE_{r}", "") if c.get(f"AI_ROLE_{r}") in T else ""} for r, (e, nm, ab, _) in ROLES.items()],
             "next": [{"id": e, "why": NEXT[e]} for e in want[:2]]}
@@ -176,6 +212,12 @@ def put(role: str, eid: str) -> dict:
     if role == "mode":
         w("AI_TEAM", "main" if eid == "main" else "auto")
         return {"ok": True, "msg": "Всё делает основной ИИ, остальные — запасные на случай лимита" if eid == "main" else "Работу делят все подключённые ИИ"}
+    if role == "paint":
+        if eid and eid not in PAINT or eid in ("openai", "gemini") and not painters()[eid]:
+            return {"ok": False, "msg": "Сначала впиши этот ключ: Настройки → Склад → Озвучка"}
+        w("PIC_BY", eid)
+        now = painter(True)
+        return {"ok": True, "msg": f"Картинки рисует: {PAINT[now][0]}" if now else "Живые кадры выключены" if eid == "off" else "Рисовать пока некому — подключи ChatGPT"}
     if role not in ROLES or eid and eid not in team():
         return {"ok": False, "msg": "Такого ИИ среди подключённых нет"}
     w(f"AI_ROLE_{role}", eid)

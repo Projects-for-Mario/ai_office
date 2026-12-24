@@ -552,13 +552,21 @@ function aiTop(){
   if (!ready.length) return `<div class="grp ait"><h3>С чего начать</h3><p class="sub">ИИ — это голова офиса: он придумывает, пишет и монтирует. Нужен хотя бы один. Выбери, что подходит тебе, дальше две кнопки: «Установить» и «Войти».</p>
     <div class="ai3">${[["claude", "Лучшее качество", "Нужна подписка Claude Pro или Max"], ["codex", "Уже есть ChatGPT Plus", "Подписка ChatGPT включает его, ключ не нужен"], ["gemini", "Бесплатно", "Ключ Google с дневным лимитом: хватит попробовать"]].map(([id, h, t]) => { const e = E(id); return e ? aiCard(Object.assign({}, e, {about: t}), h) : ""; }).join("")}</div></div>`;
   if (team.length < 2) { const x = (T.next || [])[0]; return x ? `<div class="grp"><h3>Зачем подключать второй ИИ</h3><div class="card aiw"><div><b>Работа не встанет из-за лимита</b><span>Один упёрся в лимит подписки, его этап сразу продолжает другой.</span></div><div><b>Нагрузка делится</b><span>Один пишет и монтирует, другой берёт графику, озвучку и описания.</span></div><div><b>Честная проверка</b><span>Качество оценивает не тот ИИ, который делал ролик.</span></div></div>
-    <div class="ai3 one">${(T.next || []).map((n, i) => E(n.id) ? aiCard(Object.assign({}, E(n.id), {about: n.why}), i ? "" : "Советуем вторым") : "").join("")}</div></div>` : ""; }
+    <div class="ai3 one">${(T.next || []).map((n, i) => E(n.id) ? aiCard(Object.assign({}, E(n.id), {about: n.why}), i ? "" : "Советуем вторым") : "").join("")}</div>${aiPaint(T)}</div>` : ""; }
   const col = [100, 62, 34, 18].map(k => `color-mix(in srgb,var(--accent) ${k}%,var(--txt) ${k < 100 ? 12 : 0}%)`), auto = T.mode !== "main";
   return `<div class="grp"><h3>Кто что делает</h3><div class="card opts">
     <div class="orow"><div><b>Делить работу между всеми</b><span>офис раздаёт роли по сильным сторонам и следит, чтобы никто не был перегружен. Выключишь — всё делает основной, остальные ждут на случай лимита</span></div>${swt(auto, "aiTeam('mode',this.checked?'auto':'main')")}</div>
     ${auto ? `<div class="orow" style="display:block"><div class="aibar">${team.map((id, i) => `<i style="flex:${(T.share || {})[id] || 1};background:${col[i % 4]}" title="${H(aiName(id))}: ${(T.share || {})[id]}% работы"></i>`).join("")}</div><div class="ailg">${team.map((id, i) => `<span><i style="background:${col[i % 4]}"></i>${H(aiName(id))} <b>${(T.share || {})[id]}%</b></span>`).join("")}</div></div>
     ${(T.roles || []).map(r => `<div class="orow"><div><b>${r.emoji} ${H(r.name)}</b><span>${H(r.about)}</span></div><select class="inp" style="width:auto;max-width:230px" onchange="aiTeam('${r.id}',this.value)"><option value="">Сам: ${H(aiName(r.engine))}</option>${team.map(id => `<option value="${id}" ${r.mine === id ? "selected" : ""}>${H(aiName(id))}</option>`).join("")}</select></div>`).join("")}` : ""}</div>
+    ${aiPaint(T)}
     <p class="sub" style="margin-top:10px">Для отдельного цеха или ролика можно выбрать свой ИИ: в настройках цеха и в карточке ролика.</p></div>`;
+}
+/* кто рисует картинки для мультиков «живые кадры»: по подписке — сам, платные ключи — только по выбору владельца */
+function aiPaint(T){
+  const p = T.paint; if (!p) return "";
+  const w = p.ways.find(x => x.id === (p.now || "off")) || {}, none = !p.now && p.mine !== "off";
+  return `<div class="card opts" style="margin-top:12px"><div class="orow"><div><b>🎬 Кто рисует картинки для мультиков</b><span>${none ? "для стиля «Живые кадры» нужен художник: подключи ChatGPT по подписке, отдельно платить не нужно" : H(w.about || "")}</span></div>
+    <select class="inp" style="width:auto;max-width:230px" onchange="aiTeam('paint',this.value)"><option value="">Сам: ${p.now && !p.mine ? H(w.name) : (p.ways.find(x => x.id === "codex") || {}).ok ? "ChatGPT по подписке" : "пока некому"}</option>${p.ways.map(x => `<option value="${x.id}" ${p.mine === x.id ? "selected" : ""} ${x.ok ? "" : "disabled"}>${H(x.name)}${x.ok ? "" : x.id === "codex" ? " — не подключён" : " — нет ключа"}</option>`).join("")}</select></div></div>`;
 }
 async function aiTeam(role, engine){ const r = await aiPost("team", {role, engine}); toastAI(r.msg); if (document.activeElement) document.activeElement.blur(); await aiLoad(); aiRender(); }
 function aiRender(){

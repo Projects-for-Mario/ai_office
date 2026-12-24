@@ -807,7 +807,7 @@ def needs(w: dict) -> list[str]:
     if streams.is_stream(w):
         out |= {"stream", "download", "subs"}
     eng = W.style_engine(w)
-    if eng in ("toon", "real"):
+    if eng in ("toon", "real", "live"):
         out |= {"toon", "sound"}
     if eng in ("real", "blender"):
         out.add("blender")

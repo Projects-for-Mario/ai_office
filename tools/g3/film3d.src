@@ -256,7 +256,7 @@ def work(path, out, budget, quality):
             half = (W // 2, H // 2); tst = d / "test"; shutil.rmtree(tst, ignore_errors=True)
             log = run(plan(film, root, [(i, film["total"] * (i + .5) / 3) for i in range(3)], d, *half, samples=32, engine="film"), d, tst)
             gp = "GPU: None" not in log; tt = min(float(x.split()[2]) for x in log.splitlines() if x.startswith("FRAME "))
-            cand = [("film", W, H, 64, 1), ("film", W * 3 // 4, H * 3 // 4, 56, 1), ("film", W * 2 // 3, H * 2 // 3, 40, 1), ("film", W * 2 // 3, H * 2 // 3, 32, 2), ("film", *half, 28, 2)]
+            cand = [("film", W, H, 64, 1), ("film", W, H, 40, 1), ("film", W * 3 // 4, H * 3 // 4, 56, 1), ("film", W * 3 // 4, H * 3 // 4, 40, 1), ("film", W * 2 // 3, H * 2 // 3, 40, 1), ("film", W * 2 // 3, H * 2 // 3, 32, 2), ("film", *half, 28, 2)]
             if quality == "fast" and gp:
                 cand = [("fast", W, H, 48, 1)]
             est = 0

@@ -381,7 +381,8 @@ def draw_char(c, spec, st, style, t=0.0, seed=0):
     # тень на полу
     if not st.get("noshadow"):
         k = 1 - min(.6, hop / 320)
-        c.drawOval(skia.Rect.MakeLTRB(-165 * bw * k, -18, 165 * bw * k, 26), fill("#1c1030", .26 * k, 10))
+        c.drawOval(skia.Rect.MakeLTRB(-150 * bw * k, -22, 300 * bw * k, 40), fill("#1c1030", .17 * k, 22))          # мягкая тень уходит от света
+        c.drawOval(skia.Rect.MakeLTRB(-135 * bw * k, -15, 140 * bw * k, 21), fill("#1c1030", .34 * k, 8))            # плотная — под самыми ступнями
     c.scale(face, 1)
     c.translate(shake, -hop)
     if p["lie"] > .5:
@@ -530,6 +531,12 @@ def draw_char(c, spec, st, style, t=0.0, seed=0):
         if kind == "human" or spec.get("bottom"):
             b.shape(smooth([(-whp, -40), (whp, -40), (whp + 3, 6), (hipx + 38, 48), (0, 34), (-hipx - 38, 48), (-whp - 3, 6)]), bottom)
         b.shape(tpath, tc, off=(24, 10))
+        if S["shade"] in ("cel", "soft"):                       # второй тон: голова бросает тень на грудь, низ тела темнее
+            q = 12 if S["shade"] == "soft" else 0
+            c.save(); c.clipPath(tpath, skia.ClipOp.kIntersect, True)
+            c.drawPath(oval(14, shy - 34, 132 * hs, 84 * hs), fill(shadow_of(tc, .62), .34, q))
+            c.drawPaint(skia.Paint(Shader=skia.GradientShader.MakeLinear([skia.Point(0, lerp(shy, 0, .45)), skia.Point(0, 40)], [C4(shadow_of(tc, .6), 0), C4(shadow_of(tc, .6), .34)])))
+            c.restore(); b.outline(tpath, tc)
         c.save(); c.clipPath(tpath, skia.ClipOp.kIntersect, True)
         pat = spec.get("pattern")
         pc = spec.get("pattern_color", light_of(tc, .65))
@@ -1879,6 +1886,29 @@ def camera(film, sc, t, st):
     return x, y, z, rot, kind
 
 
+_LINK = set("""а и но да в во на с со к ко о об обо от до по под подо над за из изо у без для при про через перед между не ни что чтобы как если когда то же ли бы или либо раз вот это этот эта эти мой моя моё мои
+твой твоя твоё твои наш ваш свой своя своё свои я ты он она оно мы вы они очень самый так такой такая какой какая весь вся всё все й та чи що щоб як якщо коли це цей ця ці мій моя моє мої твій у від до під над із зі без для про
+через не ні дуже такий така який яка весь a an the of to in on at for and or but with from by is are was my your his her our their its this that very so not no i you he she we they it""".split())
+
+
+def phrases(ws, most=4, wide=19):
+    """Субтитры по 2–4 слова: строка не кончается предлогом или «не», одно слово не остаётся в хвосте"""
+    n, best = len(ws), [(0, 0)]
+    for j in range(1, n + 1):
+        out = []
+        for i in range(max(0, j - most), j):
+            part, last = ws[i:j], ws[j - 1]; ln = sum(map(len, part)) + len(part) - 1; end = last[-1] in ".!?…"
+            v = best[i][0] + 1 + max(0, ln - wide) * .8 + abs(ln - 12) * .05 + (1.2 if len(part) == 1 and n > 1 and not end else .5 if len(part) == 1 and n > 1 else 0)
+            v += 2.4 if j < n and not end and last.strip(",:;—–-«»\"").lower() in _LINK else 0
+            v += 1.6 * sum(w[-1] in ".!?…" for w in part[:-1]) + .5 * sum(w[-1] in ",:;—" for w in part[:-1]) - (.5 if last[-1] in ",:;—" or end else 0)
+            out.append((v, i))
+        best.append(min(out))
+    cut, j = [], n
+    while j:
+        cut.append(ws[best[j][1]:j]); j = best[j][1]
+    return cut[::-1]
+
+
 # ─────────────────────────────────────────────────────────── кадр
 class Painter:
     def __init__(self, film):
@@ -1981,7 +2011,10 @@ class Painter:
             if g not in world and g["type"] != "shake" and 0 <= u < g.get("dur", 1.4):
                 screen_fx(c, b, g, u, g.get("dur", 1.4))
         if style not in ("flat", "doodle", "cutout", "stickman"):
-            c.drawRect(skia.Rect.MakeWH(W, H), rgrad(W / 2, H * .46, H * .72, ["#140a28", "#140a28", "#140a28"], [0, 0, .42]))
+            fx, fy = self.focus(sc, t, st, x, y, z)
+            c.drawRect(skia.Rect.MakeWH(W, H), rgrad(fx, fy, H * .74, ["#140a28"] * 4, [0, 0, .24, .52] if (dusk := sc.get("time") in ("evening", "night")) else [0, 0, .15, .42]))
+            if dusk:              # вечером и ночью лицо говорящего — самое светлое место кадра
+                q = rgrad(fx, fy, H * .34, ["#fff0d0", "#fff0d0"], [.42, 0]); q.setBlendMode(skia.BlendMode.kSoftLight); c.drawRect(skia.Rect.MakeWH(W, H), q)
         # переход между сценами
         tr = sc.get("transition", "cut" if sc["i"] % 3 else "wipe")
         if sc["i"] > 0 and t < .22 and tr == "wipe":
@@ -1991,6 +2024,18 @@ class Painter:
         self.posts(c)
         self.titles(c, sc, t, T)
         return self.surf
+
+    def focus(self, sc, t, st, x, y, z):
+        """Куда смотрит зритель: голова говорящего на экране; к новому говорящему свет переходит плавно"""
+        def at(n):
+            if n not in st or st[n]["hidden"]:
+                return W / 2, H * .42
+            hx, hy, _ = head_xy(self.f["chars"].get(n, {}), st[n])
+            return clamp(W / 2 + (hx - x) * z, W * .2, W * .8), clamp(H / 2 + (hy - y) * z, H * .2, H * .62)
+        L = [q for q in sc["L"] if q["start"] <= t]
+        a = at(L[-1]["who"]) if L else (W / 2, H * .42)
+        o = at(L[-2]["who"]) if len(L) > 1 else (W / 2, H * .42); k = ease(clamp((t - L[-1]["start"]) / .4)) if L else 1
+        return lerp(o[0], a[0], k), lerp(o[1], a[1], k)
 
     def posts(self, c):
         p = self.post
@@ -2061,15 +2106,7 @@ class Painter:
             return
         ws = l["text"].replace("\n", " ").split()
         tot = sum(len(w) + 1.6 for w in ws)
-        chunks, cur = [], []
-        for w in ws:                                     # по 2–4 слова: коротко и крупно
-            if cur and (len(cur) >= 4 or sum(len(q) for q in cur) + len(w) > 17):
-                chunks.append(cur); cur = []
-            cur.append(w)
-            if w[-1] in ".!?…" and len(cur) > 1:
-                chunks.append(cur); cur = []
-        if cur:
-            chunks.append(cur)
+        chunks = phrases(ws)
         u = (t - l["start"]) / max(.1, l["end"] - l["start"]) * tot
         acc = 0.0
         for ch in chunks:

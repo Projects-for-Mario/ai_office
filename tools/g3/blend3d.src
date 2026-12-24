@@ -639,8 +639,8 @@ class Head:
                     L_ = re * (.30 if long_ else .14) * (.6 + .4 * np.abs(np.cos(a)) if long_ else 1)
                     s_ = np.linspace(0, 1, 6)
                     paths = root[:, None] + out[:, None] * (np.asarray(L_).reshape(-1, 1, 1) * s_[None, :, None]) + np.array([0, 0, 1]) * (np.asarray(L_).reshape(-1, 1, 1) * (s_ ** 2)[None, :, None] * .8)
-                    v, f, c = locks(paths, re * (.036 if long_ else .03), "#1a1012")
-                    q = mesh_obj("lash", v, f, mat("#140c0e", .5), True, ch.coll); q.parent = l
+                    v, f, c = locks(paths, re * (.062 if long_ else .05), "#1a1012")
+                    q = mesh_obj("lash", v, f, mat("#0a0506", .95), True, ch.coll); q.parent = l
                 lids.append(l)
             self.eye.append((pv, ball, lids))
         # брови
@@ -1444,7 +1444,9 @@ class Char:
         if st in ("long", "bob"):                             # после укладки ещё раз: лицо открыто, пряди снаружи головы
             q = P.reshape(-1, 3); az = np.arctan2(np.abs(q[:, 0]), -q[:, 1]); h = np.hypot(q[:, 0], q[:, 1]); lim_ = np.interp(q[:, 2] / k, [-.1, .2, .42], [1.32, 1.22, 0])
             fr = (az < lim_) & (q[:, 2] > -1.1 * k); q[fr, 0] = np.sign(q[fr, 0] + 1e-6) * h[fr] * np.sin(lim_[fr]); q[fr, 1] = -h[fr] * np.cos(lim_[fr])
-            dq = unit(q); lim_ = np.linalg.norm(H.surf(dq), axis=1) + .022 * k; rr = np.linalg.norm(q, axis=1); lo = rr < lim_; q[lo] = dq[lo] * lim_[lo][:, None]; P = q.reshape(P.shape)
+            dq = unit(q); lim_ = np.linalg.norm(H.surf(dq), axis=1) + .022 * k; rr = np.linalg.norm(q, axis=1); lo = rr < lim_; q[lo] = dq[lo] * lim_[lo][:, None]
+            hi = lim_ + np.interp(q[:, 2] / k, [-.9, -.45, 0, .28, .55], [.60, .22, .11, .055, .09]) * k; rr = np.linalg.norm(q, axis=1); up_ = (rr > hi) & (q[:, 2] > -.9 * k); q[up_] = dq[up_] * hi[up_][:, None]     # пряди облегают голову, а не торчат в стороны
+            P = q.reshape(P.shape)
         v, f, c = locks(P, (.0072 if st != "afro" else .010) * k, self.hairc)
         hm = mat(self.hairc, .58, kind="vcol", sheen=.15)
         mesh_obj("hair", v, f, hm, True, self.coll, c).parent = self.head

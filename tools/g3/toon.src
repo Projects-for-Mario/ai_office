@@ -1849,7 +1849,7 @@ def camera(film, sc, t, st):
     elif kind == "over" and who in names:                   # разговор: говорящий и плечо собеседника
         z, x, y = (1.14 if lo else 1.42) / max(.8, sc_), hx, hy + (160 if lo else 200)
     elif kind == "two":
-        z, x, y = (.94, hx, hy + 260) if lo else (1.1, hx, hy + 330)
+        z, x, y = (.94, hx, hy + 260) if lo else (1.24, hx, hy + 290)
     else:
         xs = [st[n]["x"] for n in names if not st[n]["hidden"] and (-420 if wide else -100) < st[n]["x"] < (1500 if wide else 1180)] or [540]
         if lo:

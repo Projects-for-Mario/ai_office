@@ -99,9 +99,11 @@ def bend(m, q, P, s):
 # ─────────────────────────────────────────────────────────── движение: цели → пружины
 def spring(goal, hz, damp, rate, v0=0.0):
     """Тело с весом: разгоняется, перелетает цель и успокаивается. Ничто не едет с одной скоростью"""
-    w = 2 * math.pi * hz; x, v, out, h = float(goal[0]), v0, np.empty(len(goal)), 1 / rate
+    w = 2 * math.pi * hz; x, v, out = float(goal[0]), v0, np.empty(len(goal)); k = max(1, math.ceil(w / rate / .22)); h = 1 / rate / k      # быстрые пружины (взгляд, веки) считаем мельче, иначе они разбалтываются
     for i, g in enumerate(goal):
-        v += h * (w * w * (g - x) - 2 * damp * w * v); x += h * v; out[i] = x
+        for _ in range(k):
+            v += h * (w * w * (g - x) - 2 * damp * w * v); x += h * v
+        out[i] = x
     return out
 
 
@@ -152,14 +154,14 @@ def acting(sc, a, m, seed):
     if a["who"] in [x.get("who") for x in sc.get("fx") or [] if x["type"] == "shake"]:
         hits += [(float(x.get("t", 0)), "surprised", 1) for x in sc["fx"] if x["type"] == "shake"]
     s = {k: spring(g[k], *hz, RATE) for k, hz in dict(x=(1.9, .42), y=(2.3, .40), rot=(1.7, .45), st=(3.4, .34), smile=(3.2, .62), bi=(4.2, .55), bo=(4.0, .55), sq=(4.5, .8), lx=(9, .85), ly=(9, .85)).items()}
-    scared = np.array([e == "scared" for e in em]); br = np.sin(ts * 2 * math.pi * .27 + seed * 1.9)
+    s["lx"], s["ly"] = np.clip(s["lx"], -1.15, 1.15), np.clip(s["ly"], -1.15, 1.15); scared = np.array([e == "scared" for e in em]); br = np.sin(ts * 2 * math.pi * .27 + seed * 1.9)
     s["x"] += np.sin(ts * 1.13 + seed) * .012 + np.sin(ts * 2.31 + seed * 2.2) * .006 + scared * np.sin(ts * 77) * .010
     s["rot"] += np.sin(ts * .81 + seed * 1.3) * .006; s["br"] = br * .0075; s["y"] += br * -.012
     s["open"], s["wide"] = np.convolve(g["open"], np.ones(3) / 3, "same"), np.convolve(g["wide"], np.ones(5) / 5, "same")
     acc = np.gradient(s["x"] * .9 + s["rot"] * 1.6)          # руки, уши, хвосты догоняют тело, а не едут вместе с ним
     s["limb"] = [spring(-acc * (9 + 3 * j) + np.sin(ts * (1.5 + .33 * j) + j * 2.1 + seed) * .012 + (s["open"] - .3) * .02 * (-1) ** j * (s["open"] > .05), 1.15 + .22 * j, .26, RATE) for j in range(len(m["limbs"]))]
-    b = Z(); t = rnd.uniform(.5, 1.8)                        # моргание: неровный ритм, иногда двойное; сильные чувства тоже начинаются с моргания
-    beats = [h[0] for h in hits if h[2] == 1.0][:6]
+    b = Z(); t = rnd.uniform(.9, 2.0)                        # моргание: неровный ритм, иногда двойное; сильные чувства тоже начинаются с моргания
+    beats = [h[0] for h in hits if h[2] == 1.0 and h[0] > .6][:6]
     while t < sc["dur"]:
         beats.append(t); beats += [t + .26] if rnd.random() < .16 else []; t += rnd.uniform(1.8, 4.2)
     for t in beats:
@@ -266,7 +268,7 @@ class Painter(toon.Painter):
             W, H = toon.W, toon.H; f = self.f["frames"][k]; im = skia.Image.open(str(self.root / f["img"]))
             s = skia.Surface(W, H); z = max(W / im.width(), H / im.height()); w, h = im.width() * z, im.height() * z
             s.getCanvas().drawImageRect(im, skia.Rect.MakeXYWH((W - w) / 2, (H - h) / 2, w, h), skia.SamplingOptions(skia.CubicResampler.CatmullRom()))
-            base = s.makeImageSnapshot(); px = base.toarray(colorType=skia.kRGBA_8888_ColorType)[..., :3].astype(float); Q = {n: weights(m, self.P) for n, m in f["who"].items()}
+            base = s.makeImageSnapshot(); px = base.toarray(colorType=skia.kRGBA_8888_ColorType)[..., :3]; Q = {n: weights(m, self.P) for n, m in f["who"].items()}
             body = np.max([q["body"] for q in Q.values()], 0) if Q else np.zeros(len(self.P))
             self.img[k] = dict(im=base, sh=base.makeShader(skia.TileMode.kClamp, skia.TileMode.kClamp, skia.SamplingOptions(skia.FilterMode.kLinear)), px=px, w=Q, bg=1 - body, who=f["who"], f=f)
         return self.img[k]
@@ -300,24 +302,63 @@ class Painter(toon.Painter):
         q = skia.Path(); q.moveTo(-hw * .42, dn + w * .035); q.quadTo(0, dn + w * .075, hw * .42, dn + w * .035); c.drawPath(q, skia.Paint(AntiAlias=True, Color=C4(hexc(np.minimum(255, skin * 1.22)), .40), Style=skia.Paint.kStroke_Style, StrokeWidth=w * .028, MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, w * .014)))
         c.restore()
 
+    def skin(self, F, e, m):
+        """Кожа (или мех) для века: самый чистый кусок рядом с глазом, подогнанный по тону, с мягкими краями — без ресниц, складок и бровей"""
+        k = ("lid", *e)
+        if k not in F:
+            ex, ey, r = e; px = F["px"]; H, W = px.shape[:2]; n = max(8, int(r * 2.6)); half = n // 2 + 1; best, mo = None, m["mouth"]
+            ring = [(dx, dy, self.tone(px, ex + dx * r, ey + dy * r, r * .14)) for dx, dy in ((-1.5, .3), (1.5, .3), (-1.35, .8), (1.35, .8), (-.8, 1.4), (.8, 1.4), (-.35, 1.55), (.35, 1.55), (0, 1.8))]; mid = np.median([q[2] for q in ring], 0)
+            ring = sorted(ring, key=lambda q: np.abs(q[2] - mid).sum())[:6]; want = np.mean([q[2] for q in ring], 0)      # тон кожи вокруг глаза; волосы, фон и ресницы отброшены
+            spots = [(half, dx, dy, 1.0) for dx, dy in ((0, 1.95), (-.6, 1.9), (.6, 1.9), (-1.2, 1.7), (1.2, 1.7), (-1.9, .9), (1.9, .9), (0, 2.5), (-.9, 2.4), (.9, 2.4), (0, -2.1))]
+            spots += [(n, dx, dy, .5) for dx, dy in ((0, 2.6), (-.8, 2.5), (.8, 2.5), (-2.6, .7), (2.6, .7), (-2.2, 1.9), (2.2, 1.9), (-1.6, -2.8), (1.6, -2.8), (0, -3.0))]      # целый кусок (мех) лучше отражённого, если он такой же чистый
+            for h, dx, dy, like in spots:
+                x0, y0 = int(ex + dx * r - h / 2), int(ey + dy * r - h / 2)
+                if x0 < 0 or y0 < 0 or x0 + h > W or y0 + h > H or any(abs(o[0] - x0 - h / 2) < o[2] + h / 2 and abs(o[1] - y0 - h / 2) < o[2] + h / 2 for o in m["eyes"] if o[2] > 4 and (h == n or o is not e)) or (mo and abs(mo[0] - x0 - h / 2) < mo[2] * .6 + h / 2 and abs(mo[1] - y0 - h / 2) < mo[2] * .12 + h / 2):
+                    continue
+                q = px[y0:y0 + h, x0:x0 + h].astype(float); core = q[::2, ::2].reshape(-1, 3); md = np.median(core, 0); dev = np.abs(core - md).sum(1); bad = float(np.abs(md - want).sum() * .5 + dev.mean() + np.percentile(dev, 97) * .6) * like
+                if best is None or bad < best[0]:
+                    best = (bad, q)
+            tex = np.zeros((n, n, 3))
+            if best:                                         # от куска берём только фактуру (поры, шерстинки), цвет — плавный, от соседней кожи
+                q = best[1]; k_ = max(3, int(r * .5)) | 1; w = np.ones(k_) / k_; low = np.pad(q, ((k_ // 2,) * 2, (k_ // 2,) * 2, (0, 0)), "reflect")
+                low = np.apply_along_axis(np.convolve, 0, low, w, "valid"); low = np.apply_along_axis(np.convolve, 1, low, w, "valid"); d_ = np.clip(q - low, -70, 70)
+                tex = d_ if len(d_) >= n else np.concatenate([d_, d_[:, ::-1]], 1); tex = (tex if len(tex) >= n else np.concatenate([tex, tex[::-1]], 0))[:n, :n]
+            q = np.clip(want + tex, 0, 255)
+            yy, xx = np.mgrid[0:n, 0:n]; d = np.hypot((xx - n / 2 + .5) / 1.02, yy - n / 2 + .5) / r; al = np.clip((1.16 - d) / .16, 0, 1); al = al * al * (3 - 2 * al)
+            o = np.dstack([q, al * 255]).round().astype(np.uint8); F[k] = (skia.Image.fromarray(np.ascontiguousarray(o), colorType=skia.kRGBA_8888_ColorType), want, clamp(1.25 - float(np.abs(tex).mean()) / 9, .3, 1))
+        return F[k]
+
     def lids(self, c, F, m, s):
-        """Веки: кожа (или мех) с самой картинки натягивается на глаз сверху, снизу — чуть-чуть при улыбке"""
-        k = clamp(max(s["blink"], clamp(s["sq"], 0, 1) * .55))
+        """Веки: кожа (или мех) с самой картинки закрывает глаз сверху, снизу подтягивается нижнее веко"""
+        k = clamp(max(s["blink"], clamp(s["sq"], 0, 1) * .42))
         for ex, ey, r in m["eyes"]:
-            if k < .04 or r < 5:
+            if k < .05 or r < 5:
                 continue
-            c.save(); e = toon.oval(ex, ey, r * 1.10, r * 1.04); c.clipPath(e, skia.ClipOp.kIntersect, True)
-            top, low = ey - r * 1.06, ey - r * 1.06 + r * 2.12 * k; src = skia.Rect.MakeLTRB(ex - r * 1.1, ey - r * 1.42, ex + r * 1.1, ey - r * 1.10); edge = skia.Path(); edge.moveTo(ex - r * 1.3, top - r); edge.lineTo(ex + r * 1.3, top - r); edge.lineTo(ex + r * 1.3, low - r * .30); edge.quadTo(ex, low + r * .30, ex - r * 1.3, low - r * .30); edge.close()
-            c.save(); c.clipPath(edge, skia.ClipOp.kIntersect, True); c.drawImageRect(F["im"], src, skia.Rect.MakeLTRB(ex - r * 1.1, top, ex + r * 1.1, low + r * .2), skia.SamplingOptions(skia.CubicResampler.Mitchell()), skia.Paint(AntiAlias=True))
-            c.drawRect(skia.Rect.MakeLTRB(ex - r * 1.3, top, ex + r * 1.3, low + r * .3), skia.Paint(Shader=skia.GradientShader.MakeLinear([skia.Point(0, top), skia.Point(0, low + r * .15)], [C4("#ffffff", .05), C4("#1a0d10", .34)]))); c.restore()
-            q = skia.Path(); q.moveTo(ex - r * 1.02, low - r * .22); q.quadTo(ex, low + r * .28, ex + r * 1.02, low - r * .22); c.drawPath(q, skia.Paint(AntiAlias=True, Color=C4("#1c1014", .82), Style=skia.Paint.kStroke_Style, StrokeWidth=max(1.5, r * .10))); c.restore()
+            im, want, soft = self.skin(F, (ex, ey, r), m); hexc = lambda v: "#%02x%02x%02x" % tuple(int(clamp(q, 0, 255)) for q in v); n = im.width(); low = ey - r * 1.12 + r * 1.60 * k; sag = r * lerp(-.34, .26, k)      # край века: у открытого глаза дугой вверх, у закрытого — вниз
+            for up in (1, 0):
+                y0 = low if up else ey + r * (1.10 - .64 * max(0, k - .3) / .7)
+                if not up and k < .34:
+                    continue
+                edge = skia.Path(); far = ey - r * 1.5 if up else ey + r * 1.5; bend_ = sag if up else r * lerp(.30, .22, k)
+                edge.moveTo(ex - r * 1.35, far); edge.lineTo(ex + r * 1.35, far); edge.lineTo(ex + r * 1.35, y0 - bend_ * .5); edge.quadTo(ex, y0 + bend_ * 1.5, ex - r * 1.35, y0 - bend_ * .5); edge.close()
+                c.save(); c.clipPath(edge, skia.ClipOp.kIntersect, True); c.drawImage(im, ex - n / 2, ey - n / 2, skia.SamplingOptions(skia.FilterMode.kLinear), skia.Paint(AntiAlias=True))
+                if up:                                       # веко круглое: светлее посередине, темнее у складки и у ресниц
+                    c.save(); c.clipPath(toon.oval(ex, ey, r * 1.06, r * 1.04), skia.ClipOp.kIntersect, True)
+                    c.drawRect(skia.Rect.MakeLTRB(ex - r * 1.3, ey - r * 1.3, ex + r * 1.3, y0 + r * .4), skia.Paint(Shader=skia.GradientShader.MakeLinear([skia.Point(0, ey - r * 1.08), skia.Point(0, max(y0 + r * .2, ey - r * .8))], [C4(hexc(want * .42), .42 * soft), C4(hexc(want * 1.12), .10), C4(hexc(want * .38), .36 * soft)], [0, .45, 1]))); c.restore()
+                c.restore()
+                if up:
+                    q = skia.Path(); a = r * 1.04 * math.sqrt(max(.12, 1 - min(1, abs(low - ey) / r / 1.16) ** 2)); q.moveTo(ex - a, low - bend_ * .10); q.quadTo(ex, low + bend_ * 1.25, ex + a, low - bend_ * .10)
+                    c.drawPath(q, skia.Paint(AntiAlias=True, Color=C4(hexc(want * .20), .86), Style=skia.Paint.kStroke_Style, StrokeWidth=max(1.5, r * .11), StrokeCap=skia.Paint.kRound_Cap))
 
     def cam(self, F, q, t, st, sc):
         """Камера: всегда с разгоном и торможением, лёгкая живая рука; картинка закрывает кадр полностью"""
         W, H = toon.W, toon.H; u = ease(clamp((t - q["t"]) / max(.4, q["end"] - q["t"]))); a = float(q["amount"]); mv = q["move"]; fo = q.get("focus")
-        z = float(q["zoom"]) * 1.045 * (1 + a * (u if mv == "push" else 1 - u if mv == "pull" else .5)); x, y = W / 2, H / 2
+        zq = float(q["zoom"])
+        if fo in F["who"]:                                   # лицо и так крупное — ближе не наезжаем: глаза и подбородок остаются в кадре
+            zq = min(zq, max(1.0, .27 * H / F["who"][fo]["head"][2]))
+        z = zq * 1.045 * (1 + a * (u if mv == "push" else 1 - u if mv == "pull" else .5)); x, y = W / 2, H / 2
         if fo in F["who"]:
-            hx, hy, r = F["who"][fo]["head"]; k = clamp((float(q["zoom"]) - 1) * 2.4) if mv not in ("push", "pull") else clamp((float(q["zoom"]) - 1) * 2.4 + .25); x, y = lerp(x, hx, k), lerp(y, hy + r * .9, k * .8)
+            hx, hy, r = F["who"][fo]["head"]; k = clamp((zq - 1) * 2.4) if mv not in ("push", "pull") else clamp((zq - 1) * 2.4 + .25); x, y = lerp(x, hx, k), lerp(y, hy + r * .9, k * .8)
         if isinstance(q.get("at"), (list, tuple)):
             x, y = float(q["at"][0]), float(q["at"][1])
         x += {"left": -1, "right": 1}.get(mv, 0) * (u - .5) * a * W * 1.1; y += {"up": -1, "down": 1}.get(mv, 0) * (u - .5) * a * H * .6
@@ -384,15 +425,15 @@ class Painter(toon.Painter):
             c.drawImage(im, 0, 0)
         if i and q.get("cut") == "fade" and t - q["t"] < .35:
             self.shot(sc, sc["S"][i - 1], t); c.drawImageRect(self.lay.makeImageSnapshot(), full, skia.SamplingOptions(), skia.Paint(Alphaf=1 - ease((t - q["t"]) / .35)))
-        self.light(c, sc, q, t, heads, cam); self.things(c, sc, t); b = toon.Brush(c, "soft"); toon.develop(c, self.surf, full)
+        self.light(c, sc, q, t, heads, cam); self.things(c, sc, t); b = toon.Brush(c, "soft"); toon.develop(c, self.surf, full, .45)
         for g in sc.get("fx") or []:
             u, d = t - float(g.get("t", 0)), float(g.get("dur", 1.4))
             if g["type"] != "shake" and 0 <= u < d:
-                if g.get("who") in heads:
-                    x, y, r = heads[g["who"]]; c.save(); c.translate(x, y); c.scale(r / 150, r / 150); toon.draw_fx(c, b, g, u, d, 0, 0); c.restore()
-                else:
+                if g.get("who") in heads:                    # знак у головы: не больше полутора размеров и целиком в кадре
+                    x, y, r = heads[g["who"]]; k = clamp(r / 150, .5, 1.5 if W < H else 1.0); m_ = 190 * k; c.save(); c.translate(clamp(x + max(0, r / 150 - 1.5) * 60, m_, W - m_), clamp(y - max(0, r - 225) * .8, 340 * k, H - m_)); c.scale(k, k); toon.draw_fx(c, b, g, u, d, 0, 0); c.restore()
+                elif not g.get("who"):
                     toon.screen_fx(c, b, g, u, d)
-        self.film(c, T); card = self.cards(c, sc, t); tr = sc.get("transition", "cut")
+        self.film(c, T); card = self.cards(c, sc, t, heads); tr = sc.get("transition", "cut")
         if sc["i"] and t < .30 and tr in ("fade", "wipe"):
             c.drawRect(full, fill("#08050c", 1 - ease(t / .30)))
         if self.f.get("subs", True) or self.f.get("hook"):
@@ -406,7 +447,7 @@ class Painter(toon.Painter):
             F = self.frame(q["frame"]); z = float(q["zoom"]) * 1.06; m = (q["t"] + q["end"]) / 2; cx, cy, z, _ = self.cam(F, q, m, {}, sc); face = [((h[1] - h[2] * .95 - cy) * z + H / 2, (h[1] + h[2] * 1.12 - cy) * z + H / 2) for h in (w["head"] for w in F["who"].values() if not w.get("back"))]
             lo = toon.low(); spots = [H - 96, 210] if lo else [1500, 1610, 1390, 470, 390]; q["sy"] = next((y for y in spots if not any(a - 20 < y and y - 100 < b for a, b in face)), spots[0])
         y = q["sy"]
-        return (H - 96 if toon.low() else 1540) if card and y < H * .4 else y
+        return (H - 96 if toon.low() else 1610) if card else y
 
     def things(self, c, sc, t):
         """Отдельные слои: вырезанные предметы и герои со своими ключами"""
@@ -433,8 +474,8 @@ class Painter(toon.Painter):
                     p.setColorFilter(skia.ColorFilters.Blend(skia.ColorBLACK, skia.BlendMode.kSrcIn)); p.setImageFilter(skia.ImageFilters.Blur(w * .03, w * .03))
                 c.drawImageRect(im, skia.Rect.MakeXYWH(-w / 2, -h / 2, w, h), skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kLinear), p); c.restore()
 
-    def cards(self, c, sc, t):
-        """Карточка шага в свободной верхней трети"""
+    def cards(self, c, sc, t, heads=None):
+        """Карточка шага: в свободной верхней трети, а если там лицо — ниже него. Место выбирается один раз на план"""
         W, H = toon.W, toon.H; on = False
         for q in sc.get("cards") or []:
             u, d = t - float(q.get("t", 0)), float(q.get("dur", 3))
@@ -447,7 +488,7 @@ class Painter(toon.Painter):
                 else:
                     cur = (cur + " " + w).strip()
             rows = [*rows, cur][:4]; ttl = str(q.get("title") or ""); hh = len(rows) * size * 1.2 + (70 if ttl else 0) + 76; ww = min(mw, max([text_w(r, size) for r in rows] + [text_w(ttl, 40)]) + 110)
-            c.save(); c.translate(W / 2, (H * .15 if not toon.low() else H * .20) + hh / 2); c.scale(max(.01, k), max(.01, k)); c.rotate(-1.2 * (1 - clamp(u / .5)))
+            c.save(); c.translate(*self.spot(q, sc, t, ww, hh, heads or {})); c.scale(max(.01, k), max(.01, k)); c.rotate(-1.2 * (1 - clamp(u / .5)))
             c.drawPath(rrect(-ww / 2 + 4, -hh / 2 + 14, ww, hh, 34), fill("#000000", .42, 18)); c.drawPath(rrect(-ww / 2, -hh / 2, ww, hh, 34), fill(q.get("back", "#fff7e8"), .97)); c.drawPath(rrect(-ww / 2, -hh / 2, 14, hh, 7), fill(q.get("accent", "#ff8a3c")))
             y = -hh / 2 + 38
             if ttl:
@@ -456,6 +497,16 @@ class Painter(toon.Painter):
                 a = clamp((u - .12 - i * .10) / .16); text_out(c, r, 0, y + size * .84 + i * size * 1.2 + (1 - ease(a)) * 14, size, q.get("color", "#241a2e"), 0, a)
             c.restore()
         return on
+
+    def spot(self, q, sc, t, ww, hh, heads):
+        """Середина карточки: место, где она меньше всего закрывает лица; пока удобно — не прыгает с плана на план"""
+        W, H = toon.W, toon.H; i = max((j for j, s in enumerate(sc["S"]) if s["t"] <= t + 1e-6), default=0); at_ = q.setdefault("_at", {})
+        if i not in at_:
+            hs = [(x - r * 1.1, y - r * 1.25, x + r * 1.1, y + r * 1.05) for x, y, r in heads.values()]; last = [next(reversed(at_.values()))] if at_ else []
+            spots = last + [(W * x, H * y + hh / 2) for y in ((.15, .10, .06, .60, .66) if W < H else (.06, .14, .52)) for x in ((.5,) if W < H else (.5, .24, .76)) if W * x > ww / 2 + 20 or x == .5]
+            over = lambda p: sum(max(0, min(p[0] + ww / 2, c_) - max(p[0] - ww / 2, a)) * max(0, min(p[1] + hh / 2, d) - max(p[1] - hh / 2 - 20, b)) for a, b, c_, d in hs) / ww / hh
+            at_[i] = min(enumerate(spots), key=lambda p: (round(over(p[1]), 2), p[0]))[1]
+        return at_[i]
 
     def film(self, c, T):
         W, H = toon.W, toon.H

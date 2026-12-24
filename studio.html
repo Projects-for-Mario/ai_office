@@ -1436,6 +1436,7 @@ async function viewVoices(id){
         <div>🆓 Microsoft (обычные и многоязычные) — <span style="color:var(--ok)">работают</span></div>
         <div>🧬 Chatterbox — живая подача с эмоциями на видеокарте${st.gpu ? ' (' + esc(st.gpu) + ')' : ''} — ${st.chatterbox ? '<span style="color:#55efc4">установлен</span>' : st.gpu ? '<span style="color:#ffb86b">ставится сам в фоне (~6 ГБ)</span>' : 'нужна видеокарта NVIDIA'}</div>
         <div>⭐ ElevenLabs — самый естественный голос (платно, есть бесплатный лимит) — ${st.eleven ? '<span style="color:var(--ok)">ключ введён</span> <button class="btn ghost" onclick="elKey(\'\')">убрать ключ</button>' : `<input type="password" id="elKey" placeholder="ключ API с elevenlabs.io → Profile → API keys" style="width:320px" autocomplete="off"> <button class="btn" onclick="elKey($('#elKey').value)">Сохранить</button>`}</div>
+        <div>✨ Gemini — играет реплику как актёр (по ключу, есть бесплатный лимит в день) — ${st.gemini ? '<span style="color:var(--ok)">ключ введён</span> <button class="btn ghost" onclick="gmKey(\'\')">убрать ключ</button>' : `<input type="password" id="gmKey" placeholder="ключ API с aistudio.google.com → Get API key" style="width:320px" autocomplete="off"> <button class="btn" onclick="gmKey($('#gmKey').value)">Сохранить</button>`}</div>
         <div>🤖 OpenAI TTS — живые голоса, хорошо говорят по-русски (платно, по ключу API) — ${st.openai === undefined ? '<span class="muted">появится после перезапуска офиса</span>' : st.openai ? '<span style="color:var(--ok)">ключ введён</span> <button class="btn ghost" onclick="oaKey(\'\')">убрать ключ</button>' : `<input type="password" id="oaKey" placeholder="ключ API с platform.openai.com → API keys (sk-…)" style="width:320px" autocomplete="off"> <button class="btn" onclick="oaKey($('#oaKey').value)">Сохранить</button>`}</div>
       </div>
       <div class="muted" style="margin-top:8px;font-size:13px">После ввода ключа нажми «🎙 Озвучить всеми голосами» ниже — новые голоса появятся в списке, послушай и назначь персонажам.</div></div>
@@ -1453,6 +1454,7 @@ async function viewVoices(id){
         <button class="btn ghost" onclick="const n=prompt('Кому назначить этот голос? (имя персонажа)');if(n)voiceSet('${id}',n,'${v.id}')">→ другому…</button></div>`).join('')}</div></div>`;
   if (st.busy) { clearInterval(timer); timer = setInterval(() => { if (location.hash === '#ws/' + id + '/voices') viewVoices(id); }, 4000); }
 }
+async function gmKey(k){ const r = await post('/api/ws/gemini_tts_key', { key: k }); toast(r.msg); const m = location.hash.match(/^#ws\/([^/]+)\/voices/); if (m) viewVoices(m[1]); }
 async function oaKey(k){ const r = await post('/api/ws/openai_tts_key', { key: k }); toast(r.msg); const m = location.hash.match(/^#ws\/([^/]+)\/voices/); if (m) viewVoices(m[1]); }
 async function elKey(k){ const r = await post('/api/ws/eleven_key', { key: k }); toast(r.msg); const m = location.hash.match(/^#ws\/([^/]+)\/voices/); if (m) viewVoices(m[1]); }
 async function voiceTest(id){ const r = await post('/api/ws/voice_test', { ws: id, text: $('#vtText').value }); toast(r.msg); setTimeout(() => viewVoices(id), 1500); }
@@ -1866,6 +1868,7 @@ function toolCats(){ const b = $('#toolC'); if (!b || !SH) return; const n = {};
 const keyBox = (id, ph, go, link, txt, x) => `<div class="kbox"><div class="row" style="flex-wrap:nowrap"><input type="password" id="${id}" autocomplete="off" placeholder="${x.ok ? 'Новый ключ, если нужно сменить' : ph}" onkeydown="if(event.key==='Enter')${go}"><button class="btn ${x.ok ? '' : 'go'}" onclick="${go}">Сохранить</button></div><div class="muted">${txt} <a href="${link}" target="_blank" rel="noopener">Где взять ключ</a></div></div>`;
 const KEYS = { stock: x => keyBox('pixKey', 'Ключ Pixabay', "keySave('pixabay_key','pixKey')", 'https://pixabay.com/api/docs/', 'Бесплатно: зарегистрируйся, и ключ появится в тексте страницы.', x),
   eleven: x => keyBox('elKeyT', 'Ключ ElevenLabs (sk_…)', "keySave('eleven_key','elKeyT')", 'https://elevenlabs.io/app/settings/api-keys', 'Есть бесплатный лимит.', x),
+  gemini_tts: x => keyBox('gmKeyT', 'Ключ Gemini', "keySave('gemini_tts_key','gmKeyT')", 'https://aistudio.google.com/apikey', 'Есть бесплатный лимит в день.', x),
   openai_tts: x => keyBox('oaKeyT', 'Ключ OpenAI (sk-…)', "keySave('openai_tts_key','oaKeyT')", 'https://platform.openai.com/api-keys', 'Оплата по расходу.', x) };
 async function keySave(path, id){ const r = await post('/api/ws/' + path, { key: $('#' + id).value.trim() }); toast(r.msg); document.activeElement.blur(); await load(); renderToolGrid(true); }
 function toolBtns(x){

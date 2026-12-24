@@ -3003,6 +3003,14 @@ def eleven_env():
         os.environ["OPENAI_TTS_KEY"] = ko
     else:
         os.environ.pop("OPENAI_TTS_KEY", None)
+    try:                                     # ключ Gemini: голоса, которые играют реплику по указанию
+        kg = secure.dec(read_settings(SETTINGS).get("GEMINI_TTS_KEY", ""))
+    except Exception:
+        kg = ""
+    if kg:
+        os.environ["GEMINI_TTS_KEY"] = kg
+    else:
+        os.environ.pop("GEMINI_TTS_KEY", None)
     return bool(k)
 
 
@@ -9331,6 +9339,13 @@ def ws_post(path: str, b: dict) -> dict:
             settings_set_office("OPENAI_TTS_KEY", k)
             eleven_env()
             return {"msg": "Ключ OpenAI сохранён — голоса OpenAI появятся в подборе" if k else "Ключ OpenAI удалён"}
+        if path == "gemini_tts_key":    # ключ Gemini для озвучки; храним зашифрованным, назад не показываем
+            k = re.sub(r"\s", "", str(b.get("key") or ""))
+            if k and not re.fullmatch(r"[A-Za-z0-9_\-.]{30,160}", k):
+                return {"msg": "Это не похоже на ключ Gemini"}
+            settings_set_office("GEMINI_TTS_KEY", k)
+            eleven_env()
+            return {"msg": "Ключ Gemini сохранён — голоса Gemini появятся в подборе" if k else "Ключ Gemini удалён"}
         if path == "voice_state":
             return W.voice_test_state(b.get("ws", ""))
         if path == "cover_upload":      # своя обложка ролика

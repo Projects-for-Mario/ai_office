@@ -405,6 +405,13 @@ def _facts(t: dict):
                            env=dict(os.environ, PYTHONIOENCODING="utf-8"))
             s = W.rj(d / "speech.json", {}) or {}
             t["text"] = " ".join(str(x.get("text") or "") for x in s.get("segments") or [])[:1800]
+            if not t["text"].strip():                # распознавание не установлено или видеокарта подвела — слушаем своим «слухом» на процессоре
+                r = subprocess.run([str(W.studio_py()), str(W.TOOLS / "ear.py"), str(d / "ref.mp4"), "--out", str(d / "speech.json")], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900, creationflags=W.NOWIN,
+                                   env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+                s = W.rj(d / "speech.json", {}) or {}
+                t["text"] = " ".join(str(x.get("text") or "") for x in s.get("segments") or [])[:1800]
+                if r.returncode:
+                    W.log("обучение: речь не разобрана — " + ((r.stderr or r.stdout or "").strip().splitlines() or ["нет ответа"])[-1][:160])
         except Exception as e:
             W.log(f"обучение: речь не разобрана — {str(e)[:100]}")
     t["step"] = "study"

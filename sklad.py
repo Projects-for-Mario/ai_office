@@ -353,6 +353,27 @@ def in_voice(j):
         f = OWN / "voices.tar.bz2"; j.get(ST_URL, f, "студийные голоса", 50_000_000); j.say("распаковываю голоса…"); unzip_top(f, ST_DIR)
 
 
+EAR_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-transducer-giga-am-v3-russian-2025-12-16.tar.bz2"
+
+
+def in_ear(j):
+    """Слух и ударения: ими озвучка проверяет себя"""
+    W.copy_engines(); need_ffmpeg(j); j.pip("sherpa-onnx", "numpy"); d = TOOLS / "voices" / "ear"
+    if not (d / "encoder.int8.onnx").exists():
+        f = OWN / "ear.tar.bz2"; j.get(EAR_URL, f, "модель слуха", 100_000_000); j.say("распаковываю…"); unzip_top(f, d)
+    j.say("качаю словарь ударений…"); j.sh([W.studio_py(), TOOLS / "stress.py", "get"], ok=True)
+
+
+def ck_ear():
+    d = t_dir(); f = d / "ear.mp3"; f.unlink(missing_ok=True); t = "На двери висит замок"; env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    if not (TOOLS / "voices" / "supertonic3" / "voice.bin").exists():
+        must(py("import sherpa_onnx, sys; sys.path.insert(0, r'%s'); import ear; ear.engine()" % TOOLS), "слух не запускается"); return "модель на месте"
+    must(subprocess.run([str(W.studio_py()), str(TOOLS / "tts.py"), "--text", t, "--voice", "st_6", "--out", str(f)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240, creationflags=W.NOWIN, env=env), "фраза не озвучилась")
+    r = subprocess.run([str(W.studio_py()), str(TOOLS / "ear.py"), "check", str(f), "--text", t], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240, creationflags=W.NOWIN, env=env)
+    must(r, "слух не разобрал фразу")
+    return "фразу услышал верно"
+
+
 def ck_voice():
     f = t_dir() / "voice.mp3"; f.unlink(missing_ok=True)
     r = must(subprocess.run([str(W.studio_py()), str(TOOLS / "tts.py"), "--text", "Привет! Это проверка голоса.", "--voice", "st_6", "--out", str(f)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240, creationflags=NOWIN), "голос молчит")
@@ -668,12 +689,12 @@ def ck_content():
 # id: (установка, проверка, сколько места/времени)
 RECIPES = {
     "ffmpeg": (in_ffmpeg, ck_ffmpeg, "~100 МБ"), "python_media": (in_python, ck_python, "~300 МБ"), "toon": (in_toon, ck_toon, "~20 МБ"), "real3d": (in_blender, ck_blender, "~400 МБ"),
-    "voice": (in_voice, ck_voice, "~150 МБ"), "sound": (in_sound, ck_sound, "~35 МБ"), "voice_clone": (in_clone, ck_clone, "~6 ГБ, видеокарта NVIDIA"), "subs": (in_subs, ck_subs, "~500 МБ"),
+    "voice": (in_voice, ck_voice, "~150 МБ"), "ear": (in_ear, ck_ear, "~210 МБ"), "sound": (in_sound, ck_sound, "~35 МБ"), "voice_clone": (in_clone, ck_clone, "~6 ГБ, видеокарта NVIDIA"), "subs": (in_subs, ck_subs, "~500 МБ"),
     "remotion": (in_remotion, ck_remotion, "~400 МБ"), "sculta": (in_sculta, ck_sculta, "~60 МБ"), "stock": (None, ck_stock, "нужен бесплатный ключ"), "download": (in_download, ck_download, "~5 МБ"), "stream": (in_stream, ck_stream, "~5 МБ"),
     "p5brush": (in_p5, ck_p5, "~50 МБ"), "hyperframes": (in_hyper, ck_skill("hyperframes"), "~100 МБ"), "remotion_skills": (in_rskills, ck_skill("remotion"), "~5 МБ"), "video_effects": (in_effects, ck_effects, "~700 МБ"),
     "ffmpeg_skill": (in_ffskill, ck_ffskill, "~5 МБ"), "skills": (in_find, ck_skill("find-skills"), "мгновенно"), "contentskills": (in_content, ck_content, "~1.5 ГБ, 10–30 минут"), "blender": (in_blender, ck_blender, "~400 МБ"),
 }
-BASIC = ("ffmpeg", "python_media", "toon", "voice", "sound", "download", "stream", "skills")          # без них цеха не работают — офис ставит сам
+BASIC = ("ffmpeg", "python_media", "toon", "voice", "ear", "sound", "download", "stream", "skills")          # без них цеха не работают — офис ставит сам
 GOOD = (*BASIC, "subs", "sculta", "remotion", "remotion_skills", "p5brush", "ffmpeg_skill", "blender")      # кнопка «Установить всё нужное»
 
 

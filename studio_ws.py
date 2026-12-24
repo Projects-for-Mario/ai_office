@@ -554,9 +554,12 @@ def builtin_tools() -> list[dict]:
          "how": f'"{sp}" "{TOOLS / "film3d.py"}" docs — инструкция; check | chars | sheet | render (в фоне) | wait movie.json --out final.mp4'},
         {"id": "voice", "emoji": "🎙", "name": "Озвучка (живые голоса)", "ok": sp.exists() and (TOOLS / "voices" / "supertonic3" / "voice.bin").exists(),
          "what": "10 студийных голосов без интернета (st_0…st_9) с эмоциями, голоса Microsoft (ru-RU-DmitryNeural, ru-RU-SvetlanaNeural, украинские uk-UA-OstapNeural, uk-UA-PolinaNeural, en-US-AndrewMultilingualNeural…), "
-                 "ElevenLabs и OpenAI по ключу владельца. Целый мультик озвучивается одной командой, мультяшный тембр — --tone",
+                 "ElevenLabs, Gemini и OpenAI по ключу владельца. Ударения и ё ставятся сами по смыслу, главное слово — в *звёздочках*. Целый мультик озвучивается одной командой, мультяшный тембр — --tone",
          "how": f'весь мультик: "{sp}" "{TOOLS / "tts.py"}" movie movie.json; одна фраза: "{sp}" "{TOOLS / "tts.py"}" --text-file реплика.txt --voice st_6 --emotion happy --out реплика.mp3; '
                 f'список голосов и эмоций: "{sp}" "{TOOLS / "tts.py"}" list'},
+        {"id": "ear", "emoji": "👂", "name": "Слух: проверка озвучки", "ok": sp.exists() and (TOOLS / "voices" / "ear" / "encoder.int8.onnx").exists(),
+         "what": "слышит русскую речь и точное время каждого слова на процессоре, без интернета: проверяет озвучку, расшифровывает видео",
+         "how": f'проверить озвучку: "{sp}" "{TOOLS / "ear.py"}" check реплика.mp3 --text "что должно звучать"; расшифровать запись по словам: "{sp}" "{TOOLS / "ear.py"}" видео.mp4 --out words.json --srt subs.srt (без знаков препинания)'},
         {"id": "sound", "emoji": "🎼", "name": "Музыка и звуки (живые инструменты)", "ok": sp.exists() and (TOOLS / "sounds" / "GeneralUser-GS.sf2").exists(),
          "what": "своя музыка любой длины без авторских прав (весёлая, спокойная, грустная, тревожная, эпичная, хитрая, фанк, сказочная, погоня), 40 звуков действий "
                  "(дверь, шаги, фанфары, смех, взрыв…) и атмосфера места (улица, парк, море)",
@@ -664,6 +667,8 @@ def builtin_tools() -> list[dict]:
          "source": "https://www.blender.org"},
         {"id": "eleven", "emoji": "⭐", "name": "ElevenLabs — самые естественные голоса", "ok": bool(os.environ.get("ELEVENLABS_API_KEY")),
          "what": "озвучка голосами ElevenLabs владельца по его ключу", "how": f'"{sp}" "{TOOLS / "tts.py"}" --text-file реплика.txt --voice el_… --out реплика.mp3 (голоса: list); расходует платный лимит владельца, поэтому только готовый текст'},
+        {"id": "gemini_tts", "emoji": "✨", "name": "Голоса Gemini", "ok": bool(os.environ.get("GEMINI_TTS_KEY")),
+         "what": "озвучка голосами Google Gemini по ключу владельца: голос играет реплику как актёр", "how": f'"{sp}" "{TOOLS / "tts.py"}" --text-file реплика.txt --voice gm_Puck --emotion angry --out реплика.mp3; лимит небольшой, поэтому только готовый текст'},
         {"id": "openai_tts", "emoji": "🤖", "name": "Голоса OpenAI", "ok": bool(os.environ.get("OPENAI_TTS_KEY")),
          "what": "озвучка голосами OpenAI по ключу владельца, хорошо говорят по-русски", "how": f'"{sp}" "{TOOLS / "tts.py"}" --text-file реплика.txt --voice oa_… --out реплика.mp3 (голоса: list); расходует платный лимит владельца, поэтому только готовый текст'},
         {"id": "gpu", "emoji": "🎮", "name": "Видеокарта", "ok": True,
@@ -742,6 +747,7 @@ ROUTE = {
     "skills": ("idea script art voice anim cut pick", "нужна готовая методика"), "agency": ("idea script", "этап работает в роли специалиста"), "contentskills": ("anim cut", "шортс «говорящая голова» или нарезка с темой, эффектами и субтитрами"),
     "p5brush": ("art anim", "акварель, карандаш, «рисуется на глазах», живые фоны"), "hyperframes": ("anim cut", "ролик из текста: титры, инфографика, моушн-дизайн на HTML"), "remotion_skills": ("anim cut", "перед любой работой в Remotion — прочитай правила"),
     "video_effects": ("anim cut", "человек говорит в камеру: графика за спиной, виджеты вокруг головы"), "ffmpeg_skill": ("cut anim", "нарезка, кадрирование 9:16, громкость, экспорт под площадки"), "blender": ("art anim", "своя 3D-сцена, которой нет в film3d.py"),
+    "ear": ("voice", "готовая озвучка — сверить, что все слова прозвучали; русская запись — узнать, что и когда сказано"), "gemini_tts": ("voice", "персонажу или диктору выбран голос gm_…"),
     "eleven": ("voice", "персонажу или диктору выбран голос el_…, или владелец просит самое естественное звучание"), "openai_tts": ("voice", "выбран голос oa_…"),
     "gpu": ("anim cut", ""), "publish": ("anim cut", ""),
 }
@@ -1864,6 +1870,15 @@ def openai_voices() -> list[tuple[str, str]]:
     return [(f"oa_{v}", f"{n} (OpenAI)") for v, n in OPENAI_VOICES]
 
 
+GEMINI_VOICES = [("Puck", "Puck — мужской, задорный"), ("Charon", "Charon — мужской, рассказчик"), ("Fenrir", "Fenrir — мужской, напористый"), ("Algieba", "Algieba — мужской, мягкий"),
+                 ("Kore", "Kore — женский, уверенный"), ("Leda", "Leda — женский, юный"), ("Aoede", "Aoede — женский, лёгкий"), ("Sulafat", "Sulafat — женский, тёплый")]
+
+
+def gemini_voices() -> list[tuple[str, str]]:
+    """Голоса Gemini: играют реплику по словесному указанию. Нужен ключ владельца (есть бесплатный лимит)."""
+    return [(f"gm_{v}", f"{n} (Gemini)") for v, n in GEMINI_VOICES] if os.environ.get("GEMINI_TTS_KEY") else []
+
+
 def voice_candidates() -> list[tuple[str, str]]:
     st = [(f"st_{i}", f"{n} — {k}, {d} (студийный)") for i, (n, k, d) in enumerate((
         ("Алиса", "женский", "звонкая, бойкая"), ("Вика", "женский", "высокая, юная"), ("Соня", "женский", "мягкая, тёплая"), ("Лара", "женский", "яркая, уверенная"),
@@ -1875,7 +1890,7 @@ def voice_candidates() -> list[tuple[str, str]]:
                 ("cb_en-US-BrianMultilingualNeural", "Брайан — живой, с эмоциями (Chatterbox, видеокарта)"),
                 ("cb_ru-RU-SvetlanaNeural", "Светлана — живая, с эмоциями (Chatterbox, видеокарта)"),
                 ("cb_en-US-AvaMultilingualNeural", "Ава — живая, с эмоциями (Chatterbox, видеокарта)")]
-    return out + eleven_voices() + openai_voices()
+    return out + eleven_voices() + gemini_voices() + openai_voices()
 
 
 def vt_dir(wid: str) -> Path:
@@ -1911,7 +1926,7 @@ def voice_test(wid: str, text: str):
 
 
 def voice_cmd(v: str, text_file: Path, out: Path, ref_dir: Path, rate: str = "+0%", lang: str = "") -> list[str]:
-    """Команда озвучки для голоса v: st_N — студийные без интернета, edge (ru-RU-…Neural), cb_<edge> — Chatterbox с тембром этого голоса, el_<id> — ElevenLabs, oa_<voice> — OpenAI."""
+    """Команда озвучки для голоса v: st_N — студийные без интернета, edge (ru-RU-…Neural), cb_<edge> — Chatterbox с тембром этого голоса, el_<id> — ElevenLabs, gm_<имя> — Gemini, oa_<voice> — OpenAI."""
     tts = str(TOOLS / "tts.py")
     more = ["--lang", lang] if lang else []
     if v.startswith("cb_"):
@@ -1920,6 +1935,8 @@ def voice_cmd(v: str, text_file: Path, out: Path, ref_dir: Path, rate: str = "+0
                 "--text-file", str(text_file), "--out", str(out)]
     if v.startswith("el_"):
         return [str(studio_py()), tts, "--engine", "eleven", "--voice", v[3:], "--text-file", str(text_file), "--out", str(out), *more]
+    if v.startswith("gm_"):
+        return [str(studio_py()), tts, "--engine", "gemini", "--voice", v[3:], "--text-file", str(text_file), "--out", str(out), *more]
     if v.startswith("oa_"):
         return [str(studio_py()), tts, "--engine", "openai", "--voice", v[3:], "--text-file", str(text_file), "--out", str(out)]
     return [str(studio_py()), tts, "--text-file", str(text_file), "--voice", v, "--rate", rate, "--out", str(out), *more]
@@ -1932,10 +1949,19 @@ def voice_test_state(wid: str) -> dict:
     st["voices"] = [{"id": v, "name": n, "ok": v in have} for v, n in voice_candidates()]
     st["eleven"] = bool(os.environ.get("ELEVENLABS_API_KEY"))
     st["openai"] = bool(os.environ.get("OPENAI_TTS_KEY"))
+    st["gemini"] = bool(os.environ.get("GEMINI_TTS_KEY"))
     st["chatterbox"] = tts_py().exists()
     st["gpu"] = gpu_info().get("name", "")
     st["text"] = (d / "text.txt").read_text(encoding="utf-8") if (d / "text.txt").exists() else ""
     return st
+
+
+VOICE_ACT = """Как получить живую речь:
+- Главное слово фразы возьми в *звёздочки* в поле "say": «Ты опять съел *весь* сыр?». Одно слово на фразу; без звёздочек голос выберет его сам.
+- Ударения и «ё» ставятся сами по смыслу. Редкое имя, фамилия или шуточное слово — поставь ударение плюсом перед гласной: «Кузьм+ич». Проверить: tts.py stress --text "…".
+- Пиши, как говорят: фраза до 12 слов, одна мысль. Вопрос — с «?», нажим — «!», оборванная мысль — «…», перечисление — запятые: по знакам голос строит рисунок.
+- Субтитры берут "text", голос — "say": в "text" звёздочек, плюсов и слов «как звучит» быть не должно.
+- Озвученный дубль офис слушает сам и переговаривает, если слово пропало. Сверить вручную: ear.py check реплика.mp3 --text "…"."""
 
 
 def voices_prompt(w: dict) -> str:
@@ -1954,10 +1980,11 @@ def voices_prompt(w: dict) -> str:
 Отдельные реплики — готовые команды, меняй только файлы и --emotion:
 {lines}
 Студийные (st_) и мультики понимают --emotion именем: angry, happy, scared, sad, laugh, surprised, love, shy… Chatterbox (--engine chatterbox) — играет эмоции, --emotion 0.4 спокойно …
-0.9 крик/истерика: подбирай под эмоцию реплики. ElevenLabs (--engine eleven) — самый живой; --stability 0.25 для сильных эмоций. OpenAI (--engine openai) — живой, ровный.
+0.9 крик/истерика: подбирай под эмоцию реплики. ElevenLabs, Gemini и OpenAI играют эмоцию сами — передавай её тем же --emotion.
 Если команда голоса упала (нет ключа, лимит, нет видеокарты) — озвучь эту реплику голосом st_6/st_1 или {'uk-UA-OstapNeural/PolinaNeural' if lang_code(w) == 'uk' else 'ru-RU-DmitryNeural/SvetlanaNeural'}
 и напиши в отчёте, что случилось. Все команды сами чистят звук и выравнивают громкость. Мультяшный тембр — только --tone −4…+4 (или chars.<имя>.tone);
 эхо и свои фильтры не добавляй — от этого голос звучит роботом. Эмоцию передавай текстом: восклицания, многоточия, короткие фразы.
+{VOICE_ACT}
 """
 
 
@@ -2293,7 +2320,8 @@ think love tired disgust shy dead — у соседних реплик одно�
 мультяшный тембр — "tone": от −4 (великан) до +4 (малыш). Голоса и эмоции: "{sp}" "{TOOLS / 'tts.py'}" list. Голоса владельца, если выбраны, обязательны.
 2) Перечитай реплики как актёр: у каждой своя эмоция, знаки «?!», «…» расставлены по игре, {'буква ё везде, ' if lang_code(w) == 'ru' else ''}аббревиатуры и иностранные слова записаны {'русскими' if lang_code(w) == 'ru' else 'украинскими' if lang_code(w) == 'uk' else 'обычными'} буквами так, как звучат.
 3) Озвучь, проверь ffprobe: пустых и длиннее 6 секунд быть не должно (длинную реплику раздели на две). Не понравилась одна — поправь текст/эмоцию, удали её mp3 и запусти команду снова.
-4) timeline.json и сведение с музыкой не нужны: паузы, музыку, шаги, звуки и атмосферу места движок сводит сам."""
+4) timeline.json и сведение с музыкой не нужны: паузы, музыку, шаги, звуки и атмосферу места движок сводит сам.
+{VOICE_ACT}"""
     elif kind == "voice":
         t = """
 - Каждому герою — свой голос, заметно отличающийся (мужской/женский, темп). Один и тот же голос во всём ролике — брак.

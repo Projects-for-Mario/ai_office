@@ -35,6 +35,9 @@ def engine():
 
 def _one(x, sr, at=0.0):
     """[(слово, начало, конец, время каждой буквы)] для куска до 25 секунд"""
+    if sr != 16000:                                          # сами приводим к 16 кГц: библиотека при этом сыплет служебными строками
+        import numpy as np
+        n = int(len(x) * 16000 / sr); q = np.fft.rfft(x); x = (np.fft.irfft(q[:n // 2 + 1] if n < len(x) else np.pad(q, (0, n // 2 + 1 - len(q))), n) * n / len(x)).astype(np.float32); sr = 16000
     e = engine(); s = e.create_stream(); s.accept_waveform(sr, x); e.decode_stream(s); r = s.result; out, w, a, b, q = [], "", 0, 0, []
     for c, t in [*zip(r.tokens, r.timestamps), (" ", len(x) / sr)]:
         c = c.replace("▁", " ")

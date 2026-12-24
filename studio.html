@@ -177,6 +177,7 @@ async function load(){ S = await api('/api/ws'); $('#setupMsg').textContent = S.
 
 async function route(){
   if (WSDIRTY && !location.hash.startsWith('#ws/' + WSDIRTY + '/settings')) { const id = WSDIRTY; WSDIRTY = ''; if (confirm('Сохранить изменения в настройках цеха?')) await saveWs(id, true); }
+  else if (WSDIRTY && $('#wsBar')) return wsTab(WSDIRTY, location.hash.split('/')[3] || 'main');      // соседняя вкладка тех же настроек — форму не перерисовываем, правки на месте
   clearInterval(timer); $('#view').dataset.v = '';
   { const h = location.hash.slice(1).split('/'), t = h[0] === 'tools' ? 'tools' : h[0] === 'office' ? (h[1] === 'keys' ? 'keys' : 'updates') : '';   // полоса вкладок — сразу, не ждём ответа офиса
     if (t && !$('.stabs')) { $('#view').innerHTML = UI.tabs(t) + '<div class="muted">Загружаю…</div>'; UI.nav('settings'); } }

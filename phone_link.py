@@ -303,8 +303,10 @@ def _items(w: dict, limit: int = 60) -> list[dict]:
     W = O["studio_ws"]
     out = []
     for x in W.ws_items_view(w["id"], limit):
-        cov = W.item_dir(w["id"], x["id"]) / "cover.jpg"
-        x["cv"] = int(cov.stat().st_mtime) if x.get("cover") and cov.exists() else 0
+        try:
+            x["cv"] = int((W.item_dir(w["id"], x["id"]) / "cover.jpg").stat().st_mtime) if x.get("cover") else 0
+        except OSError:
+            x["cv"] = 0
         x["ws"], x["brief"], x["last"] = w["id"], (x.get("brief") or "")[:300], (x.get("last") or "")[:200]
         x["error"] = (x.get("error") or "")[:300]
         out.append(x)
@@ -689,7 +691,7 @@ class H(BaseHTTPRequestHandler):
             r = call(op, b)
         except Exception as e:
             log(f"ошибка запроса {op}: {type(e).__name__}: {str(e)[:150]}")
-            r = {"msg": "Не получилось — попробуй ещё раз"}
+            r = {"msg": "Не получилось — попробуй ещё раз", "again": True}      # страница телефона повторит сама
         if op in ("home", "shop", "item", "channel", "learn", "learn1"):
             r["t"] = media_token(d["id"])
         self._json(r)
@@ -1107,7 +1109,7 @@ def _loop():
 def start(ns: dict):
     O.update({k: ns[k] for k in ("log", "studio_ws", "ws_post", "AI", "office_dist", "office_license", "license_ok", "notify_call", "net_online", "NET", "load_agents", "agent_pids",
                                  "videos_all", "clipq", "prepared_file", "video_thumb", "start_agent", "stop_agent", "caption_save", "publish_now", "chan_of",
-                                 "respawn", "bg", "RELOAD", "TT_LOCK", "changelog")})
+                                 "respawn", "bg", "RELOAD", "TT_LOCK", "changelog", "chan_stats")})
     if ST["started"]:
         return
     ST.update(started=True, ses=secrets.token_hex(16))

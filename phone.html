@@ -202,7 +202,7 @@ document.querySelectorAll("#nav button").forEach(b => b.onclick = () => go(b.dat
 function stopMedia() { document.querySelectorAll("video,audio").forEach(v => { v.pause(); v.removeAttribute("src"); v.load(); }); }
 const TITLES = { home: "ИИ-офис", shops: "Цеха", new: "Новый ролик", ready: "Готовые ролики", more: "Ещё", make: "Новый цех", repost: "Допубликация", learn: "Обучение ИИ" };
 const ROOT = ["home", "shops", "new", "ready", "more"];
-let LAST = "";
+let LAST = "", AGAIN = "", BADP = false;
 function put(html, first) { if (!first && html === LAST) return; LAST = html; $("#vv").innerHTML = html; if (first) $("#v").scrollTop = 0; }
 function busy() { const a = document.activeElement; return a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) || [...document.querySelectorAll("#vv textarea,#vv input[type=text]")].some(x => x.value !== x.defaultValue) || [...document.querySelectorAll("video,audio")].some(v => !v.paused || v.currentTime > 0); }
 async function draw(first) {
@@ -216,7 +216,14 @@ async function draw(first) {
   } else {
     if (!first && busy()) return;
     const d = await api(p, { ws: CUR.ws, id: CUR.id, a: CUR.a }, !first); if (!d || key !== JSON.stringify(CUR)) return;
-    if (!d.shop) return put(`<div class="empty">${esc(d.msg || "Не найдено")}</div>`, true);
+    if (!d.shop) {
+      if (d.again && !first && !BADP) return;                 // страница уже открыта — разовый сбой её не стирает
+      if (d.again && first && (AGAIN = AGAIN === key ? "" : key)) return setTimeout(() => { if (key === JSON.stringify(CUR)) draw(true); }, 1200);
+      BADP = true; AGAIN = "";
+      return put(`<div class="empty">${esc(d.msg || "Не найдено")}${d.again ? '<button class="btn w" style="margin-top:14px" onclick="draw(true)">🔄 Повторить</button>' : ""}</div>`, true);
+    }
+    if (BADP) first = true;
+    BADP = false; AGAIN = "";
     if (!first && busy()) return;
     PAGE[p](first, d);
   }

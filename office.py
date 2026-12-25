@@ -8968,8 +8968,8 @@ def _review_video(w: dict, it: dict) -> Path | None:
         d = studio_ws.item_dir(w["id"], it["id"])
         h = (it.get("history") or [{}])[-1]
         since = time.time() - int(h.get("sec") or 0) - 900
-        vids = [p for p in d.rglob("*.mp4") if ".job" not in p.parts and p.stat().st_mtime >= since and p.stat().st_size > 50_000]
-        return max(vids, key=lambda p: p.stat().st_mtime) if vids else None
+        vids = [x for x in studio_ws.files_in(d) if x["f"].lower().endswith(".mp4") and x["t"] >= since and x["size"] > 50_000]
+        return d / max(vids, key=lambda x: x["t"])["f"] if vids else None
     except Exception:
         return None
 

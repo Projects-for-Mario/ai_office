@@ -57,10 +57,14 @@ def cfg() -> dict:
 
 
 def rj(p: Path, default=None):
-    try:
-        return json.loads(p.read_text(encoding="utf-8"))
-    except Exception:
-        return default
+    for i in range(4):
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except PermissionError:                  # Windows: файл как раз заменяют новым — это не «файла нет»
+            time.sleep(0.03 * (i + 1))
+        except Exception:
+            return default
+    return default
 
 
 def wj(p: Path, data):
@@ -1423,17 +1427,25 @@ def item_new(wid: str, brief: str = "", source: str = "owner", title: str = "", 
     return it
 
 
+def files_in(d: Path) -> list[dict]:
+    """Файлы ролика. Рендер в это время пишет, переименовывает и удаляет кадры: файл пропал между «вижу» и «сколько весит» —
+    просто пропускаем его. Path.rglob на таком месте роняет весь список."""
+    out, top = [], str(d)
+    for root, dirs, fs in os.walk(top):
+        rel = os.path.relpath(root, top).replace("\\", "/")
+        rel = "" if rel == "." else rel + "/"
+        dirs[:] = [x for x in dirs if x not in (".job", "node_modules")] if rel.count("/") < 3 else []
+        for n in fs:
+            try:
+                st = os.stat(os.path.join(root, n))
+            except OSError:
+                continue
+            out.append({"f": rel + n, "size": st.st_size, "t": st.st_mtime})
+    return sorted(out, key=lambda x: x["f"].split("/"))
+
+
 def files_of(wid: str, iid: str) -> list[dict]:
-    d = item_dir(wid, iid)
-    out = []
-    if d.exists():
-        for f in sorted(d.rglob("*")):
-            if f.is_file() and ".job" not in f.parts and f.name != "item.json" and "node_modules" not in f.parts:
-                rel = f.relative_to(d).as_posix()
-                if rel.count("/") > 3:
-                    continue
-                out.append({"f": rel, "size": f.stat().st_size, "t": f.stat().st_mtime})
-    return files_cut(out, 3000)
+    return files_cut([x for x in files_in(item_dir(wid, iid)) if x["f"].rsplit("/", 1)[-1] != "item.json"], 3000)
 
 
 def files_cut(fl: list[dict], n: int) -> list[dict]:

@@ -123,9 +123,9 @@ def main():
             time.sleep(4)
         after = probe()
         diff = differ(before, after)
-        code, text = ask("/api/learn/list", FAKE)
+        code, text = max(ask("/api/learn/list", FAKE), ask("/api/admin/state", FAKE), key=lambda r: r[0] != 403)      # обе закрыты для чужого ключа
         bad = "новая версия не отвечает" if seen < 3 else "изменились ответы: " + ", ".join(diff) if diff else \
-            f"общая база отвечает {code}: {text[:80]}" if code != 403 else "пропали секреты" if set(sec) - set(names()) else ""
+            f"общая база или админ-панель отвечает {code}: {text[:80]}" if code != 403 else "пропали секреты" if set(sec) - set(names()) else ""
     if not bad:
         say(f"сервер обновлён: srv {SRV}, прежние ответы совпали, общая база включена")
         return

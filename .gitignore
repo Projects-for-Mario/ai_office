@@ -51,3 +51,4 @@ tools/uv/
 dist_notes.txt
 /AI-Office.exe
 pcload.json
+license_server/.dev.vars

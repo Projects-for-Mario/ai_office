@@ -1,6 +1,9 @@
 # Сборка и выпуск ИИ-офиса без ПК владельца.
 #  • Проверочная сборка (защищённая поставка + установщик, результат в «Artifacts») — коммит со словом [build].
-#  • Выпуск всем пользователям — коммит, сообщение которого НАЧИНАЕТСЯ с [publish], или вручную:
+#  • Сборка только владельцу — коммит в main, сообщение которого НАЧИНАЕТСЯ с [owner], или вручную: owner = true.
+#    Ставится в офис владельца и тем, кого он отметил «Обновлять первым». Всем остальным её отдаёт кнопка «Выпустить обновление» в админ-панели:
+#    уходит тот же самый файл, новой сборки не нужно. Это обычный путь.
+#  • Выпуск всем сразу, мимо кнопки (запасной путь) — коммит, сообщение которого НАЧИНАЕТСЯ с [publish], или вручную:
 #    Actions → «Сборка и выпуск» → Run workflow → publish = true.
 #    Выпуск = обновление на сервере лицензий (приходит в офисы с действующим ключом) + релиз с установщиком.
 name: Сборка и выпуск
@@ -13,6 +16,10 @@ on:
     inputs:
       publish:
         description: "Выпустить всем (обновление + релиз с установщиком)"
+        type: boolean
+        default: false
+      owner:
+        description: "Собрать только для офиса владельца (всем — потом кнопкой в админ-панели)"
         type: boolean
         default: false
       server:
@@ -34,14 +41,21 @@ concurrency:
 jobs:
   build:
     # сборка на Windows-сервере тратит минуты GitHub вдвое — запускаем только по метке или вручную
-    if: (github.event_name == 'workflow_dispatch' && !inputs.server && !inputs.who) || contains(github.event.head_commit.message, '[build]') || startsWith(github.event.head_commit.message, '[publish]')
+    if: (github.event_name == 'workflow_dispatch' && !inputs.server && !inputs.who) || contains(github.event.head_commit.message, '[build]') || startsWith(github.event.head_commit.message, '[publish]') || startsWith(github.event.head_commit.message, '[owner]')
     runs-on: windows-latest
     timeout-minutes: 60
     env:
       PYTHONUTF8: "1"
       # выпуск — только явно: кнопкой (publish = true) или коммитом, сообщение которого начинается с [publish]
       PUBLISH: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish]')) }}
+      OWNER: ${{ (github.event_name == 'workflow_dispatch' && inputs.owner && !inputs.publish) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[owner]')) }}
     steps:
+      # номер версии после сборки уходит в main, поэтому и собирать для людей можно только из main
+      - name: Только из main
+        if: (env.OWNER == 'true' || env.PUBLISH == 'true') && github.ref != 'refs/heads/main'
+        shell: pwsh
+        run: throw "Сборка для офисов делается только из main"
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
@@ -105,7 +119,7 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install -q pillow
-          python -u .github/smoke_setup.py "${{ steps.res.outputs.installer }}" ${{ env.PUBLISH != 'true' && '--full' || '' }} 2>&1 | Tee-Object -FilePath dist/smoke.log
+          python -u .github/smoke_setup.py "${{ steps.res.outputs.installer }}" ${{ env.PUBLISH != 'true' && env.OWNER != 'true' && '--full' || '' }} 2>&1 | Tee-Object -FilePath dist/smoke.log
           exit $LASTEXITCODE
 
       - uses: actions/upload-artifact@v4
@@ -116,6 +130,27 @@ jobs:
             ${{ steps.res.outputs.installer }}
             ${{ steps.res.outputs.zip }}
           retention-days: 3
+
+      # ---------------- только владельцу: ждёт кнопки «Выпустить обновление» в админ-панели ----------------
+      - name: Сборка для владельца (Cloudflare KV)
+        if: env.OWNER == 'true'
+        shell: pwsh
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_NEW_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_NEW_ACCOUNT_ID }}
+        run: |
+          if (-not $env:CLOUDFLARE_API_TOKEN) { throw "Нет секрета CLOUDFLARE_NEW_API_TOKEN — добавь его в Settings → Secrets → Actions" }
+          $kv = (Select-String -Path license_server/wrangler.toml -Pattern '^id = "([0-9a-f]+)"').Matches[0].Groups[1].Value
+          $file = "beta-${{ steps.res.outputs.version }}.zip"
+          python -c "import json,os,sys; v=json.load(open('version.json',encoding='utf-8')); json.dump(dict({k:v.get(k) for k in ('version','date','notes')}, file=sys.argv[1], size=os.path.getsize(sys.argv[2])), open('dist/beta.json','w',encoding='utf-8'), ensure_ascii=False)" $file "${{ steps.res.outputs.zip }}"
+          if ($LASTEXITCODE) { throw "не записал beta.json" }
+          Push-Location license_server
+          # у каждой сборки своё имя: кнопка выпускает ровно тот файл, который владелец проверил. Через 90 дней старые исчезают сами
+          npx --yes wrangler@3 kv key put --namespace-id $kv $file --path "${{ steps.res.outputs.zip }}" --ttl 7776000
+          if ($LASTEXITCODE) { throw "не выложил $file" }
+          npx --yes wrangler@3 kv key put --namespace-id $kv beta.json --path ../dist/beta.json
+          if ($LASTEXITCODE) { throw "не выложил beta.json" }
+          Pop-Location
 
       # ---------------- выпуск всем ----------------
       - name: Обновление на сервер лицензий (Cloudflare KV)
@@ -136,13 +171,13 @@ jobs:
           Pop-Location
 
       - name: Номер версии — в репозиторий
-        if: env.PUBLISH == 'true'
+        if: env.PUBLISH == 'true' || env.OWNER == 'true'
         shell: pwsh
         run: |
           git config user.name "Projects-for-Mario"
           git config user.email "221316090+Projects-for-Mario@users.noreply.github.com"
           git add version.json
-          git commit -m "Версия ${{ steps.res.outputs.display }} выпущена [skip ci]"
+          git commit -m "Версия ${{ steps.res.outputs.display }} ${{ env.OWNER == 'true' && 'собрана для владельца' || 'выпущена' }} [skip ci]"
           # Надёжный пуш: подтягиваем свежий main и повторяем при гонке сборок.
           # Дистрибутив уже залит на сервер лицензий выше, так что даже если пуш не удастся —
           # обновление дойдёт до пользователей, а номер версии подтянется следующей сборкой.
@@ -158,12 +193,30 @@ jobs:
           if (-not $ok) { Write-Host "::warning::Номер версии не запушен (гонка), дистрибутив уже на сервере лицензий" }
 
       - name: Релиз с установщиком
-        if: env.PUBLISH == 'true'
+        if: env.PUBLISH == 'true' || env.OWNER == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v${{ steps.res.outputs.display }}" "${{ steps.res.outputs.installer }}" --title "ИИ-офис ${{ steps.res.outputs.display }}" --notes-file dist_notes.txt
+          # сборка владельца — черновой релиз (prerelease): пока не выпущена, новым людям её не предлагаем
+          $pre = if ($env:OWNER -eq 'true') { @('--prerelease') } else { @() }
+          gh release create "v${{ steps.res.outputs.display }}" "${{ steps.res.outputs.installer }}" --title "ИИ-офис ${{ steps.res.outputs.display }}" --notes-file dist_notes.txt @pre
+
+      # Прошлую сборку владелец мог уже выпустить кнопкой — тогда её релиз становится обычным
+      - name: Релиз выпущенной версии
+        if: env.OWNER == 'true'
+        continue-on-error: true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_NEW_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_NEW_ACCOUNT_ID }}
+        run: |
+          $kv = (Select-String -Path license_server/wrangler.toml -Pattern '^id = "([0-9a-f]+)"').Matches[0].Groups[1].Value
+          Push-Location license_server
+          $n = [int]((npx --yes wrangler@3 kv key get --namespace-id $kv latest.json | Out-String | ConvertFrom-Json).version)
+          Pop-Location
+          gh release edit "v1.$([math]::Floor($n / 100)).$($n % 100)" --prerelease=false --latest
 
       # Журнал и установщик — в служебную ветку ci-status: их можно забрать обычным git (без доступа к API)
       - name: Статус сборки → ветка ci-status
@@ -175,7 +228,7 @@ jobs:
           Get-ChildItem dist -Include "smoke*.log", "smoke*.png" -Recurse -Depth 1 -ErrorAction SilentlyContinue | Copy-Item -Destination ci/
           if (Test-Path dist/build_result.json) { Copy-Item dist/build_result.json ci/ }
           Get-ChildItem dist -Filter "AIOffice-Setup-*.exe" -ErrorAction SilentlyContinue | Copy-Item -Destination ci/
-          @{ status = "${{ job.status }}"; sha = "${{ github.sha }}"; run = "${{ github.run_number }}"; publish = "$env:PUBLISH" } | ConvertTo-Json | Out-File ci/status.json -Encoding utf8
+          @{ status = "${{ job.status }}"; sha = "${{ github.sha }}"; run = "${{ github.run_number }}"; publish = "$env:PUBLISH"; owner = "$env:OWNER" } | ConvertTo-Json | Out-File ci/status.json -Encoding utf8
           git config user.name "Projects-for-Mario"
           git config user.email "221316090+Projects-for-Mario@users.noreply.github.com"
           git checkout --orphan ci-status

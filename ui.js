@@ -15,6 +15,7 @@ window.UI = (() => {
     phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
     updates: '<path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20.5 3v4.5H16"/>',
     help: '<circle cx="12" cy="12" r="8.5"/><path d="M9.7 9.6a2.4 2.4 0 1 1 3.3 2.2c-.7.3-1 .8-1 1.6"/><path d="M12 16.6h.01"/>',
+    admin: '<path d="M12 3l7.5 3v5.5c0 4.4-3 7.9-7.5 9.5-4.5-1.6-7.5-5.1-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.2 10"/>',
     keys: '<circle cx="8" cy="15" r="4.2"/><path d="M11 12l8.5-8.5M16 7l3 3"/>'};
   const icon = k => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${P[k]}</svg>`;
   const ls = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) { return null; } };
@@ -27,6 +28,7 @@ window.UI = (() => {
   const TABS = [["general", "Общие", "/#settings"], ["ai", "Подключение ИИ", "/#settings/ai"], ["tools", "Склад", "/studio#tools"], ["phone", "Телефон и Telegram", "/#settings/phone"],
                 ["updates", "Обновления", "/studio#office"], ["help", "Помощь", "/#settings/help"], ["keys", "Ключи и раздача", "/studio#office/keys"]];
   const NAV = [["shops", "Цеха", "/"], ["learn", "Обучение ИИ", "/studio#learn"]], FOOT = [["settings", "Настройки", "/#settings"], ["load", "Нагрузка ПК", "/#load"]];
+  const ADM = ["admin", "Админ-панель", "/admin"];        // только у владельца офиса: так ответил сам офис, а права проверяет сервер
   let ST = {}; try { ST = JSON.parse(ls("aio_ui") || "{}"); } catch (e) {}
   function to(url){                              // на этой же странице — без перезагрузки
     const [p, h] = url.split("#"), here = location.pathname.replace(/^\/(home(\.html)?)?$/, "/").replace(/\.html$/, "");
@@ -34,14 +36,14 @@ window.UI = (() => {
     else location.href = url;
   }
   const badge = (k, n) => `<i class="nbadge" data-b="${k}" style="font-style:normal;${n ? "" : "display:none"}">${n || ""}</i>`;
-  const bv = k => k === "ai" ? (ST.ai === false ? "!" : 0) : k === "updates" ? ST.news || 0 : (ST.ai === false ? "!" : ST.news || 0);
-  const btn = ([k, n, u]) => `<button class="nv" data-nav="${k}" title="${n}" onclick="UI.to('${u}')">${icon(k)}<span class="t">${n}</span>${k === "settings" ? badge("settings", bv("settings")) : k === "load" ? "<em data-load></em>" : ""}</button>`;
+  const bv = k => k === "admin" ? ST.adm || 0 : k === "ai" ? (ST.ai === false ? "!" : 0) : k === "updates" ? ST.news || 0 : (ST.ai === false ? "!" : ST.news || 0);
+  const btn = ([k, n, u]) => `<button class="nv" data-nav="${k}" title="${n}" onclick="UI.to('${u}')">${icon(k)}<span class="t">${n}</span>${k === "admin" ? badge("admin", ST.adm) : k === "settings" ? badge("settings", bv("settings")) : k === "load" ? "<em data-load></em>" : ""}</button>`;
   function side(){
     const s = document.getElementById("side"); if (!s) return;
     s.className = "side";
     s.innerHTML = `<div class="brand"><img src="/logo.png?v=2" alt=""><span><b>ИИ-офис</b><small id="ver">${ST.ver || ""}</small></span><button class="wb" id="wbFull" title="Полный экран (F11)" onclick="UI.full()">${icon("full")}</button></div>
       <div class="fbar"><button class="wb" title="Свернуть окно" onclick="UI.win('min')">${icon("min")}</button><button class="wb" title="Закрыть окно. Офис продолжит работать" onclick="UI.win('close')">${icon("x")}</button></div>
-      ${NAV.map(btn).join("")}<div class="gap"></div>
+      ${NAV.map(btn).join("")}<span id="navAdm" style="display:contents">${ST.admin ? btn(ADM) : ""}</span><div class="gap"></div>
       <div class="usage"><h4>Сейчас в офисе</h4>${[["wait", "Ждут тебя", "--warn"], ["work", "В работе", "--accent2"], ["queue", "В очереди", "--muted"], ["done", "Готово", "--ok"], ["ch", "Каналов работает", "--accent"]].map(([k, n, c]) =>
         `<div class="urow" data-u="${k}"><span><span class="dot" style="background:var(${c})"></span>${n}</span><b>${(ST.n || {})[k] || 0}</b></div>`).join("")}</div>
       <span id="setupMsg"></span><hr>${FOOT.map(btn).join("")}<button class="nv" title="Выключить офис" onclick="UI.off()">${icon("off")}<span class="t">Выключить</span></button>`;
@@ -55,6 +57,7 @@ window.UI = (() => {
     for (const [k, v] of Object.entries(ST.n || {})) { const e = document.querySelector(`#side [data-u="${k}"]`); if (e) { e.querySelector("b").textContent = v; if (k === "ch") e.style.display = ST.chans ? "" : "none"; } }
     const v = document.getElementById("ver"); if (v && ST.ver) v.textContent = "версия " + ST.ver;
     document.querySelectorAll("[data-b]").forEach(b => { const n = bv(b.dataset.b); b.textContent = n || ""; b.style.display = n ? "" : "none"; });
+    const a = document.getElementById("navAdm"); if (a && !!ST.admin !== !!a.firstChild) { a.innerHTML = ST.admin ? btn(ADM) : ""; if (location.pathname === "/admin") nav("admin"); }
     const l = document.querySelector("#side [data-load]"); if (l) l.textContent = ST.cpu == null ? "" : ST.cpu + "%";
     if (d.lite !== undefined && d.lite !== lite()) lite(d.lite);
   }

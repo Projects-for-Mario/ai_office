@@ -70,6 +70,7 @@ def _save(kind: str, xid: str, net: str, data: dict):
     if not data.get("err"):
         k = "youtube" if net == "yt_studio" else net
         box, days = s.setdefault("seen", {}).setdefault(k, {}), s.setdefault("days", {})
+        _twins(box, days, k, vids)
         gain, first = _seen(box, vids)
         if k == "youtube":
             _whole(s, box, days, gain, first, data)
@@ -98,6 +99,21 @@ def _vkey(v: dict) -> str:
     """Один и тот же ролик в разных ответах соцсети — под одним именем"""
     m = re.search(r"(?:youtu\.be/|[?&]v=|/shorts/|/video/|/reel/|/p/)([\w-]{5,})", str(v.get("url") or ""))
     return m.group(1) if m else re.sub(r"\W+", "", f"{v.get('title') or ''}")[:40].lower() + "@" + str(v.get("at") or "")[:10]
+
+
+def _twins(box: dict, days: dict, net: str, vids: list[dict]):
+    """Раньше ролик приходил без ссылки и лёг в копилку под названием, теперь пришёл со своим номером — это один ролик, второй раз не считаем."""
+    for v in vids:
+        k, t = _vkey(v), _vkey(dict(v, url=""))
+        if k == t or t not in box or t.startswith("@"):
+            continue
+        x = box.pop(t)
+        if k not in box:
+            box[k] = x
+            continue
+        n, d = (x[0] or 0) - (x[4] if len(x) > 4 else 0), days.get(str(x[2])[:10]) or {}
+        if n > 0 and d.get(net):
+            d[net] = max(0, d[net] - n)
 
 
 def loc(t: str) -> str:

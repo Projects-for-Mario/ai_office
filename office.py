@@ -9287,12 +9287,15 @@ def work_stat() -> dict:
             "ui": int(time.time() - UI_SEEN["at"] < 900)}
 
 
+RUN_VER = office_dist.version().get("version", 0)      # версия, с которой запущен этот процесс: на диске новая появляется раньше перезапуска
+
+
 def ui_state() -> dict:
     """Всё для бокового меню одним лёгким ответом: счётчики, версия, новости, ИИ, нагрузка."""
     ws, ag = studio_ws.state_lite(), load_agents()
     lite = str(read_settings(SETTINGS).get("UI_LITE") or "auto")
     v = office_dist.version()
-    return {"ver": v.get("display") or office_dist.ver_str(v.get("version", 0)), "self": _kept("self", 60, lambda: bool(office_dist.info().get("self"))),
+    return {"ver": v.get("display") or office_dist.ver_str(v.get("version", 0)), "run": RUN_VER, "self": _kept("self", 60, lambda: bool(office_dist.info().get("self"))),
             "ai": _kept("ai", 20, AI.ready), "news": _news_n(), "admin": admin_panel.can(), "adm": admin_panel.badge(),
             "n": {"wait": sum(w["review"] for w in ws), "work": sum(len(w["working"]) for w in ws), "queue": sum(w["queued"] for w in ws),
                   "done": sum(w["done"] for w in ws), "ch": _kept("ch", 10, lambda: sum(1 for a in ag if agent_pids(a))) if ag else 0},

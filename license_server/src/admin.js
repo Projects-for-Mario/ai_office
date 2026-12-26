@@ -27,7 +27,7 @@ async function tables(env) {
     "CREATE TABLE IF NOT EXISTS dm (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, pc TEXT, text TEXT)",
     "CREATE TABLE IF NOT EXISTS adm_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, text TEXT)"])
     await env.DB.prepare(q).run();
-  for (const c of ["got INTEGER", "seen INTEGER"]) try { await env.DB.prepare(`ALTER TABLE dm ADD COLUMN ${c}`).run(); } catch (e) {}      // столбец уже есть
+  for (const c of ["got INTEGER", "seen INTEGER", "chat TEXT", "tg INTEGER"]) try { await env.DB.prepare(`ALTER TABLE dm ADD COLUMN ${c}`).run(); } catch (e) {}      // столбец уже есть
   await env.DB.prepare("CREATE INDEX IF NOT EXISTS dm_pc ON dm(pc)").run();
   READY = true;
 }
@@ -117,6 +117,14 @@ export async function adminButton(env, tg, cq) {               // вызывае
   await tg(env, "answerCallbackQuery", { callback_query_id: cq.id, text: note });
   if (cq.message) await tg(env, "editMessageText", { chat_id: cq.message.chat.id, message_id: cq.message.message_id, text: `${cq.message.text || ""}\n\n${note}` });
 }
+// Telegram человека: у владельца — его чат с ботом, дальше — вход через бота, а у ключа, выданного вручную, — чат, куда офис шлёт уведомления цехов.
+// Только личные чаты: у групп номер отрицательный.
+function chatOf(env, id, isAdmin, email, links) {
+  const c = isAdmin ? String(env.TG_ADMIN || "") : String(email || "").startsWith("tg:") ? email.slice(3) : links.find(x => pc(x.machine) === id)?.chat || "";
+  return /^\d+$/.test(c) ? c : "";
+}
+const notifLinks = async env => { try { return (await env.DB.prepare("SELECT machine, chat FROM notif").all()).results; } catch (e) { return []; } };      // таблицы ещё нет
+
 const log = (env, text) => env.DB.prepare("INSERT INTO adm_log(at, text) VALUES(?,?)").bind(new Date().toISOString().slice(0, 16), line(text, 300)).run();
 
 // ---------------------------------------------------------------- всё для страницы
@@ -128,7 +136,7 @@ async function state(env) {
     all("SELECT machine, pc, contact FROM reqs WHERE status<>'new' ORDER BY created DESC LIMIT 2000"),
     all("SELECT r.id, r.machine, r.pc, r.contact, r.created, u.email, u.name FROM reqs r LEFT JOIN users u ON u.id=r.user_id WHERE r.status='pending' ORDER BY r.created DESC LIMIT 100"),
     all("SELECT id, at, text FROM news ORDER BY id DESC LIMIT 15"), all("SELECT at, text FROM adm_log ORDER BY id DESC LIMIT 60"),
-    all("SELECT k, v FROM opts WHERE k LIKE 'admin:%'"), all("SELECT pc, at, text, got, seen FROM dm ORDER BY id DESC LIMIT 200")]);
+    all("SELECT k, v FROM opts WHERE k LIKE 'admin:%'"), all("SELECT id, pc, at, text, got, seen, chat, tg FROM dm ORDER BY id DESC LIMIT 200")]);
   const P = new Map(), of = (id, machine) => P.get(id) || P.set(id, { pc: id, machine, secs7: 0, done7: 0, today: 0 }).get(id);
   for (const l of lic) {                       // у ПК может быть несколько ключей: показываем последний действующий
     const p = of(pc(l.machine), l.machine);
@@ -138,7 +146,7 @@ async function state(env) {
   for (const s of seen) Object.assign(of(s.pc, s.machine), { at: s.at, first: s.first, online: t - s.at < ONLINE, stat: parse(s.stat, {}) });
   for (const x of ppl) if (P.has(x.pc)) Object.assign(P.get(x.pc), { note: x.note || "", tester: !!x.tester });
   for (const r of reqs) { const p = P.get(pc(r.machine)); if (p) { p.host ||= r.pc || ""; p.contact ||= (r.contact || "").split(" | ")[1] || ""; p.name ||= (r.contact || "").split(" | ")[0]; } }
-  for (const m of dms) { const p = P.get(m.pc); if (p && (p.dms ||= []).length < 5) p.dms.push({ at: m.at, text: m.text, got: m.got || 0, seen: m.seen || 0 }); }
+  for (const m of dms) { const p = P.get(m.pc); if (p && (p.dms ||= []).length < 5) p.dms.push({ id: m.id, tg: m.chat === null ? "old" : !m.chat ? "" : m.tg ? "ok" : "no", at: m.at, text: m.text, got: m.got || 0, seen: m.seen || 0 }); }
   const days = {};
   for (const a of acts) {
     const d = days[a.day] ||= { n: 0, done: 0 }; d.n++; d.done += a.done;
@@ -147,6 +155,8 @@ async function state(env) {
     if (a.day === day(t)) { p.today = a.secs; p.doneToday = a.done; }
   }
   for (const a of adm) { const p = P.get(a.k.slice(6)); if (p) p.admin = true; }
+  const links = await notifLinks(env);
+  for (const p of P.values()) p.tg = !!chatOf(env, p.pc, p.admin, p.email, links);
   const [B, L] = [await rel(env, "beta.json"), await rel(env, "latest.json")], pub = await get(env, "rel_pub", null);
   const latest = pub && pub.version > Number(L.version || 0) ? pub : L;      // хранилище обновляет ответ до минуты, а запись о выпуске видна сразу
   return { ok: true, now: t, people: [...P.values()], pending: pend, days, news, log: logs, admins: adm.map(a => ({ pc: a.k.slice(6), at: parse(a.v, {}).at })),
@@ -244,9 +254,9 @@ export async function adminApi(env, path, body, D) {
   // ---- действия с человеком
   const id = pc(body.pc), { results } = await env.DB.prepare("SELECT l.*, u.email, u.name FROM licenses l LEFT JOIN users u ON u.id=l.user_id ORDER BY l.id DESC").all();
   const lics = results.filter(l => pc(l.machine) === id), seen = await env.DB.prepare("SELECT * FROM seen WHERE pc=?").bind(id).first();
-  if (!["revoke", "restore", "extend", "note", "tester", "dm"].includes(op)) return D.json({ ok: false, msg: "not found" }, 404);
+  if (!["revoke", "restore", "extend", "note", "tester", "dm", "dm_del"].includes(op)) return D.json({ ok: false, msg: "not found" }, 404);
   if (!lics.length && !seen) return say("Такого компьютера нет", false);
-  const machine = lics[0]?.machine || seen.machine, who = lics[0]?.name || id, chat = String(lics[0]?.email || "").startsWith("tg:") ? lics[0].email.slice(3) : "";
+  const machine = lics[0]?.machine || seen.machine, who = lics[0]?.name || id;
   if (op === "note") {
     await env.DB.prepare("INSERT INTO people(pc, note) VALUES(?1,?2) ON CONFLICT(pc) DO UPDATE SET note=?2").bind(id, line(body.text, 80)).run();
     return say("Записал");
@@ -259,12 +269,22 @@ export async function adminApi(env, path, body, D) {
   if (op === "dm") {
     const text = line(body.text, 2000);
     if (!text) return say("Напиши текст", false);
-    await env.DB.prepare("INSERT INTO dm(at, pc, text) VALUES(?,?,?)").bind(D.now(), id, text).run();
+    const chat = chatOf(env, id, !!(await get(env, `admin:${id}`)), lics.find(l => l.email)?.email, await notifLinks(env));
     const r = chat ? await D.tg(env, "sendMessage", { chat_id: chat, text: `✉️ Сообщение от автора ИИ-офиса:\n\n${text}` }) : null;
+    await env.DB.prepare("INSERT INTO dm(at, pc, text, chat, tg) VALUES(?,?,?,?,?)").bind(D.now(), id, text, chat, r?.ok ? r.result?.message_id || 0 : 0).run();
     await log(env, `Сообщение для ${who}`);
-    const on = seen && Date.now() - seen.at < ONLINE, tgm = r?.ok ? "В Telegram доставлено. " : "";
+    const on = seen && Date.now() - seen.at < ONLINE, tgm = r?.ok ? "В Telegram доставлено. " : chat ? (r?.error_code === 403 ? "В Telegram не дошло: человек закрыл чат с ботом. " : "В Telegram не дошло. ") : "Telegram у этого офиса не привязан. ";
     if (lics.length && lics.every(l => l.revoked)) return say(tgm + "Доступ у офиса отключён: сообщение он получит, только если вернуть доступ");
     return say(tgm + (!on ? "Офис сейчас выключен, получит сообщение, когда включится" : parse(seen.stat, {}).v >= 123 ? "Офис получит сообщение за минуту-две, если его окно открыто, иначе в течение 10 минут" : "Офис получит сообщение в течение 10 минут"));
+  }
+  if (op === "dm_del") {
+    const m = await env.DB.prepare("SELECT * FROM dm WHERE id=? AND pc=?").bind(Number(body.id) || 0, id).first();
+    if (!m) return say("Этого сообщения уже нет");
+    const r = m.chat && m.tg ? await D.tg(env, "deleteMessage", { chat_id: m.chat, message_id: m.tg }) : null;      // бот может удалить своё сообщение в течение двух суток
+    await env.DB.prepare("DELETE FROM dm WHERE id=?").bind(m.id).run();
+    await log(env, `Сообщение для ${who} удалено`);
+    if (m.chat === null) return say("Удалено из офиса. Если оно успело прийти в Telegram, там останется: это письмо отправлено до обновления");
+    return say(!r ? "Удалено. Из офиса пропадёт при следующей связи" : r.ok ? "Удалено, и в Telegram тоже" : "Удалено из офиса, а в Telegram осталось: бот может удалять только за последние двое суток");
   }
   if (op === "revoke") {
     if (id === self || (await get(env, `admin:${id}`))) return say("Это компьютер владельца, его отключить нельзя", false);

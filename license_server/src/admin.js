@@ -27,7 +27,7 @@ async function tables(env) {
     "CREATE TABLE IF NOT EXISTS dm (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, pc TEXT, text TEXT)",
     "CREATE TABLE IF NOT EXISTS adm_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, text TEXT)"])
     await env.DB.prepare(q).run();
-  for (const c of ["got INTEGER", "seen INTEGER", "chat TEXT", "tg INTEGER"]) try { await env.DB.prepare(`ALTER TABLE dm ADD COLUMN ${c}`).run(); } catch (e) {}      // столбец уже есть
+  for (const c of ["got INTEGER", "seen INTEGER", "chat TEXT", "tg INTEGER", "tgr INTEGER"]) try { await env.DB.prepare(`ALTER TABLE dm ADD COLUMN ${c}`).run(); } catch (e) {}      // столбец уже есть
   await env.DB.prepare("CREATE INDEX IF NOT EXISTS dm_pc ON dm(pc)").run();
   READY = true;
 }
@@ -117,6 +117,17 @@ export async function adminButton(env, tg, cq) {               // вызывае
   await tg(env, "answerCallbackQuery", { callback_query_id: cq.id, text: note });
   if (cq.message) await tg(env, "editMessageText", { chat_id: cq.message.chat.id, message_id: cq.message.message_id, text: `${cq.message.text || ""}\n\n${note}` });
 }
+// Кнопка «Прочитано» под письмом автора: сам Telegram ботам о прочтении не сообщает.
+export async function readButton(env, tg, cq) {
+  await tables(env);
+  const id = Number(String(cq.data).split(":")[1]) || 0, chat = String(cq.message?.chat?.id || "");
+  const m = id && chat ? await env.DB.prepare("SELECT id FROM dm WHERE id=? AND chat=?").bind(id, chat).first() : null;
+  if (m) {
+    await env.DB.prepare("UPDATE dm SET tgr=? WHERE id=? AND COALESCE(tgr, 0)=0").bind(Date.now(), id).run();
+    await tg(env, "editMessageReplyMarkup", { chat_id: chat, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [[{ text: "✅ Прочитано", callback_data: `dm:${id}` }]] } });
+  }
+  await tg(env, "answerCallbackQuery", { callback_query_id: cq.id, text: m ? "Автор увидит, что письмо прочитано" : "Этого письма уже нет" });
+}
 // Telegram человека: у владельца — его чат с ботом, дальше — вход через бота, а у ключа, выданного вручную, — чат, куда офис шлёт уведомления цехов.
 // Только личные чаты: у групп номер отрицательный.
 function chatOf(env, id, isAdmin, email, links) {
@@ -136,7 +147,7 @@ async function state(env) {
     all("SELECT machine, pc, contact FROM reqs WHERE status<>'new' ORDER BY created DESC LIMIT 2000"),
     all("SELECT r.id, r.machine, r.pc, r.contact, r.created, u.email, u.name FROM reqs r LEFT JOIN users u ON u.id=r.user_id WHERE r.status='pending' ORDER BY r.created DESC LIMIT 100"),
     all("SELECT id, at, text FROM news ORDER BY id DESC LIMIT 15"), all("SELECT at, text FROM adm_log ORDER BY id DESC LIMIT 60"),
-    all("SELECT k, v FROM opts WHERE k LIKE 'admin:%'"), all("SELECT id, pc, at, text, got, seen, chat, tg FROM dm ORDER BY id DESC LIMIT 200")]);
+    all("SELECT k, v FROM opts WHERE k LIKE 'admin:%'"), all("SELECT id, pc, at, text, got, seen, chat, tg, tgr FROM dm ORDER BY id DESC LIMIT 200")]);
   const P = new Map(), of = (id, machine) => P.get(id) || P.set(id, { pc: id, machine, secs7: 0, done7: 0, today: 0 }).get(id);
   for (const l of lic) {                       // у ПК может быть несколько ключей: показываем последний действующий
     const p = of(pc(l.machine), l.machine);
@@ -146,7 +157,7 @@ async function state(env) {
   for (const s of seen) Object.assign(of(s.pc, s.machine), { at: s.at, first: s.first, online: t - s.at < ONLINE, stat: parse(s.stat, {}) });
   for (const x of ppl) if (P.has(x.pc)) Object.assign(P.get(x.pc), { note: x.note || "", tester: !!x.tester });
   for (const r of reqs) { const p = P.get(pc(r.machine)); if (p) { p.host ||= r.pc || ""; p.contact ||= (r.contact || "").split(" | ")[1] || ""; p.name ||= (r.contact || "").split(" | ")[0]; } }
-  for (const m of dms) { const p = P.get(m.pc); if (p && (p.dms ||= []).length < 5) p.dms.push({ id: m.id, tg: m.chat === null ? "old" : !m.chat ? "" : m.tg ? "ok" : "no", at: m.at, text: m.text, got: m.got || 0, seen: m.seen || 0 }); }
+  for (const m of dms) { const p = P.get(m.pc); if (p && (p.dms ||= []).length < 5) p.dms.push({ id: m.id, tg: m.chat === null ? "old" : !m.chat ? "" : m.tg ? "ok" : "no", tgr: m.tgr, at: m.at, text: m.text, got: m.got || 0, seen: m.seen || 0 }); }
   const days = {};
   for (const a of acts) {
     const d = days[a.day] ||= { n: 0, done: 0 }; d.n++; d.done += a.done;
@@ -270,8 +281,9 @@ export async function adminApi(env, path, body, D) {
     const text = line(body.text, 2000);
     if (!text) return say("Напиши текст", false);
     const chat = chatOf(env, id, !!(await get(env, `admin:${id}`)), lics.find(l => l.email)?.email, await notifLinks(env));
-    const r = chat ? await D.tg(env, "sendMessage", { chat_id: chat, text: `✉️ Сообщение от автора ИИ-офиса:\n\n${text}` }) : null;
-    await env.DB.prepare("INSERT INTO dm(at, pc, text, chat, tg) VALUES(?,?,?,?,?)").bind(D.now(), id, text, chat, r?.ok ? r.result?.message_id || 0 : 0).run();
+    const mid = (await env.DB.prepare("INSERT INTO dm(at, pc, text, chat, tg, tgr) VALUES(?,?,?,?,0,0)").bind(D.now(), id, text, chat).run()).meta.last_row_id;      // сначала номер письма: он нужен кнопке
+    const r = chat ? await D.tg(env, "sendMessage", { chat_id: chat, text: `✉️ Сообщение от автора ИИ-офиса:\n\n${text}`, reply_markup: { inline_keyboard: [[{ text: "👁 Прочитано", callback_data: `dm:${mid}` }]] } }) : null;
+    if (r?.ok) await env.DB.prepare("UPDATE dm SET tg=? WHERE id=?").bind(r.result?.message_id || 0, mid).run();
     await log(env, `Сообщение для ${who}`);
     const on = seen && Date.now() - seen.at < ONLINE, tgm = r?.ok ? "В Telegram доставлено. " : chat ? (r?.error_code === 403 ? "В Telegram не дошло: человек закрыл чат с ботом. " : "В Telegram не дошло. ") : "Telegram у этого офиса не привязан. ";
     if (lics.length && lics.every(l => l.revoked)) return say(tgm + "Доступ у офиса отключён: сообщение он получит, только если вернуть доступ");

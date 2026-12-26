@@ -1,12 +1,12 @@
 import { PHONE_ICON } from "./icon.js";
 import { learnApi, learnButton, learnMenu } from "./learn.js";
-import { adminApi, adminButton, firstPc, personalNews, releaseFor, touch } from "./admin.js";
+import { adminApi, adminButton, firstPc, personalNews, readButton, releaseFor, touch } from "./admin.js";
 // Сервер лицензий ИИ-офиса (Cloudflare Worker + D1).
 // Регистрация: код на почту или вход через Google → заявка владельцу в Telegram → он жмёт «выдать» →
 // сервер подписывает ключ (Ed25519, тот же формат, что office_license.py) → программа забирает ключ сама.
 // Один аккаунт = один компьютер; программа раз в сутки сверяется (/api/check), отзыв действует сразу.
 
-const SRV = 5;                                    // номер версии сервера, виден в /api/info: так понятно, что на сервере уже развёрнут новый код
+const SRV = 6;                                    // номер версии сервера, виден в /api/info: так понятно, что на сервере уже развёрнут новый код
 const EPOCH = Date.UTC(2026, 0, 1);
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
@@ -530,6 +530,7 @@ export default {
           await tg(env, "sendMessage", { chat_id: msg.chat.id, text: reply });
           return json({ ok: true });
         }
+        if (cq && String(cq.data || "").startsWith("dm:")) { await readButton(env, tg, cq); return json({ ok: true }); }
         if (cq && String(cq.data || "").startsWith("w:")) {
           await notifTables(env);
           const [, a, id] = String(cq.data).split(":");

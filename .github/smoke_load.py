@@ -190,6 +190,16 @@ def info():
     h, r = L.hw(), L.rec()
     print("ПК:", json.dumps(h, ensure_ascii=False), json.dumps(r, ensure_ascii=False)[:900], flush=True)
     check("ПК распознан, совет есть", h["cpu"] and h["ram"] >= 2 and 2 <= r["ram"] < h["ram"] and r["why"]["cpu"])
+    L.S["debt"], keep = 0.0, L.eff
+    L.eff = lambda: {**L.DEF, "gpu": 60}
+    for _ in range(6):
+        L._debt(90, 1.5)
+    over = L.S["debt"]
+    for _ in range(4):
+        L._debt(0, 1.5)
+    L.eff = keep
+    check("перебор видеокарты копится и гасится паузой", over > L.DEBT and L.S["debt"] <= 0, f"{over:.0f} → {L.S['debt']:.0f}")
+    L.S["debt"] = 0.0
     check("счётчик видеокарты не падает", isinstance(L.S["gpu"].read() if L.S.get("gpu") else None, dict), str(L.S.get("gpu")))
     check("игра не мерещится", L._is_game() is False)
     v = L.view()

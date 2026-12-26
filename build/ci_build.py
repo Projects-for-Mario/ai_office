@@ -12,12 +12,20 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("AIOFFICE_PROTECT", "1")
+
+
+def lost_links() -> set[str]:
+    """Телефону офис передаёт свои модули поимённо. Забыли одно имя (1.1.20) — и страница ролика не открывалась ни у кого."""
+    t = (ROOT / "phone_link.py").read_text(encoding="utf-8")
+    given = re.search(r"def start\(ns: dict\):\s+O\.update\(\{k: ns\[k\] for k in \((.*?)\)\}\)", t, re.S)
+    return set(re.findall(r'\bO\["(\w+)"\]', t)) - set(re.findall(r'"(\w+)"', given.group(1) if given else ""))
 
 
 def main() -> int:
@@ -31,6 +39,9 @@ def main() -> int:
 
     if (ROOT / "license_private.key").exists():
         print("⛔ В папке сборки лежит закрытый ключ лицензий — так собирать нельзя")
+        return 2
+    if lost := lost_links():
+        print(f"⛔ phone_link.py обращается к тому, что офис ему не передаёт: {', '.join(sorted(lost))}")
         return 2
     import office_dist as D
     D.setup({"log": lambda m: print(m, flush=True), "read_settings": lambda p: {}, "SETTINGS": ROOT / "settings.txt",

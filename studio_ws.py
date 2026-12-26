@@ -57,10 +57,14 @@ def cfg() -> dict:
 
 
 def rj(p: Path, default=None):
-    try:
-        return json.loads(p.read_text(encoding="utf-8"))
-    except Exception:
-        return default
+    for i in range(4):
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except PermissionError:                  # Windows: файл как раз заменяют новым — это не «файла нет»
+            time.sleep(0.03 * (i + 1))
+        except Exception:
+            return default
+    return default
 
 
 def wj(p: Path, data):
@@ -399,7 +403,11 @@ def fmt(w: dict, it: dict | None = None) -> str:
 
 def ws_for(w: dict, it: dict | None) -> dict:
     """Цех глазами одного ролика: свой стиль рисовки, свой формат кадра, своя длительность и площадки под этот формат. Сохранять такой цех нельзя."""
-    sid, f, kw = (it or {}).get("style_preset"), fmt(w, it), {}
+    sm = (it or {}).get("sample") or {}                  # заказан ролик, похожий на выученный образец: вид задаёт образец, а не цех
+    sid, f, kw = (it or {}).get("style_preset") or sm.get("style"), fmt(w, it), {}
+    if sm:
+        kw["hero"] = dict(w.get("hero") or {}, on=False)
+        kw.update(sample=sm["id"], toon=bool(sm.get("style")))
     if sid in STYLE_IDS and sid != w.get("style_preset"):
         kw["style_preset"] = sid
     if f != w.get("format"):
@@ -508,7 +516,7 @@ def stage_timeout(w: dict) -> int:
 def _cartoon_strict(w: dict) -> bool:
     """Точно мультики (а не ролики, где в тексте этапа просто мелькнуло слово «герой» или «персонаж»)."""
     txt = " ".join([w.get("name") or "", w.get("goal") or ""] + [x.get("name") or "" for x in w.get("stages", [])])
-    return bool((w.get("hero") or {}).get("on") or re.search(r"мульт(?!и-?(язы|медиа|форм))|cartoon|аниме", txt, re.I))
+    return bool((w.get("hero") or {}).get("on") or w.get("toon") or re.search(r"мульт(?!и-?(язы|медиа|форм))|cartoon|аниме", txt, re.I))
 
 
 def migrate_styles():
@@ -1423,17 +1431,25 @@ def item_new(wid: str, brief: str = "", source: str = "owner", title: str = "", 
     return it
 
 
+def files_in(d: Path) -> list[dict]:
+    """Файлы ролика. Рендер в это время пишет, переименовывает и удаляет кадры: файл пропал между «вижу» и «сколько весит» —
+    просто пропускаем его. Path.rglob на таком месте роняет весь список."""
+    out, top = [], str(d)
+    for root, dirs, fs in os.walk(top):
+        rel = os.path.relpath(root, top).replace("\\", "/")
+        rel = "" if rel == "." else rel + "/"
+        dirs[:] = [x for x in dirs if x not in (".job", "node_modules")] if rel.count("/") < 3 else []
+        for n in fs:
+            try:
+                st = os.stat(os.path.join(root, n))
+            except OSError:
+                continue
+            out.append({"f": rel + n, "size": st.st_size, "t": st.st_mtime})
+    return sorted(out, key=lambda x: x["f"].split("/"))
+
+
 def files_of(wid: str, iid: str) -> list[dict]:
-    d = item_dir(wid, iid)
-    out = []
-    if d.exists():
-        for f in sorted(d.rglob("*")):
-            if f.is_file() and ".job" not in f.parts and f.name != "item.json" and "node_modules" not in f.parts:
-                rel = f.relative_to(d).as_posix()
-                if rel.count("/") > 3:
-                    continue
-                out.append({"f": rel, "size": f.stat().st_size, "t": f.stat().st_mtime})
-    return files_cut(out, 3000)
+    return files_cut([x for x in files_in(item_dir(wid, iid)) if x["f"].rsplit("/", 1)[-1] != "item.json"], 3000)
 
 
 def files_cut(fl: list[dict], n: int) -> list[dict]:
@@ -1866,7 +1882,7 @@ Blender 2.5D) смогут повторить ЭТОТ уровень. Конк�
 def style_prompt(w: dict) -> str:
     d = style_dir(w["id"])
     g = d / "style.md"
-    if not g.exists():
+    if not g.exists() or w.get("sample"):                 # у ролика свой образец — эталон цеха ему не указ
         return ""
     frames = sorted(d.glob("ref_*.jpg"))
     if not _is_cartoon(w):
@@ -2550,7 +2566,7 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 # Уроки цеха (выводы прошлых роликов и замечания владельца — соблюдай)
 {lessons(w['id'])[-3000:] or 'пока нет'}
 
-{learn.prompt(w, si)}# Ролик
+{learn.prompt(w, si, it)}# Ролик
 Задание владельца: {it.get('brief') or 'нет — придумай сам в рамках цели цеха'}{chr(10) + 'Идею выбрал владелец — НЕ придумывай другую: разверни именно её (название и сюжет сохрани).' if it.get('source') in ('idea', 'owner') and it.get('brief') else ''}
 Название: {it.get('title') or 'ещё нет'}
 Уже выходило в цехе (не повторяйся):
@@ -2601,7 +2617,8 @@ def start_stage(w: dict, it: dict):
     job.mkdir(parents=True, exist_ok=True)
     (job / "prompt.txt").write_text(build_prompt(w, it, si), encoding="utf-8")
     tools = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite"]
-    adds = tool_dirs()
+    import learn
+    adds = tool_dirs() + learn.dirs(it)
     if is_live(w) and stage_kind(w["stages"][si]) in ("script", "art", "voice", "anim", ""):
         import ai_team
         cast_give(w, d)

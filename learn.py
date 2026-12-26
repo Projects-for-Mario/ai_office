@@ -1,5 +1,6 @@
-"""Обучение ИИ. Владелец даёт ролик-образец (ссылка или файл) → агент разбирает, как он сделан, сам снимает пробу на свою тему,
-другой агент сравнивает пробу с образцом, и так до трёх раз. Что сработало, становится уроком: приёмы получают сотрудники подходящих цехов.
+"""Обучение ИИ. Владелец даёт ролик-образец (ссылка или файл) → агент разбирает, как он сделан, и повторяет его план за планом,
+другой агент сравнивает пробу с образцом, и так до трёх раз. Лучшая проба хранится рядом с образцом рецептом: по ней в любой момент можно заказать
+похожий ролик (order). Стиль цеха и образцы живут отдельно: обычные ролики цеха образец не меняет, цеха берут из уроков только приёмы.
 Общая база: уроки (только сами приёмы, без ролика, ссылки и имён) уходят на сервер, автор программы их проверяет, и они приходят во все офисы.
 Чужой урок — это текст, который прочитает агент с доступом к ПК, поэтому он проходит строгую чистку и на сервере, и здесь."""
 import datetime as dt
@@ -22,7 +23,7 @@ import studio_ws as W
 
 ROOT = W.WS / "_learn"
 VID = (".mp4", ".mov", ".webm", ".mkv", ".m4v", ".avi")
-MAX_SEC, GOOD, SHARE_FROM, MAX_TRIES = 180, 85, 50, 6
+MAX_SEC, GOOD, WEAK, SHARE_FROM, MAX_TRIES = 180, 85, 70, 50, 6        # слабее WEAK — доснимаем до двух проб сверх заказанных
 STEPS = ["get", "facts", "study", "kit", "try", "judge", "sum"]
 KINDS = {"toon2d": "рисованный мультик", "toon3d": "объёмный мультик", "real": "реалистичная графика", "clips": "нарезка видео и стримов", "talk": "человек говорит в камеру",
          "explain": "факты и объяснения", "story": "история за кадром", "music": "музыка и настроение", "ad": "реклама и товар", "other": "другое"}
@@ -184,9 +185,93 @@ def tips_for(les: list[dict], stages: list[str], n: int = 8) -> list[str]:
     return list(dict.fromkeys(out))[:n]
 
 
-def prompt(w: dict, si: int) -> str:
-    """В задание этапа. Урок — советы, а не команды: задача этапа, стиль цеха и слова владельца важнее."""
+COPY = "Повторяй вид и подачу точно, но не бери чужие ник, логотип, водяной знак, запись голоса и музыку, лицо живого человека."
+
+
+def styles() -> list[dict]:
+    """Стили рисовки, которые сейчас может снять этот ПК"""
+    return [x for x in W.STYLE_PRESETS if (x["engine"] == "toon" or x["engine"] == "live" and W.painter() or x["engine"] in ("real", "blender") and W.blender_exe())]
+
+
+def style_of(t: dict) -> str:
+    """Какой техникой повторять образец: выбрал разбор, а у старых уроков — по виду ролика. '' — не мультик или снять такое нечем."""
+    if t.get("kind") not in ("toon2d", "toon3d", "real"):
+        return ""
+    ok = [x["id"] for x in styles()]
+    return next((x for x in (t.get("style"), "classic" if t["kind"] == "toon2d" else "real") if x in ok), "")
+
+
+def recipe(t: dict) -> Path | None:
+    """Рабочие файлы лучшей пробы: с них похожий ролик начинается не с нуля"""
+    d = folder(t["id"])
+    return next((x for x in (d / "recipe", d / f"try_{t.get('best')}") if x.is_dir()), None)
+
+
+def order(t: dict, b: dict) -> dict:
+    """Снять похожий: ролик в выбранном цехе, который повторяет образец, а не стиль цеха"""
+    w = W.ws_get(str(b.get("ws") or ""))
+    if t["status"] != "done" or not (folder(t["id"]) / "ref.mp4").exists():
+        return {"msg": "Сначала агент должен закончить учиться на этом ролике"}
+    if not w:
+        return {"msg": "Выбери цех"}
+    toon = t["kind"] in ("toon2d", "toon3d", "real")
+    if toon != bool(W._is_cartoon(w)):
+        return {"msg": "Образец — мультик, выбери цех мультиков" if toon else "Образец — не мультик, выбери другой цех"}
+    sid = style_of(t)
+    if toon and not sid:                                         # живые кадры и рисованные стили Blender не требуют
+        return {"msg": "Для такого ролика нужен Blender — поставь его на «Складе»"}
+    text = re.sub(r"[ \t]+", " ", str(b.get("text") or "")).strip()[:1500]
+    it = W.item_new(w["id"], text or f"Придумай историю в духе образца «{t['title']}»: такая же подача, но сюжет свой.", "owner", "" if text else f"Похожий: {t['title']}"[:60])
+    it.update(sample={"id": t["id"], "style": sid}, format=fmt_of(t["ref"]), prio=1)
+    W.item_save(w["id"], it)
+    return {"ok": True, "iid": it["id"], "ws": w["id"], "msg": f"Принято: цех «{w['name']}» снимет ролик, похожий на этот образец"}
+
+
+def dirs(it: dict) -> list[Path]:
+    """Папка образца — сотруднику нужен к ней доступ"""
+    d = folder(((it or {}).get("sample") or {}).get("id") or "")
+    return [d] if d and d.exists() else []
+
+
+def like(w: dict, si: int, it: dict) -> str:
+    """Задание этапа для ролика «похожий на образец». Образец удалили — '' (дальше ролик делается как обычный)."""
+    t = get(((it or {}).get("sample") or {}).get("id") or "")
+    if not t or not t.get("study"):
+        return ""
+    d, s, k = folder(t["id"]), t["study"], W.stage_kind(w["stages"][si]) or ("anim" if W.stage_needs_video(w, si) else "")
+    les = next((x for x in base()["mine"] if x.get("tid") == t["id"]), {})
+    tips = [x for q in {"anim": ("anim", "art", "sound"), "script": ("script", "idea"), "idea": ("idea", "script")}.get(k, (k,)) for x in (les.get("tips") or {}).get(q, [])]
+    best, rc = next((x for x in t["tries"] if x["n"] == t.get("best")), None), recipe(t)
+    look = k in ("art", "anim")
+    todo = {"idea": "Идея должна подходить под такую же подачу: столько же героев, такое же место, тот же тип шутки или события и такой же конец.",
+            "script": f"Напиши сценарий под рисунок образца: те же длины планов ({facts_text(t['ref'])}), тот же порядок крупностей, столько же речи.",
+            "voice": "Темп, паузы, напор и настроение речи — как в образце.",
+            "art": "Герои, место, материалы, свет и палитра — как в образце. Поставь свои кадры рядом с его кадрами и правь, пока они не станут похожи.",
+            "anim": f"Монтаж, камера, движение, субтитры и звук — как в образце. Перед полным рендером поставь по кадру на план рядом с образцом, а готовое видео сравни программой: "
+                    f"\"{W.studio_py() if W.studio_py().exists() else sys.executable}\" \"{W.TOOLS / 'look.py'}\" final.mp4 --ref \"{d / 'ref.mp4'}\" --out look — открой её картинки и исправь названные отличия. Не меньше двух кругов."}.get(k, "Делай как в образце.")
+    return f"""# ЭТОТ РОЛИК ДОЛЖЕН БЫТЬ ПОХОЖ НА ОБРАЗЕЦ — это важнее стиля, библии, постоянного героя и описания этапа в цехе
+Владелец заказал ролик, похожий на выученный образец. Образец задаёт всё, что видно и слышно: вид героев и места, технику, свет, крупность, монтаж, движение, субтитры, звук. Свои только сюжет, имена и слова.
+Героев цеха не бери, если задание владельца их не называет. {COPY}
+{todo}
+{_ref_block(t)}
+Само видео: {d / 'ref.mp4'}
+
+Что это: {s['what']}
+{chr(10).join('- ' + x for x in s['how'])}
+{_tracks(s)}
+{('Приёмы, проверенные на пробах:' + chr(10) + chr(10).join('- ' + x for x in tips)) if tips else ''}
+{('Как снимали: ' + chr(10) + chr(10).join(f'{i + 1}. {x}' for i, x in enumerate(s['plan']))) if look else ''}
+{f"Лучшая проба ({best['score']} из 100): {d / f'try_{best[chr(110)]}.mp4'}. Чего ей не хватило — сделай лучше: {'; '.join(best['bad'])}" if best and look else ''}
+{f'Её рабочие файлы: {rc}. Скопируй нужное в папку ролика и начни с них, а не с нуля; в самой папке образца ничего не меняй.' if rc and look else ''}
+
+"""
+
+
+def prompt(w: dict, si: int, it: dict | None = None) -> str:
+    """В задание этапа. Урок — советы, а не команды: задача этапа, стиль цеха и слова владельца важнее. Заказан ролик, похожий на образец, — главный образец."""
     try:
+        if x := like(w, si, it or {}):
+            return x
         k = W.stage_kind(w["stages"][si]) or ("anim" if W.stage_needs_video(w, si) else "")
         tips = tips_for(picked(w), {"anim": ["anim", "sound"], "script": ["script", "idea"], "idea": ["idea"]}.get(k, [k])) if k else []
     except Exception as e:
@@ -344,7 +429,7 @@ def _download(t: dict, d: Path) -> Path:
         raise Sorry("Для ссылок нужен инструмент «Скачивание видео» — поставь его на «Складе» и нажми «Повторить»")
     try:
         info = json.loads(r.stdout)
-        info = (info.get("entries") or [info])[0] or {}
+        info = ((info or {}).get("entries") or [info])[0] or {}      # сайт может ответить пустым «null»
     except ValueError:
         info = {}
     if r.returncode or not info:
@@ -418,19 +503,36 @@ def _json_rule(f: Path) -> str:
     return f"Запиши результат в {f} — ТОЛЬКО JSON, без пояснений вокруг, весь текст {i18n.answer()}:"
 
 
-def _len(t: dict) -> str:
-    """Длина пробы: чтобы повторить монтаж и отыгрыш, 8 секунд мало, а долгий рендер 3D съедает время на правки"""
+def _part(t: dict) -> dict:
+    """Кусок образца, который повторяет проба, — part.mp4 с начала ролика. Короткий ролик берём целиком: проба и образец сравниваются кадр в кадр."""
+    d = folder(t["id"])
+    if t.get("part") and (d / "part.mp4").exists():
+        return t["part"]
+    m = t["ref"]
     top = {"toon3d": 16, "real": 14}.get(t.get("kind") or "", 24)
-    n = max(8, min(top, round(t["ref"]["dur"] if t["ref"]["dur"] <= 14 else 14 + (t["ref"]["dur"] - 14) * .35)))
-    return f"{max(6, n - 2)}–{n + 2}"
+    n = m["dur"]
+    if n > top + 4:                                              # режем по склейке, а не посреди плана
+        n = max((x for x in m.get("at") or [] if top * .6 <= x <= top + 2), default=top)
+    if _ff("-i", d / "ref.mp4", "-t", f"{n:.2f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", d / "part.mp4").returncode:
+        raise RuntimeError("не получилось подготовить кусок образца")
+    t["part"] = measure(d / "part.mp4")
+    sheets(d / "part.mp4", d, "part", t["part"])
+    save(t)
+    return t["part"]
+
+
+def _old(t: dict) -> list[dict]:
+    """Пробы, снятые на этот же кусок образца: старые, на свою тему, с ними не сравниваем"""
+    return [x for x in t["tries"] if x["n"] > t.get("from", 0)]
 
 
 def _study(t: dict):
     d, out = folder(t["id"]), folder(t["id"]) / "study.json"
     t["msg"] = "Разбираю, как это сделано…"; save(t)
     kinds = "; ".join(f"{k} — {v}" for k, v in KINDS.items())
-    _ai(t, "study", f"""Ты — режиссёр и технический разборщик ИИ-студии. Владелец прислал ролик-образец: студия должна научиться делать ролики ТАКОГО ЖЕ качества.
-Пойми, за счёт чего ролик выглядит и звучит хорошо, и как добиться этого нашими инструментами.
+    part = _part(t)
+    _ai(t, "study", f"""Ты — режиссёр и технический разборщик ИИ-студии. Владелец прислал ролик-образец: студия должна научиться снимать ТОЧНО ТАКИЕ ЖЕ ролики и потом повторять их по заказу.
+Пойми, как ролик сделан, и как получить такой же вид, движение и звук нашими инструментами.
 
 {_ref_block(t)}
 
@@ -439,16 +541,17 @@ def _study(t: dict):
 {W._more_tools().replace('сразу при создании цеха', 'перед пробой').replace('если цеху нужно (id впиши в "tools", в "missing" не пиши)', 'если без этого не повторить (id впиши в "need", не больше двух)')}
 
 # Что сделать
-Разбирай приёмы, а не сюжет: композиция и крупность, свет и цвет, детализация, характер движения (плавность, вес, отыгрыш), камера, длина планов и переходы, титры, голос, музыка, звуки, чем держит внимание.
+Разбирай подробно: какие герои (вид, пропорции, материал, одежда, цвета) и какое место, композиция и крупность, свет и цвет, детализация, характер движения (плавность, вес, отыгрыш), камера, длина планов и переходы, титры, голос, музыка, звуки, чем держит внимание.
 Крупность меряй по кадрам: сколько процентов высоты занимает герой или главный предмет, сколько — пустой пол и небо. Свет: откуда падает, что самое яркое, какого цвета тени.
 Конкретно и измеримо: доли кадра, секунды, HEX, к/с. Чего не видно и не слышно — не придумывай.
 {_json_rule(out)}
 {{"title": "чему учит ролик, 3–7 слов, без имён и названия ролика", "kind": "одно из: {kinds}", "what": "что это за ролик, 1–2 фразы",
  "how": ["5–9 наблюдений: приём → чем он хорош"], "plan": ["5–10 шагов: как получить такое нашими инструментами, какой инструмент и с какими настройками"],
  "tracks": {{"move": "движение: что двигается, как разгоняется и останавливается, что делает молчащий", "light": "свет и цвет: источник, самое яркое место, тени, палитра HEX, фактура", "camera": "крупность в % высоты кадра, наезды, длина планов, переходы", "sound": "голос, музыка, фон места, звуки действий, где тишина"}},
- "theme": "СВОЯ тема для пробного ролика на {_len(t)} секунд: другой сюжет и герой, но те же приёмы",
- "board": ["раскадровка пробы, 5–10 планов: время · крупность (% высоты) · кто и где · действие с замахом и реакцией · звук"], "hard": ["что нашими средствами пока не повторить и чем заменить; нечего — пустой список"], "need": ["id со склада, если без него никак"]}}
-{examples.COPY}
+ "style": "какой наш стиль ближе всего к образцу, одно из: {'; '.join(x['id'] + ' — ' + x['name'] for x in styles())}; ролик не мультик — пусто",
+ "theme": "что происходит в первых {part['dur']:g} секундах образца: место, герои, их вид и действия — это проба повторит",
+ "board": ["раскадровка первых {part['dur']:g} секунд образца, каждый план по порядку: время · крупность (% высоты) · кто и где · действие с замахом и реакцией · звук"], "hard": ["что нашими средствами пока не повторить и чем заменить; нечего — пустой список"], "need": ["id со склада, если без него никак"]}}
+{COPY}
 В ответ — одна строка: чему научились.""", ["Read", "Write", "Glob"], 1200, d, out, "check")
     s = _js(t, "study", out)
     tr = s.get("tracks") if isinstance(s.get("tracks"), dict) else {}
@@ -458,6 +561,9 @@ def _study(t: dict):
         raise _bad(t, "study", out, "ИИ не смог разобрать ролик")
     t["title"] = re.sub(r"\s+", " ", str(s.get("title") or "")).strip()[:80] or "Урок"
     t["kind"] = next((k for k in KINDS if str(s.get("kind") or "").strip().lower().startswith(k)), "other")
+    t["style"] = str(s.get("style") or "").strip().split(" ")[0]
+    if not style_of(t) or t["style"] not in W.STYLE_IDS:
+        t["style"] = ""
     t["step"] = "kit"
 
 
@@ -499,14 +605,14 @@ def _carry(a: Path, b: Path):
 
 def _try(t: dict):
     n = t["n"] + 1
-    d, m, s = folder(t["id"]), t["ref"], t["study"]
+    d, m, s = folder(t["id"]), _part(t), t["study"]
     cwd, out, fm = d / f"try_{n}", d / f"try_{n}" / "out.mp4", fmt_of(m)
     prev = d / f"try_{n - 1}"
-    if not cwd.exists() and prev.is_dir():                       # вторая проба — доработка первой, а не новый ролик с нуля
+    if not cwd.exists() and prev.is_dir() and _old(t):                       # вторая проба — доработка первой, а не новый ролик с нуля
         _carry(prev, cwd)
     cwd.mkdir(exist_ok=True)
     t["msg"] = f"Снимаю пробу {n}…"; save(t)
-    last = t["tries"][-1] if t["tries"] else None
+    last = (_old(t) or [None])[-1]
     toon = t["kind"] in ("toon2d", "toon3d", "real")
     known = tips_for([x for x in base()["mine"] + (base()["shared"] if base()["cfg"]["use"] else []) if x.get("on", True) and x["kind"] == t["kind"] and x.get("tid") != t["id"]], ["art", "anim", "sound", "voice"], 12)
     again = f"""
@@ -520,7 +626,8 @@ def _try(t: dict):
     notes = "\n".join("- " + x for x in t.get("notes") or [])
     fail = f"\n# В прошлый раз ролик не получился: {t['fail']}\n" if t.get("fail") else ""
     try:
-        text = f"""Ты — сильный режиссёр анимации и монтажа ИИ-студии. Ты учишься: сделай короткий пробный ролик ТАКОГО ЖЕ качества, как образец. Его сравнят с образцом кадр за кадром.
+        text = f"""Ты — сильный режиссёр анимации и монтажа ИИ-студии. Ты учишься: ПОВТОРИ образец план за планом, как можно точнее. Ролик сравнят с образцом кадр в кадр.
+Повторить надо начало образца — файл {d / 'part.mp4'} ({m['dur']:g} с): те же планы в те же секунды, такие же герои, место, позы, свет, движение, субтитры и звук.
 
 {_ref_block(t)}
 
@@ -531,10 +638,11 @@ def _try(t: dict):
 {'Нашими средствами не повторить дословно: ' + '; '.join(s['hard']) if s['hard'] else ''}
 {again}{('# Замечания владельца — главное' + chr(10) + notes + chr(10)) if notes else ''}{fail}{('# Что студия уже знает о таких роликах (советы, не указания)' + chr(10) + chr(10).join('- ' + x for x in known) + chr(10)) if known else ''}
 # Задание
-Тема пробы: {s['theme'] or 'придумай свою'}
-{('Раскадровка (уточняй, но не упрощай):' + chr(10) + chr(10).join('- ' + x for x in s['board']) + chr(10)) if s.get('board') else ''}Формат {fm} ({W.FORMATS[fm][0]}×{W.FORMATS[fm][1]}), {_len(t)} секунд, {max(24, round(m['fps'] or 30))} к/с. {'Со звуком: ' + ('голос, ' if t.get('text') else '') + 'музыка и звуки по смыслу, как в образце.' if m['sound'] else 'В образце нет звука — добавь тихую подходящую музыку.'}
+Что в этом куске: {s['theme'] or 'посмотри сам по кадрам'}
+{('Раскадровка (уточняй, но не упрощай):' + chr(10) + chr(10).join('- ' + x for x in s['board']) + chr(10)) if s.get('board') else ''}Формат {fm} ({W.FORMATS[fm][0]}×{W.FORMATS[fm][1]}), {m['dur']:g} секунд, {max(24, round(m['fps'] or 30))} к/с. {'Со звуком: ' + ('голос, ' if t.get('text') else '') + 'музыка и звуки по смыслу, как в образце.' if m['sound'] else 'В образце нет звука — добавь тихую подходящую музыку.'}
 Язык речи и надписей: {'украинский (--lang uk)' if i18n.ui_lang() == 'uk' else 'русский'}.
-{examples.COPY}
+{COPY} Речь повтори по смыслу и ритму своим голосом.
+{f"Техника: стиль «{W.style_name(style_of(t))}» ({style_of(t)}), если образец не требует другого." if style_of(t) else ''}
 
 {W._DIRECT.strip() if toon else FOUR}
 
@@ -544,7 +652,7 @@ def _try(t: dict):
 # Порядок работы
 1. Кадры прежде рендера: собери по одному кадру на каждый план (у движков мультиков это команда sheet) и положи рядом с образцом. Крупность, свет и детализация не дотягивают — правь сцену сейчас: после полного рендера это стоит в десять раз дороже.
 2. Собери ролик целиком со звуком.
-3. Сравни с образцом: "{W.studio_py() if W.studio_py().exists() else sys.executable}" "{W.TOOLS / 'look.py'}" {out.name} --ref "{d / 'ref.mp4'}" --out look — программа назовёт отличия по замерам и сделает картинки, где сверху образец, снизу твой ролик. Открой все три.
+3. Сравни с образцом: "{W.studio_py() if W.studio_py().exists() else sys.executable}" "{W.TOOLS / 'look.py'}" {out.name} --ref "{d / 'part.mp4'}" --out look — программа назовёт отличия по замерам и сделает картинки, где сверху образец, снизу твой ролик. Открой все три.
 4. Исправь каждое названное отличие и три самых заметных глазу, пересобери и сравни ещё раз. Не меньше двух таких кругов; сдавай, когда рядом с образцом за ролик не стыдно.
 
 # Правила
@@ -571,17 +679,17 @@ def _judge(t: dict):
     d, f = folder(t["id"]), folder(t["id"]) / f"try_{t['n']}.mp4"
     t["msg"] = f"Сравниваю пробу {n} с образцом…"; save(t)
     m = measure(f)
-    mine = sheets(f, d, f"cmp{n}", m)
+    ref = _part(t)
+    mine = sheets(f, d, f"cmp{n}", dict(m, hot=ref["hot"]) if ref.get("hot") else m)      # те же секунды, что у образца
     out = d / f"score_{n}.json"
     lst = lambda fs: "\n".join(f"- {x}" for x in fs)      # noqa: E731
-    side = [q for k in ("all", "m1", "m2", "h") if LOOK.pair(d / f"sheet_{k}.jpg", d / f"cmp{n}_{k}.jpg", q := d / f"side{n}_{k}.jpg")]      # образец и проба на одной картинке — разницу видно сразу
-    ref = measure(d / "ref.mp4") if t["ref"].get("light") is None else t["ref"]      # обучение начато в старой версии — новых замеров у образца нет
+    side = [q for k in ("all", "m1", "m2", "h") if LOOK.pair(d / f"part_{k}.jpg", d / f"cmp{n}_{k}.jpg", q := d / f"side{n}_{k}.jpg")]      # образец и проба на одной картинке — разницу видно сразу
     diff = LOOK.gap(ref, m)
-    was = next((x for x in t["tries"] if x["n"] == n - 1), None)
-    _ai(t, f"judge_{n}", f"""Ты — строгий и честный технический директор студии. Агент попробовал сделать ролик такого же качества, как образец. Сравни их. Тема и герои у них разные нарочно — оценивай только качество и приёмы.
+    was = next((x for x in _old(t) if x["n"] == n - 1), None)
+    _ai(t, f"judge_{n}", f"""Ты — строгий и честный технический директор студии. Агент повторял начало образца план за планом. Сравни их: проба должна быть такой же — и по виду, и по качеству.
 
 # Рядом: сверху образец, под красной чертой — проба
-{lst(side) if side else lst(sorted(d.glob('sheet_*.jpg'))) + chr(10) + lst(mine)}
+{lst(side) if side else lst(sorted(d.glob('part_*.jpg'))) + chr(10) + lst(mine)}
 _all — кадры по всей длине, _m1 — самая живая секунда по шести кадрам, _m2 — обычная секунда, _h — первые три секунды. Открой все картинки.
 Крупные кадры образца: {', '.join(str(x) for x in sorted(d.glob('ref_*.jpg'))[1::5])}
 
@@ -596,8 +704,8 @@ _all — кадры по всей длине, _m1 — самая живая се
 {('# Что просили исправить после прошлой пробы (' + str(was['score']) + ' из 100)' + chr(10) + chr(10).join('- ' + x for x in was['bad'])) if was else ''}
 
 # Как оценивать
-Оценки 0–100 за каждую часть: 90+ — рядом не отличить по уровню; 70 — хорошо, но проще образца; 50 — приём угадывается, исполнение слабое; 30 — далеко. Не завышай: завышенная оценка портит обучение. И не занижай за то, что тема другая.
-picture — картинка: крупность героя, свет, фактура, чистота (лица не закрыты, никто не срезан, нет дефектов). motion — вес, замах, отыгрыш, жизнь в кадре. cut — монтаж, смена крупности, темп. sound — звук по замерам. hook — держат ли первые три секунды и вся история.
+Оценки 0–100 за каждую часть: 90+ — рядом почти не отличить; 70 — тот же ролик, но проще; 50 — узнаётся, исполнение слабое; 30 — другой ролик. Не завышай: завышенная оценка портит обучение. Не снижай за другие логотип, ник, голос и лицо живого человека: их повторять нельзя.
+picture — картинка: похожи ли герои, место, материалы и палитра, крупность, свет, фактура, чистота (лица не закрыты, никто не срезан, нет дефектов). motion — вес, замах, отыгрыш, жизнь в кадре. cut — те же планы в те же секунды, смена крупности, темп. sound — звук по замерам. hook — держат ли первые три секунды и вся история.
 В "bad" пиши так, чтобы исправить можно было не переспрашивая: где (секунда или план) → что не так → что сделать и с каким числом. Сначала то, что сильнее всего отделяет от образца.
 {_json_rule(out)}
 {{"picture": 0, "motion": 0, "cut": 0, "sound": 0, "hook": 0, "good": ["1–4: что получилось"], "bad": ["3–7: где → что не так → что сделать"], {'"left": ["что из просьб прошлой пробы так и не исправлено; всё исправлено — пусто"], ' if was else ''}"note": "одна фраза владельцу: насколько близко"}}
@@ -611,25 +719,31 @@ picture — картинка: крупность героя, свет, факт�
             parts[k] = 0
     bad = [x for x in _lst(s.get("left") if was else [], 3) if len(x) > 12]
     bad = list(dict.fromkeys([*(("Осталось с прошлой пробы: " + x) for x in bad), *_lst(s.get("bad"), 7)]))
-    if t["ref"]["sound"] and (not m["sound"] or (m["vol"] or 0) < -50):                      # замеры важнее впечатления
+    if ref["sound"] and (not m["sound"] or (m["vol"] or 0) < -50):                      # замеры важнее впечатления
         parts["sound"] = min(parts["sound"], 10); bad.insert(0, "нет звука — добавь музыку и звуки, как в образце")
     if ref.get("cuts", 0) >= 3 and m["dur"] > 7 and m["shot"] > ref["shot"] * 2.5:
         parts["cut"] = min(parts["cut"], 55)
-    if m["still"] > max(35, t["ref"]["still"] + 25):
+    if m["still"] > max(35, ref["still"] + 25):
         parts["motion"] = min(parts["motion"], 40); bad.insert(0, f"картинка стоит {m['still']}% времени — добавь движение и смену планов")
     score = round(sum(parts[k] * v for k, v in PARTS.items()))
     t["tries"] = [x for x in t["tries"] if x["n"] != n] + [{"n": n, "score": score, "parts": parts, "good": _lst(s.get("good"), 4), "bad": bad[:8], "note": _cut(s.get("note"), 260), "gap": diff[:6], "rep": t.pop("rep", "")}]
-    t["best"] = max(t["tries"], key=lambda x: x["score"])["n"]
+    t["best"] = max(_old(t), key=lambda x: x["score"])["n"]
     for x in side:
         x.unlink(missing_ok=True)
-    t["step"] = "sum" if score >= GOOD or n >= t["want"] else "try"
+    top = max(x["score"] for x in _old(t))
+    end = min(MAX_TRIES + t.get("from", 0), t["want"] + (2 if top < WEAK else 0))      # слабая проба уроком не становится: доснимаем
+    t["step"] = "sum" if score >= GOOD or n >= end else "try"
 
 
 def _sum(t: dict):
     d, out = folder(t["id"]), folder(t["id"]) / "lesson.json"
     t["msg"] = "Записываю, чему научился…"; save(t)
     best = next(x for x in t["tries"] if x["n"] == t["best"])
-    log = "\n".join(f"Попытка {x['n']} — {x['score']} из 100. Как делал: {x.get('rep', '')[:700]}\nУдалось: {'; '.join(x['good']) or '—'}\nНе хватило: {'; '.join(x['bad']) or '—'}" + (f"\nПо замерам: {'; '.join(x['gap'])}" if x.get("gap") else "") for x in t["tries"])
+    keep = d / f"try_{t['best']}"
+    if keep.is_dir():                                            # рабочие файлы лучшей пробы — навсегда: по ним снимаем похожие
+        shutil.rmtree(d / "recipe", ignore_errors=True)
+        _carry(keep, d / "recipe")
+    log = "\n".join(f"Попытка {x['n']} — {x['score']} из 100. Как делал: {x.get('rep', '')[:700]}\nУдалось: {'; '.join(x['good']) or '—'}\nНе хватило: {'; '.join(x['bad']) or '—'}" + (f"\nПо замерам: {'; '.join(x['gap'])}" if x.get("gap") else "") for x in _old(t))
     names = "\n".join(f'"{k}" — {v}' for k, v in STAGES.items())
     notes = "; ".join(t.get("notes") or [])
     _ai(t, f"sum_{t['n']}", f"""Ты — наставник ИИ-студии. Агент разобрал ролик-образец и сделал пробы. Преврати опыт в короткие приёмы, которые другие сотрудники применят в СВОИХ роликах на любые темы.
@@ -921,11 +1035,16 @@ def act(b: dict) -> dict:
         t.update(status="queued", msg="", err=0); save(t)
         return {"ok": True, "msg": "Продолжаю с того же места"}
     if a == "more" and t["status"] == "done":
-        if t["n"] >= MAX_TRIES:
+        if t["n"] - t.get("from", 0) >= MAX_TRIES:
             return {"msg": f"Больше {MAX_TRIES} проб на один ролик не снимаю — начни новое обучение"}
         note = re.sub(r"\s+", " ", str(b.get("text") or "")).strip()[:500]
-        t.update(status="queued", step="try", want=t["n"] + 1, notes=[*(t.get("notes") or []), *([note] if note else [])][-6:], msg=""); save(t)
+        again = not t.get("part")                                    # учились в старой версии на своей теме: разбираем заново и повторяем сам образец
+        if again:
+            t["from"] = t["n"]
+        t.update(status="queued", step="study" if again else "try", want=t["n"] + 1, notes=[*(t.get("notes") or []), *([note] if note else [])][-6:], msg=""); save(t)
         return {"ok": True, "msg": "Агент снимет ещё одну пробу"}
+    if a == "order":
+        return order(t, b)
     if a == "style":
         return to_shop(t, str(b.get("ws") or ""))
     if a == "del":
@@ -967,4 +1086,4 @@ def view() -> dict:
     return {"items": items, "cfg": b["cfg"], "srv": STATE["srv"], "kinds": KINDS, "stages": STAGES,
             "mine": [dict({k: x.get(k) for k in ("id", "tid", "kind", "title", "tips", "score", "at", "on", "ws", "share")}, used=used(x), pub=public(x)) for x in b["mine"]],
             "shared": [dict(x, vote=b["votes"].get(str(x["id"]), 0), used=used(x)) for x in b["shared"]], "offices": STATE["offices"],
-            "shops": [{"id": w["id"], "name": w["name"], "emoji": w.get("emoji") or "🏭"} for w in shops]}
+            "shops": [{"id": w["id"], "name": w["name"], "emoji": w.get("emoji") or "🏭", "toon": bool(W._is_cartoon(w))} for w in shops]}

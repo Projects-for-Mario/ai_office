@@ -45,8 +45,6 @@ def _own(w: dict, net: str) -> tuple[list[float] | None, int]:
             t = dt.datetime.fromisoformat(str(v.get("at"))[:16])
         except ValueError:
             continue
-        if net != "tiktok":                                   # YouTube и Instagram отдают время по Гринвичу
-            t = t.replace(tzinfo=dt.timezone.utc).astimezone().replace(tzinfo=None)
         if v.get("views") is not None and now - t > dt.timedelta(hours=36):      # свежий ролик ещё не набрал своё
             pts.append((t.hour + t.minute / 60, math.log1p(v["views"])))
     if len(pts) < 6 or max(p[1] for p in pts) - min(p[1] for p in pts) < 0.2:

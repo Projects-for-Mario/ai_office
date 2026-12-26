@@ -179,6 +179,9 @@ SUBS_WORD = r"subscriber|подписчик|підписник|abonn|suscriptor|
 NOW_WORD = r"current|текущ|поточн|aktuell|actual|actuel|attual|atua|obecn|bieżąc|mevcut|şu an|aktuáln|huidig"
 
 
+VIEWS = {"VIEWS", "EXTERNAL_VIEWS", "VIDEO_VIEWS"}      # как аналитика Студии называет показатель «Просмотры»
+
+
 def _own_subs(node, cid: str, mine: bool = False):
     """Подписчики именно этого канала: в ответах Студии бывают и чужие каналы (новые подписчики со своими счётчиками)."""
     if isinstance(node, dict):
@@ -223,10 +226,56 @@ def _text_subs(txt: str) -> str:
     return ""
 
 
+def _days_of(rows: list) -> dict:
+    """[{x: время, y: число}, …] с шагом в сутки → {день: число}. Ноль Студия может не писать вовсе."""
+    if len(rows) < 7 or not all(isinstance(r, dict) for r in rows):
+        return {}
+    val = lambda v: float(v) if not isinstance(v, (bool, dict, list, type(None))) and re.fullmatch(r"\d+(\.\d+)?", str(v)) else None      # noqa: E731
+    keys = {k for r in rows for k in r if val(r[k]) is not None}
+    for t in keys:
+        ts = [val(r.get(t)) for r in rows]
+        if None in ts or not all(1e9 < x < 1e14 for x in ts):
+            continue
+        ts = [x / 1000 if x > 1e11 else x for x in ts]
+        rest = keys - {t}
+        if len(rest) == 1 and all(abs(b - a - 86400) <= 3700 for a, b in zip(ts, ts[1:], strict=False)):
+            v = rest.pop()
+            return {dt.datetime.fromtimestamp(x, dt.timezone.utc).date().isoformat(): int(val(r.get(v)) or 0) for x, r in zip(ts, rows, strict=True)}
+    return {}
+
+
+def _daily_views(node, metric: str = "") -> list[dict]:
+    """Просмотры канала по дням в ответах аналитики Студии. Имена полей у неё внутренние и меняются, поэтому ищем по смыслу: ряд чисел
+    с шагом в сутки (или столбцы «дата» и «число») внутри блока, у которого показатель — просмотры."""
+    res = []
+    if isinstance(node, dict):
+        m = node.get("metric")
+        m = m.get("type") if isinstance(m, dict) else m
+        metric = m if isinstance(m, str) else metric
+        dates = next((c["dateIds"]["values"] for c in node.get("dimensionColumns") or [] if isinstance(c, dict) and isinstance((c.get("dateIds") or {}).get("values"), list)), None)
+        for c in node.get("metricColumns") or [] if dates else []:
+            m, v = c.get("metric") or {}, (c.get("counts") or {}).get("values")
+            if str(m.get("type") if isinstance(m, dict) else m).upper() in VIEWS and isinstance(v, list) and len(v) == len(dates) and all(re.fullmatch(r"20\d{6}", str(d)) for d in dates):
+                res.append({f"{str(d)[:4]}-{str(d)[4:6]}-{str(d)[6:]}": int(float(n or 0)) for d, n in zip(dates, v, strict=True)})
+        node = list(node.values())
+    if isinstance(node, list):
+        if metric.upper() in VIEWS and (d := _days_of(node)):
+            res.append(d)
+        for x in node:
+            if isinstance(x, (dict, list)):
+                res += _daily_views(x, metric)
+    return res
+
+
+def _best_daily(rows: list[dict]) -> dict:
+    """Рядов бывает несколько: прошлый период для сравнения и отдельно Shorts. Нужен самый свежий, а из них самый большой."""
+    return max(rows, key=lambda d: (max(d), sum(d.values())), default={})
+
+
 def _collect_stats(page, ch: str, cid: str) -> dict:
     """Подписчики и ролики канала из YouTube Studio. Берём готовые данные, которыми Студия рисует свои страницы: в них точные
     числа, и они не зависят от языка аккаунта и от того, скрыт ли счётчик подписчиков на канале."""
-    got = {"subs": None, "how": "", "vids": {}, "urls": [], "lists": 0}
+    got = {"subs": None, "how": "", "vids": {}, "urls": [], "lists": 0, "last": "", "daily": [], "raw": []}
 
     def on_resp(r):
         if "/youtubei/" not in r.url:
@@ -239,12 +288,17 @@ def _collect_stats(page, ch: str, cid: str) -> dict:
         if got["subs"] is None and (n := _own_subs(d, cid)) is not None:
             got.update(subs=n, how="данные Студии")
         if isinstance(d, dict) and isinstance(d.get("videos"), list) and "video" in r.url:
-            got["lists"] += 1
+            got["last"] = ""                          # самый старый ролик этой страницы списка
             for v in d["videos"]:
                 if isinstance(v, dict) and (x := _studio_video(v)):
                     got["vids"][x["id"]] = x
+                    got["last"] = min(got["last"] or x["at"], x["at"])
+            got["lists"] += 1
+        if "yta" in r.url or "analytic" in r.url.lower():
+            got["daily"] += _daily_views(d)
+            got["raw"].append({"url": r.url.split("?")[0], "data": d})
     page.on("response", on_resp)
-    text = ""
+    text, edge = "", (dt.date.today().replace(day=1) - dt.timedelta(days=1)).isoformat()
     try:
         for tab in ("", "/videos/upload", "/videos/short"):
             seen = got["lists"]
@@ -265,6 +319,29 @@ def _collect_stats(page, ch: str, cid: str) -> dict:
                         got.update(subs=t, how="главная страница Студии")
                     if got["subs"] is not None:
                         break
+            for _ in range(8 if tab and got["lists"] > seen else 0):      # на странице списка 30 роликов — листаем до начала месяца
+                seen, nxt = got["lists"], page.locator("#navigate-after").first
+                try:
+                    if (got["last"] and got["last"][:10] < edge) or not nxt.is_visible() or not nxt.is_enabled() or nxt.get_attribute("disabled") is not None or nxt.get_attribute("aria-disabled") == "true":
+                        break
+                    nxt.click(timeout=5000)
+                except Exception:
+                    break
+                for _ in range(15):
+                    page.wait_for_timeout(700)
+                    if got["lists"] > seen:
+                        break
+                else:
+                    break
+        try:                                     # просмотры по дням: из них складываются точные неделя и месяц
+            page.goto(f"https://studio.youtube.com/channel/{cid}/analytics/tab-overview/period-default", wait_until="domcontentloaded", timeout=90000)
+            for _ in range(20):
+                page.wait_for_timeout(1000)
+                if got["daily"]:
+                    page.wait_for_timeout(1500)
+                    break
+        except Exception:
+            pass
         if got["subs"] is None:                  # запасной путь: страница канала глазами вошедшего владельца
             try:
                 page.goto(f"https://www.youtube.com/channel/{cid}?hl=en", wait_until="domcontentloaded", timeout=60000)
@@ -281,14 +358,20 @@ def _collect_stats(page, ch: str, cid: str) -> dict:
             page.remove_listener("response", on_resp)
         except Exception:
             pass
-    vids = sorted(got["vids"].values(), key=lambda v: v["at"], reverse=True)[:20]
+    vids, daily = sorted(got["vids"].values(), key=lambda v: v["at"], reverse=True)[:400], _best_daily(got["daily"])
     try:      # для разбора, если чисел не будет: что ответила Студия (без паролей и ключей)
         (chan_dir(ch) / "last_stats.txt").write_text(
             f"{dt.datetime.now():%Y-%m-%d %H:%M}\nподписчики: {got['subs']} ({got['how'] or 'не нашёл'})\nроликов: {len(vids)}, списков: {got['lists']}\n"
+            f"просмотры по дням: {json.dumps(daily) if daily else 'не нашёл, ответы аналитики — в last_analytics.json'}\n"
             f"ответы: {', '.join(sorted(set(got['urls'])))}\n\n{text[:3000]}", encoding="utf-8")
+        raw = chan_dir(ch) / "last_analytics.json"
+        if daily:
+            raw.unlink(missing_ok=True)
+        else:
+            raw.write_text(json.dumps(got["raw"], ensure_ascii=False)[:3_000_000], encoding="utf-8")
     except OSError:
         pass
-    return {"subs": got["subs"], "videos": vids}
+    return {"subs": got["subs"], "videos": vids, "daily": daily}
 
 
 def cmd_stats(ch: str):
@@ -315,7 +398,7 @@ def cmd_check(ch: str):
                                                        encoding="utf-8")
         except Exception:
             pass
-        name, st = "", {"subs": None, "videos": []}
+        name, st = "", {"subs": None, "videos": [], "daily": {}}
         if cid:
             try:
                 name = page.locator("#entity-name").first.inner_text(timeout=8000).strip()
@@ -332,7 +415,7 @@ def cmd_check(ch: str):
     (chan_dir(ch) / "login.json").write_text(json.dumps({"at": dt.datetime.now().isoformat(timespec="minutes"),
                                                          "channel": cid, "name": name, "subs": st["subs"]}, ensure_ascii=False),
                                             encoding="utf-8")
-    out(True, f"вход выполнен: {name or cid}", channel=cid, name=name, subs=st["subs"], videos=st["videos"])
+    out(True, f"вход выполнен: {name or cid}", channel=cid, name=name, subs=st["subs"], videos=st["videos"], daily=st["daily"])
 
 
 def cmd_cookies(ch: str, dst: str):

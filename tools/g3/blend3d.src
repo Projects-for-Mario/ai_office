@@ -72,11 +72,11 @@ def _set(bsdf, **kw):
             bsdf.inputs[k].default_value = v
 
 
-def mat(color="#888", rough=.5, metal=0.0, kind="", c2=None, scale=1.0, bump=.0, emit=0.0, sss=0.0, coat=0.0, sheen=0.0, alpha=1.0, trans=0.0):
-    """kind: '' | wood | tile | plaster | cloth | fur | skin | grass | stone | brick | noise | vcol"""
+def mat(color="#888", rough=.5, metal=0.0, kind="", c2=None, scale=1.0, bump=.0, emit=0.0, sss=0.0, coat=0.0, sheen=0.0, alpha=1.0, trans=0.0, spec=None, thin=0.0):
+    """kind: '' | wood | tile | plaster | cloth | fur | skin | grass | stone | brick | noise | vcol; spec — сила блика, thin — просвечивает на солнце (листья, шерсть)"""
     if VOX["on"]:
         return vox_mat(color, kind, c2, scale, emit, alpha, trans)
-    key = (rgb(color), rough, metal, kind, rgb(c2) if c2 else None, scale, bump, emit, sss, coat, sheen, alpha, trans)
+    key = (rgb(color), rough, metal, kind, rgb(c2) if c2 else None, scale, bump, emit, sss, coat, sheen, alpha, trans, spec, thin)
     if key in MATS:
         return MATS[key]
     m = bpy.data.materials.new("m")
@@ -89,6 +89,11 @@ def mat(color="#888", rough=.5, metal=0.0, kind="", c2=None, scale=1.0, bump=.0,
                "Subsurface Weight": sss, "Subsurface Scale": .06, "Alpha": alpha, "Transmission Weight": trans})
     if sss:
         b.inputs["Subsurface Radius"].default_value = (1.0, .38, .24)
+    if sheen:                                                # ворс светится своим цветом: белый налёт делает ткань и мех блёклыми
+        _set(b, **{"Sheen Tint": (*light(color, .2), 1)})
+        spec = .22 if spec is None and rough > .6 else spec      # атлас и волосы блестят как раньше
+    if spec is not None:
+        _set(b, **{"Specular IOR Level": spec})
     if emit:
         _set(b, **{"Emission Color": col, "Emission Strength": emit})
     h = None
@@ -149,6 +154,8 @@ def mat(color="#888", rough=.5, metal=0.0, kind="", c2=None, scale=1.0, bump=.0,
     if kind in ("vcol", "fur"):
         a = node("ShaderNodeAttribute", attribute_name="Col")
         L.new(a.outputs["Color"], b.inputs["Base Color"])
+        if sheen and "Sheen Tint" in b.inputs:
+            L.new(a.outputs["Color"], b.inputs["Sheen Tint"])
         if kind == "vcol" and sss:
             n = node("ShaderNodeTexNoise", Scale=120.0, Detail=4.0)
             L.new(tc.outputs["Object"], n.inputs["Vector"]); h = n.outputs[0]; bump = .035
@@ -158,18 +165,27 @@ def mat(color="#888", rough=.5, metal=0.0, kind="", c2=None, scale=1.0, bump=.0,
             L.new(w.outputs[0], a2.inputs[0]); L.new(n.outputs[0], a2.inputs[2]); h = a2.outputs[0]; bump = .55
         if kind == "fur":                         # прядь светлеет к кончику, у корня темнее — объём меха
             hi = node("ShaderNodeHairInfo")
-            r = node("ShaderNodeMapRange"); r.inputs["To Min"].default_value, r.inputs["To Max"].default_value = .62, 1.12
+            r = node("ShaderNodeMapRange"); r.inputs["To Min"].default_value, r.inputs["To Max"].default_value = .70, 1.12
             L.new(hi.outputs["Intercept"], r.inputs[0])
             mr = node("ShaderNodeMapRange"); mr.inputs["To Min"].default_value, mr.inputs["To Max"].default_value = .82, 1.12
             L.new(hi.outputs["Random"], mr.inputs[0])
             mu = node("ShaderNodeMath", operation="MULTIPLY"); L.new(r.outputs[0], mu.inputs[0]); L.new(mr.outputs[0], mu.inputs[1])
             hs = node("ShaderNodeHueSaturation"); L.new(mu.outputs[0], hs.inputs["Value"]); L.new(a.outputs["Color"], hs.inputs["Color"])
-            L.new(hs.outputs[0], b.inputs["Base Color"])
+            tp = node("ShaderNodeMapRange"); tp.inputs["From Min"].default_value, tp.inputs["To Max"].default_value = .15, .85; L.new(hi.outputs["Intercept"], tp.inputs[0])
+            mc = node("ShaderNodeMix", data_type="RGBA", blend_type="SCREEN"); L.new(tp.outputs[0], mc.inputs[0])      # кончики выгорели на солнце: рыжий уходит в золото, а белый не пересвечен
+            L.new(hs.outputs[0], mc.inputs[6]); L.new(hs.outputs[0], mc.inputs[7]); L.new(mc.outputs[2], b.inputs["Base Color"])
     if h is not None and bump:
         bn = node("ShaderNodeBump", Strength=bump, Distance=.03)
         L.new(h, bn.inputs["Height"]); L.new(bn.outputs[0], b.inputs["Normal"])
     if alpha < 1:
         m.blend_method = "BLEND"
+    if thin:                                                 # солнце сзади проходит насквозь: светлый край шерсти, живая листва
+        tr, mx, o = node("ShaderNodeBsdfTranslucent"), node("ShaderNodeMixShader"), N["Material Output"]; bc = b.inputs["Base Color"]; mx.inputs[0].default_value = thin
+        if bc.is_linked:
+            L.new(bc.links[0].from_socket, tr.inputs["Color"])
+        else:
+            tr.inputs["Color"].default_value = col
+        L.new(b.outputs[0], mx.inputs[1]); L.new(tr.outputs[0], mx.inputs[2]); L.new(mx.outputs[0], o.inputs["Surface"])
     MATS[key] = m
     return m
 
@@ -1382,7 +1398,7 @@ class Char:
         s.child_length = 1.0
         s.root_radius, s.tip_radius, s.radius_scale = 1.0, .12, .0034 / math.sqrt(max(.35, FUR))
         ps.vertex_group_density = "_d"; ps.vertex_group_length = "_l"; ps.seed = self.seed
-        o.data.materials.append(mat(self.skin, .62, kind="fur", sheen=.2)); s.material = len(o.data.materials)
+        o.data.materials.append(mat(self.skin, .62, kind="fur", sheen=.2, spec=.45, thin=.32)); s.material = len(o.data.materials)
         o.show_instancer_for_render = True
 
     # ── причёска: тысячи прядей, каждая ложится по голове и падает вниз
@@ -1940,7 +1956,7 @@ def leaves(K, loc, r, c, seed, n=2300, size=.058):
     V = np.stack([p - u * s, p + w * s * .5, p + u * s, p - w * s * .5], 1).reshape(-1, 3); b = np.arange(n)[:, None] * 4
     sun = np.array([[1.35, 1.12, .55]]); k = rng.uniform(0, 1, (n, 1)) ** 2                 # часть листвы тёплая, просвеченная солнцем
     C = np.repeat(np.array(rgb(c))[None] * (1 - k + k * sun) * rng.uniform(.55, 1.5, (n, 1)) * (.72 + .38 * d[:, 2:3]), 4, 0)
-    return core, K.put(mesh_obj("leaves", V, b + np.arange(4), mat(c, .55, kind="vcol", sss=.12), False, K.coll, np.clip(C, 0, 1)))
+    return core, K.put(mesh_obj("leaves", V, b + np.arange(4), mat(c, .55, kind="vcol", spec=.16, thin=.3), False, K.coll, np.clip(C, 0, 1)))
 
 
 def grass(K, c="#5da548", y0=-6.5, y1=6, w=9, n=46000, h=.17, path=None):
@@ -1961,7 +1977,7 @@ def grass(K, c="#5da548", y0=-6.5, y1=6, w=9, n=46000, h=.17, path=None):
     P = np.stack([x, y, 0 * x], 1)[:, None] + s * L_ * np.array([0, 0, 1.0]) + s ** 2 * L_ * .7 * np.stack([np.cos(a), np.sin(a), -.3 + 0 * a], 1)[:, None]
     v, f, col = locks(P, .009, c, 3)
     k = np.repeat(np.where(rng.random(n) < .14, 1.0, .28 * (1 - cl)), 12)[:, None]                       # сухие травинки и тёплые места
-    col = np.clip(col * (1 - k + k * np.array([[1.9, 1.22, .75]])), 0, 1); K.put(mesh_obj("grass", v, f, mat(c, .6, kind="vcol", sss=.05), True, K.coll, col))
+    col = np.clip(col * (1 - k + k * np.array([[1.9, 1.22, .75]])), 0, 1); K.put(mesh_obj("grass", v, f, mat(c, .6, kind="vcol", spec=.14, thin=.25), True, K.coll, col))
 
 
 def ground(K, c, kind="grass", rough=.95, c2=None, scale=1.0, bump=0):

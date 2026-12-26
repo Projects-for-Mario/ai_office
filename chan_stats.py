@@ -1,8 +1,9 @@
 """Статистика каналов: подписчики и просмотры по площадкам — для карточек цехов и под каждым роликом.
 
 Считаем в фоне и редко (раз в несколько часов), карточки читают готовый файл — страница офиса от этого не тормозит.
-YouTube — открытая страница канала и лента RSS (без браузера), а точные числа — из YouTube Studio канала; TikTok — свой профиль в уже выполненном входе,
+YouTube — открытые страницы канала и лента RSS (без браузера), а точные числа — из YouTube Studio канала; TikTok — свой профиль в уже выполненном входе,
 Instagram — сохранённая сессия. У каналов с агентом берём то, что агент уже собрал в свою базу.
+Неделя и месяц YouTube: день, который уже посчитала аналитика Студии, — её число; остальные дни — свой счёт (см. _whole и lately).
 Соцсеть отдаёт только последние ролики, поэтому просмотры каждого увиденного ролика остаются в файле («seen»): из них складываются
 общее число просмотров и числа под роликами цеха."""
 import datetime as dt
@@ -65,20 +66,27 @@ def save(kind: str, xid: str, net: str, data: dict):
 def _save(kind: str, xid: str, net: str, data: dict):
     s = json.loads(json.dumps(load(kind, xid) or {}))
     old = s.setdefault("nets", {}).get(net) or {}
-    vids = data.pop("all", None) or data.get("videos") or []
+    vids, daily = data.pop("all", None) or data.get("videos") or [], data.pop("daily", None)
     if not data.get("err"):
         k = "youtube" if net == "yt_studio" else net
-        was, whole = total(s, k), (s["nets"].get(k) or {}).get("views_all")
-        gain, new = _seen(s.setdefault("seen", {}).setdefault(k, {}), vids)
-        if whole is not None and was == (whole, 0) and data.get("views_all"):       # у канала есть точный счётчик — прирост по нему, в нём и старые ролики
-            gain = max(0, data["views_all"] - whole)
-            new = {}
-        elif whole is not None and was == (whole, 0):
-            gain, new = 0, {}
-        _days(s.setdefault("days", {}), k, gain, new, old.get("at") or "")
+        box, days = s.setdefault("seen", {}).setdefault(k, {}), s.setdefault("days", {})
+        gain, first = _seen(box, vids)
+        if k == "youtube":
+            _whole(s, box, days, gain, first, data)
+            s["daily"] = daily or s.get("daily")
+            _exact(s, k, s["daily"])
+        else:
+            new: dict = {}
+            for i in first:
+                new[str(box[i][2])[:10]] = new.get(str(box[i][2])[:10], 0) + box[i][0]
+            _days(days, k, gain, new, old.get("at") or "")
     if data.get("err") and old.get("at"):                        # не получилось — прошлые числа остаются
         data = dict(old, tried=data["tried"], err=data["err"])
     s["nets"][net] = data
+    _write(kind, xid, s)
+
+
+def _write(kind: str, xid: str, s: dict):
     f = _file(kind, xid)
     f.parent.mkdir(parents=True, exist_ok=True)
     t = f.with_suffix(".tmp")
@@ -92,23 +100,79 @@ def _vkey(v: dict) -> str:
     return m.group(1) if m else re.sub(r"\W+", "", f"{v.get('title') or ''}")[:40].lower() + "@" + str(v.get("at") or "")[:10]
 
 
-def _seen(box: dict, vids: list[dict]) -> tuple[int, dict]:
-    """Просмотры только растут: соцсеть иногда отдаёт старое число — берём большее. {имя: [просмотры, текст, время, ссылка]}
-    Ответ: сколько прибавили уже знакомые ролики и просмотры новых по дню выхода."""
-    gain, new = 0, {}
+def loc(t: str) -> str:
+    """YouTube и Instagram отдают время по Гринвичу, а дни и расписание у нас местные"""
+    try:
+        return dt.datetime.fromisoformat(str(t)[:16]).replace(tzinfo=dt.timezone.utc).astimezone().replace(tzinfo=None).isoformat(timespec="minutes")
+    except ValueError:
+        return ""
+
+
+def _seen(box: dict, vids: list[dict]) -> tuple[int, list[str]]:
+    """Просмотры только растут: соцсеть иногда отдаёт старое число — берём большее. {имя: [просмотры, текст, время, ссылка, старт, округлено]}
+    Округлённое число («1,2 тыс.») годится только для первой встречи, прирост по нему не считаем; время «3 недели назад» точное не затирает.
+    Ответ: сколько прибавили уже знакомые ролики и кого увидели впервые."""
+    gain, first = 0, []
     for v in vids:
         k = _vkey(v)
-        o = box.get(k) or [None, "", "", ""]
-        n = max((x for x in (o[0], v.get("views")) if x is not None), default=None)
-        if n is not None and o[0] is None:
-            d = str(v.get("at") or o[2] or "")[:10]
-            new[d] = new.get(d, 0) + n
-        elif n is not None:
+        o = (list(box.get(k) or [None, "", "", ""]) + [0, 0])[:6]
+        n, near = v.get("views"), bool(v.get("near"))
+        if n is None or (near and o[0] is not None) or (o[0] is not None and not o[5] and n <= o[0]):
+            n = o[0]
+        elif o[0] is None:
+            first.append(k)
+            o[5] = int(near)
+        elif o[5]:                                               # узнали точное число вместо округлённого
+            o[4], o[5] = n if o[4] else 0, 0
+        else:
             gain += n - o[0]
-        box[k] = [n, v.get("title") or o[1], v.get("at") or o[2], v.get("url") or o[3]]
+        at = (o[2] or v.get("at")) if v.get("guess") else (v.get("at") or o[2])
+        box[k] = [n, v.get("title") or o[1], at or "", v.get("url") or o[3], *o[4:]]
     for k in sorted(box, key=lambda k: str(box[k][2]), reverse=True)[KEEP:]:
         box.pop(k)
-    return gain, new
+    return gain, [k for k in first if k in box]
+
+
+def _whole(s: dict, box: dict, days: dict, gain: int, first: list[str], data: dict):
+    """YouTube: общий счётчик канала точный, но отстаёт на день-два, а ролики в Студии свежие. Всего = что больше: счётчик или прошлое
+    число + прирост роликов. Насколько выросло «всего» — столько просмотров и прибавилось с прошлой проверки.
+    Ролики, вышедшие до начала подсчёта, приносят «старт» — просмотры, набранные до нас; lately() относит их ко дню выхода."""
+    at, w = data.get("at") or dt.datetime.now().isoformat(timespec="minutes"), data.get("views_all")
+    m = s.setdefault("mark", {}).get("youtube")
+    if not m:                                                    # первый подсчёт, в том числе после версии, где месяц складывался из 15 роликов
+        for d in days.values():
+            d.pop("youtube", None)
+        for x in box.values():
+            x[4:5] = [x[0] or 0]
+        s["mark"]["youtube"] = {"from": at[:10], "at": at, "w": w, "t": max(w or 0, sum(x[0] or 0 for x in box.values()))}
+        return
+    t = m["t"]
+    for k in first:
+        x = box[k]
+        if x[2][:10] < m["from"]:
+            x[4] = x[0]
+            t += x[0] if m["w"] is None and w is None else 0     # счётчик канала старые ролики уже учёл
+        else:
+            gain += x[0]
+    if w is not None and m["w"] is not None and w < m["w"] * 0.98:                          # владелец удалил ролики
+        t = max(w, t - (m["w"] - w), sum(x[0] or 0 for x in box.values()))
+    now = max(t + gain, w or 0)
+    _days(days, "youtube", now - t if m["w"] is not None or w is None else min(gain, now - t), {}, m["at"])      # счётчик появился впервые — это не прирост
+    m.update(at=at, t=now, w=m["w"] if w is None else w)
+
+
+def _exact(s: dict, net: str, daily: dict | None):
+    """Просмотры по дням из аналитики Студии. Верим, только если это похоже на правду: не меньше недели, а сумма не больше всех просмотров
+    канала. Последние дни аналитика досчитывает не сразу: нули в конце — это «ещё не знаю»."""
+    today = dt.date.today()
+    d = {k: int(v) for k, v in sorted((daily or {}).items()) if re.fullmatch(r"\d{4}-\d\d-\d\d", str(k)) and str(v).isdigit() and k < today.isoformat()}
+    while d and not d[last := max(d)] and last > (today - dt.timedelta(days=5)).isoformat():
+        d.pop(last)
+    if len(d) < 7 or s["mark"][net]["w"] is None or not 0 < sum(d.values()) <= s["mark"][net]["t"] * 1.1 + 50:
+        return
+    edge = (today - dt.timedelta(days=62)).isoformat()
+    box = s.setdefault("exact", {})
+    box[net] = {k: v for k, v in sorted({**(box.get(net) or {}), **d}.items()) if k >= edge}
 
 
 def _days(days: dict, net: str, gain: int, new: dict, since: str):
@@ -135,13 +199,20 @@ def _days(days: dict, net: str, gain: int, new: dict, since: str):
         days.pop(d)
 
 
-def lately(s: dict, net: str) -> dict:
-    """Просмотры с понедельника и с первого числа. None — в этой соцсети ещё не считали"""
-    d, today = s.get("days") or {}, dt.date.today()
-    if not (s.get("seen") or {}).get(net):
+def lately(s: dict, net: str, at: str = "") -> dict:
+    """Просмотры с понедельника и с первого числа. None — в этой соцсети ещё не считали или с тех пор не проверяли"""
+    box, today, now = (s.get("seen") or {}).get(net), dt.date.today(), dt.datetime.now()
+    if not box:
         return {"week": None, "month": None}
     mon, first = (today - dt.timedelta(days=today.weekday())).isoformat(), today.replace(day=1).isoformat()
-    return {"week": sum(v.get(net, 0) for k, v in d.items() if k >= mon), "month": sum(v.get(net, 0) for k, v in d.items() if k >= first)}
+    per = {k: v.get(net, 0) for k, v in (s.get("days") or {}).items()}
+    for x in box.values():
+        if len(x) > 4 and x[4]:
+            per[str(x[2])[:10]] = per.get(str(x[2])[:10], 0) + x[4]
+    per.update((s.get("exact") or {}).get(net) or {})
+    old = bool(at) and at < (now - dt.timedelta(hours=36)).isoformat(timespec="minutes")
+    cap = total(s, net)[0] or 0
+    return {k: None if old and at[:10] < d0 else min(cap, sum(v for d, v in per.items() if d >= d0)) for k, d0 in (("week", mon), ("month", first))}
 
 
 def seen(s: dict, net: str) -> list[dict]:
@@ -150,7 +221,10 @@ def seen(s: dict, net: str) -> list[dict]:
 
 def total(s: dict, net: str) -> tuple[int | None, int]:
     """Все просмотры в соцсети и по скольким роликам они посчитаны. У YouTube есть точное число за всё время канала (роликов — 0)."""
+    m = (s.get("mark") or {}).get(net)
     vids = [v for v in seen(s, net) if v["views"] is not None]
+    if m and (vids or m["w"] is not None):
+        return m["t"], 0 if m["w"] is not None else len(vids)
     mine = sum(v["views"] for v in vids) if vids else None
     whole = ((s.get("nets") or {}).get(net) or {}).get("views_all")
     return (whole, 0) if whole is not None and whole >= (mine or 0) else (mine, len(vids))
@@ -178,10 +252,53 @@ def yt_parse(rss: str, page: str = "") -> dict:
     for e in ET.fromstring(rss).findall("a:entry", ns):
         st = e.find("m:group/m:community/m:statistics", ns)
         vids.append({"title": (e.findtext("a:title", "", ns) or "")[:90], "views": int(st.get("views") or 0) if st is not None else 0,
-                     "at": (e.findtext("a:published", "", ns) or "")[:16], "url": "https://youtu.be/" + (e.findtext("yt:videoId", "", ns) or "")})
+                     "at": loc(e.findtext("a:published", "", ns)), "url": "https://youtu.be/" + (e.findtext("yt:videoId", "", ns) or "")})
     m = re.search(r'"([\d.,]+\s?[KMB]?) subscribers?"', page) or re.search(r'content":"([\d.,]+\s?[KMB]?) subscribers?', page) \
         or re.search(r'"([\d.,\s\u00a0]+(?:тыс\.?|тис\.?|млн)?)[\s\u00a0]*(?:подписчик|підписник|Abonnent)', page)
     return {"followers": num(m.group(1)) if m else None, "videos": sorted(vids, key=lambda v: v["at"], reverse=True)[:12], "all": vids}
+
+
+AGO = {"second": 1 / 86400, "minute": 1 / 1440, "hour": 1 / 24, "day": 1, "week": 7, "month": 30.4, "year": 365}
+
+
+def yt_list(page: str) -> list[dict]:
+    """Последние сто роликов со страницы плейлиста «все видео канала» (hl=en). В ленте RSS их только 15, а канал выпускает и по три в день.
+    Просмотры до тысячи там точные, дальше округлены; вместо даты — «3 weeks ago»: ролики с одной подписью раскладываем по этому сроку поровну."""
+    m = re.search(r"var ytInitialData = (\{.*?\});</script>", page, re.S)
+    rows: list[dict] = []
+
+    def walk(n):
+        if isinstance(n, dict):
+            x = n.get("lockupViewModel")
+            if x and re.fullmatch(r"[\w-]{11}", str(x.get("contentId"))):
+                md = (x.get("metadata") or {}).get("lockupMetadataViewModel") or {}
+                rows.append({"id": x["contentId"], "title": str((md.get("title") or {}).get("content") or ""), "t": json.dumps(md.get("metadata"))})
+            x = n.get("playlistVideoRenderer")
+            if x and x.get("videoId"):
+                rows.append({"id": x["videoId"], "title": "".join(r.get("text", "") for r in (x.get("title") or {}).get("runs") or []), "t": json.dumps(x.get("videoInfo"))})
+            n = list(n.values())
+        if isinstance(n, list):
+            for x in n:
+                walk(x)
+    try:
+        walk(json.loads(m.group(1)) if m else {})
+    except ValueError:
+        return []
+    out, lab = [], {}
+    for r in rows:
+        v = re.search(r"([\d.,]+) ?(thousand|million|billion|[KMB])? views?\b", r["t"])
+        a = re.search(r"\b(\d+) (second|minute|hour|day|week|month|year)s? ago", r["t"])
+        if not a or not (v or "No views" in r["t"]):               # премьера или прямой эфир
+            continue
+        lab.setdefault(a.group(0), []).append(r["id"])
+        out.append({"id": r["id"], "title": r["title"][:90], "views": num(v.group(1) + (v.group(2) or "").replace("thousand", "K")[:1].upper()) if v else 0, "near": bool(v and v.group(2)), "ago": a})
+    now, res = dt.datetime.now(), []
+    for r in out:
+        a, i = r.pop("ago"), r.pop("id")
+        same = lab[a.group(0)]
+        age = (int(a.group(1)) + (same.index(i) + .5) / len(same)) * AGO[a.group(2)]
+        res.append(dict(r, guess=True, at=(now - dt.timedelta(days=age)).isoformat(timespec="minutes"), url="https://youtu.be/" + i))
+    return res
 
 
 def yt_about(page: str) -> dict:
@@ -209,6 +326,10 @@ def _youtube(xid: str) -> dict:
     if not page and not rss:
         raise err or RuntimeError("YouTube не ответил")
     r = yt_parse(rss or "<feed/>", page)
+    try:
+        r["all"] = r["all"] + yt_list(_get(f"https://www.youtube.com/playlist?list=UU{cid[2:]}&hl=en"))
+    except Exception as e:                                       # не ответил — остаются 15 роликов ленты и Студия
+        O["log"](f"YouTube, список роликов: {str(e)[:120]}")
     own = yt_about(page)
     if own["subs"] is not None:
         r["followers"] = own["subs"]
@@ -234,8 +355,8 @@ def _yt_studio(xid: str) -> dict:
 
 
 def studio_row(r: dict) -> dict:
-    return {"followers": num(r["subs"]) if r.get("subs") is not None else None,
-            "videos": [{"title": v.get("title", ""), "views": v.get("views"), "at": v.get("at", ""), "url": f"https://youtu.be/{v['id']}"} for v in r.get("videos") or [] if v.get("id")]}
+    vids = [{"title": v.get("title", ""), "views": v.get("views"), "at": loc(v.get("at")), "url": f"https://youtu.be/{v['id']}"} for v in r.get("videos") or [] if v.get("id")]
+    return {"followers": num(r["subs"]) if r.get("subs") is not None else None, "videos": vids[:20], "all": vids, "daily": r.get("daily")}
 
 
 def put_studio(xid: str, r: dict):
@@ -299,6 +420,13 @@ def _tiktok(xid: str) -> dict:
         if d := _tt_public(xid):
             return d
         raise RuntimeError(str(r.get("msg"))[:160])
+    d = tt_row(r)
+    if d["followers"] is None:                                   # список из TikTok Studio, а подписчики — на открытой странице
+        d["followers"] = _tt_public(xid).get("followers", ((load("ws", xid).get("nets") or {}).get("tiktok") or {}).get("followers"))
+    return d
+
+
+def tt_row(r: dict) -> dict:
     user = r.get("user") or ""
     vids = [{"title": (x.get("desc") or "")[:90], "views": int(x.get("views") or 0), "url": f"https://www.tiktok.com/@{user}/video/{x['id']}" if user else "",
              "at": dt.datetime.fromtimestamp(x.get("created") or int(x["id"]) >> 32).isoformat(timespec="minutes")}
@@ -311,14 +439,15 @@ def _instagram(xid: str) -> dict:
     py = O["ig_python"]()
     if not py:
         raise RuntimeError("модуль Instagram ещё не установлен")
-    r = subprocess.run([str(py), str(O["BASE"] / "ig_probe.py"), str(d / "instagram_session.json"), "-"], capture_output=True, text=True, encoding="utf-8",
+    deep = ((load("ws", xid).get("nets") or {}).get("instagram") or {}).get("deep")      # первый раз берём больше роликов: по ним складывается месяц
+    r = subprocess.run([str(py), str(O["BASE"] / "ig_probe.py"), str(d / "instagram_session.json"), "-", "36" if deep else "100"], capture_output=True, text=True, encoding="utf-8",
                        errors="replace", timeout=240, env=dict(os.environ, PYTHONIOENCODING="utf-8", IG_SESSIONID=O["ws_ig_sessionid"](xid)),
                        stdin=subprocess.DEVNULL, creationflags=0x08000000 if os.name == "nt" else 0)
     js = next((json.loads(x) for x in reversed(r.stdout.splitlines()) if x.startswith("{")), {"error": r.stderr[-160:]})
     if js.get("error"):
         raise RuntimeError(js["error"])
-    vids = js.get("videos") or []
-    return {"followers": js.get("followers"), "name": js.get("username") or "", "videos": vids[:12], "all": vids}
+    vids = [dict(v, at=loc(v.get("at"))) for v in js.get("videos") or []]
+    return {"followers": js.get("followers"), "name": js.get("username") or "", "videos": vids[:12], "all": vids, "deep": 1}
 
 
 FETCH = {"youtube": _youtube, "yt_studio": _yt_studio, "tiktok": _tiktok, "instagram": _instagram}
@@ -452,7 +581,10 @@ def now_(wid: str) -> str:
 
 
 def due(xid: str, net: str, kind: str = "ws", every: int = 0) -> bool:
-    n = (load(kind, xid).get("nets") or {}).get(net) or {}
+    s = load(kind, xid)
+    n = (s.get("nets") or {}).get(net) or {}
+    if net in ("youtube", "yt_studio") and n.get("at") and not n.get("err") and "mark" not in s:      # обновились с версии, где неделя и месяц считались неверно
+        return True
     try:
         return dt.datetime.now() - dt.datetime.fromisoformat(n["tried"]) > dt.timedelta(hours=AGAIN if n.get("err") else every or EVERY[net])
     except (KeyError, ValueError):
@@ -505,7 +637,8 @@ def card(nets: dict, on: list[str], s: dict | None = None) -> dict | None:
         views, by = total(s or {"nets": nets}, k)
         if views is None and known:                                        # обновились с версии, где помнили только последние ролики
             views, by = sum(v["views"] for v in known), len(known)
-        rows.append({"net": k, "name": NAMES[k], "followers": n.get("followers"), "views": views, "by": by, **lately(s or {}, k), "last": last.get("views"), "title": last.get("title", ""), "at": n.get("at", ""), "new": new,
+        rows.append({"net": k, "name": NAMES[k], "followers": n.get("followers"), "views": views, "by": by, **lately(s or {}, k, n.get("at") or ""), "last": last.get("views"), "title": last.get("title", ""), "at": n.get("at", ""), "new": new,
+                     "late": bool(n.get("at")) and n["at"] < (dt.datetime.now() - dt.timedelta(hours=48)).isoformat(timespec="minutes"),
                      "bars": [v["views"] for v in reversed(known[:12])],
                      "st": "" if n.get("followers") is not None or vids else "login" if re.search(r"вход в \w+ устарел|не выполнен вход|login_required|LoginRequired", str(n.get("err") or "")) else "err" if n.get("err") else "none" if n.get("at") else "wait", "err": str(n.get("err") or "")[:160]})
     if not rows:
@@ -522,11 +655,37 @@ def of_ws(w: dict) -> dict | None:
 AG: dict = {}
 
 
-def _keep(aid: str, net: str, vids: list[dict]):
+def _tt_ids(aid: str):
+    """Раньше ролик TikTok лежал в копилке под номером нашей загрузки (post12) — переносим под номер самого TikTok, чтобы не считать его дважды"""
+    s = json.loads(json.dumps(load("ag", aid)))
+    box = (s.get("seen") or {}).get("tiktok") or {}
+    if not any(k.startswith("post") for k in box):
+        return
+    with O["olock"]:
+        ids = O["odb"].execute("SELECT id, tt_id FROM tiktok_posts WHERE agent=? AND tt_id IS NOT NULL AND tt_id<>''", (aid,)).fetchall()
+    n = 0
+    for pid, tid in ids:
+        x, y = box.pop(f"post{pid}", None), box.get(str(tid))
+        if x:
+            n += 1
+            box[str(tid)] = x if not y or (x[0] or 0) >= (y[0] or 0) else y
+    if n:
+        with SAVE:
+            _write("ag", aid, s)
+
+
+def put_tiktok(aid: str, r: dict):
+    """Канал с агентом: офис прочитал свой профиль TikTok — запоминаем все ролики профиля, а не только загруженные офисом"""
+    _tt_ids(aid)
+    at = dt.datetime.now().isoformat(timespec="minutes")
+    save("ag", aid, "tiktok", dict(tt_row(r), at=at, tried=at))
+    AG.pop(aid, None)
+
+
+def _keep(aid: str, net: str, vids: list[dict], at: str):
     """Числа из базы агента — в ту же копилку, что у цехов: неделя, месяц, всё время. Не изменились — файл не трогаем."""
     box = (load("ag", aid).get("seen") or {}).get(net) or {}
     if any(v["views"] is not None and (box.get(_vkey(v)) or [None])[0] != v["views"] for v in vids):
-        at = dt.datetime.now().isoformat(timespec="minutes")
         save("ag", aid, net, {"at": at, "tried": at, "videos": [], "all": vids})
 
 
@@ -535,25 +694,27 @@ def of_agent(a: dict) -> dict | None:
     c = AG.get(a["id"])
     if c and time.time() - c[0] < 300:
         return c[1]
-    nets, q, day = {}, O["db_query"], dt.datetime.now().isoformat(timespec="minutes")
+    nets, q, now = {}, O["db_query"], dt.datetime.now().isoformat(timespec="minutes")      # «обновлено» — когда числа прочитаны в соцсети, а не когда открыли карточку
     try:
         fol = {x["key"]: x["value"] for x in q(a, "SELECT key, value FROM meta WHERE key IN ('followers','growth_followers')")}
         f = num(fol.get("followers") or fol.get("growth_followers"))
-        rows = q(a, "SELECT code, plays, likes, taken_at FROM ig_stats ORDER BY taken_at DESC")
-        ig = rows[:12]
-        nets["instagram"] = {"followers": f, "at": day,
-                             # лайки есть, а просмотров ноль — Instagram не отдал счётчик
-                             "videos": [{"views": int(x["plays"] or 0) or (None if x["likes"] else 0), "at": str(x["taken_at"] or "")[:16]} for x in ig]}
-        _keep(a["id"], "instagram", [{"title": "", "views": int(x["plays"] or 0) or (None if x["likes"] else 0), "at": str(x["taken_at"] or "")[:16],
-                                          "url": f"https://www.instagram.com/reel/{x['code']}/"} for x in rows])
+        rows = [dict(x) for x in q(a, "SELECT * FROM ig_stats ORDER BY taken_at DESC")]
+        # лайки есть, а просмотров ноль — Instagram не отдал счётчик
+        vids = [{"title": "", "views": int(x["plays"] or 0) or (None if x["likes"] else 0), "at": str(x["taken_at"] or "")[:16], "url": f"https://www.instagram.com/reel/{x['code']}/"} for x in rows]
+        at = max((str(x.get("updated_at") or "")[:16] for x in rows), default="") or now
+        nets["instagram"] = {"followers": f, "at": at, "videos": vids[:12]}
+        _keep(a["id"], "instagram", vids, at)
     except Exception:
         pass
     try:
+        _tt_ids(a["id"])
         with O["olock"]:
-            tt = O["odb"].execute("SELECT views, COALESCE(done_at, slot, sent_at, ''), caption, id FROM tiktok_posts WHERE agent=? AND status='done' AND views IS NOT NULL "
+            tt = O["odb"].execute("SELECT views, COALESCE(done_at, slot, sent_at, ''), caption, id, tt_id, stats_at FROM tiktok_posts WHERE agent=? AND status='done' AND views IS NOT NULL "
                                   "ORDER BY 2 DESC", (a["id"],)).fetchall()
-        nets["tiktok"] = {"followers": num(O["ometa"](f"tt_fol:{a['id']}")), "at": day, "videos": [{"views": int(r[0] or 0), "at": r[1][:16], "title": (r[2] or "")[:90]} for r in tt[:12]]}
-        _keep(a["id"], "tiktok", [{"title": (r[2] or "")[:90], "views": int(r[0] or 0), "at": r[1][:16], "url": f"/video/post{r[3]}"} for r in tt])
+        vids = [{"title": (r[2] or "")[:90], "views": int(r[0] or 0), "at": r[1][:16], "url": f"/video/{r[4] or f'post{r[3]}'}"} for r in tt]
+        at = max(max((str(r[5] or "")[:16] for r in tt), default=""), ((load("ag", a["id"]).get("nets") or {}).get("tiktok") or {}).get("at") or "", str(O["ometa"](f"tt_fol_at:{a['id']}") or "")[:16]) or now
+        nets["tiktok"] = {"followers": num(O["ometa"](f"tt_fol:{a['id']}")), "at": at, "videos": vids[:12], "err": O["ometa"](f"tt_err:{a['id']}") or ""}
+        _keep(a["id"], "tiktok", vids, at)
     except Exception:
         pass
     try:
@@ -564,7 +725,7 @@ def of_agent(a: dict) -> dict | None:
             nets["yt_studio"] = both.get("yt_studio") or {}
             nets["youtube"] = dict(y2, followers=y2.get("followers") if y2.get("followers") is not None else num(y.get("subs")))
             t = y2.get("tried", "")
-            if t < (dt.datetime.now() - dt.timedelta(hours=EVERY["youtube"])).isoformat(timespec="minutes") and f"ag:{a['id']}" not in BUSY:
+            if (t < (dt.datetime.now() - dt.timedelta(hours=EVERY["youtube"])).isoformat(timespec="minutes") or due(a["id"], "youtube", "ag")) and f"ag:{a['id']}" not in BUSY:
                 threading.Thread(target=_ag_youtube, args=(a["id"],), daemon=True).start()
     except Exception:
         pass

@@ -47,7 +47,7 @@
   .card{position:relative;overflow:hidden} .card>*{position:relative}
   .cstat{display:grid;grid-template-columns:minmax(0,1fr) repeat(4,auto);gap:4px 14px;align-items:center;font-size:12.5px;color:var(--muted);margin:13px 0 0;white-space:nowrap;font-variant-numeric:tabular-nums}
   .cstat b{color:var(--txt);font-weight:700;text-align:right} .cstat em{font-style:normal;font-size:11px;opacity:.8;text-align:right} .cstat em:first-child{text-align:left}
-  .cstat span{overflow:hidden;text-overflow:ellipsis} .cstat u{grid-column:2/-1;text-decoration:none;white-space:normal;text-align:right} .cstat .sum{border-top:1px solid var(--line);padding-top:4px}
+  .cstat span{overflow:hidden;text-overflow:ellipsis} .late{font-style:normal;font-size:10.5px;padding:0 5px;border-radius:6px;background:var(--line);opacity:.9} .cstat u{grid-column:2/-1;text-decoration:none;white-space:normal;text-align:right} .cstat .sum{border-top:1px solid var(--line);padding-top:4px}
   .btn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);background:var(--panel2);
        border-radius:11px;padding:9px 13px;font-size:13.5px;font-weight:600}
   .btn:hover{border-color:var(--accent)}
@@ -323,9 +323,9 @@ const netWhy = n => ({wait: "собираю данные…", err: "пока н�
 function chanHtml(c){
   if (!c || !c.nets || !c.nets.length) return "";
   const tip = n => [n.name, n.views == null ? "" : n.by ? "просмотры роликов, которые видит офис: " + n.by : "просмотры канала за всё время", n.last != null ? "последний ролик: " + (n.title ? "«" + n.title + "» — " : "") + short(n.last) : "", n.new ? "есть новые ролики, у них просмотров пока нет" : "", n.followers == null && !n.st ? "число подписчиков соцсеть не показывает: оно скрыто или их ещё нет" : "",
-    n.at && !n.st ? "обновлено " + n.at.replace("T", " ") : "", n.err].filter(Boolean).join(" · ");
+    n.at && !n.st ? (n.late ? "давно не обновлялось, числа на " : "обновлено ") + n.at.replace("T", " ") : "", n.err].filter(Boolean).join(" · ");
   const row = (n, k) => ["followers", "week", "month", "views"].map(x => `<b${k}>${short(n[x])}</b>`).join("");
-  return `<div class="cstat">${c.nets.some(n => !n.st) ? '<em></em><em>подпис.</em><em title="Просмотры с понедельника, в начале недели счёт начинается с нуля">👁 неделя</em><em title="Просмотры с первого числа месяца">месяц</em><em title="Просмотры за всё время">всего</em>' : ""}${c.nets.map(n => `<span title="${esc(tip(n))}">${NET_IC[n.net] || ""} ${esc(n.name)}</span>${
+  return `<div class="cstat">${c.nets.some(n => !n.st) ? '<em></em><em>подпис.</em><em title="Просмотры с понедельника, в начале недели счёт начинается с нуля">👁 неделя</em><em title="Просмотры с первого числа месяца">месяц</em><em title="Просмотры за всё время">всего</em>' : ""}${c.nets.map(n => `<span title="${esc(tip(n))}">${NET_IC[n.net] || ""} ${esc(n.name)}${n.late && !n.st ? ' <i class="late">' + n.at.slice(8, 10) + "." + n.at.slice(5, 7) + "</i>" : ""}</span>${
     n.st ? `<u>${esc(netWhy(n))}</u>` : row(n, "")}`).join("")}${c.nets.filter(n => n.views != null).length > 1 ? '<span class="sum">Все вместе</span>' + row(c, ' class="sum"') : ""}</div>`;
 }
 function wsCard(w, box){
@@ -659,7 +659,7 @@ const HELP = {
   buttons: ['🧭 Кнопки', `
 <p>Слева всегда одно и то же меню — на главной, в цехах и в каналах:</p>
 <div class="hrow"><b>Цеха</b> — все цеха и каналы карточками: открыть, пауза/запуск, настройки. Порядок меняется перетаскиванием</div>
-<div class="hrow"><b>Обучение ИИ</b> — дай ролик, качество которого нравится: агент разберёт его, снимет похожий и запомнит приёмы для цехов</div>
+<div class="hrow"><b>Обучение ИИ</b> — дай ролик, качество которого нравится: агент научится повторять его, и ты сможешь заказать похожий в любой момент</div>
 <div class="hrow"><b>Настройки</b> — всё про сам офис, по вкладкам: общие, подключение ИИ, склад, телефон и Telegram, обновления, помощь. Настройки цеха — внутри цеха</div>
 <div class="hrow"><b>Нагрузка ПК</b> — сколько памяти, процессора, видеокарты и интернета можно брать офису</div>
 <div class="hrow"><b>Выключить</b> — полностью остановить офис. <b>F11</b> — полный экран</div>

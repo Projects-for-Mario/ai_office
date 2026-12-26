@@ -5764,7 +5764,9 @@ def tiktok_collect_stats(a: dict) -> str:
             res = tt_run(["stats", aid], 400)
         except Exception as e:
             res = {"ok": False, "msg": str(e)[:200]}
+    ometa(f"tt_err:{aid}", "" if res.get("ok") else str(res.get("msg") or "TikTok не ответил")[:160])
     if not res.get("ok"):
+        ometa(f"tt_stats_at:{aid}", str(time.time() - float(read_settings(SETTINGS).get("TIKTOK_STATS_EVERY_H", "24") or 24) * 3600 + 5 * 3600))      # не ждать сутки
         log(f"{a['name']}: статистика TikTok — {res.get('msg', '')[:150]}")
         return res.get("msg", "")
     if res.get("user") and not read_settings(SETTINGS).get(f"TIKTOK_USER_{aid.upper()}"):
@@ -5780,6 +5782,10 @@ def tiktok_collect_stats(a: dict) -> str:
     for it in items:   # время публикации зашито в сам номер ролика TikTok (старшие 32 бита — секунды Unix)
         if not it.get("created") and str(it.get("id", "")).isdigit():
             it["created"] = int(it["id"]) >> 32
+    try:
+        chan_stats.put_tiktok(aid, res)
+    except Exception as e:
+        log(f"{a['name']}: просмотры TikTok в карточку — {str(e)[:120]}")
     with olock:
         posts = [dict(r) for r in odb.execute("SELECT id, clip_id, caption, tt_id, slot, sent_at FROM tiktok_posts WHERE agent=? "
                                               "AND status IN ('scheduled','done','check') ORDER BY id DESC LIMIT 400", (aid,))]
@@ -8962,8 +8968,8 @@ def _review_video(w: dict, it: dict) -> Path | None:
         d = studio_ws.item_dir(w["id"], it["id"])
         h = (it.get("history") or [{}])[-1]
         since = time.time() - int(h.get("sec") or 0) - 900
-        vids = [p for p in d.rglob("*.mp4") if ".job" not in p.parts and p.stat().st_mtime >= since and p.stat().st_size > 50_000]
-        return max(vids, key=lambda p: p.stat().st_mtime) if vids else None
+        vids = [x for x in studio_ws.files_in(d) if x["f"].lower().endswith(".mp4") and x["t"] >= since and x["size"] > 50_000]
+        return d / max(vids, key=lambda x: x["t"])["f"] if vids else None
     except Exception:
         return None
 

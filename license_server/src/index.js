@@ -1,6 +1,6 @@
 import { PHONE_ICON } from "./icon.js";
 import { learnApi, learnButton, learnMenu } from "./learn.js";
-import { adminApi, adminButton, personalNews, releaseFor, touch } from "./admin.js";
+import { adminApi, adminButton, firstPc, personalNews, releaseFor, touch } from "./admin.js";
 // Сервер лицензий ИИ-офиса (Cloudflare Worker + D1).
 // Регистрация: код на почту или вход через Google → заявка владельцу в Telegram → он жмёт «выдать» →
 // сервер подписывает ключ (Ed25519, тот же формат, что office_license.py) → программа забирает ключ сама.
@@ -716,6 +716,7 @@ export default {
           await say(`⛔ Ключ #${arg[0]} отозван`, { reply_markup: await menu() });
           return json({ ok: true });
         }
+        if (t.startsWith("/first")) { await say(await firstPc(env, arg[0] || ""), { reply_markup: await menu() }); return json({ ok: true }); }
         if (t.startsWith("/digest ")) {
           await opt(env, "digest_text", t.slice(8).trim().slice(0, 3000));
           await opt(env, "digest_pending", 1);

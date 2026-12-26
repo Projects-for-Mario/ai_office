@@ -58,7 +58,10 @@ export async function touch(env, body, lid) {
 // Новая сборка сначала лежит как beta: её видят только компьютеры владельца и отмеченные им «первыми». Кнопка «Выпустить» отдаёт всем тот же самый файл.
 async function early(env, id) {
   if (await get(env, `admin:${id}`)) return true;
-  return !!(await env.DB.prepare("SELECT tester FROM people WHERE pc=?").bind(id).first())?.tester;
+  if ((await env.DB.prepare("SELECT tester FROM people WHERE pc=?").bind(id).first())?.tester) return true;
+  // ключ, полученный с Telegram самого владельца: первую сборку с админ-панелью он должен получить ещё до того, как её откроет
+  const { results } = await env.DB.prepare("SELECT l.machine FROM licenses l JOIN users u ON u.id=l.user_id WHERE u.email=? AND l.revoked=0").bind(`tg:${env.TG_ADMIN}`).all();
+  return results.some(l => pc(l.machine) === id);
 }
 export async function releaseFor(env, machine) {
   const L = await rel(env, "latest.json");
@@ -143,6 +146,16 @@ async function state(env) {
     release: { latest: { version: latest.version || 0, date: latest.date || "", notes: latest.notes || "" }, paused: !!(await get(env, "rel_paused", false)),
       beta: B.file && Number(B.version) > Number(latest.version || 0) ? { version: B.version, date: B.date, notes: B.notes || "" } : null },
     notify: (await env.DB.prepare("SELECT v FROM opts WHERE k='notify'").first())?.v !== "off" };
+}
+
+// бот: /first КОД-ПК — этот компьютер получает сборки первым (если ключ владельца выдан вручную и сервер его не узнал)
+export async function firstPc(env, code) {
+  await tables(env);
+  const id = pc(code);
+  if (id.length !== 16) return "Нужен код ПК: /first ABCD-EFGH-IJKL-MNOP";
+  await env.DB.prepare("INSERT INTO people(pc, tester) VALUES(?1,1) ON CONFLICT(pc) DO UPDATE SET tester=1").bind(id).run();
+  await log(env, `ПК ${id} получает обновления первым`);
+  return "✅ Этот компьютер будет получать новые сборки первым";
 }
 
 async function publish(env, body) {

@@ -403,7 +403,11 @@ def fmt(w: dict, it: dict | None = None) -> str:
 
 def ws_for(w: dict, it: dict | None) -> dict:
     """Цех глазами одного ролика: свой стиль рисовки, свой формат кадра, своя длительность и площадки под этот формат. Сохранять такой цех нельзя."""
-    sid, f, kw = (it or {}).get("style_preset"), fmt(w, it), {}
+    sm = (it or {}).get("sample") or {}                  # заказан ролик, похожий на выученный образец: вид задаёт образец, а не цех
+    sid, f, kw = (it or {}).get("style_preset") or sm.get("style"), fmt(w, it), {}
+    if sm:
+        kw["hero"] = dict(w.get("hero") or {}, on=False)
+        kw.update(sample=sm["id"], toon=bool(sm.get("style")))
     if sid in STYLE_IDS and sid != w.get("style_preset"):
         kw["style_preset"] = sid
     if f != w.get("format"):
@@ -512,7 +516,7 @@ def stage_timeout(w: dict) -> int:
 def _cartoon_strict(w: dict) -> bool:
     """Точно мультики (а не ролики, где в тексте этапа просто мелькнуло слово «герой» или «персонаж»)."""
     txt = " ".join([w.get("name") or "", w.get("goal") or ""] + [x.get("name") or "" for x in w.get("stages", [])])
-    return bool((w.get("hero") or {}).get("on") or re.search(r"мульт(?!и-?(язы|медиа|форм))|cartoon|аниме", txt, re.I))
+    return bool((w.get("hero") or {}).get("on") or w.get("toon") or re.search(r"мульт(?!и-?(язы|медиа|форм))|cartoon|аниме", txt, re.I))
 
 
 def migrate_styles():
@@ -1878,7 +1882,7 @@ Blender 2.5D) смогут повторить ЭТОТ уровень. Конк�
 def style_prompt(w: dict) -> str:
     d = style_dir(w["id"])
     g = d / "style.md"
-    if not g.exists():
+    if not g.exists() or w.get("sample"):                 # у ролика свой образец — эталон цеха ему не указ
         return ""
     frames = sorted(d.glob("ref_*.jpg"))
     if not _is_cartoon(w):
@@ -2562,7 +2566,7 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 # Уроки цеха (выводы прошлых роликов и замечания владельца — соблюдай)
 {lessons(w['id'])[-3000:] or 'пока нет'}
 
-{learn.prompt(w, si)}# Ролик
+{learn.prompt(w, si, it)}# Ролик
 Задание владельца: {it.get('brief') or 'нет — придумай сам в рамках цели цеха'}{chr(10) + 'Идею выбрал владелец — НЕ придумывай другую: разверни именно её (название и сюжет сохрани).' if it.get('source') in ('idea', 'owner') and it.get('brief') else ''}
 Название: {it.get('title') or 'ещё нет'}
 Уже выходило в цехе (не повторяйся):
@@ -2613,7 +2617,8 @@ def start_stage(w: dict, it: dict):
     job.mkdir(parents=True, exist_ok=True)
     (job / "prompt.txt").write_text(build_prompt(w, it, si), encoding="utf-8")
     tools = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite"]
-    adds = tool_dirs()
+    import learn
+    adds = tool_dirs() + learn.dirs(it)
     if is_live(w) and stage_kind(w["stages"][si]) in ("script", "art", "voice", "anim", ""):
         import ai_team
         cast_give(w, d)

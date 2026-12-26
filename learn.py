@@ -218,7 +218,7 @@ def order(t: dict, b: dict) -> dict:
     if toon != bool(W._is_cartoon(w)):
         return {"msg": "Образец — мультик, выбери цех мультиков" if toon else "Образец — не мультик, выбери другой цех"}
     sid = style_of(t)
-    if toon and not sid or t["kind"] in ("toon3d", "real") and not W.blender_exe():
+    if toon and not sid:                                         # живые кадры и рисованные стили Blender не требуют
         return {"msg": "Для такого ролика нужен Blender — поставь его на «Складе»"}
     text = re.sub(r"[ \t]+", " ", str(b.get("text") or "")).strip()[:1500]
     it = W.item_new(w["id"], text or f"Придумай историю в духе образца «{t['title']}»: такая же подача, но сюжет свой.", "owner", "" if text else f"Похожий: {t['title']}"[:60])

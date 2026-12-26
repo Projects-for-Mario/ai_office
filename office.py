@@ -6167,7 +6167,14 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return self.wfile.write(body)
         if u.path == "/api/ui":
+            UI_SEEN["at"] = time.time()
             return self._json(ui_state())
+        if u.path == "/admin" and not admin_panel.can():      # вкладка есть только у владельца; права всё равно проверяет сервер
+            self.send_response(302)
+            self.send_header("Location", "/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if u.path == "/api/load":
             return self._json(pcload.view())
         if u.path == "/i18n.js":
@@ -6185,8 +6192,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Location", "/")
             self.send_header("Content-Length", "0")
             self.end_headers()
-        elif u.path in ("/", "/home", "/home.html", "/studio", "/studio.html"):
-            body = (BASE / ("studio.html" if u.path.startswith("/studio") else "home.html")).read_bytes()
+        elif u.path in ("/", "/home", "/home.html", "/studio", "/studio.html", "/admin"):
+            body = (BASE / ("admin.html" if u.path == "/admin" else "studio.html" if u.path.startswith("/studio") else "home.html")).read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
@@ -6469,6 +6476,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": True, "lang": lang_})
         if not license_ok():
             return self._json({"locked": True, "msg": "офис не активирован"}, 403)
+        if u.path.startswith("/api/admin/"):
+            return self._json(admin_panel.call(u.path[11:], self._body()))
         if u.path == "/api/jarvis/listen":      # фраза с микрофона (WAV) → текст
             n = int(self.headers.get("Content-Length") or 0)
             if not 0 < n <= 8_000_000:
@@ -8833,6 +8842,7 @@ AI.CFG["read"] = lambda: read_settings(SETTINGS)
 AI.CFG["write"] = settings_set_office
 import office_dist  # noqa: E402
 import office_license  # noqa: E402
+import admin_panel  # noqa: E402
 import i18n
 import jarvis  # noqa: E402
 import phone_link  # noqa: E402
@@ -9263,13 +9273,27 @@ def _news_n() -> int:
     return sum(1 for x in news_items() if not x.get("read")) + sum(1 for e in cl if e.get("id", "") > seen)
 
 
+UI_SEEN = {"at": 0.0}
+
+
+def work_stat() -> dict:
+    """Что офис сообщает автору программы вместе с проверкой обновлений: версия и числа. Названий, текстов и файлов здесь нет."""
+    ws, today = studio_ws.state_lite(), f"{dt.datetime.now():%Y-%m-%d}"
+    its = [i for w in ws for i in studio_ws.items(w["id"]) if not i.get("draft")]
+    ch = sum(1 for a in load_agents() if agent_pids(a))
+    return {"v": office_dist.version().get("version", 0), "ws": len(ws), "work": sum(len(w["working"]) for w in ws), "queue": sum(w["queued"] for w in ws),
+            "wait": sum(w["review"] for w in ws), "done": sum(w["done"] for w in ws), "fail": sum(1 for i in its if i.get("status") == "failed"),
+            "day": sum(1 for i in its if i.get("status") == "done" and str(i.get("done_at") or "").startswith(today)), "ch": ch,
+            "ui": int(time.time() - UI_SEEN["at"] < 900)}
+
+
 def ui_state() -> dict:
     """Всё для бокового меню одним лёгким ответом: счётчики, версия, новости, ИИ, нагрузка."""
     ws, ag = studio_ws.state_lite(), load_agents()
     lite = str(read_settings(SETTINGS).get("UI_LITE") or "auto")
     v = office_dist.version()
     return {"ver": v.get("display") or office_dist.ver_str(v.get("version", 0)), "self": _kept("self", 60, lambda: bool(office_dist.info().get("self"))),
-            "ai": _kept("ai", 20, AI.ready), "news": _news_n(),
+            "ai": _kept("ai", 20, AI.ready), "news": _news_n(), "admin": admin_panel.can(), "adm": admin_panel.badge(),
             "n": {"wait": sum(w["review"] for w in ws), "work": sum(len(w["working"]) for w in ws), "queue": sum(w["queued"] for w in ws),
                   "done": sum(w["done"] for w in ws), "ch": _kept("ch", 10, lambda: sum(1 for a in ag if agent_pids(a))) if ag else 0},
             "chans": len(ag), "lite": lite == "1" or lite == "auto" and pcload.weak(), "cpu": pcload.sample().get("cpu")}
@@ -9826,6 +9850,7 @@ def main():
         pcload.start()
         studio_ws.start()
     office_dist.setup(globals())
+    admin_panel.O.update(office_dist=office_dist, office_license=office_license)
     if ometa("dist_self") != "done":          # этот офис — источник обновлений, сам себя не обновляет
         ometa("dist_self", "done")
         if (BASE / "agents.json").exists() and any(a["id"] in ("rehab", "comedy") for a in load_agents()):

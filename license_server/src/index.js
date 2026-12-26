@@ -1,11 +1,12 @@
 import { PHONE_ICON } from "./icon.js";
 import { learnApi, learnButton, learnMenu } from "./learn.js";
+import { adminApi, adminButton, firstPc, personalNews, releaseFor, touch } from "./admin.js";
 // Сервер лицензий ИИ-офиса (Cloudflare Worker + D1).
 // Регистрация: код на почту или вход через Google → заявка владельцу в Telegram → он жмёт «выдать» →
 // сервер подписывает ключ (Ed25519, тот же формат, что office_license.py) → программа забирает ключ сама.
 // Один аккаунт = один компьютер; программа раз в сутки сверяется (/api/check), отзыв действует сразу.
 
-const SRV = 2;                                    // номер версии сервера, виден в /api/info: так понятно, что на сервере уже развёрнут новый код
+const SRV = 3;                                    // номер версии сервера, виден в /api/info: так понятно, что на сервере уже развёрнут новый код
 const EPOCH = Date.UTC(2026, 0, 1);
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
@@ -64,7 +65,7 @@ async function keyValid(env, key, machine) {
 
 async function tg(env, method, body) {
   try {
-    const r = await fetch(`https://api.telegram.org/bot${env.TG_TOKEN}/${method}`, {
+    const r = await fetch(`${env.TG_API || "https://api.telegram.org"}/bot${env.TG_TOKEN}/${method}`, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     return await r.json();
   } catch (e) { return {}; }
@@ -82,6 +83,29 @@ async function issueLicense(env, userId, machine, days) {
   const k = await signKey(env, machine, Number(days) || 0, lid);
   await env.DB.prepare("INSERT INTO licenses(id, user_id, machine, key, until, created) VALUES(?,?,?,?,?,?)").bind(lid, userId || null, machine, k.key, k.until, now()).run();
   return { lid, ...k };
+}
+
+// решение по заявке: days — срок (0 — навсегда), null — отказ. Одно и то же для кнопок в Telegram и для админ-панели
+async function decide(env, reqId, days) {
+  const req = await env.DB.prepare("SELECT * FROM reqs WHERE id=?").bind(reqId).first();
+  if (!req) return "Заявка не найдена";
+  if (req.status !== "pending") return `Уже обработана: ${req.status}`;
+  const u = await env.DB.prepare("SELECT email FROM users WHERE id=?").bind(req.user_id).first();
+  const chat = u && String(u.email).startsWith("tg:") ? u.email.slice(3) : "";
+  if (days === null) {
+    await env.DB.prepare("UPDATE reqs SET status='rejected', msg='Владелец отклонил заявку' WHERE id=?").bind(reqId).run();
+    if (chat) await tg(env, "sendMessage", { chat_id: chat, text: "Автор пока не выдал доступ. Если есть вопрос — напиши сюда." });
+    return "❌ Отклонено";
+  }
+  const k = await issueLicense(env, req.user_id, req.machine, days);
+  await env.DB.prepare("UPDATE reqs SET status='approved', key=?, license_id=? WHERE id=?").bind(k.key, k.lid, reqId).run();
+  if (chat) await tg(env, "sendMessage", { chat_id: chat,
+    text: `✅ Доступ к ИИ-офису выдан ${k.until ? "до " + k.until : "без срока"}. Программа активируется сама в течение минуты.\n\nЕсли не активировалась — вставь этот ключ в поле на экране активации:\n\n${k.key}` });
+  return `✅ Выдан ключ #${k.lid} ${k.until ? "до " + k.until : "навсегда"} — программа активируется сама`;
+}
+// ключ из заявки отдаём, только пока он действует: иначе отключённый офис забирал бы его снова и снова
+async function keyAlive(env, r) {
+  return r.status === "approved" && !(await env.DB.prepare("SELECT revoked FROM licenses WHERE key=?").bind(r.key || "").first())?.revoked;
 }
 
 async function sendMail(env, to, subject, text) {
@@ -308,11 +332,13 @@ export default {
       if (path.startsWith("/api/bymachine/")) {
         const m = decodeURIComponent(path.slice(15)).toUpperCase();
         const r = await env.DB.prepare("SELECT status, key, msg FROM reqs WHERE machine=? ORDER BY created DESC LIMIT 1").bind(m).first();
+        if (r && r.status === "approved" && !(await keyAlive(env, r))) return json({ ok: true, status: "none" });
         return json(r ? { ok: true, status: r.status, key: r.status === "approved" ? r.key : "", msg: r.msg || "" } : { ok: true, status: "none" });
       }
       // программа: ждёт результат
       if (path.startsWith("/api/req/")) {
         const r = await env.DB.prepare("SELECT status, key, msg FROM reqs WHERE id=?").bind(path.slice(9)).first();
+        if (r && r.status === "approved" && !(await keyAlive(env, r))) return json({ ok: true, status: "rejected", key: "", msg: "доступ отключён владельцем" });
         return json(r ? { ok: true, status: r.status, key: r.status === "approved" ? r.key : "", msg: r.msg || "" } : { ok: false, status: "unknown" });
       }
       // программа: ежедневная проверка
@@ -322,7 +348,8 @@ export default {
         if (lic.revoked) return json({ ok: false, known: true, msg: "ключ отозван владельцем" });
         if (lic.machine !== String(body.machine || "").toUpperCase()) return json({ ok: false, known: true, msg: "ключ привязан к другому компьютеру" });
         await env.DB.prepare("UPDATE licenses SET last_check=? WHERE id=?").bind(now(), lic.id).run();
-        return json({ ok: true, known: true, until: lic.until });
+        const fresh = await env.DB.prepare("SELECT key FROM licenses WHERE machine=? AND revoked=0 AND id>? ORDER BY id DESC").bind(lic.machine, lic.id).first();
+        return json({ ok: true, known: true, until: lic.until, ...(fresh ? { key: fresh.key } : {}) });      // владелец сменил срок: офис сам возьмёт новый ключ
       }
       // обновления и новости — только для действующих ключей
       // уведомления цехов: привязка офиса к Telegram, отправка, нажатые кнопки, живая сводка
@@ -389,17 +416,25 @@ export default {
         if (!(await keyValid(env, body.key, body.machine))) return json({ ok: false, msg: "ключ не действует" }, 403);
         return await learnApi(env, path, body, { tg, json, now, quiet: async () => (await opt(env, "notify")) === "off" });
       }
+      if (path.startsWith("/api/admin/") && request.method === "POST") {      // админ-панель владельца: право проверяет admin.js
+        if (!(await keyValid(env, body.key, body.machine))) return json({ ok: false, msg: "ключ не действует" }, 403);
+        return await adminApi(env, path, body, { tg, json, now, rid, opt, issueLicense, decide });
+      }
       if (path === "/api/update/latest" && request.method === "POST") {
         if (!(await keyValid(env, body.key, body.machine))) return json({ ok: false, msg: "ключ не действует" }, 403);
-        const latest = env.REL ? JSON.parse((await env.REL.get("latest.json")) || "{}") : {};
-        const { results } = await env.DB.prepare("SELECT id, at, text FROM news ORDER BY id DESC LIMIT 30").all();
+        const lb = b32dec(String(body.key).replace(/^AIO-/, ""));
+        await touch(env, body, (lb[13] << 8) | lb[14]);              // «в сети»: когда офис был на связи и сколько у него работы (только числа)
+        const latest = (await releaseFor(env, body.machine)).meta;
+        const { results: common } = await env.DB.prepare("SELECT id, at, text FROM news ORDER BY id DESC LIMIT 30").all();
+        const results = [...(await personalNews(env, body.machine)), ...common].sort((a, b) => String(b.at).localeCompare(String(a.at)));
         // ключ(и) шифрования бандла — только действующим лицензиям (для ротации ключа; выставляется в KV REL/bundle_keys.json)
         const pk_keys = env.REL ? JSON.parse((await env.REL.get("bundle_keys.json")) || "[]") : [];
         return json({ ok: true, latest, news: results, pk_keys });
       }
       if (path === "/api/update/zip" && request.method === "POST") {
         if (!(await keyValid(env, body.key, body.machine))) return json({ ok: false, msg: "ключ не действует" }, 403);
-        const z = env.REL ? await env.REL.get("latest.zip", "arrayBuffer") : null;
+        const file = (await releaseFor(env, body.machine)).file;
+        const z = env.REL && file ? await env.REL.get(file, "arrayBuffer") : null;
         if (!z) return json({ ok: false, msg: "обновления нет" }, 404);
         return new Response(z, { headers: { "content-type": "application/zip" } });
       }
@@ -572,27 +607,12 @@ export default {
           [{ text: "1 год", callback_data: `mk:${code}:365` }, { text: "Навсегда", callback_data: `mk:${code}:0` }], [{ text: "Отмена", callback_data: "cancel" }]] });
         const issueText = (k, code) => `✅ Ключ #${k.lid} для ПК ${code} · ${k.until ? "до " + k.until : "навсегда"}\n\n${k.key}\n\nОтправь его человеку — он вставит ключ на экране активации.`;
         if (cq && String(cq.data || "").startsWith("l:")) { await learnButton(env, tg, cq); return json({ ok: true }); }
+        if (cq && String(cq.data || "").startsWith("ad:")) { await adminButton(env, tg, cq); return json({ ok: true }); }
         if (cq) {
           const d = String(cq.data || ""), [act, a1, a2] = d.split(":");
           let note = "", edit = null;
           if (act === "ok" || act === "no") {
-            const req = await env.DB.prepare("SELECT * FROM reqs WHERE id=?").bind(a1).first();
-            note = "Заявка не найдена";
-            if (req && req.status === "pending") {
-              if (act === "ok") {
-                const k = await issueLicense(env, req.user_id, req.machine, a2);
-                await env.DB.prepare("UPDATE reqs SET status='approved', key=?, license_id=? WHERE id=?").bind(k.key, k.lid, a1).run();
-                note = `✅ Выдан ключ #${k.lid} ${k.until ? "до " + k.until : "навсегда"} — программа активируется сама`;
-                const u = await env.DB.prepare("SELECT email FROM users WHERE id=?").bind(req.user_id).first();
-                if (u && String(u.email).startsWith("tg:")) await tg(env, "sendMessage", { chat_id: u.email.slice(3),
-                  text: `✅ Доступ к ИИ-офису выдан ${k.until ? "до " + k.until : "без срока"}. Программа активируется сама в течение минуты.\n\nЕсли не активировалась — вставь этот ключ в поле на экране активации:\n\n${k.key}` });
-              } else {
-                await env.DB.prepare("UPDATE reqs SET status='rejected', msg='Владелец отклонил заявку' WHERE id=?").bind(a1).run();
-                note = "❌ Отклонено";
-                const u = await env.DB.prepare("SELECT email FROM users WHERE id=?").bind(req.user_id).first();
-                if (u && String(u.email).startsWith("tg:")) await tg(env, "sendMessage", { chat_id: u.email.slice(3), text: "Автор пока не выдал доступ. Если есть вопрос — напиши сюда." });
-              }
-            } else if (req) note = `Уже обработана: ${req.status}`;
+            note = await decide(env, a1, act === "ok" ? a2 : null);
             edit = (cq.message?.text || "") + "\n\n" + note;
           } else if (act === "mk") {
             const k = await issueLicense(env, null, a1, Number(a2) || 0);
@@ -696,6 +716,7 @@ export default {
           await say(`⛔ Ключ #${arg[0]} отозван`, { reply_markup: await menu() });
           return json({ ok: true });
         }
+        if (t.startsWith("/first")) { await say(await firstPc(env, arg[0] || ""), { reply_markup: await menu() }); return json({ ok: true }); }
         if (t.startsWith("/digest ")) {
           await opt(env, "digest_text", t.slice(8).trim().slice(0, 3000));
           await opt(env, "digest_pending", 1);

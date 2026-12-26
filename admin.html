@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<script src="/i18n.js"></script>
+<script src="/ui.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ИИ-офис: админ-панель</title>
+<link rel="stylesheet" href="/ui.css">
+<style>
+  body{display:flex;min-height:100vh} main{flex:1;min-width:0;padding:24px 28px 90px;max-width:1240px}
+  button,input,textarea,select{font:inherit;color:inherit} button{cursor:pointer}
+  .btn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);background:var(--panel2);border-radius:11px;padding:9px 14px;font-size:14px;font-weight:600;min-height:40px}
+  .btn:hover{border-color:var(--accent)} .btn.go{background:var(--accent);border-color:var(--accent);color:var(--on-accent)} .btn.bad{color:var(--bad)} .btn:disabled{opacity:.5;cursor:default}
+  .btn:focus-visible,.p summary:focus-visible{outline:2px solid var(--accent2);outline-offset:2px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;margin-bottom:12px}
+  h2{font-size:17px;margin:26px 0 10px} h2:first-child{margin-top:0} .muted{color:var(--muted);font-size:13.5px} .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:8px}
+  .tile{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;text-align:left} button.tile:hover{border-color:var(--accent)}
+  .tile b{display:block;font-size:28px;line-height:1.15;font-variant-numeric:tabular-nums} .tile span{color:var(--muted);font-size:13.5px} .tile.hot b{color:var(--warn)}
+  .p{background:var(--panel);border:1px solid var(--line);border-radius:12px;margin-bottom:8px} .p summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:12px minmax(0,1.5fr) minmax(0,1.2fr) auto;gap:12px;align-items:center;padding:12px 16px} .p summary::-webkit-details-marker{display:none}
+  .p[open]{border-color:var(--accent)} .p .in{padding:2px 16px 16px 40px} .p b{overflow-wrap:anywhere} .p small{display:block;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+  .dot{width:10px;height:10px;border-radius:50%;background:var(--muted);opacity:.5} .dot.on{background:var(--ok);opacity:1} .dot.off{background:var(--bad);opacity:1}
+  .tag{display:inline-block;border-radius:7px;padding:2px 8px;font-size:12px;font-weight:700;background:var(--panel2);margin-left:6px;white-space:nowrap} .tag.w{color:var(--warn)} .tag.b{color:var(--bad)} .tag.o{color:var(--ok)}
+  dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px 18px;margin:6px 0 14px} dl div{min-width:0} dt{color:var(--muted);font-size:12.5px} dd{margin:1px 0 0;font-weight:600;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+  input[type=text],input[type=search],textarea,select{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:9px 12px;width:100%} textarea{min-height:90px;resize:vertical} select{width:auto} input:focus,textarea:focus,select:focus{outline:none;border-color:var(--accent2)}
+  label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin:12px 0 5px}
+  table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums} td,th{text-align:left;padding:7px 14px 7px 0;border-bottom:1px solid var(--line);font-size:14px} th{color:var(--muted);font-weight:600;font-size:13px} tr:last-child td{border:0}
+  dialog{background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:16px;padding:22px;width:min(480px,92vw)} dialog::backdrop{background:#000a} dialog h3{margin:0 0 8px} dialog .row{justify-content:flex-end;margin-top:18px}
+  .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--panel2);padding:11px 18px;border-radius:11px;border:1px solid var(--line);display:none;max-width:90vw;z-index:50}
+  .code{font:800 34px/1 ui-monospace,Consolas,monospace;letter-spacing:5px;margin:14px 0} .key{font:12.5px ui-monospace,Consolas,monospace;word-break:break-all;user-select:text}
+  @media (max-width:760px){main{padding:18px 14px 80px} .p summary{grid-template-columns:12px 1fr} .p summary>*:nth-child(n+3){grid-column:2} .p .in{padding-left:16px}}
+</style>
+</head>
+<body>
+<aside id="side" class="side"></aside><script>UI.side(); UI.nav("admin");</script>
+<main id="view"><div class="h1">Админ-панель</div><p class="muted">Загружаю…</p></main>
+<dialog id="dlg"></dialog><div class="toast" id="toast" role="status"></div>
+<script>
+"use strict";
+// Имена и контакты приходят от незнакомых людей: в разметку — только через esc(), действия — через data-атрибуты, без кода в строках.
+const $ = s => document.querySelector(s), esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+let D = null, TAB = (location.hash.slice(1) || "home"), Q = "", timer = 0, OPEN = new Set();
+const post = async (op, b) => { try { return await (await fetch("/api/admin/" + op, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(b || {})})).json(); } catch (e) { return {ok: false, msg: "Офис не отвечает"}; } };
+function toast(m){ const t = $("#toast"); t.textContent = window.T ? T(m) : m; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 5000); }
+const pl = (n, a, b, c) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 12 || n % 100 > 14) ? b : c}`;
+const ver = n => n ? `1.${Math.floor(n / 100)}.${n % 100}` : "до 1.1.22";
+const dmy = s => s ? String(s).slice(0, 10).split("-").reverse().join(".") : "";
+const at = s => { if (!s) return ""; const d = new Date(typeof s === "number" ? s : /Z$/.test(s) ? s : s + "Z"); return isNaN(d) ? "" : d.toLocaleString("ru-RU", {day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit"}); };
+const ago = t => { const m = Math.round((D.now - t) / 60000); return m < 2 ? "только что" : m < 60 ? m + " мин назад" : m < 1440 ? Math.round(m / 60) + " ч назад" : pl(Math.round(m / 1440), "день", "дня", "дней") + " назад"; };
+const hrs = s => s >= 3600 ? Math.round(s / 360) / 10 + " ч" : Math.round(s / 60) + " мин";
+const nameOf = p => p.note || p.name || p.host || p.pc.match(/.{1,4}/g).join("-");
+const contact = p => [p.contact, p.email && !p.email.startsWith("tg:") ? p.email : ""].filter(Boolean).join(" · ") || (p.email ? "Telegram" : "ключ выдан вручную");
+const expired = p => p.until && p.until < new Date(D.now).toISOString().slice(0, 10);
+const doing = p => { const s = p.stat || {}; return !p.at ? "ещё не отмечался" : !p.online ? "был в сети " + ago(p.at) : s.work ? "делает " + pl(s.work, "ролик", "ролика", "роликов") : s.ui ? "окно офиса открыто" : "офис включён"; };
+const TERMS = [["30", "30 дней"], ["90", "90 дней"], ["365", "1 год"], ["0", "Без срока"]], terms = id => `<select id="${id}">${TERMS.map(([v, n]) => `<option value="${v}">${n}</option>`).join("")}</select>`;
+
+function ask(title, html, yes, bad){
+  const d = $("#dlg"); d.innerHTML = `<h3>${title}</h3>${html}<div class="row"><button class="btn" value="">Отмена</button><button class="btn ${bad ? "bad" : "go"}" value="1">${yes}</button></div>`;
+  return new Promise(ok => { const done = v => { if (d.open) d.close(); ok(v); }; d.oncancel = () => ok(false); d.querySelectorAll(".row:last-child .btn").forEach(b => b.onclick = () => done(!!b.value)); d.showModal(); (d.querySelector("textarea,input,select") || d.querySelector(".btn")).focus(); });
+}
+async function act(op, b, el){ if (el) el.disabled = true; const r = await post(op, b); toast(r.msg || (r.ok ? "Готово" : "Не получилось")); if (el) el.disabled = false; if (r.ok) await load(); return r; }
+
+async function load(){
+  clearTimeout(timer);
+  const r = await post("state");
+  if (r.ok) { D = r; draw(); UI.nums({adm: r.pending.length + (r.release.beta ? 1 : 0)}); timer = setTimeout(load, 60000); }
+  else if (r.need === "link") { door(r); if (r.link === "wait") timer = setTimeout(load, 3000); }
+  else if (!D) { $("#view").innerHTML = `<div class="h1">Админ-панель</div><div class="card"><p>${esc(r.msg)}</p><button class="btn" data-a="reload">Повторить</button></div>`; timer = setTimeout(load, 30000); }
+  else timer = setTimeout(load, 30000);
+}
+function door(r){
+  $("#view").innerHTML = `<div class="h1">Админ-панель</div><p class="sub">Один раз подтверди, что это твой компьютер. Больше спрашивать не буду.</p><div class="card" style="max-width:620px">${r.link === "wait"
+    ? `<b>Бот ИИ-офиса написал тебе в Telegram</b><p class="muted">Проверь, что код совпадает, и нажми «Разрешить».</p><div class="code">${esc(r.code)}</div><p class="muted">Страница откроется сама.</p><button class="btn" data-a="link">Отправить ещё раз</button>`
+    : r.link === "no" ? `<p>В Telegram нажали «Нет». Повторить можно через сутки.</p>` : `<p style="margin-top:0">Пришлю запрос в Telegram, туда же, куда приходят заявки на доступ.</p><button class="btn go" data-a="link">Подтвердить через Telegram</button>`}</div>`;
+}
+const TABS = () => [["home", "Обзор"], ["reqs", "Заявки", D.pending.length], ["people", "Люди"], ["release", "Обновления", D.release.beta ? 1 : 0], ["news", "Новости"], ["log", "Журнал"]];
+function draw(){
+  if ($("#dlg").open || (document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName) && document.activeElement.value && $("#view").contains(document.activeElement) && draw.tab === TAB)) return;     // не сбиваем то, что сейчас пишут
+  const keep = {}; if (draw.tab === TAB) document.querySelectorAll("#view textarea,#view input[id]").forEach(e => keep[e.id] = e.value);
+  draw.tab = TAB;
+  $("#view").innerHTML = `<div class="h1">Админ-панель</div><p class="sub">Видна только тебе. У остальных этой вкладки нет.</p>
+    <div class="stabs" role="tablist">${TABS().map(([k, n, c]) => `<button role="tab" aria-selected="${k === TAB}" class="${k === TAB ? "on" : ""}" data-a="tab" data-v="${k}">${n}${c ? `<i class="nbadge" style="font-style:normal">${c}</i>` : ""}</button>`).join("")}</div>${(VIEW[TAB] || VIEW.home)()}`;
+  for (const [k, v] of Object.entries(keep)) { const e = document.getElementById(k); if (e && v) e.value = v; }
+}
+const person = p => { const s = p.stat || {}, known = s.v !== undefined, off = p.revoked || expired(p); return `<details class="p" data-pc="${esc(p.pc)}" ${OPEN.has(p.pc) ? "open" : ""}><summary><i class="dot ${off ? "off" : p.online ? "on" : ""}"></i>
+  <span><b data-raw>${esc(nameOf(p))}</b>${p.admin ? '<span class="tag o">это ты</span>' : ""}${p.tester ? '<span class="tag">первым</span>' : ""}${p.revoked ? '<span class="tag b">отключён</span>' : expired(p) ? '<span class="tag b">срок вышел</span>' : ""}<small data-raw>${esc(contact(p))}</small></span>
+  <span>${doing(p)}<small>${p.online && p.today ? "сегодня в сети " + hrs(p.today) : p.secs7 ? "за 7 дней " + hrs(p.secs7) : ""}</small></span><span class="muted">${known ? ver(s.v) : p.at ? ver(0) : ""}</span></summary>
+  <div class="in"><dl>${[["Доступ", p.revoked ? "отключён" : p.until ? "до " + dmy(p.until) : p.lid ? "без срока" : "ключ вручную"], ["Ключ выдан", at(p.created) || "—"], ["Последний раз в сети", at(p.at) || dmy(p.check) || "—"], ["Компьютер", [p.host, p.machine].filter(Boolean).join(" · ")],
+    ["В сети за 7 дней", hrs(p.secs7)], ...(known ? [["Цехов", s.ws], ["Каналов работает", s.ch], ["В работе и в очереди", `${s.work} и ${s.queue}`], ["Готово сегодня", p.doneToday || 0], ["Готово за 7 дней", p.done7], ["Роликов готово всего", s.done], ["С ошибкой", s.fail]] : [["Статистика", "появится после обновления офиса"]])].map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v ?? 0)}</dd></div>`).join("")}</dl>
+  <div class="row"><button class="btn" data-a="dm">Написать</button><button class="btn" data-a="note">Подписать</button><button class="btn" data-a="extend">Сменить срок</button>${p.admin ? "" : `<button class="btn" data-a="tester" data-v="${p.tester ? "" : 1}">${p.tester ? "Обновлять вместе со всеми" : "Обновлять первым"}</button>
+    ${p.revoked ? '<button class="btn go" data-a="restore">Вернуть доступ</button>' : '<button class="btn bad" data-a="revoke">Отключить</button>'}`}</div></div></details>`; };
+const reqCard = r => `<div class="card"><div class="row" style="justify-content:space-between"><div style="min-width:0"><b data-raw>${esc(r.name || (r.contact || "").split(" | ")[0] || "Без имени")}</b><div class="muted" data-raw>${esc([(r.contact || "").split(" | ")[1], r.email && !r.email.startsWith("tg:") ? r.email : "", r.pc, r.machine].filter(Boolean).join(" · "))}</div><div class="muted">${at(r.created)}</div></div>
+  <div class="row" data-id="${esc(r.id)}">${TERMS.filter(t => t[0] !== "365").map(([v, n]) => `<button class="btn" data-a="ok" data-v="${v}">${n}</button>`).join("")}<button class="btn bad" data-a="no">Отклонить</button></div></div></div>`;
+const beta = () => { const b = D.release.beta, left = D.people.filter(p => !p.revoked && !expired(p) && !p.admin && !p.tester).length; return b ? `<div class="card" style="border-color:var(--accent)"><b style="font-size:18px">Версия ${ver(b.version)} готова</b> <span class="muted">собрана ${at(b.date)}</span>
+  <p data-raw>${esc(b.notes || "")}</p><p class="muted">Сейчас она стоит только у тебя${D.people.some(p => p.tester) ? " и у тех, кто обновляется первым" : ""}. Проверь и выпускай.</p><button class="btn go" data-a="publish" data-v="${b.version}" data-n="${left}">Выпустить обновление всем</button></div>` : ""; };
+const VIEW = {
+  home(){
+    const P = D.people, on = P.filter(p => p.online && !p.revoked), days = Object.entries(D.days).sort((a, b) => b[0].localeCompare(a[0])), td = days[0] && days[0][0] === new Date(D.now).toLocaleDateString("sv-SE", {timeZone: "Europe/Berlin"}) ? days[0][1] : {n: 0, done: 0};
+    return `<div class="tiles">${[[on.length, "сейчас в сети", "people"], [on.filter(p => (p.stat || {}).work || (p.stat || {}).ui).length, "работают прямо сейчас", "people"], [D.pending.length, "заявок ждут ответа", "reqs", D.pending.length], [td.done, "роликов готово сегодня", "people"], [P.filter(p => !p.revoked && !expired(p)).length, "офисов с доступом", "people"]]
+      .map(([n, t, v, hot]) => `<button class="tile ${hot ? "hot" : ""}" data-a="tab" data-v="${v}"><b>${n}</b><span>${t}</span></button>`).join("")}</div>${beta()}
+      ${D.pending.length ? `<h2>Просят доступ</h2>${D.pending.slice(0, 3).map(reqCard).join("")}` : ""}
+      <h2>Сейчас в сети</h2>${on.sort((a, b) => ((b.stat || {}).work || 0) - ((a.stat || {}).work || 0)).map(person).join("") || '<p class="muted">Никого. Офисы отмечаются раз в 10 минут.</p>'}
+      <h2>По дням</h2><div class="card">${days.length ? `<table><tr><th>День</th><th>Офисов работало</th><th>Роликов готово</th></tr>${days.slice(0, 14).map(([d, x]) => `<tr><td>${dmy(d)}</td><td>${x.n}</td><td>${x.done}</td></tr>`).join("")}</table>` : '<span class="muted">Данные начнут копиться с сегодняшнего дня.</span>'}</div>`;
+  },
+  reqs: () => `${D.pending.map(reqCard).join("") || '<div class="card muted">Новых заявок нет.</div>'}<label style="display:flex;gap:9px;align-items:center;font-size:14px"><input type="checkbox" data-c="notify" ${D.notify ? "checked" : ""}> Присылать заявки и в Telegram</label>
+    <h2>Выдать ключ самому</h2><div class="card" style="max-width:620px"><p class="muted" style="margin:0">Человек присылает код с экрана активации, и его офис включается сам.</p><label for="kc">Код ПК</label><input type="text" id="kc" placeholder="ABCD-EFGH-IJKL-MNOP"><label for="kn">Кому, для себя</label><input type="text" id="kn" placeholder="Например: Саша, @sasha"><label for="kd">Срок</label><div class="row">${terms("kd")}<button class="btn go" data-a="issue">Выдать</button></div></div>`,
+  people(){
+    const q = Q.toLowerCase(), L = D.people.filter(p => !q || [nameOf(p), p.name, contact(p), p.machine, p.host].join(" ").toLowerCase().includes(q)).sort((a, b) => (b.online ? 1 : 0) - (a.online ? 1 : 0) || (b.at || 0) - (a.at || 0) || (b.lid || 0) - (a.lid || 0));
+    return `<input type="search" id="pq" placeholder="Найти по имени, контакту или коду ПК" value="${esc(Q)}" style="max-width:420px;margin-bottom:14px"><div id="plist">${L.map(person).join("") || '<p class="muted">Никого не нашёл.</p>'}</div>`;
+  },
+  release(){
+    const r = D.release, by = {}; for (const p of D.people) if (!p.revoked && !expired(p) && p.at) { const v = (p.stat || {}).v || 0; by[v] = (by[v] || 0) + 1; }
+    return `${beta() || '<div class="card">Новых сборок нет. Когда появится, сначала она встанет только у тебя, а здесь будет кнопка «Выпустить».</div>'}
+      <h2>У всех сейчас</h2><div class="card"><b>Версия ${ver(r.latest.version)}</b> <span class="muted">${at(r.latest.date)}</span>${r.paused ? '<span class="tag w">раздача остановлена</span>' : ""}<p data-raw>${esc(r.latest.notes)}</p>
+      <p class="muted">Если в выпуске нашлась ошибка, останови раздачу: кто ещё не обновился, останется на своей версии. Вернуть старую тем, кто уже обновился, нельзя, им поможет только новая сборка.</p><button class="btn ${r.paused ? "go" : "bad"}" data-a="pause" data-v="${r.paused ? "" : 1}">${r.paused ? "Продолжить раздачу" : "Остановить раздачу"}</button></div>
+      <h2>Кто на какой версии</h2><div class="card"><table><tr><th>Версия</th><th>Офисов</th></tr>${Object.entries(by).sort((a, b) => b[0] - a[0]).map(([v, n]) => `<tr><td>${ver(+v)}</td><td>${n}</td></tr>`).join("") || '<tr><td colspan="2" class="muted">Пока никто не отметился.</td></tr>'}</table></div>`;
+  },
+  news: () => `<div class="card" style="max-width:760px"><label for="nt" style="margin-top:0">Новость всем пользователям</label><textarea id="nt" placeholder="Её увидят в офисе, на вкладке «Обновления»"></textarea><div class="row" style="margin-top:10px"><button class="btn go" data-a="news">Отправить всем</button></div></div>
+    <h2>Уже отправлены</h2>${D.news.map(n => `<div class="card" style="max-width:760px"><div class="row" style="justify-content:space-between"><span class="muted">${at(n.at)}</span><button class="btn bad" data-a="newsdel" data-v="${n.id}">Убрать</button></div><div style="white-space:pre-wrap" data-raw>${esc(n.text)}</div></div>`).join("") || '<p class="muted">Новостей не было.</p>'}`,
+  log: () => `<div class="card">${D.log.length ? `<table>${D.log.map(l => `<tr><td class="muted" style="white-space:nowrap;width:1%">${at(l.at)}</td><td data-raw>${esc(l.text)}</td></tr>`).join("")}</table>` : '<span class="muted">Здесь будет видно всё, что сделано в админ-панели.</span>'}</div>
+    <h2>Где открыта админ-панель</h2><div class="card">${D.admins.map(a => { const p = D.people.find(x => x.pc === a.pc) || {pc: a.pc}; return `<div class="row" style="justify-content:space-between;padding:4px 0"><span><b data-raw>${esc(p.host || p.machine || a.pc)}</b> <span class="muted">с ${at(a.at)}</span></span><button class="btn bad" data-a="admdel" data-v="${esc(a.pc)}">Закрыть доступ</button></div>`; }).join("")}</div>`
+};
+const ACT = {
+  reload: load, tab(el){ TAB = el.dataset.v; history.replaceState(null, "", "#" + TAB); draw(); window.scrollTo(0, 0); },
+  async link(el){ el.disabled = true; const r = await post("link"); toast(r.msg); await load(); },
+  ok: el => act("req", {id: el.parentNode.dataset.id, days: +el.dataset.v}, el),
+  async no(el){ if (await ask("Отклонить заявку?", '<p class="muted">Человек увидит отказ и сможет попросить ещё раз.</p>', "Отклонить", true)) act("req", {id: el.parentNode.dataset.id, no: true}, el); },
+  async issue(el){ const r = await act("issue", {code: $("#kc").value, name: $("#kn").value, days: +$("#kd").value}, el); if (r.key) { await ask("Ключ готов", `<p class="muted">Офис включится сам. Если не включился, отправь человеку этот ключ:</p><div class="key" data-raw>${esc(r.key)}</div>`, "Понятно"); $("#kc").value = $("#kn").value = ""; } },
+  async publish(el){ if (await ask(`Выпустить версию ${ver(+el.dataset.v)}?`, `<p>Она уйдёт всем остальным: ${pl(+el.dataset.n, "офис", "офиса", "офисов")}. Офисы поставят её сами в течение 10–15 минут.</p><p class="muted">Отозвать выпуск нельзя, можно только остановить раздачу.</p>`, "Выпустить")) act("publish", {version: +el.dataset.v}, el); },
+  async pause(el){ if (!el.dataset.v || await ask("Остановить раздачу?", "<p>Кто ещё не обновился, останется на своей версии.</p>", "Остановить", true)) act("pause", {on: !!el.dataset.v}, el); },
+  async news(el){ const text = $("#nt").value.trim(); if (!text) return toast("Напиши текст"); if (await ask("Отправить всем?", `<div style="white-space:pre-wrap" data-raw>${esc(text)}</div>`, "Отправить")) { const r = await act("news", {text}, el); if (r.ok) { $("#nt").value = ""; } } },
+  async newsdel(el){ if (await ask("Убрать новость у всех?", "", "Убрать", true)) act("news_del", {id: +el.dataset.v}, el); },
+  async admdel(el){ if (await ask("Закрыть доступ этому компьютеру?", "<p>Админ-панель на нём снова попросит подтверждение в Telegram.</p>", "Закрыть", true)) act("admin_del", {pc: el.dataset.v}, el); },
+  tester: (el, pc) => act("tester", {pc, on: !!el.dataset.v}, el), restore: (el, pc) => act("restore", {pc}, el),
+  async revoke(el, pc){ if (await ask("Отключить этот офис?", "<p>Программа у человека закроется в течение 12 часов. Его ролики и настройки останутся на его компьютере, доступ можно вернуть.</p>", "Отключить", true)) act("revoke", {pc}, el); },
+  async note(el, pc){ const p = D.people.find(x => x.pc === pc); if (await ask("Подпись", `<p class="muted">Видишь только ты.</p><input type="text" id="ft" maxlength="80" value="${esc(p.note || "")}">`, "Сохранить")) act("note", {pc, text: $("#ft").value}, el); },
+  async dm(el, pc){ if (await ask("Написать", '<p class="muted">Сообщение появится у человека в офисе, на вкладке «Обновления», и в Telegram, если он входил через бота.</p><textarea id="ft"></textarea>', "Отправить")) act("dm", {pc, text: $("#ft").value}, el); },
+  async extend(el, pc){ if (await ask("Новый срок доступа", `<p class="muted">Считается с сегодняшнего дня. Офис возьмёт новый ключ сам.</p>${terms("ft")}`, "Сохранить")) act("extend", {pc, days: +$("#ft").value}, el); }
+};
+$("#view").addEventListener("click", e => { const b = e.target.closest("[data-a]"); if (b && !b.disabled) ACT[b.dataset.a](b, b.closest("[data-pc]")?.dataset.pc); });
+$("#view").addEventListener("change", e => { if (e.target.dataset.c === "notify") act("notify", {on: e.target.checked}); });
+$("#view").addEventListener("toggle", e => { const k = e.target.dataset && e.target.dataset.pc; if (k) e.target.open ? OPEN.add(k) : OPEN.delete(k); }, true);
+$("#view").addEventListener("input", e => { if (e.target.id !== "pq") return; Q = e.target.value; const t = document.createElement("div"); t.innerHTML = VIEW.people(); $("#plist").replaceWith(t.querySelector("#plist")); });
+window.addEventListener("hashchange", () => { TAB = location.hash.slice(1) || "home"; if (D) draw(); });
+load(); UI.poll();
+</script>
+</body>
+</html>

@@ -28,7 +28,7 @@ STATE = {"busy": False, "msg": "", "update": None, "checked": 0}
 NOWIN = 0x08000000 if os.name == "nt" else 0
 
 # код офиса (только эти файлы приходят обновлением)
-CODE = ["office.py", "studio_ws.py", "sklad.py", "office_dist.py", "home.html", "studio.html", "index.html", "tiktok_worker.py",
+CODE = ["office.py", "studio_ws.py", "sklad.py", "office_dist.py", "home.html", "studio.html", "admin.html", "admin_panel.py", "index.html", "tiktok_worker.py",
         "youtube_worker.py", "longvid.py", "tts_setup.py", "ig_login.py", "ig_probe.py", "ig_fetch.py", "ig_publish.py", "banner_dl.py",
         "bleep.py", "budget_check.py", "ext_prep.py", "start_office.bat", "stop_office_force.bat", "office_license.py",
         "activate.html", "license_public.txt", "contacts.json", "revoked.json", "migrate_helper.py", "launcher.pyw",
@@ -550,7 +550,11 @@ def check(force: bool = False) -> dict:
     STATE["checked"] = time.time()
     try:
         if _lic().server():
-            d = _srv_post("/api/update/latest", _creds())
+            try:
+                stat = O["work_stat"]()               # версия и числа (сколько цехов, роликов), без названий и содержимого
+            except Exception:
+                stat = {}
+            d = _srv_post("/api/update/latest", dict(_creds(), stat=stat))
             remote = d.get("latest") or {}
             if d.get("pk_keys"):                      # сервер раздаёт ключ(и) бандла валидным лицензиям (ротация)
                 try:

@@ -308,6 +308,8 @@ def online_check() -> dict:
         r = _http("POST", f"{srv}/api/check", {"key": key, "machine": machine_code()})
         if r.get("ok"):
             st.update(last_ok=dt.datetime.now().isoformat(timespec="minutes"), block="", known=bool(r.get("known")))
+            if r.get("key") and r["key"] != key and check_key(r["key"])[0]:      # автор сменил срок: берём новый ключ
+                LIC.write_text(r["key"], encoding="utf-8")
         elif r.get("known"):
             st["block"] = r.get("msg") or "ключ больше не действует"
     except Exception:

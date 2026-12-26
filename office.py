@@ -6598,10 +6598,9 @@ class Handler(BaseHTTPRequestHandler):
         b = self._body()
         a = agent_by_id(b.get("agent", "")) if b.get("agent") else None
         if u.path == "/api/news/read":
-            items = office_dist.news()
-            for n_ in items:
-                n_["read"] = True
-            office_dist.NEWS.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+            office_dist.news_read(b.get("id"))
+            if b.get("id"):
+                return self._json({"ok": True})
             wf = BASE / "whatsnew.json"
             if wf.exists():
                 wn = json.loads(wf.read_text(encoding="utf-8"))
@@ -9276,6 +9275,10 @@ def _news_n() -> int:
 UI_SEEN = {"at": 0.0}
 
 
+def ui_open() -> bool:
+    return time.time() - UI_SEEN["at"] < 180
+
+
 def work_stat() -> dict:
     """Что офис сообщает автору программы вместе с проверкой обновлений: версия и числа. Названий, текстов и файлов здесь нет."""
     ws, today = studio_ws.state_lite(), f"{dt.datetime.now():%Y-%m-%d}"
@@ -9296,7 +9299,7 @@ def ui_state() -> dict:
     lite = str(read_settings(SETTINGS).get("UI_LITE") or "auto")
     v = office_dist.version()
     return {"ver": v.get("display") or office_dist.ver_str(v.get("version", 0)), "run": RUN_VER, "self": _kept("self", 60, lambda: bool(office_dist.info().get("self"))),
-            "ai": _kept("ai", 20, AI.ready), "news": _news_n(), "admin": admin_panel.can(), "adm": admin_panel.badge(),
+            "ai": _kept("ai", 20, AI.ready), "news": _news_n(), "dm": office_dist.dm_new(), "admin": admin_panel.can(), "adm": admin_panel.badge(),
             "n": {"wait": sum(w["review"] for w in ws), "work": sum(len(w["working"]) for w in ws), "queue": sum(w["queued"] for w in ws),
                   "done": sum(w["done"] for w in ws), "ch": _kept("ch", 10, lambda: sum(1 for a in ag if agent_pids(a))) if ag else 0},
             "chans": len(ag), "lite": lite == "1" or lite == "auto" and pcload.weak(), "cpu": pcload.sample().get("cpu")}

@@ -2067,7 +2067,7 @@ async function viewOffice(){
       <div class="row" style="gap:8px">${d.update ? `<button class="btn go" onclick="distAct('dist_apply')">Обновить до ${verStr(d.update.version)}</button>` : !d.self ? `<button class="btn" onclick="distAct('dist_check')">Проверить обновления</button>` : ''}
         <button class="btn" onclick="restartOffice()" title="Окно и сервер поднимутся заново, агенты продолжат работу">Перезапустить офис</button></div></div>
       ${d.update && d.update.notes ? `<p style="margin:10px 0 0">${esc(d.update.notes)}</p>` : ''}${d.msg ? `<p style="margin:10px 0 0"><b>${esc(d.msg)}</b></p>` : ''}</div>
-    ${nn.length ? `<h3>Новости</h3>${nn.slice(0, 8).map(x => `<div class="card" style="margin-bottom:10px;max-width:860px"><div class="muted">${esc((x.at || '').slice(0, 16).replace('T', ' '))}${x.read ? '' : ' <span class="pill" style="background:var(--accent);color:var(--on-accent)">новое</span>'}</div><div style="white-space:pre-wrap;margin-top:4px">${esc(x.text)}</div></div>`).join('')}` : ''}
+    ${nn.length ? `<h3>Новости</h3>${nn.slice(0, 8).map(x => `<div class="card" style="margin-bottom:10px;max-width:860px"><div class="muted">${esc(verDate(x.at))}${x.read ? '' : ' <span class="pill" style="background:var(--accent);color:var(--on-accent)">новое</span>'}</div><div style="white-space:pre-wrap;margin-top:4px">${esc(x.text)}</div></div>`).join('')}` : ''}
     <h3>Что нового</h3>
 ${(c.all || []).slice(0, 25).map((e, i) => newsCard(e, fresh.has(e.id), i)).join('') || '<div class="empty">Пока нет записей.</div>'}`;
   // прочитано: число у «Настроек» гаснет

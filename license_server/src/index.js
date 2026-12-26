@@ -6,7 +6,7 @@ import { adminApi, adminButton, firstPc, personalNews, releaseFor, touch } from 
 // сервер подписывает ключ (Ed25519, тот же формат, что office_license.py) → программа забирает ключ сама.
 // Один аккаунт = один компьютер; программа раз в сутки сверяется (/api/check), отзыв действует сразу.
 
-const SRV = 3;                                    // номер версии сервера, виден в /api/info: так понятно, что на сервере уже развёрнут новый код
+const SRV = 4;                                    // номер версии сервера, виден в /api/info: так понятно, что на сервере уже развёрнут новый код
 const EPOCH = Date.UTC(2026, 0, 1);
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
@@ -430,6 +430,10 @@ export default {
         // ключ(и) шифрования бандла — только действующим лицензиям (для ротации ключа; выставляется в KV REL/bundle_keys.json)
         const pk_keys = env.REL ? JSON.parse((await env.REL.get("bundle_keys.json")) || "[]") : [];
         return json({ ok: true, latest, news: results, pk_keys });
+      }
+      if (path === "/api/inbox" && request.method === "POST") {      // только личные сообщения: лёгкий запрос, пока открыто окно офиса
+        if (!(await keyValid(env, body.key, body.machine))) return json({ ok: false, msg: "ключ не действует" }, 403);
+        return json({ ok: true, dm: await personalNews(env, body.machine, body.read) });
       }
       if (path === "/api/update/zip" && request.method === "POST") {
         if (!(await keyValid(env, body.key, body.machine))) return json({ ok: false, msg: "ключ не действует" }, 403);

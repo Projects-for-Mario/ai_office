@@ -17,7 +17,7 @@ BASE = Path(__file__).resolve().parent
 FILE = BASE / "data" / "admin.json"
 O: dict = {}
 STATE = {"wait": 0, "at": 0.0, "busy": False}
-OPS = {"link", "state", "publish", "pause", "req", "issue", "news", "news_del", "notify", "admin_del", "note", "tester", "dm", "dm_del", "revoke", "restore", "extend"}
+OPS = {"link", "state", "publish", "pause", "req", "issue", "news", "news_del", "notify", "admin_del", "note", "tester", "dm", "dm_del", "force", "revoke", "restore", "extend"}
 _LOCK = threading.Lock()
 
 

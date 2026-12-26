@@ -1,12 +1,12 @@
 import { PHONE_ICON } from "./icon.js";
 import { learnApi, learnButton, learnMenu } from "./learn.js";
-import { adminApi, adminButton, firstPc, personalNews, readButton, releaseFor, touch } from "./admin.js";
+import { adminApi, adminButton, firstPc, forceFor, personalNews, readButton, releaseFor, touch } from "./admin.js";
 // Сервер лицензий ИИ-офиса (Cloudflare Worker + D1).
 // Регистрация: код на почту или вход через Google → заявка владельцу в Telegram → он жмёт «выдать» →
 // сервер подписывает ключ (Ed25519, тот же формат, что office_license.py) → программа забирает ключ сама.
 // Один аккаунт = один компьютер; программа раз в сутки сверяется (/api/check), отзыв действует сразу.
 
-const SRV = 7;                                    // номер версии сервера, виден в /api/info: так понятно, что на сервере уже развёрнут новый код
+const SRV = 8;                                    // номер версии сервера, виден в /api/info: так понятно, что на сервере уже развёрнут новый код
 const EPOCH = Date.UTC(2026, 0, 1);
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
@@ -429,11 +429,11 @@ export default {
         const results = [...(await personalNews(env, body.machine)), ...common].sort((a, b) => String(b.at).localeCompare(String(a.at)));
         // ключ(и) шифрования бандла — только действующим лицензиям (для ротации ключа; выставляется в KV REL/bundle_keys.json)
         const pk_keys = env.REL ? JSON.parse((await env.REL.get("bundle_keys.json")) || "[]") : [];
-        return json({ ok: true, latest, news: results, pk_keys });
+        return json({ ok: true, latest, news: results, pk_keys, force: await forceFor(env, body.machine, body.force) });
       }
       if (path === "/api/inbox" && request.method === "POST") {      // только личные сообщения: лёгкий запрос, пока открыто окно офиса
         if (!(await keyValid(env, body.key, body.machine))) return json({ ok: false, msg: "ключ не действует" }, 403);
-        return json({ ok: true, dm: await personalNews(env, body.machine, body.read) });
+        return json({ ok: true, dm: await personalNews(env, body.machine, body.read), force: await forceFor(env, body.machine, body.force) });
       }
       if (path === "/api/update/zip" && request.method === "POST") {
         if (!(await keyValid(env, body.key, body.machine))) return json({ ok: false, msg: "ключ не действует" }, 403);

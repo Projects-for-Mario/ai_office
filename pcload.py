@@ -7,6 +7,8 @@
     «Жёсткое» ограничение — Windows не даст группе взять больше ни байта;
   • видеокарта: готового ограничителя в Windows нет — офис измеряет загрузку и делает задачам короткие паузы, чтобы среднее
     не превышало лимит; 0 % — видеокарта не используется совсем;
+  • программы, которые ИИ запускает сам (Blender, ffmpeg…), остаются в группе, даже если их запустили «в фоне» и они пережили
+    того, кто их запустил. Кто всё же оказался вне группы (работал до перезапуска офиса) — добираем по списку и по папке офиса;
   • скачивание: скорость передаётся загрузчикам (yt-dlp и свои загрузки).
 Сервер, окно офиса, значок у часов и связь с телефоном в группу не входят — офис остаётся отзывчивым.
 На Linux (проверки) вместо группы — приоритет и паузы."""
@@ -105,7 +107,9 @@ if IS_WIN:
                        ("CreateToolhelp32Snapshot", wt.HANDLE, [wt.DWORD, wt.DWORD]), ("Process32FirstW", wt.BOOL, [wt.HANDLE, UP]),
                        ("Process32NextW", wt.BOOL, [wt.HANDLE, UP]), ("GetProcessTimes", wt.BOOL, [wt.HANDLE, UP, UP, UP, UP]),
                        ("GetSystemTimes", wt.BOOL, [UP, UP, UP]), ("K32GetProcessMemoryInfo", wt.BOOL, [wt.HANDLE, UP, wt.DWORD]),
-                       ("K32EmptyWorkingSet", wt.BOOL, [wt.HANDLE]), ("TerminateProcess", wt.BOOL, [wt.HANDLE, wt.UINT]), ("GlobalMemoryStatusEx", wt.BOOL, [UP]), ("GetSystemPowerStatus", wt.BOOL, [UP])):
+                       ("K32EmptyWorkingSet", wt.BOOL, [wt.HANDLE]), ("TerminateProcess", wt.BOOL, [wt.HANDLE, wt.UINT]),
+                       ("DuplicateHandle", wt.BOOL, [wt.HANDLE, wt.HANDLE, wt.HANDLE, UP, wt.DWORD, wt.BOOL, wt.DWORD]), ("GetCurrentProcess", wt.HANDLE, []),
+                       ("QueryFullProcessImageNameW", wt.BOOL, [wt.HANDLE, wt.DWORD, wt.LPWSTR, UP]), ("GlobalMemoryStatusEx", wt.BOOL, [UP]), ("GetSystemPowerStatus", wt.BOOL, [UP])):
         getattr(K, _f).restype, getattr(K, _f).argtypes = _r, _a
     NT = ctypes.WinDLL("ntdll")
     NT.NtSuspendProcess.argtypes = NT.NtResumeProcess.argtypes = [wt.HANDLE]
@@ -116,7 +120,8 @@ def _open(pid: int, rights: int):
 
 
 def job():
-    """Группа тяжёлых процессов. Имя постоянное: после перезапуска офиса та же группа находится снова."""
+    """Группа тяжёлых процессов. Имя постоянное: после перезапуска офиса та же группа находится снова — пока её держит открытой
+    хоть один процесс, поэтому каждый запущенный офисом процесс получает свою ссылку на группу (adopt)."""
     if not IS_WIN:
         return None
     if "job" not in S:
@@ -156,7 +161,9 @@ def apply():
             os.environ.pop("CUDA_VISIBLE_DEVICES")
         if IS_WIN and job():
             x = _Ext()
-            x.B.LimitFlags, x.B.PriorityClass = 0x20 | 0x800, 0x4000                       # приоритет ниже обычного; «чужим» можно выйти из группы
+            # приоритет ниже обычного. Выход из группы (0x800) не разрешаем: Git Bash, через который ИИ запускает программы, выводит из неё
+            # всё подряд, и рендер в Blender шёл мимо лимитов и мимо показаний
+            x.B.LimitFlags, x.B.PriorityClass = 0x20, 0x4000
             if c["ram"] and c["hard"]:
                 x.B.LimitFlags |= 0x200
                 x.JobMemoryLimit = int(max(1.0, c["ram"] - 0.4) * GB)                    # 0,4 ГБ — самому офису и окну
@@ -222,7 +229,7 @@ class Popen(_Popen):
         super().__init__(args, *a, **k)
         try:
             if heavy(args):
-                adopt(self.pid, guess(_cmdline(args)))
+                adopt(self.pid, guess(_cmdline(args)), True)
         except Exception:
             pass                                             # учёт нагрузки никогда не мешает работе
 
@@ -232,18 +239,55 @@ def install():
     subprocess.Popen = Popen
 
 
-def adopt(pid: int, label: str = ""):
+ROOTS = BASE / "runtime" / "load_roots.json"                   # что запустил офис: [pid, время создания, имя] — чтобы узнать своих после перезапуска
+
+
+def _roots() -> dict:
+    """pid → [время создания, имя]; только те, кто ещё работает."""
+    if "roots" not in S:
+        try:
+            S["roots"] = {int(p): [c, str(n)] for p, c, n in json.loads(ROOTS.read_text(encoding="utf-8"))}
+        except (OSError, ValueError, TypeError):
+            S["roots"] = {}
+    for p, (c, _n) in list(S["roots"].items()):
+        if usage(p)[2] != c:                                   # закрылся, а номер мог достаться чужой программе
+            S["roots"].pop(p, None)
+    return S["roots"]
+
+
+def _remember(pid: int, name: str):
+    with _lock:
+        c = usage(pid)[2]
+        if not c:
+            return
+        d = _roots()
+        d[pid] = [c, name or d.get(pid, [0, ""])[1]]
+        try:
+            ROOTS.parent.mkdir(exist_ok=True)
+            t = ROOTS.with_suffix(".tmp")
+            t.write_text(json.dumps([[p, *x] for p, x in d.items()], ensure_ascii=False), encoding="utf-8")
+            t.replace(ROOTS)
+        except OSError:
+            pass
+
+
+def adopt(pid: int, label: str = "", root: bool = False):
     with _lock:
         if label:
             S["labels"][pid] = label
         if len(S["labels"]) > 600:
             for p in list(S["labels"])[:300]:
                 S["labels"].pop(p, None)
+    if root:
+        _remember(pid, label)
     if IS_WIN:
-        h = _open(pid, 0x0100 | 0x0001 | 0x1000)
+        h = _open(pid, 0x0100 | 0x0001 | 0x0040 | 0x1000) or _open(pid, 0x0100 | 0x0001 | 0x1000)
         if h:
             if not K.AssignProcessToJobObject(job(), h):
                 S["err"]["assign"] = ctypes.get_last_error()
+            elif root:                                       # ссылка на группу: офис перезапустится, а группа с лимитами останется
+                t = wt.HANDLE()
+                K.DuplicateHandle(K.GetCurrentProcess(), job(), h, ctypes.byref(t), 0x0004, False, 0)
             K.CloseHandle(h)
     else:
         S.setdefault("lin", set()).add(pid)
@@ -308,6 +352,7 @@ def _tray_pid() -> int:
 
 def label(pid: int, text: str):
     S["labels"][pid] = text
+    _remember(pid, text)
 
 
 NAMES = (("yt_dlp", "Скачивание видео"), ("yt-dlp", "Скачивание видео"), ("stream.py", "Нарезка трансляции"), ("ffmpeg", "Обработка видео"), ("blender", "3D-рендер"),
@@ -482,6 +527,48 @@ def _window_pids(ps: dict) -> set:
         return set()
 
 
+OURS = ("conhost.exe", "ai-office.exe", "msedgewebview2.exe")      # окно и служебное: лимиты их не касаются
+
+
+def _path(pid: int, x: dict) -> str:
+    """Откуда запущена программа. Путь не меняется — спрашиваем один раз."""
+    c, k = S.setdefault("paths", {}), (pid, x["pp"], x["exe"])
+    if k not in c:
+        if len(c) > 3000:
+            c.clear()
+        c[k] = ""
+        h = _open(pid, 0x1000)
+        if h:
+            b, n = ctypes.create_unicode_buffer(1024), wt.DWORD(1024)
+            if K.QueryFullProcessImageNameW(h, 0, b, ctypes.byref(n)):
+                c[k] = b.value
+            K.CloseHandle(h)
+    return c[k]
+
+
+def _strays(ps: dict, skip: set) -> set:
+    """Свои процессы вне группы: потомки того, что запустил офис, и программы из папки офиса (Blender со склада и другие).
+    Python из папки офиса сам по себе не признак: на нём работают и окно, и значок у часов, и переезд офиса."""
+    out, kids = set(), {}
+    for p, x in ps.items():
+        kids.setdefault(x["pp"], []).append(p)
+    st = [(p, c) for p, (c, _n) in _roots().items() if p in ps]
+    if IS_WIN:
+        base = str(BASE).lower().rstrip("\\") + "\\"
+        for p, x in ps.items():
+            e = x["exe"].lower()
+            if p not in skip and not e.startswith(("python", "cloudflared")) and e not in OURS and e.split(".")[0] not in TINY \
+                    and (w := _path(p, x)).lower().startswith(base) and not re.search(r"setup|unins", w[len(base):], re.I):      # установщик запускает новый офис: ему в группу нельзя
+                st.append((p, usage(p)[2]))
+    while st:
+        p, c = st.pop()
+        if p in out:
+            continue
+        out.add(p)
+        st += [(k, u) for k in kids.get(p, []) if k not in out and (u := usage(k)[2]) >= c]      # младше родителя — не потомок, а чужой с тем же номером
+    return {p for p in out - skip if not ps[p]["exe"].lower().startswith("cloudflared")}
+
+
 def sample(force: bool = False) -> dict:
     """Свежие цифры (не чаще раза в 1,5 с)."""
     with _lock:
@@ -496,11 +583,20 @@ def sample(force: bool = False) -> dict:
         if IS_WIN:                                           # родился внук раньше, чем процесс попал в группу, — добираем
             for p in kids - jp - {me} - win - out:
                 x = ps[p]["exe"].lower()
-                if x.split(".")[0] not in TINY and x not in ("conhost.exe", "pythonw.exe", "ai-office.exe", "msedgewebview2.exe"):
+                if x.split(".")[0] not in TINY and x not in OURS and x != "pythonw.exe":
                     adopt(p)
         else:
             jp |= tree(jp, ps)
             S["lin"] = set(jp)
+        lost = _strays(ps, jp | {me} | win | out)
+        tried = S.setdefault("tried", {})
+        for p in lost:                                       # вернуть в группу; не вышло (сидит в прежней) — всё равно считаем своим
+            if tried.get(p) != ps[p]["exe"]:
+                tried[p] = ps[p]["exe"]
+                adopt(p)
+        for p in set(tried) - set(ps):
+            del tried[p]
+        jp = jp | lost
         mine = jp | {me} | win | out
         prev, cur, per = S["prev"], {}, {}
         dt = max(0.001, t - prev.get("t", t - 1))
@@ -815,8 +911,18 @@ def busy_guard() -> bool:
     return bool(c["game"] or c["ram"] or c["gpu"] < 100 or S["game"])
 
 
+def _known():
+    """Этапы и каналы, которые работали ещё до запуска офиса: вернуть их в учёт."""
+    for p, name in (O["names"]() or {}).items():
+        adopt(p, name, True)
+
+
 def loop():
     n = 0
+    try:
+        _known()
+    except Exception as e:
+        S["err"]["known"] = str(e)[:200]
     while True:
         n += 1
         try:
@@ -842,7 +948,7 @@ def start():
 def who() -> list[dict]:
     """Что сейчас нагружает ПК: понятные имена, крупные — сверху."""
     per, ps, jp = S.get("per") or {}, S.get("ps") or {}, S.get("jobp") or set()
-    names = {**S["labels"], **(O["names"]() or {})}
+    names = {**{p: n for p, (_c, n) in _roots().items() if n}, **S["labels"], **(O["names"]() or {})}
     rows = {}
 
     def add(n, p):

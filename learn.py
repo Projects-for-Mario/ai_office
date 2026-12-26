@@ -703,7 +703,7 @@ def _try(t: dict):
 - Озвучка — {W.TOOLS / 'tts.py'}, музыка и звуки — {W.TOOLS / 'sound.py'} (если есть). Только материалы, которые можно публиковать.
 - Готовое видео — {out}. Перед сдачей проверь последним сравнением именно его: звук на месте, надписи не закрывают лица, слова не обрезаны, никто не срезан краем кадра.
 В конце ответа 3–5 строк {i18n.answer()}: какими приёмами и инструментами добился сходства."""
-        rep = _ai(t, f"try_{n}", text, ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite"], (5 * 3600 if t.get("full") else 9000) if t["kind"] in ("toon3d", "real") else 9000 if t.get("full") else 5400, cwd, out, "anim", fm)
+        rep = _ai(t, f"try_{n}", text, ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite"], (7 * 3600 if t.get("full") else 4 * 3600) if t["kind"] in ("toon3d", "real") else 9000 if t.get("full") else 5400, cwd, out, "anim", fm)
         p = probe(out)
         if not p["w"] or p["dur"] < 3:
             raise _bad(t, f"try_{n}", out, "видео не открывается или короче трёх секунд")

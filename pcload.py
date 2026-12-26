@@ -5,7 +5,7 @@
     Процессор и отдачу в интернет ограничивает сама Windows, поэтому лимит нельзя «обойти»;
   • память: пока занято больше разрешённого, новые этапы не начинаются, а лишнее вытесняется из оперативной памяти.
     «Жёсткое» ограничение — Windows не даст группе взять больше ни байта;
-  • видеокарта: готового ограничителя в Windows нет — офис измеряет загрузку и делает задачам короткие паузы, чтобы среднее
+  • видеокарта: готового ограничителя в Windows нет — офис измеряет загрузку и ставит задачи на паузу на несколько секунд, чтобы среднее
     не превышало лимит; 0 % — видеокарта не используется совсем;
   • программы, которые ИИ запускает сам (Blender, ffmpeg…), остаются в группе, даже если их запустили «в фоне» и они пережили
     того, кто их запустил. Кто всё же оказался вне группы (работал до перезапуска офиса) — добираем по списку и по папке офиса;
@@ -31,7 +31,7 @@ GB = 1024 ** 3
 NCPU = os.cpu_count() or 2
 O = {"log": print, "names": lambda: {}, "gpu": lambda: {}}          # офис подставляет свои функции
 _lock = threading.RLock()
-S = {"now": {}, "at": 0.0, "hist": collections.deque(maxlen=90), "prev": {}, "labels": {}, "game": False, "game_n": 0, "note": "", "duty": 1.0,
+S = {"now": {}, "at": 0.0, "hist": collections.deque(maxlen=90), "prev": {}, "labels": {}, "game": False, "game_n": 0, "note": "", "debt": 0.0,
      "trim": {}, "err": {}, "over": 0.0, "peak": {}}
 
 DEF = {"mode": "full", "ram": 0, "hard": 0, "cpu": 100, "gpu": 100, "down": 0, "up": 0, "game": 0}      # 0 ГБ и 0 Мбит/с — без ограничения
@@ -629,6 +629,8 @@ def sample(force: bool = False) -> dict:
                     "gpu": round(min(100, max(off.values(), default=0))), "gpu_pc": round(min(100, max(eng.values(), default=0))),
                     "down": round(nd[0], 1), "up": round(nd[1], 1)}
         S["at"] = t
+        if "sys" in prev:
+            _debt(S["now"]["gpu"], dt)
         S["hist"].append([round(t), *(S["now"][k] for k in ("cpu", "cpu_pc", "ram", "ram_pc", "gpu", "gpu_pc", "down", "up"))])
         for k, v in (("down", nd[0]), ("up", nd[1])):          # лучшая скорость, которую офис видел, — основа совета по интернету
             pk = S["peak"].setdefault(k, _peak().get(k, 0))
@@ -813,30 +815,60 @@ def rescue():
         pass
 
 
-def pause(pids: list, sec: float):
+REST = 20.0                                                    # самая длинная пауза, сек
+DEBT = 150.0                                                   # сколько можно перебрать сверх лимита до паузы: «проценты × секунды»
+
+
+def pause(pids: list, sec: float, more=None):
+    """more() — кого ещё поставить на паузу по ходу дела; вернёт None — пора продолжать."""
     if not pids or sec <= 0:
         return
+    held = []
+
+    def hold_(new) -> bool:
+        try:
+            SUSP.parent.mkdir(exist_ok=True)
+            SUSP.write_text(json.dumps([[p, usage(p)[2]] for p in held + new]), encoding="utf-8")
+        except OSError:
+            return False                                     # не смогли записать, кого будить, — паузу не делаем
+        held.extend(new)
+        _freeze(new, True)
+        return True
     try:
-        SUSP.parent.mkdir(exist_ok=True)
-        SUSP.write_text(json.dumps([[p, usage(p)[2]] for p in pids]), encoding="utf-8")
-    except OSError:
-        return                                               # не смогли записать, кого будить, — паузу не делаем
-    _freeze(pids, True)
-    try:
-        time.sleep(min(sec, 0.8))
+        end = time.time() + min(sec, REST)
+        ok = hold_(list(pids))
+        while ok and (left := end - time.time()) > 0:
+            time.sleep(min(left, 0.5) if more else left)
+            if more:
+                m = more()
+                if m is None:
+                    break
+                if new := [p for p in m if p not in held]:
+                    hold_(new)
     finally:
-        _freeze(pids, False)
+        _freeze(held, False)
         SUSP.unlink(missing_ok=True)
 
 
-def duty(used: float, limit: float, d: float) -> float:
-    """Какую долю секунды задачам работать, чтобы средняя загрузка держалась у лимита."""
-    if used <= 0:
-        return min(1.0, d + 0.1)
-    return max(0.2, min(1.0, d + max(-0.25, min(0.1, (limit - used) / 100 * 0.8))))
+def _debt(used: float, dt: float):
+    """Перебор видеокарты сверх лимита копится, недобор его гасит. Долю времени заранее не угадать: на паузе видеокарта ещё секунду-две
+    досчитывает то, что ей уже отдали, поэтому считаем по факту. Запас за простой ограничен, чтобы потом не работать подолгу без пауз."""
+    lim = eff()["gpu"]
+    S["debt"] = max(-DEBT, min(DEBT * 4, S["debt"] + (used - lim) * min(dt, 5))) if 0 < lim < 100 else 0.0
 
 
 NO_PAUSE = ("chrome.exe", "msedge.exe", "msedgewebview2.exe", "cloudflared.exe")                 # публикации и браузеры — без пауз
+
+
+def _gpu_tasks() -> list:
+    """Свои задачи, которые занимали видеокарту в последние полминуты: между кадрами рендер на миг её отпускает."""
+    t, on, jp = time.time(), S.setdefault("gpu_on", {}), S.get("jobp") or set()
+    for p in jp:
+        if S["per"].get(p, [0, 0, 0])[2] > 3:
+            on[p] = t
+    for p in [p for p, a in on.items() if t - a > 30 or p not in jp]:
+        del on[p]
+    return [p for p in on if S["ps"].get(p, {}).get("exe", "").lower() not in NO_PAUSE]
 
 
 def guard(tick: int):
@@ -847,11 +879,11 @@ def guard(tick: int):
             _game(c)
     n = sample()
     if 0 < c["gpu"] < 100 and S.get("jobp"):
-        S["duty"] = duty(n["gpu"], c["gpu"], S["duty"])
-        if S["duty"] < 0.97:
-            pause([p for p in S["jobp"] if S["per"].get(p, [0, 0, 0])[2] > 3 and S["ps"].get(p, {}).get("exe", "").lower() not in NO_PAUSE], 1 - S["duty"])
+        busy = _gpu_tasks()
+        if S["debt"] > DEBT:
+            pause(busy, REST, lambda: _gpu_tasks() if sample() and S["debt"] > 0 else None)
     else:
-        S["duty"] = 1.0
+        S["debt"] = 0.0
     if c["ram"] and n["ram"] > c["ram"]:
         S["over"] = S["over"] or time.time()
         trim(n["ram"] - c["ram"])
@@ -979,4 +1011,4 @@ def view() -> dict:
     elif S["over"] and time.time() - S["over"] > 20:
         note = f"Офис занимает {n.get('ram', 0):.1f} ГБ при лимите {c['ram']} ГБ. Новые этапы ждут, лишнее уходит из оперативной памяти — ролик делается медленнее."
     return {"pc": hw(), "lim": c, "eff": eff(), "rec": rec(), "now": n, "hist": list(S["hist"])[-60:], "who": who(), "game": S["game"], "note": note, "weak": weak(),
-            "ok": {"cpu": not S["err"].get("set15"), "up": not S["err"].get("set32")}, "win": IS_WIN, "duty": round(S["duty"], 2)}
+            "ok": {"cpu": not S["err"].get("set15"), "up": not S["err"].get("set32")}, "win": IS_WIN}

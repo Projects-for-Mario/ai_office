@@ -102,10 +102,10 @@ audio{width:100%;height:42px;margin-top:6px}
 <div id="sh" onclick="if(event.target===this)shut()"><div id="shb"></div></div>
 <div id="offs"><div><div style="font-size:56px" id="ofi">💤</div><h2 style="font-size:23px;margin:12px 0" id="oft"></h2><p class="m" id="ofd"></p><button class="btn p w" style="margin-top:18px;min-height:56px;font-size:18px" id="ofb" onclick="offStart(this)">▶ Включить офис</button></div></div>
 <div id="gate"><div style="text-align:center"><img src="/icon.png?v=2" alt="" width="72" height="72" style="border-radius:17px"><h2 style="font-size:23px;margin:10px 0">Подключи телефон к офису</h2>
-  <p class="m">На ПК: «Настройки» → «Телефон и Telegram» → «По QR-коду». Наведи камеру на QR или введи 8 цифр с экрана.</p>
+  <p class="m">На ПК: «Настройки» → «Телефон и Telegram» → «По QR-коду». Наведи камеру на QR или введи 8 цифр с экрана. Не у ПК? Код придёт в Telegram.</p>
   <input type="text" id="code" placeholder="0000-0000" inputmode="numeric" autocomplete="one-time-code" autocorrect="off" spellcheck="false" maxlength="9" aria-label="Код с экрана ПК" oninput="codeIn(this)">
   <button class="btn p w" style="margin-top:14px" onclick="doPair($('#code').value)">Подключить</button>
-  <button class="btn w" style="margin-top:10px" onclick="askLink(this)">Прислать ссылку в Telegram</button><p id="gm" style="color:var(--warn)"></p></div></div>
+  <button class="btn w" style="margin-top:10px" onclick="askLink(this)">Прислать код в Telegram</button><p id="gm" style="color:var(--warn)"></p></div></div>
 <script>
 "use strict";
 const $ = s => document.querySelector(s), SHELL = "__SHELL__", FRAMED = parent !== window;
@@ -128,11 +128,15 @@ const PID = (() => { try { let p = localStorage.getItem("pid"); if (!p) { p = [.
 const HD = () => ({ Authorization: "Bearer " + TOK, "X-Phone": SIG, ...(FRAMED ? { "X-Shell": "1" } : {}) });
 const up = m => { if (FRAMED && SHELL) parent.postMessage(m, SHELL); };
 function saveTok(t) { TOK = t; if (FRAMED) up({ t: "save", token: t }); else { store.set(t); history.replaceState(history.state, "", "/"); } }
+// LINKC — код входа из адреса страницы. Нужен и тогда, когда старый вход в этом браузере уже отключён на ПК.
+// «-add» в конце ставит окно Telegram: человек перешёл в Safari, чтобы добавить значок, — сразу показываем, как
+let LINKC = "", ADD = false;
 async function boot(token, code) {
-  TOK = token || "";
-  if (!TOK && code) await doPair(code, true); else if (!TOK) gate(true);
-  if (TOK) begin();
+  code = String(code || ""); TOK = token || ""; ADD = IOS && !STANDALONE && !INAPP && /-add$/.test(code); LINKC = code.replace(/-add$/, "");
+  if (TOK) begin(); else if (LINKC) await doPair(LINKC, 1); else gate(true);
 }
+// код в адресе: с ним страницу откроют «в Safari» или добавят на экран «Домой», и вход перенесётся сам
+function setHash(c) { c += INAPP ? "-add" : ""; if (FRAMED) up({ t: "code", code: c }); else history.replaceState(history.state, "", "/#" + c); }
 if (FRAMED) {
   let done = false;
   addEventListener("message", e => { if (e.origin !== SHELL || e.source !== parent || !e.data || e.data.t !== "init" || done) return; done = true; STANDALONE = STANDALONE || !!e.data.standalone; boot(e.data.token, e.data.code); });
@@ -144,13 +148,16 @@ if (FRAMED) {
 }
 function gate(on, m) { $("#gate").classList.toggle("on", on); if (m !== undefined) $("#gm").textContent = m; }
 function codeIn(i) { const d = i.value.replace(/\D/g, "").slice(0, 8), v = d.length > 4 ? d.slice(0, 4) + "-" + d.slice(4) : d; if (i.value !== v) i.value = v; if (d.length === 8) { i.blur(); doPair(d); } }
-async function doPair(code, quiet) {
+async function doPair(code, n) {
   code = String(code || "").trim(); if (!code) return gate(true, "Введи код с экрана ПК");
   try {
     const r = await fetch("/api/pair", { method: "POST", body: JSON.stringify({ code, sig: SIG, pid: PID, shell: FRAMED ? 1 : 0, name: /iPad/.test(navigator.userAgent) ? "iPad" : IOS ? "iPhone" : /Android/.test(navigator.userAgent) ? "Android" : "Браузер" }) }), j = await r.json();
-    if (!j.token) return gate(true, j.msg || "Не получилось");
-    saveTok(j.token); gate(false, ""); if (!quiet) begin();
-  } catch { gate(true, "Нет связи с ПК — попробуй ещё раз"); }
+    if (!j.token) { if (n) { LINKC = ""; saveTok(""); } return gate(true, j.msg || "Не получилось"); }
+    LINKC = ""; saveTok(j.token); if (j.multi) setHash(code); gate(false, ""); begin();
+  } catch {
+    gate(true, "Нет связи с ПК — попробуй ещё раз");
+    if (n && n < 10) setTimeout(() => { if (!TOK && LINKC === code) doPair(code, n + 1); }, 3000);
+  }
 }
 
 async function askLink(b) {
@@ -163,12 +170,15 @@ async function askLink(b) {
 let FAILN = 0;
 function online(ok) { FAILN = ok ? 0 : FAILN + 1; const l = $("#link"), off = FAILN > 1; l.className = off ? "off" : ""; l.lastElementChild.textContent = off ? "нет связи с ПК" : "ПК на связи"; if (ok) up({ t: "alive" }); }
 async function api(op, b, quiet) {
-  let r;
+  let r; const was = TOK;
   try { r = await fetch("/api/" + op, { method: "POST", headers: HD(), body: JSON.stringify(b || {}) }); }
   catch { online(false); if (!quiet) toast("Нет связи с ПК"); return null; }
-  if (r.status === 401) { saveTok(""); gate(true, "Этот телефон отключён на ПК — подключи заново"); return null; }
+  if (r.status === 401) {
+    if (was !== TOK) return null;                // вход за это время уже обновился
+    if (LINKC) { TOK = ""; doPair(LINKC, 1); return null; }      // старый вход отключён, но в адресе есть свежий код
+    saveTok(""); gate(true, "Этот телефон отключён на ПК — подключи заново"); return null; }
   let j; try { j = await r.json(); } catch { online(false); if (!quiet) toast("ПК не отвечает"); return null; }
-  online(true); if (j.off) { offShow(j); return null; }
+  online(true); LINKC = ""; if (j.off) { offShow(j); return null; }
   if (OFFS) offShow(null);
   if (j.t) MT = j.t; return j;
 }
@@ -229,7 +239,7 @@ async function draw(first) {
   }
 }
 function badge() { const n = HOME.wait.length, b = $("#nb"); b.hidden = !n; b.textContent = n; }
-function begin() { gate(false); history.replaceState({ p: "home" }, ""); CUR = { p: "home" }; draw(true); hsCode(); }
+function begin() { gate(false); history.replaceState({ p: "home" }, ""); CUR = { p: "home" }; draw(true); hsCode(); if (ADD) { ADD = false; if (!hsOff()) homeScreen(); } }
 setInterval(() => { if (TOK && !document.hidden && !$("#gate").classList.contains("on")) draw(false); }, 6000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && TOK) { draw(false); if (Date.now() - HSAT > 1200000) hsCode(); } });
 const shopOf = id => (HOME && HOME.shops.find(s => s.id === id)) || { id, name: "", emoji: "🏭", stages: [] };
@@ -659,24 +669,24 @@ const theme = () => { try { return localStorage.getItem("th") || ""; } catch { r
 function setTheme(k) { try { localStorage.setItem("th", k); } catch {} document.documentElement.dataset.theme = k; if (HOME && CUR.p === "more") PAGE.more(true); }
 document.documentElement.dataset.theme = theme();
 // ссылку из Telegram телефон открывает во встроенном браузере: значок оттуда не поставить, сначала нужен Safari или Chrome
-const INAPP = !STANDALONE && (!!window.TelegramWebviewProxy || /Telegram|FBAN|Instagram|; wv\)/i.test(navigator.userAgent) || (IOS && !/Safari\//.test(navigator.userAgent)));
+const INAPP = !STANDALONE && (!!window.TelegramWebviewProxy || /Telegram|FBAN|Instagram|; wv\)/i.test(navigator.userAgent) || (IOS && !/Version\/|CriOS|FxiOS|EdgiOS/.test(navigator.userAgent)));
 let BIP = null; addEventListener("beforeinstallprompt", e => { e.preventDefault(); BIP = e; hsDraw(); });
 const hsOff = v => { try { if (v) localStorage.setItem("hs", v); return localStorage.getItem("hs"); } catch { return ""; } };
 function hsCard() { return STANDALONE || hsOff() ? "" : `<div class="card hs"><div class="row"><img src="/icon.png?v=2" alt="" width="46" height="46"><div class="g1"><div class="t">Офис на экране телефона</div><div class="m">Будет открываться со значка, как обычное приложение.</div></div></div><div class="two" style="margin-top:12px"><button class="btn p" onclick="homeScreen()">📌 Добавить</button><button class="btn" onclick="hsOff('1');hsDraw()">Не нужно</button></div></div>`; }
 function hsDraw() { const e = $("#hs"); if (e) e.innerHTML = hsCard(); }
 async function hsCopy(b) { const l = b.dataset.l; try { await navigator.clipboard.writeText(l); } catch { const t = document.createElement("textarea"); t.value = l; document.body.appendChild(t); t.select(); document.execCommand("copy"); t.remove(); } b.textContent = "✅ Скопировано"; }
-// iPhone: значок хранит вход отдельно от Safari. Держим в адресе свежий код — значок войдёт сам, даже если добавили без подсказки
+// iPhone: Telegram, Safari и значок хранят вход каждый отдельно. Держим в адресе свежий код — значок войдёт сам, даже если добавили без подсказки
 let HSAT = Date.now();
-async function hsCode() { if (!IOS || STANDALONE || hsOff()) return ""; HSAT = Date.now(); const r = await api("app_code", {}, true); if (!r || !r.code) return ""; if (FRAMED) up({ t: "code", code: r.code }); else history.replaceState(history.state, "", "/#" + r.code); return r; }
+async function hsCode() { if (!IOS && !INAPP || STANDALONE) return ""; HSAT = Date.now(); const r = await api("app_code", {}, true); if (!r || !r.code) return ""; setHash(r.code); return r; }
 async function homeScreen() {
   if (STANDALONE) return toast("Уже открыто со значка — всё настроено");
   if (BIP) { const e = BIP; BIP = null; if (FRAMED) return up({ t: "install" }); e.prompt(); const c = await e.userChoice; if (c && c.outcome === "accepted") { hsOff("1"); hsDraw(); } return; }
   let link = "";
-  if (IOS || INAPP) { const r = await api("app_code"); if (r && r.code) { link = FRAMED ? r.link : location.origin + "/#" + r.code; if (FRAMED) up({ t: "code", code: r.code }); else history.replaceState(history.state, "", "/#" + r.code); } }
+  if (IOS || INAPP) { const r = await api("app_code"); if (r && r.code) { link = FRAMED ? r.link : location.origin + "/#" + r.code; setHash(r.code); } }
   const st = (n, t, d) => `<div class="hstep"><b>${n}</b><div><div class="t">${t}</div>${d ? `<div class="m">${d}</div>` : ""}</div></div>`, br = IOS ? "Safari" : "Chrome";
   const share = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-5px"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M8 11H6v10h12V11h-2"/></svg>';
-  sheet(`<h3>Офис на экран «Домой»</h3>${INAPP ? st(1, IOS ? "Открой эту страницу в Safari" : "Открой эту страницу в Chrome", IOS ? "Нажми значок компаса или «⋯» → «Открыть в Safari». Вход сохранится." : "Нажми «⋮» вверху → «Открыть в Chrome». Вход сохранится.") + (link ? `<button class="btn w" style="margin:0 0 12px" data-l="${esc(link)}" onclick="hsCopy(this)">Нет такой кнопки — скопировать ссылку</button>` : "") : ""}
-    ${IOS ? st(INAPP ? 2 : 1, `Нажми «Поделиться» ${share}`, "Она внизу Safari. Если её не видно — сначала «⋯».") + st(INAPP ? 3 : 2, "Выбери «На экран „Домой“»", "Прокрути список вниз, если не видно. Потом — «Добавить».") + st(INAPP ? 4 : 3, "Открой офис с нового значка", "В течение 30 минут — тогда вход перенесётся сам.")
+  sheet(`<h3>Офис на экран «Домой»</h3>${INAPP ? st(1, IOS ? "Открой эту страницу в Safari" : "Открой эту страницу в Chrome", IOS ? "Нажми кнопку ниже. Если не сработала — значок компаса внизу или «⋯» → «Открыть в Safari». Вход сохранится, код не нужен." : "Нажми «⋮» вверху → «Открыть в Chrome». Вход сохранится.") + (link && IOS && /^https:/.test(link) ? `<a class="btn w p" style="margin:0 0 8px" target="_top" href="x-safari-${esc(link)}-add">Открыть в Safari</a>` : "") + (link ? `<button class="btn w" style="margin:0 0 12px" data-l="${esc(link)}" onclick="hsCopy(this)">Нет такой кнопки — скопировать ссылку</button>` : "") : ""}
+    ${IOS ? st(INAPP ? 2 : 1, `Нажми «Поделиться» ${share}`, "Она внизу Safari. Если её не видно — сначала «⋯».") + st(INAPP ? 3 : 2, "Выбери «На экран „Домой“»", "Прокрути список вниз, если не видно. Потом — «Добавить».") + st(INAPP ? 4 : 3, "Открой офис с нового значка", "Вход перенесётся сам, код не нужен.")
       : st(INAPP ? 2 : 1, "Открой меню «⋮»", "Вверху справа в Chrome.") + st(INAPP ? 3 : 2, "Нажми «Добавить на главный экран»", "Иногда пункт называется «Установить приложение».")}
     ${FRAMED ? "" : '<p class="m">Сейчас адрес временный: после перезагрузки ПК он сменится. Новая ссылка придёт в Telegram, а значок нужно будет добавить заново.</p>'}<button class="btn w p" onclick="hsOff('1');hsDraw();shut()">Готово</button>`);
 }

@@ -491,9 +491,12 @@ def inbox():
     if cfg().get("UPDATE_SOURCE") == "self" or not _lic().server():
         return
     read = [n["id"] for n in news() if n["id"] > DM and n.get("read") and not n.get("told")][:20]
-    d = _srv_post("/api/inbox", dict(_creds(), read=read), timeout=20)
+    rep = _force_report()
+    d = _srv_post("/api/inbox", dict(_creds(), read=read, **rep), timeout=20)
     if not d.get("ok"):
         return
+    _force_told(rep)
+    forced(d.get("force"))
     _news_put(d.get("dm") or [], dm_only=True)
     if read:
         with NEWS_LOCK:
@@ -512,6 +515,84 @@ def inbox_loop():
                 inbox()
         except Exception:
             pass
+
+
+# ---------------------------------------------------------------- «Принудительное обновление» от автора программы
+# Команда приходит от сервера лицензий номером. Этапы: get — качает, wait — ждёт перезапуска, done / err — итог.
+# Перезапускает обычный наблюдатель за office.py: он сам дожидается конца работы, а этапы цехов переживают перезапуск.
+FORCE = BASE / "data" / "force.json"
+
+
+def _force() -> dict:
+    try:
+        f = json.loads(FORCE.read_text(encoding="utf-8"))
+        return f if isinstance(f, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _force_set(**kw):
+    FORCE.parent.mkdir(parents=True, exist_ok=True)
+    FORCE.write_text(json.dumps(dict(_force(), **kw)), encoding="utf-8")
+
+
+def _force_report() -> dict:
+    f = _force()
+    return {"force": {"id": f["id"], "st": f["st"]}} if f.get("id") and f.get("told") != f.get("st") else {}
+
+
+def _force_told(rep: dict):
+    if rep and _force().get("id") == rep["force"]["id"]:
+        _force_set(told=rep["force"]["st"])
+
+
+def forced(fid) -> bool:
+    """Новая команда — выполнить один раз. True — взялись, обычное автообновление сейчас не нужно."""
+    if not isinstance(fid, int) or fid <= 0 or fid == _force().get("id"):
+        return False
+    FORCE.parent.mkdir(parents=True, exist_ok=True)
+    FORCE.write_text(json.dumps({"id": fid, "st": "get"}), encoding="utf-8")
+    log("автор прислал обновление с перезапуском офиса")
+    threading.Thread(target=_force_run, daemon=True).start()
+    return True
+
+
+def _force_say():
+    try:
+        inbox()
+    except Exception:
+        pass                                    # скажем при следующей связи
+
+
+def _force_run():
+    _force_say()
+    ok = False
+    for i in range(3):
+        if i:
+            time.sleep(60)
+        while STATE["busy"]:
+            time.sleep(2)
+        if not check(True, auto=False).get("ok"):
+            continue
+        if STATE["update"]:
+            apply()                             # новый office.py → перезапуск
+            ok = not STATE["update"]
+        else:                                   # версия уже последняя — только перезапуск
+            os.utime(BASE / "office.py")
+            ok = True
+        if ok:
+            break
+    _force_set(st="wait" if ok else "err")
+    _force_say()
+
+
+def _force_start():
+    f = _force()
+    if f.get("st") == "wait":
+        _force_set(st="done")
+        _force_say()
+    elif f.get("st") == "get":                  # офис выключили посреди скачивания
+        _force_run()
 
 
 def _lic():
@@ -603,7 +684,7 @@ def _creds() -> dict:
     return {"key": key, "machine": L.machine_code()}
 
 
-def check(force: bool = False) -> dict:
+def check(force: bool = False, auto: bool = True) -> dict:
     c = cfg()
     if c.get("UPDATE_SOURCE") == "self":
         return {"ok": False, "msg": "это офис-источник обновлений"}
@@ -616,7 +697,10 @@ def check(force: bool = False) -> dict:
                 stat = O["work_stat"]()               # версия и числа (сколько цехов, роликов), без названий и содержимого
             except Exception:
                 stat = {}
-            d = _srv_post("/api/update/latest", dict(_creds(), stat=stat))
+            rep = _force_report()
+            d = _srv_post("/api/update/latest", dict(_creds(), stat=stat, **rep))
+            _force_told(rep)
+            auto = auto and not forced(d.get("force"))
             remote = d.get("latest") or {}
             if d.get("pk_keys"):                      # сервер раздаёт ключ(и) бандла валидным лицензиям (ротация)
                 try:
@@ -632,7 +716,7 @@ def check(force: bool = False) -> dict:
     except Exception as e:
         return {"ok": False, "msg": f"сервер обновлений недоступен: {e}"}
     STATE["update"] = remote if int(remote.get("version", 0) or 0) > int(version().get("version", 0)) else None
-    if STATE["update"] and c.get("UPDATE_AUTO", "1") == "1":
+    if auto and STATE["update"] and c.get("UPDATE_AUTO", "1") == "1":
         threading.Thread(target=apply, daemon=True).start()
     return {"ok": True, "update": STATE["update"]}
 
@@ -777,6 +861,7 @@ def start():
     _cleanup_old()
     threading.Thread(target=loop, daemon=True).start()
     threading.Thread(target=inbox_loop, daemon=True).start()
+    threading.Thread(target=_force_start, daemon=True).start()
 
 
 def info() -> dict:

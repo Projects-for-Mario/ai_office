@@ -199,7 +199,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # сборка владельца — черновой релиз (prerelease): пока не выпущена, новым людям её не предлагаем
-          $pre = if ($env:OWNER -eq 'true') { @('--prerelease') } else { @() }
+          $pre = @(if ($env:OWNER -eq 'true') { '--prerelease' })      # именно @( … ): одиночную строку PowerShell разложил бы на буквы
           gh release create "v${{ steps.res.outputs.display }}" "${{ steps.res.outputs.installer }}" --title "ИИ-офис ${{ steps.res.outputs.display }}" --notes-file dist_notes.txt @pre
 
       # Прошлую сборку владелец мог уже выпустить кнопкой — тогда её релиз становится обычным

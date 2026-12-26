@@ -61,10 +61,42 @@ window.UI = (() => {
     const l = document.querySelector("#side [data-load]"); if (l) l.textContent = ST.cpu == null ? "" : ST.cpu + "%";
     if (d.lite !== undefined && d.lite !== lite()) lite(d.lite);
   }
+  /* личное сообщение от автора программы: видно на любой странице, пока не нажмут «Прочитано» */
+  let dmId = 0;
+  function letter(m){
+    const was = document.getElementById("aioDm");
+    if (!m) { dmId = 0; if (was) was.remove(); return; }
+    if (m.id === dmId) return;
+    dmId = m.id; if (was) was.remove();
+    const b = document.createElement("div"); b.id = "aioDm"; b.setAttribute("role", "status");
+    b.style.cssText = "position:fixed;top:18px;right:18px;z-index:8000;width:min(400px,calc(100vw - 36px));max-height:70vh;overflow:auto;background:var(--panel2,#222);color:var(--txt,#fff);border:1px solid var(--accent,#e11d2a);border-radius:14px;padding:16px 18px;box-shadow:0 12px 40px #000a;font-size:15px;line-height:1.45";
+    b.innerHTML = '<b>✉️ Сообщение от автора офиса</b><div data-raw style="white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 14px"></div><button class="btn go" style="background:var(--accent);color:var(--on-accent,#fff);border-color:transparent">Прочитано</button>';
+    b.querySelector("div").textContent = String(m.text || "").replace(/^✉️ Сообщение от автора офиса\n/, "");
+    b.querySelector("button").onclick = async () => {
+      b.remove();
+      try { await fetch("/api/news/read", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify({id: m.id})}); } catch (e) {}
+      dmId = 0; poll();
+    };
+    document.body.appendChild(b);
+  }
+  /* офис обновился и перезапустился, а открытая страница ещё старая: обновляем её сами, но не поверх набранного текста, открытого окна или видео */
+  const typed = new Set(); let run0;
+  document.addEventListener("input", e => { if (e.target.matches && e.target.matches("input,textarea,select,[contenteditable]")) typed.add(e.target); }, true);
+  function busy(){
+    for (const e of typed) if (!e.isConnected) typed.delete(e);
+    if (typed.size || document.querySelector("dialog[open],.modal.open,.ov.open")) return true;
+    if ([...document.querySelectorAll("video,audio")].some(m => !m.paused && !m.ended)) return true;
+    return [...document.querySelectorAll("iframe")].some(f => { try { return !!(f.contentWindow.UI && f.contentWindow.UI.busy()); } catch (e) { return false; } });
+  }
+  function fresh(run){
+    if (run === undefined) return;
+    if (run0 === undefined) run0 = run;
+    else if (run !== run0 && !busy()) location.reload();
+  }
   let timer = 0;
   async function poll(){                         // один лёгкий запрос на все счётчики; свёрнутое окно офис не дёргает
     clearTimeout(timer);
-    if (!document.hidden) try { const r = await fetch("/api/ui", {cache: "no-store"}); if (r.ok) nums(await r.json()); } catch (e) {}
+    if (!document.hidden) try { const r = await fetch("/api/ui", {cache: "no-store"}); if (r.ok) { const d = await r.json(); nums(d); letter(d.dm); fresh(d.run); } } catch (e) {}
     timer = setTimeout(poll, lite() ? 12000 : 6000);
   }
   document.addEventListener("visibilitychange", () => { if (!document.hidden && timer) poll(); });
@@ -95,5 +127,5 @@ window.UI = (() => {
     clearTimeout(timer); timer = 0; window.__aioOff = true;
     document.body.innerHTML = '<div style="padding:60px;width:100%;text-align:center;font-size:17px">Офис выключается…<div style="color:var(--muted);font-size:14px;margin-top:10px">Можно закрыть это окно. Чтобы снова запустить — ярлык офиса на рабочем столе.</div></div>';
   }
-  return {win, side, nav, tabs, to, nums, poll, icon, theme, lite, full, isFull, off, st: () => ST, THEMES};
+  return {busy, win, side, nav, tabs, to, nums, poll, icon, theme, lite, full, isFull, off, st: () => ST, THEMES};
 })();

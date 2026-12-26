@@ -27,6 +27,8 @@ async function tables(env) {
     "CREATE TABLE IF NOT EXISTS dm (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, pc TEXT, text TEXT)",
     "CREATE TABLE IF NOT EXISTS adm_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, text TEXT)"])
     await env.DB.prepare(q).run();
+  for (const c of ["got INTEGER", "seen INTEGER"]) try { await env.DB.prepare(`ALTER TABLE dm ADD COLUMN ${c}`).run(); } catch (e) {}      // столбец уже есть
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS dm_pc ON dm(pc)").run();
   READY = true;
 }
 const get = async (env, k, d = null) => parse((await env.DB.prepare("SELECT v FROM opts WHERE k=?").bind(k).first())?.v, d);
@@ -74,10 +76,14 @@ export async function releaseFor(env, machine) {
   } catch (e) {}
   return { meta: L, file: "latest.zip" };
 }
-export async function personalNews(env, machine) {
+// Личные сообщения офиса. Раз офис их забрал, отмечаем «доставлено»; прочитанные он называет сам (это умеют офисы с 1.1.23).
+export async function personalNews(env, machine, read) {
   try {
     await tables(env);
+    const ids = (Array.isArray(read) ? read : []).slice(0, 20).map(x => Number(x) - 1000000).filter(x => Number.isInteger(x) && x > 0);
+    for (const x of ids) await env.DB.prepare("UPDATE dm SET seen=?1, got=COALESCE(got, ?1) WHERE id=?2 AND pc=?3 AND seen IS NULL").bind(Date.now(), x, pc(machine)).run();
     const { results } = await env.DB.prepare("SELECT id + 1000000 AS id, at, text FROM dm WHERE pc=? ORDER BY id DESC LIMIT 10").bind(pc(machine)).all();
+    if (results.length) await env.DB.prepare("UPDATE dm SET got=? WHERE pc=? AND got IS NULL AND id<=?").bind(Date.now(), pc(machine), results[0].id - 1000000).run();
     return results.map(x => ({ ...x, text: "✉️ Сообщение от автора офиса\n" + x.text }));
   } catch (e) { return []; }
 }
@@ -116,13 +122,13 @@ const log = (env, text) => env.DB.prepare("INSERT INTO adm_log(at, text) VALUES(
 // ---------------------------------------------------------------- всё для страницы
 async function state(env) {
   const all = async (q, ...a) => (await env.DB.prepare(q).bind(...a).all()).results, t = Date.now(), from = day(t - 13 * 86400000), week = day(t - 6 * 86400000);
-  const [lic, seen, ppl, acts, reqs, pend, news, logs, adm] = await Promise.all([
+  const [lic, seen, ppl, acts, reqs, pend, news, logs, adm, dms] = await Promise.all([
     all("SELECT l.id, l.machine, l.until, l.revoked, l.created, l.last_check, u.email, u.name FROM licenses l LEFT JOIN users u ON u.id=l.user_id ORDER BY l.id"),
     all("SELECT pc, machine, at, first, stat FROM seen"), all("SELECT * FROM people"), all("SELECT * FROM act_day WHERE day>=?", from),
     all("SELECT machine, pc, contact FROM reqs WHERE status<>'new' ORDER BY created DESC LIMIT 2000"),
     all("SELECT r.id, r.machine, r.pc, r.contact, r.created, u.email, u.name FROM reqs r LEFT JOIN users u ON u.id=r.user_id WHERE r.status='pending' ORDER BY r.created DESC LIMIT 100"),
     all("SELECT id, at, text FROM news ORDER BY id DESC LIMIT 15"), all("SELECT at, text FROM adm_log ORDER BY id DESC LIMIT 60"),
-    all("SELECT k, v FROM opts WHERE k LIKE 'admin:%'")]);
+    all("SELECT k, v FROM opts WHERE k LIKE 'admin:%'"), all("SELECT pc, at, text, got, seen FROM dm ORDER BY id DESC LIMIT 200")]);
   const P = new Map(), of = (id, machine) => P.get(id) || P.set(id, { pc: id, machine, secs7: 0, done7: 0, today: 0 }).get(id);
   for (const l of lic) {                       // у ПК может быть несколько ключей: показываем последний действующий
     const p = of(pc(l.machine), l.machine);
@@ -132,6 +138,7 @@ async function state(env) {
   for (const s of seen) Object.assign(of(s.pc, s.machine), { at: s.at, first: s.first, online: t - s.at < ONLINE, stat: parse(s.stat, {}) });
   for (const x of ppl) if (P.has(x.pc)) Object.assign(P.get(x.pc), { note: x.note || "", tester: !!x.tester });
   for (const r of reqs) { const p = P.get(pc(r.machine)); if (p) { p.host ||= r.pc || ""; p.contact ||= (r.contact || "").split(" | ")[1] || ""; p.name ||= (r.contact || "").split(" | ")[0]; } }
+  for (const m of dms) { const p = P.get(m.pc); if (p && (p.dms ||= []).length < 5) p.dms.push({ at: m.at, text: m.text, got: m.got || 0, seen: m.seen || 0 }); }
   const days = {};
   for (const a of acts) {
     const d = days[a.day] ||= { n: 0, done: 0 }; d.n++; d.done += a.done;
@@ -255,7 +262,9 @@ export async function adminApi(env, path, body, D) {
     await env.DB.prepare("INSERT INTO dm(at, pc, text) VALUES(?,?,?)").bind(D.now(), id, text).run();
     const r = chat ? await D.tg(env, "sendMessage", { chat_id: chat, text: `✉️ Сообщение от автора ИИ-офиса:\n\n${text}` }) : null;
     await log(env, `Сообщение для ${who}`);
-    return say(r?.ok ? "Отправлено в офис и в Telegram" : "Отправлено, офис покажет его в «Обновлениях» в течение 10 минут");
+    const on = seen && Date.now() - seen.at < ONLINE, tgm = r?.ok ? "В Telegram доставлено. " : "";
+    if (lics.length && lics.every(l => l.revoked)) return say(tgm + "Доступ у офиса отключён: сообщение он получит, только если вернуть доступ");
+    return say(tgm + (!on ? "Офис сейчас выключен, получит сообщение, когда включится" : parse(seen.stat, {}).v >= 123 ? "Офис получит сообщение за минуту-две, если его окно открыто, иначе в течение 10 минут" : "Офис получит сообщение в течение 10 минут"));
   }
   if (op === "revoke") {
     if (id === self || (await get(env, `admin:${id}`))) return say("Это компьютер владельца, его отключить нельзя", false);

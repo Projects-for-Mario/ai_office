@@ -452,6 +452,68 @@ def news() -> list:
         return []
 
 
+NEWS_LOCK = threading.Lock()                     # список пишут проверка обновлений, быстрая почта и отметка «прочитано»
+DM = 1_000_000                                  # с этого номера идут личные сообщения автора
+
+
+def _news_put(items: list, dm_only: bool = False):
+    """Новый список с сервера; отметки «прочитано» остаются. dm_only: пришли только личные, общие новости не трогаем."""
+    with NEWS_LOCK:
+        was = news()
+        old = {n["id"]: n for n in was}
+        out = [dict(n, **{k: old[n["id"]][k] for k in ("read", "told") if k in old.get(n["id"], {})}) for n in items]
+        if dm_only:
+            out = sorted(out + [n for n in was if n["id"] <= DM], key=lambda n: str(n.get("at")), reverse=True)
+        for n in out:
+            n.setdefault("read", False)
+        if out != was:
+            NEWS.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def news_read(only=None):
+    """Прочитано: всё или одна запись."""
+    with NEWS_LOCK:
+        items = news()
+        for n in items:
+            if only is None or n["id"] == only:
+                n["read"] = True
+        NEWS.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def dm_new() -> dict | None:
+    """Самое раннее непрочитанное личное сообщение: его показывает любая страница офиса."""
+    l = [n for n in news() if n["id"] > DM and not n.get("read")]
+    return {k: l[-1].get(k) for k in ("id", "at", "text")} if l else None
+
+
+def inbox():
+    """Забрать личные сообщения и сказать серверу, какие прочитаны."""
+    if cfg().get("UPDATE_SOURCE") == "self" or not _lic().server():
+        return
+    read = [n["id"] for n in news() if n["id"] > DM and n.get("read") and not n.get("told")][:20]
+    d = _srv_post("/api/inbox", dict(_creds(), read=read), timeout=20)
+    if not d.get("ok"):
+        return
+    _news_put(d.get("dm") or [], dm_only=True)
+    if read:
+        with NEWS_LOCK:
+            items = news()
+            for n in items:
+                if n["id"] in read:
+                    n["told"] = True
+            NEWS.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def inbox_loop():
+    while True:
+        time.sleep(60)
+        try:
+            if O["ui_open"]():                  # окно закрыто — письма приходят вместе с проверкой обновлений
+                inbox()
+        except Exception:
+            pass
+
+
 def _lic():
     import office_license
     return office_license
@@ -562,9 +624,7 @@ def check(force: bool = False) -> dict:
                 except Exception:
                     pass
             if d.get("news") is not None:
-                old = {n["id"]: n for n in news()}
-                merged = [dict(n, read=old.get(n["id"], {}).get("read", False)) for n in d["news"]]
-                NEWS.write_text(json.dumps(merged, ensure_ascii=False, indent=1), encoding="utf-8")
+                _news_put(d["news"])
         elif c.get("UPDATE_REPO"):
             remote = json.loads(_get(f"https://raw.githubusercontent.com/{c['UPDATE_REPO']}/main/version.json").decode("utf-8"))
         else:
@@ -716,6 +776,7 @@ def loop():
 def start():
     _cleanup_old()
     threading.Thread(target=loop, daemon=True).start()
+    threading.Thread(target=inbox_loop, daemon=True).start()
 
 
 def info() -> dict:

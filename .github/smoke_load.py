@@ -3,6 +3,7 @@
 python .github/smoke_load.py <папка офиса>"""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,8 @@ import pcload as L  # noqa: E402
 
 PY, RES, OWN = str(APP / "runtime/venv/Scripts/python.exe"), {}, []
 L.CONF, L.SUSP = Path(tempfile.gettempdir()) / "pcload_smoke.json", Path(tempfile.gettempdir()) / "pcload_paused.json"
+L.ROOTS = Path(tempfile.gettempdir()) / "pcload_roots.json"
+L.ROOTS.unlink(missing_ok=True)
 L.CONF.unlink(missing_ok=True)
 
 
@@ -149,6 +152,36 @@ def tree():
     stop([fake])
 
 
+def detached():
+    """ИИ запускает программы через Git Bash «в фоне» — они обязаны остаться в группе, а программы из папки офиса — в показаниях."""
+    bash = next((b for b in (r"C:\Program Files\Git\bin\bash.exe",) if os.path.exists(b)), "")
+    if bash:
+        L.apply()
+        p = L.Popen([bash, "-c", "sleep 1; nohup /c/Windows/System32/ping.exe -n 25 127.0.0.1 >/dev/null 2>&1 & sleep 2"], creationflags=L.NOWIN)
+        p.wait(20)
+        time.sleep(1)
+        ids = [q for q, x in L.snap().items() if x["exe"].lower() == "ping.exe"]
+        check("запущенное «в фоне» осталось в группе", ids and set(ids) <= L.job_pids(), f"{ids}")
+        for q in ids:
+            L.kill_tree(q)
+    d = APP / "tools" / "smoke_stray"
+    d.mkdir(parents=True, exist_ok=True)
+    exe = d / "stray.exe"
+    shutil.copy(r"C:\Windows\System32\PING.EXE", exe)
+    p = L._Popen(["cmd", "/c", "start", "/b", "", str(exe), "-n", "25", "127.0.0.1"], stdout=subprocess.DEVNULL, creationflags=L.NOWIN)
+    p.wait(20)
+    time.sleep(1)
+    L.sample(True)
+    ids = [q for q, x in L.S["ps"].items() if x["exe"].lower() == "stray.exe"]
+    check("программа из папки офиса видна в показаниях", ids and all(q in L.S["per"] for q in ids), f"{ids}")
+    L.sample(True)
+    check("и вернулась под лимиты", ids and set(ids) <= L.job_pids(), f"{L.S['err']}")
+    for q in ids:
+        L.kill_tree(q)
+    time.sleep(1)
+    shutil.rmtree(d, ignore_errors=True)
+
+
 def info():
     t = time.time()
     L.sample(True)
@@ -163,7 +196,7 @@ def info():
     check("страница собирается", v["win"] and v["lim"]["mode"] == "full" and v["who"], json.dumps(v["who"], ensure_ascii=False)[:200])
 
 
-for f in (info, cpu, pause, memory, net, tree):
+for f in (info, cpu, pause, memory, net, tree, detached):
     part(f)
 for p in OWN:
     if p.poll() is None:

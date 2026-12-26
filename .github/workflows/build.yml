@@ -139,8 +139,8 @@ jobs:
         if: env.PUBLISH == 'true'
         shell: pwsh
         run: |
-          git config user.name "TuningFilesX-de"
-          git config user.email "221316090+TuningFilesX-de@users.noreply.github.com"
+          git config user.name "Projects-for-Mario"
+          git config user.email "221316090+Projects-for-Mario@users.noreply.github.com"
           git add version.json
           git commit -m "Версия ${{ steps.res.outputs.display }} выпущена [skip ci]"
           # Надёжный пуш: подтягиваем свежий main и повторяем при гонке сборок.
@@ -176,8 +176,8 @@ jobs:
           if (Test-Path dist/build_result.json) { Copy-Item dist/build_result.json ci/ }
           Get-ChildItem dist -Filter "AIOffice-Setup-*.exe" -ErrorAction SilentlyContinue | Copy-Item -Destination ci/
           @{ status = "${{ job.status }}"; sha = "${{ github.sha }}"; run = "${{ github.run_number }}"; publish = "$env:PUBLISH" } | ConvertTo-Json | Out-File ci/status.json -Encoding utf8
-          git config user.name "TuningFilesX-de"
-          git config user.email "221316090+TuningFilesX-de@users.noreply.github.com"
+          git config user.name "Projects-for-Mario"
+          git config user.email "221316090+Projects-for-Mario@users.noreply.github.com"
           git checkout --orphan ci-status
           git read-tree --empty
           git add -f ci
@@ -243,8 +243,8 @@ jobs:
       - name: Результат → ветка ci-status
         if: always()
         run: |
-          git config user.name "TuningFilesX-de"
-          git config user.email "221316090+TuningFilesX-de@users.noreply.github.com"
+          git config user.name "Projects-for-Mario"
+          git config user.email "221316090+Projects-for-Mario@users.noreply.github.com"
           git checkout --orphan ci-status
           git read-tree --empty
           git add -f ci

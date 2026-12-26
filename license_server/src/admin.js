@@ -117,16 +117,18 @@ export async function adminButton(env, tg, cq) {               // вызывае
   await tg(env, "answerCallbackQuery", { callback_query_id: cq.id, text: note });
   if (cq.message) await tg(env, "editMessageText", { chat_id: cq.message.chat.id, message_id: cq.message.message_id, text: `${cq.message.text || ""}\n\n${note}` });
 }
-// Кнопка «Прочитано» под письмом автора: сам Telegram ботам о прочтении не сообщает.
+// Кнопку «Прочитано» под письмами автора владелец попросил убрать (сам Telegram ботам о прочтении не сообщает). У писем, ушедших с ней, снимаем.
+const noButton = (tg, chat, msg) => tg("editMessageReplyMarkup", { chat_id: chat, message_id: msg, reply_markup: { inline_keyboard: [] } });
 export async function readButton(env, tg, cq) {
-  await tables(env);
-  const id = Number(String(cq.data).split(":")[1]) || 0, chat = String(cq.message?.chat?.id || "");
-  const m = id && chat ? await env.DB.prepare("SELECT id FROM dm WHERE id=? AND chat=?").bind(id, chat).first() : null;
-  if (m) {
-    await env.DB.prepare("UPDATE dm SET tgr=? WHERE id=? AND COALESCE(tgr, 0)=0").bind(Date.now(), id).run();
-    await tg(env, "editMessageReplyMarkup", { chat_id: chat, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [[{ text: "✅ Прочитано", callback_data: `dm:${id}` }]] } });
+  await tg(env, "answerCallbackQuery", { callback_query_id: cq.id });
+  if (cq.message) await noButton((m, b) => tg(env, m, b), cq.message.chat.id, cq.message.message_id);
+}
+async function dropButtons(env, tg) {
+  const { results } = await env.DB.prepare("SELECT id, chat, tg FROM dm WHERE tgr=0 LIMIT 20").all();
+  for (const m of results) {
+    if (m.chat && m.tg) await noButton((k, b) => tg(env, k, b), m.chat, m.tg);
+    await env.DB.prepare("UPDATE dm SET tgr=NULL WHERE id=? AND tgr=0").bind(m.id).run();
   }
-  await tg(env, "answerCallbackQuery", { callback_query_id: cq.id, text: m ? "Автор увидит, что письмо прочитано" : "Этого письма уже нет" });
 }
 // Telegram человека: у владельца — его чат с ботом, дальше — вход через бота, а у ключа, выданного вручную, — чат, куда офис шлёт уведомления цехов.
 // Только личные чаты: у групп номер отрицательный.
@@ -218,7 +220,7 @@ export async function adminApi(env, path, body, D) {
     return D.json({ ok: false, need: "link", link: !mine ? "" : q.st === "wait" && Date.now() - q.at > LINK_MS ? "" : q.st, code: mine && q.st === "wait" ? q.code : "", msg: "нет доступа" });
   }
   const say = (msg, ok = true, more = {}) => D.json({ ok, msg, ...more });
-  if (op === "state") return D.json(await state(env));
+  if (op === "state") { await dropButtons(env, D.tg); return D.json(await state(env)); }
   if (op === "publish") return D.json(await publish(env, body));
   if (op === "pause") {
     await put(env, "rel_paused", !!body.on);
@@ -281,8 +283,8 @@ export async function adminApi(env, path, body, D) {
     const text = line(body.text, 2000);
     if (!text) return say("Напиши текст", false);
     const chat = chatOf(env, id, !!(await get(env, `admin:${id}`)), lics.find(l => l.email)?.email, await notifLinks(env));
-    const mid = (await env.DB.prepare("INSERT INTO dm(at, pc, text, chat, tg, tgr) VALUES(?,?,?,?,0,0)").bind(D.now(), id, text, chat).run()).meta.last_row_id;      // сначала номер письма: он нужен кнопке
-    const r = chat ? await D.tg(env, "sendMessage", { chat_id: chat, text: `✉️ Сообщение от автора ИИ-офиса:\n\n${text}`, reply_markup: { inline_keyboard: [[{ text: "👁 Прочитано", callback_data: `dm:${mid}` }]] } }) : null;
+    const mid = (await env.DB.prepare("INSERT INTO dm(at, pc, text, chat, tg) VALUES(?,?,?,?,0)").bind(D.now(), id, text, chat).run()).meta.last_row_id;
+    const r = chat ? await D.tg(env, "sendMessage", { chat_id: chat, text: `✉️ Сообщение от автора ИИ-офиса:\n\n${text}` }) : null;
     if (r?.ok) await env.DB.prepare("UPDATE dm SET tg=? WHERE id=?").bind(r.result?.message_id || 0, mid).run();
     await log(env, `Сообщение для ${who}`);
     const on = seen && Date.now() - seen.at < ONLINE, tgm = r?.ok ? "В Telegram доставлено. " : chat ? (r?.error_code === 403 ? "В Telegram не дошло: человек закрыл чат с ботом. " : "В Telegram не дошло. ") : "Telegram у этого офиса не привязан. ";

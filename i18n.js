@@ -6,7 +6,7 @@
   const CY = /[а-яёА-ЯЁ]/, W = /[а-яёА-ЯЁa-zA-Z]{2,}/g, exact = new Map(), byWord = new Map(), cache = new Map();
   const esc = s => s.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&"), norm = s => s.replace(/[\s\u00a0]+/g, " ").trim();
   for (const [ru, uk] of Object.entries(D)) {
-    if (!/\{\d+\}/.test(ru)) { exact.set(ru, uk); continue; }
+    if (!/\{\d+\}/.test(ru)) { exact.set(ru, uk); if (ru.includes("**")) exact.set(ru.replace(/\*\*/g, ""), uk.replace(/\*\*/g, "")); continue; }
     const lit = ru.replace(/\{\d+\}/g, "\n"), words = lit.match(W) || [], letters = (lit.match(/[а-яё]/gi) || []).length;
     if (!words.length) continue;
     const key = words.reduce((a, b) => b.length > a.length ? b : a).toLowerCase();

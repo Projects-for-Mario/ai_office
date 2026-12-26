@@ -420,7 +420,10 @@ def _tiktok(xid: str) -> dict:
         if d := _tt_public(xid):
             return d
         raise RuntimeError(str(r.get("msg"))[:160])
-    return tt_row(r)
+    d = tt_row(r)
+    if d["followers"] is None:                                   # список из TikTok Studio, а подписчики — на открытой странице
+        d["followers"] = _tt_public(xid).get("followers", ((load("ws", xid).get("nets") or {}).get("tiktok") or {}).get("followers"))
+    return d
 
 
 def tt_row(r: dict) -> dict:

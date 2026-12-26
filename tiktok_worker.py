@@ -18,6 +18,7 @@ import datetime as dt
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -1002,8 +1003,96 @@ def _num(t: str) -> int:
     return int(v * {"K": 1e3, "M": 1e6, "B": 1e9}.get(m.group(2) or "", 1))
 
 
+def _studio_rows(node, res: dict):
+    """Ролики в ответах TikTok Studio. Имена полей внутренние и меняются, поэтому ищем по смыслу: длинный номер ролика и просмотры рядом.
+    Отложенные не берём: просмотров у них нет, а офис по этому списку отмечает ролик вышедшим."""
+    if isinstance(node, list):
+        for x in node:
+            _studio_rows(x, res)
+        return
+    if not isinstance(node, dict):
+        return
+    box = dict(node)
+    for k in ("stats", "statsV2", "statistics"):
+        if isinstance(node.get(k), dict):
+            box = {**node[k], **box}
+    pick = lambda *ks: next((str(box[k]) for k in ks if str(box.get(k, "")).isdigit()), "")      # noqa: E731
+    vid, views, now = pick("item_id", "itemId", "aweme_id", "id"), pick("play_count", "playCount", "view_count", "viewCount"), time.time()
+    if len(vid) >= 17 and views:
+        ts = [int(x) for x in (pick("schedule_time", "scheduleTime"), pick("post_time", "postTime"), pick("create_time", "createTime")) if x]
+        ts = [x // 1000 if x > 1e11 else x for x in ts]
+        if int(views) > 0 and all(x <= now for x in ts):
+            res[vid] = {"id": vid, "desc": str(box.get("desc") or box.get("title") or ""), "views": int(views),
+                        "likes": int(pick("like_count", "likeCount", "digg_count", "diggCount") or 0), "created": max(ts, default=0), "hidden": False}
+        return
+    for x in node.values():
+        if isinstance(x, (dict, list)):
+            _studio_rows(x, res)
+
+
+def _studio_items(page, ch: str) -> dict:
+    """Свои ролики с просмотрами из TikTok Studio — раздела, где офис и загружает ролики. На открытой странице профиля TikTok
+    вместо списка показывает проверку «я не робот»."""
+    res, seen, body = {}, [], ""
+
+    def on_resp(r):
+        if "tiktok" not in r.url or "json" not in str(r.headers.get("content-type", "")):
+            return
+        try:
+            d = r.json()
+        except Exception:
+            return
+        n, url = len(res), r.url.split("?")[0]
+        if "creator" in url or "studio" in url:   # остальные ответы — рекомендации и чужие ролики
+            _studio_rows(d, res)
+        if len(res) > n or re.search(r"item|creator|studio|post|video", url):
+            seen.append((url, len(res) - n, _shape(d)))
+    page.on("response", on_resp)
+    try:
+        for _ in range(2):                        # главная страница ещё может сама перейти на другую — тогда второй раз
+            try:
+                page.goto("https://www.tiktok.com/tiktokstudio/content", wait_until="domcontentloaded", timeout=120000)
+                break
+            except Exception as e:
+                if "interrupted" not in str(e):
+                    raise
+                time.sleep(4)
+        for _ in range(20):
+            time.sleep(1)
+            if res:
+                break
+        _dismiss(page)
+        idle, old = 0, time.time() - 62 * 86400
+        page.mouse.move(700, 600)
+        for _ in range(40 if res else 0):         # листаем до двух месяцев назад
+            n = len(res)
+            if idle > 2 or min((v["created"] or time.time()) for v in res.values()) < old:
+                break
+            page.mouse.wheel(0, 3000)
+            time.sleep(1.5)
+            idle = idle + 1 if len(res) == n else 0
+        body = page.locator("body").inner_text(timeout=5000)[:1500]
+    except Exception as e:
+        body = f"{type(e).__name__}: {str(e)[:300]}"
+    finally:
+        page.remove_listener("response", on_resp)
+    try:      # для разбора: какие ответы пришли (только имена полей, без ключей и содержимого)
+        (chan_dir(ch) / "last_studio.txt").write_text(f"{dt.datetime.now():%Y-%m-%d %H:%M}\nроликов: {len(res)}\n"
+                                                      + "\n".join(f"{u} +{n} {s}" for u, n, s in sorted(seen, key=lambda x: -x[1])[:25]) + f"\n\n{body}", encoding="utf-8")
+    except OSError:
+        pass
+    return res
+
+
+def _shape(d, deep: int = 5) -> str:
+    """Устройство ответа без значений"""
+    if isinstance(d, dict):
+        return "{" + ", ".join(f"{k}: {_shape(v, deep - 1)}" if deep and isinstance(v, (dict, list)) else str(k) for k, v in list(d.items())[:60]) + "}"
+    return f"[{len(d)} × {_shape(d[0], deep - 1) if d and deep else ''}]" if isinstance(d, list) else ""
+
+
 def cmd_stats(ch: str):
-    """Просмотры роликов канала: открываем свой профиль и читаем список роликов (то же, что видно на странице)."""
+    """Просмотры роликов канала: из своей TikTok Studio, а не вышло — со страницы профиля."""
     import re as _re
     if not (chan_dir(ch) / "cookies.txt").exists():
         out(False, "не выполнен вход в TikTok")
@@ -1050,6 +1139,8 @@ def cmd_stats(ch: str):
                             break
             if not user:
                 err = "не нашёл ник профиля — впиши TIKTOK_USER_<КАНАЛ>=ник (без @) в settings.txt офиса"
+            elif mine := _studio_items(page, ch):
+                items.update(mine)
             else:
                 capture["on"] = True
                 page.goto(f"https://www.tiktok.com/@{user}", wait_until="domcontentloaded", timeout=120000)
@@ -1086,7 +1177,8 @@ def cmd_stats(ch: str):
                 if not items and not page.locator("[data-e2e='user-post-item']").count():
                     try:      # для разбора: что было на экране
                         page.screenshot(path=str(chan_dir(ch) / "last_stats.png"))
-                        err = f"страница профиля открылась без списка роликов ({page.title()[:60]})"
+                        robot = _re.search(r"drag the slider|verify to continue|puzzle|пазл", page.locator("body").inner_text(timeout=5000), _re.I)
+                        err = "TikTok вместо списка роликов просит проверку «я не робот»" if robot else f"страница профиля открылась без списка роликов ({page.title()[:60]})"
                     except Exception:
                         err = "страница профиля открылась без списка роликов"
                 for card in page.locator("[data-e2e='user-post-item']").all():   # запасной путь — сама страница

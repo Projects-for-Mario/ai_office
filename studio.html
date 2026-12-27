@@ -1826,7 +1826,7 @@ async function nicheLoad(quiet){
   }
   if (r.state === 'error') { b.innerHTML = quiet ? '' : `<div class="card" style="margin-top:12px"><b>Подобрать нишу не получилось</b><div style="margin-top:6px">${esc(r.msg || '')}</div><div class="row" style="margin-top:10px"><button class="btn go" onclick="nicheGo()">Попробовать ещё раз</button><button class="btn" onclick="designIt(1)">Собрать цех без подбора</button></div></div>`; return; }
   if (r.state !== 'ok') { b.innerHTML = ''; return; }
-  const list = `<div class="muted" style="margin:6px 0 10px">По открытым данным YouTube: ролики за последний месяц, сверху — где обычный ролик набирает больше. Это не обещание просмотров.</div>${r.rows.map(nicheRow).join('')}<div class="row" style="margin-top:6px"><button class="btn ghost" onclick="nicheGo()">Подобрать другие</button><button class="btn ghost" onclick="nicheDrop()">Убрать список</button></div>`;
+  const list = `<div class="muted" style="margin:6px 0 10px">По открытым данным YouTube: ролики за последний месяц, сверху — где ролики чаще набирают много. Это не обещание просмотров.</div>${r.rows.map(nicheRow).join('')}<div class="row" style="margin-top:6px"><button class="btn ghost" onclick="nicheGo()">Подобрать другие</button><button class="btn ghost" onclick="nicheDrop()">Убрать список</button></div>`;
   b.innerHTML = quiet ? `<details class="card more" style="margin-top:12px"><summary>🔎 Последний подбор ниш</summary>${list}</details>` : `<div class="card" style="margin-top:12px"><b style="font-size:17px">🔎 Какую нишу берём?</b>${list}</div>`;
   if (was === 'working') b.scrollIntoView({ behavior: document.documentElement.dataset.lite ? 'auto' : 'smooth' });
 }

@@ -8821,6 +8821,11 @@ def code_watcher():
                 if not (time.time() - RELOAD["since"] > 1200 and not TT_LOCK.locked() and not MEETING.get("running")):
                     RELOAD.update(pending=True, error="")
                     continue
+            if studio_ws.UPLOADS or TT_LOCK.locked():      # ролик уходит в соцсеть: перезапуск начал бы загрузку заново. Но не ждём вечно
+                RELOAD.setdefault("up_since", time.time())
+                if time.time() - RELOAD["up_since"] < 1800:
+                    RELOAD.update(pending=True, error="")
+                    continue
             log("office.py обновлён — перезапускаюсь на новой версии (агенты продолжают работать)")
             respawn()
             return
@@ -9865,6 +9870,20 @@ def main():
     load_agents()
     load_runtime()
     locked = not license_ok()
+    # сначала порт, потом цеха: второй офис, запущенный рядом, раньше успевал начать публикацию и лишь потом замечал, что он второй
+    srv = None
+    for attempt in range(8 if "--no-browser" in sys.argv else 1):   # при перезапуске старый офис ещё закрывается
+        try:
+            srv = OfficeServer(("127.0.0.1", PORT), Handler)
+            break
+        except OSError:
+            time.sleep(1)
+    if srv is None:
+        if "--no-browser" in sys.argv:
+            return
+        log("Офис уже открыт — показываю его в браузере (второй офис не запускаю)")
+        webbrowser.open(f"http://localhost:{PORT}")
+        return
     studio_ws.setup(globals())
     jarvis.O = globals()
     threading.Thread(target=jarvis.cleanup_old, args=(BASE,), daemon=True).start()
@@ -9881,19 +9900,6 @@ def main():
     office_dist.start()
     if ometa("layout_v1") not in ("done", "partial") and read_settings(SETTINGS).get("LAYOUT_MIGRATE", "1") != "0":
         threading.Thread(target=lambda: (time.sleep(90), layout_migrate()), daemon=True).start()
-    srv = None
-    for attempt in range(8 if "--no-browser" in sys.argv else 1):   # при перезапуске старый офис ещё закрывается
-        try:
-            srv = OfficeServer(("127.0.0.1", PORT), Handler)
-            break
-        except OSError:
-            time.sleep(1)
-    if srv is None:
-        if "--no-browser" in sys.argv:
-            return
-        log("Офис уже открыт — показываю его в браузере (второй офис не запускаю)")
-        webbrowser.open(f"http://localhost:{PORT}")
-        return
     log(f"ИИ-офис открыт: http://localhost:{PORT}  (закрыть — Ctrl+C)")
     if locked:      # не активирован: только экран активации (и проверка обновлений)
         log("офис не активирован — жду ключ")

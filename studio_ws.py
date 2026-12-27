@@ -3581,9 +3581,13 @@ def ig_auth(w: dict) -> tuple:
     return py, sess, sid, err
 
 
-def ig_run(py, sid: str, args: list) -> dict:
+IG_LOCK = threading.Lock()          # в Instagram — по одному ролику: вместе они забивают интернет и не успевают в срок
+UPLOADS: set = set()                # что прямо сейчас уходит в соцсети — обновление офиса ждёт конца
+
+
+def ig_run(py, sid: str, args: list, timeout: int = 900) -> dict:
     out = subprocess.run([str(py), str(BASE / "ig_publish.py")] + [str(a) for a in args],
-                         env=dict(os.environ, PYTHONIOENCODING="utf-8", IG_SESSIONID=sid), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900,
+                         env=dict(os.environ, PYTHONIOENCODING="utf-8", IG_SESSIONID=sid), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
                          creationflags=0x08000000 if os.name == "nt" else 0)
     return next((json.loads(x) for x in reversed(out.stdout.splitlines()) if x.startswith("{")), {"ok": False, "err": out.stderr[-200:]})
 
@@ -3603,6 +3607,16 @@ def ig_seen(w: dict, it: dict, x: dict) -> dict:
 
 
 def publish_one(w: dict, it: dict, n: int, f: Path, plat: str, when: dt.datetime | None = None, locked: bool = False) -> dict:
+    """Загрузка с отметкой «идёт»: пока она есть, офис не перезапускается на новую версию."""
+    key = (w["id"], it["id"], plat, n)
+    UPLOADS.add(key)
+    try:
+        return _publish_one(w, it, n, f, plat, when, locked)
+    finally:
+        UPLOADS.discard(key)
+
+
+def _publish_one(w: dict, it: dict, n: int, f: Path, plat: str, when: dt.datetime | None = None, locked: bool = False) -> dict:
     """Одно видео в одну соцсеть. Ответ — запись для it["pub"]; maybe — кнопку нажали, но подтверждения не увидели.
     when — поставить в расписание самой соцсети (sched в ответе); не вышло — ошибка, а не публикация раньше времени.
     locked — браузер уже занят для этой загрузки."""
@@ -3644,12 +3658,23 @@ def publish_one(w: dict, it: dict, n: int, f: Path, plat: str, when: dt.datetime
         else:
             cf = jd / f"ig_caption_{n}.txt"
             cf.write_text(meta["caption"], encoding="utf-8")
+            t0 = time.time()
             try:
-                js = ig_run(py, sid, [sess, f, cf, meta["thumb"]] + ([int(when.timestamp())] if when else []))
+                with IG_LOCK:
+                    t0 = time.time()
+                    js = ig_run(py, sid, [sess, f, cf, meta["thumb"]] + ([int(when.timestamp())] if when else []), 2700)
                 r = {"ok": bool(js.get("ok")), "msg": js.get("err") or (f"instagram.com/reel/{js['code']}" if js.get("code") else ""),
                      "scheduled": js.get("sched"), "pk": js.get("pk", "")}
+            except subprocess.TimeoutExpired:                       # не дождались — сами смотрим в профиле, вышел ли ролик
+                r = {"ok": False, "msg": "Instagram не ответил вовремя — непонятно, вышел ли ролик", "maybe_posted": True}
+                try:
+                    js = ig_run(py, sid, ["seen", sess, cf, "-", t0 + 1800], 300) if not when else {}
+                    if js.get("seen"):
+                        r = {"ok": True, "msg": f"instagram.com/reel/{js['code']}" if js.get("code") else ""}
+                except Exception:
+                    pass
             except Exception as e:
-                r = {"ok": False, "msg": str(e)[:200], "maybe_posted": isinstance(e, subprocess.TimeoutExpired)}
+                r = {"ok": False, "msg": str(e)[:200]}
     rec = {"ok": bool(r.get("ok")), "msg": str(r.get("msg", ""))[:300], "at": now()}
     if plat == "youtube":
         rec["url"] = r.get("url", "")
@@ -3660,6 +3685,39 @@ def publish_one(w: dict, it: dict, n: int, f: Path, plat: str, when: dt.datetime
     if not rec["ok"] and r.get("maybe_posted"):
         rec["maybe"] = True
     return rec
+
+
+def pub_move(w: dict, it: dict) -> bool:
+    """Выкладывать ли сейчас: да — False. Время давно прошло (ПК был выключен) или в этой соцсети только что вышел другой ролик —
+    офис сам выбирает новое время: когда больше зрителей и с паузой между роликами. Соцсети, где ролик уже стоит в расписании, это не трогает."""
+    import repost as R
+    t = dt.datetime.now()
+    if it.get("pub_now") == it.get("pub_at"):                   # владелец нажал «Опубликовать сейчас»
+        return False
+    try:
+        ago = t - dt.datetime.fromisoformat(it["pub_at"])
+    except (KeyError, ValueError):
+        return False
+    p = ws_for(w, it).get("publish") or {}
+    nets = [k for k in R.NETS if p.get(k) and R.missing(w, it, k)]
+    late = ago > dt.timedelta(minutes=R.LATE)
+    if not nets or not late and (it.get("pub_fixed") and ago < dt.timedelta(minutes=15) or not any(R.near(w, k, it) for k in nets)):
+        return False
+    s = R.best(w, nets, it["id"])
+    at, moved = s.isoformat(timespec="minutes"), []
+
+    def fn(x):
+        if x.get("status") == "pub_wait" and x.get("pub_at") == it["pub_at"]:      # владелец мог только что всё поменять
+            x["pub_at"] = at
+            moved.append(1)
+    R.edit(w["id"], it["id"], fn)
+    if moved:
+        names = ", ".join(R.NETS[x] for x in nets)
+        log(f"{w['name']}: «{it.get('title')}» — {names}: {'пропущено время выхода' if late else 'пауза между роликами'}, перенёс на {at.replace('T', ' ')}")
+        if late:
+            _notify(f"🕒 {w['name']}: «{it.get('title') or 'ролик'}» не вышел в срок в {names} — ПК был выключен или офис занят. "
+                    f"Перенёс на {s:%d.%m в %H:%M}. Нужно, чтобы ПК в это время работал.")
+    return True
 
 
 def publish_item(w: dict, it: dict):
@@ -3845,6 +3903,8 @@ def tick():
                 else:
                     queue.append((rank(it), it.get("updated", ""), w, it))
             elif stt == "pub_wait" and w.get("active", True) and it.get("pub_at", "") <= dt.datetime.now().isoformat(timespec="minutes"):
+                if f"{w['id']}/{it['id']}" in STATE["publishing"] or pub_move(w, it):
+                    continue
                 threading.Thread(target=publish_item, args=(w, it), daemon=True).start()
     import ahead
     import repost
@@ -4207,7 +4267,7 @@ def _action(wid: str, iid: str, act: str, text: str, src: str, ai: dict | None, 
         if act == "publish_now":
             if w["stages"][it["stage"]].get("type") != "publish" and st_ not in ("ready", "done"):
                 return "Ролик ещё не дошёл до публикации"
-            it.update(status="pub_wait", pub_at=now()[:16], tries=0)
+            it.update(status="pub_wait", pub_at=now()[:16], pub_now=now()[:16], tries=0)
             item_save(wid, it)
             return "Публикую в ближайшую минуту"
         if act == "start":

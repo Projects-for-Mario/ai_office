@@ -76,9 +76,19 @@ def human(err: str) -> str:
     return ln[-1][:220]
 
 
+CUT = re.compile(r"Connection aborted|ConnectionReset|RemoteDisconnected|\b10054\b|EOF occurred", re.I)
+
+
 def ytdlp(args: list, timeout: int = 300) -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, "-m", "yt_dlp", "--no-warnings", *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          timeout=timeout, creationflags=NW, env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+    """Twitch порой рвёт связь на полуслове (до половины запросов подряд), а yt-dlp такой запрос не повторяет — повторяем сами"""
+    t0 = time.time()
+    for i in range(6):
+        r = subprocess.run([sys.executable, "-m", "yt_dlp", "--no-warnings", *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=timeout, creationflags=NW, env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+        if not r.returncode or not CUT.search(r.stderr or "") or time.time() - t0 > 90:
+            break
+        time.sleep(1 + i)
+    return r
 
 
 def info(url: str, *extra) -> dict:

@@ -52,9 +52,9 @@ class Sorry(Exception):
 
 class Limit(Exception):
     """ИИ упёрся в лимит — продолжим в указанное время"""
-    def __init__(self, until: dt.datetime):
+    def __init__(self, until: dt.datetime, only: str = ""):
         super().__init__("лимит ИИ")
-        self.until = until
+        self.until, self.only = until, only
 
 
 # ---------------------------------------------------------------- хранение
@@ -325,16 +325,29 @@ def _ff(*a, timeout=300) -> subprocess.CompletedProcess:
     return subprocess.run(["ffmpeg", "-y", "-hide_banner", "-nostats", *map(str, a)], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, creationflags=W.NOWIN)
 
 
-def _ai(t: dict, name: str, text: str, tools: list[str], timeout: int, cwd: Path, need: Path, kind: str = "", fmt: str = "9:16") -> str:
-    """Задание агенту отдельным процессом: перезапуск офиса его не обрывает — подхватим тот же. need — файл, который агент обязан оставить."""
+def _sculptor(t: dict) -> str:
+    """Героев объёмных проб лепит только Claude: у остальных ИИ они выходят заметно проще. Не подключён или владелец сам закрепил другой ИИ — '' (работает любой)."""
+    import ai_engines as AI
+    import ai_team
+    if t.get("kind") not in ("toon3d", "real") or W.cfg().get("WS_ENGINE") in AI.ENGINES or ai_team.mode() == "main" or W.cfg().get("AI_ROLE_anim") in AI.ENGINES:
+        return ""
+    return "claude" if "claude" in ai_team.team() else ""
+
+
+def _ai(t: dict, name: str, text: str, tools: list[str], timeout: int, cwd: Path, need: Path, kind: str = "", fmt: str = "9:16", only: str = "") -> str:
+    """Задание агенту отдельным процессом: перезапуск офиса его не обрывает — подхватим тот же. need — файл, который агент обязан оставить. only — годится лишь этот ИИ: упёрся в лимит — ждём его, а не зовём другого."""
     job = folder(t["id"]) / ".job" / name
     rf, run = job / "result.json", W.rj(job / "run.json", {}) or {}
     if not rf.exists() and not (W.pid_alive(run.get("pid", 0)) and time.time() - run.get("at", 0) < timeout + 120):
+        if only:
+            import ai_engines as AI
+            if (till := AI.LIMITED.get(only, 0)) > time.time():
+                raise Limit(dt.datetime.fromtimestamp(till) + dt.timedelta(minutes=1), only)
         shutil.rmtree(job, ignore_errors=True)
         job.mkdir(parents=True)
         need.unlink(missing_ok=True)
         (job / "prompt.txt").write_text(text, encoding="utf-8")
-        cmd, parse, envx = W.stage_cmd(tools, [*W.tool_dirs(), ROOT], cwd, job / "last_message.txt", None, None, kind)
+        cmd, parse, envx = W.stage_cmd(tools, [*W.tool_dirs(), ROOT], cwd, job / "last_message.txt", None, {"ai": {"engine": only}} if only else None, kind)
         W.wj(job / "job.json", {"cmd": cmd, "parse": parse, "cwd": str(cwd), "timeout": timeout})
         env = dict(os.environ, PYTHONIOENCODING="utf-8", PIXABAY_KEY=W._pixabay(), HF_HOME=str(W.BASE / "tts" / "hf"), VIDEO_W=str(W.FORMATS[fmt][0]), VIDEO_H=str(W.FORMATS[fmt][1]), **envx)
         p = subprocess.Popen([sys.executable, str(W.TOOLS / "runner.py"), str(job)], cwd=str(cwd), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -366,9 +379,9 @@ def _ai(t: dict, name: str, text: str, tools: list[str], timeout: int, cwd: Path
         import ai_engines as AI
         import ai_team
         ai_team.limit(run.get("eng", ""), lim.timestamp())
-        if run.get("eng") and W.cfg().get("WS_ENGINE") not in AI.ENGINES and ai_team.spare(run["eng"], kind or "anim"):      # продолжит другой подключённый ИИ
+        if not only and run.get("eng") and W.cfg().get("WS_ENGINE") not in AI.ENGINES and ai_team.spare(run["eng"], kind or "anim"):      # продолжит другой подключённый ИИ
             return _ai(t, name, text, tools, timeout, cwd, need, kind, fmt)
-        raise Limit(lim)
+        raise Limit(lim, only)
     raise RuntimeError(re.sub(r"\s+", " ", out)[-240:].strip() or "ИИ ничего не ответил")
 
 
@@ -790,6 +803,8 @@ def _try(t: dict):
 """ if last else ""
     notes = "\n".join("- " + x for x in t.get("notes") or [])
     fail = f"\n# В прошлый раз ролик не получился: {t['fail']}\n" if t.get("fail") else ""
+    if t.get("only") and any(cwd.iterdir()):                                # работу прервал лимит ИИ
+        fail += "\n# Ты уже начал эту пробу\nРабота прервалась на полпути, сделанное лежит в твоей папке. Посмотри, что готово, и продолжай с этого места, а не с нуля.\n"
     say = lang(t)
     words = ""
     if toon:
@@ -834,7 +849,7 @@ def _try(t: dict):
 - Озвучка — {W.TOOLS / 'tts.py'}, музыка и звуки — {W.TOOLS / 'sound.py'} (если есть). Только материалы, которые можно публиковать.
 - Готовое видео — {out}. Перед сдачей проверь последним сравнением именно его: звук на месте, надписи не закрывают лица, слова не обрезаны, никто не срезан краем кадра.
 В конце ответа 3–5 строк {i18n.answer()}: какими приёмами и инструментами добился сходства."""
-        rep = _ai(t, f"try_{n}", text, ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite"], (7 * 3600 if t.get("full") else 4 * 3600) if t["kind"] in ("toon3d", "real") else 9000 if t.get("full") else 5400, cwd, out, "anim", fm)
+        rep = _ai(t, f"try_{n}", text, ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite"], (7 * 3600 if t.get("full") else 4 * 3600) if t["kind"] in ("toon3d", "real") else 9000 if t.get("full") else 5400, cwd, out, "anim", fm, _sculptor(t))
         p = probe(out)
         if not p["w"] or p["dur"] < 3:
             raise _bad(t, f"try_{n}", out, "видео не открывается или короче трёх секунд")
@@ -844,6 +859,7 @@ def _try(t: dict):
     if _ff("-i", out, "-c", "copy", "-movflags", "+faststart", d / f"try_{n}.mp4").returncode:
         shutil.copy2(out, d / f"try_{n}.mp4")
     t.pop("fail", None)
+    t.pop("only", None)
     t.update(n=n, step="judge", rep=rep[-1200:])
 
 
@@ -1043,7 +1059,7 @@ def run(t: dict):
             STOP.discard(t["id"])
             t.update(status="stopped", msg="")
         except Limit as e:
-            t.update(status="wait", until=e.until.isoformat(timespec="minutes"), msg="")
+            t.update(status="wait", until=e.until.isoformat(timespec="minutes"), msg="", only=e.only)
         except Sorry as e:
             t.update(status="failed", msg=str(e)[:300])
         except Exception as e:
@@ -1060,8 +1076,9 @@ def tick():
     if W.OFFLINE or W.cfg().get("WS_PAUSE_ALL") == "1":
         return
     now, L = dt.datetime.now().isoformat(timespec="minutes"), trainings()[::-1]
+    # ждут одного ИИ (only) — остальные ролики очередь тем временем учит с другими
     wait = [t for t in L if t["status"] == "wait"]
-    t = next((t for t in L if t["status"] == "work"), None) or next((t for t in wait if t.get("until", "") <= now), None) or (None if wait else next((t for t in L if t["status"] == "queued"), None))
+    t = next((t for t in L if t["status"] == "work"), None) or next((t for t in wait if t.get("until", "") <= now), None) or (None if any(not x.get("only") for x in wait) else next((t for t in L if t["status"] == "queued"), None))
     if t:
         run(t)
 

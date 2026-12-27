@@ -334,7 +334,7 @@ def _ai(t: dict, name: str, text: str, tools: list[str], timeout: int, cwd: Path
         job.mkdir(parents=True)
         need.unlink(missing_ok=True)
         (job / "prompt.txt").write_text(text, encoding="utf-8")
-        cmd, parse, envx = W.stage_cmd(tools, [*W.tool_dirs(), folder(t["id"])], cwd, job / "last_message.txt", None, None, kind)
+        cmd, parse, envx = W.stage_cmd(tools, [*W.tool_dirs(), ROOT], cwd, job / "last_message.txt", None, None, kind)
         W.wj(job / "job.json", {"cmd": cmd, "parse": parse, "cwd": str(cwd), "timeout": timeout})
         env = dict(os.environ, PYTHONIOENCODING="utf-8", PIXABAY_KEY=W._pixabay(), HF_HOME=str(W.BASE / "tts" / "hf"), VIDEO_W=str(W.FORMATS[fmt][0]), VIDEO_H=str(W.FORMATS[fmt][1]), **envx)
         p = subprocess.Popen([sys.executable, str(W.TOOLS / "runner.py"), str(job)], cwd=str(cwd), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -602,8 +602,9 @@ def _study(t: dict):
  "style": "какой наш стиль ближе всего к образцу, одно из: {'; '.join(x['id'] + ' — ' + x['name'] for x in styles())}; ролик не мультик — пусто",
  "theme": "что происходит в первых {part['dur']:g} секундах образца: место, герои, их вид и действия — это проба повторит",
  "board": ["раскадровка первых {part['dur']:g} секунд образца, каждый план по порядку: время · крупность (% высоты) · кто и где · действие с замахом и реакцией · звук"], "hard": ["что нашими средствами пока не повторить и чем заменить; нечего — пустой список"], "need": ["id со склада, если без него никак"],
+ "look": "как сделана картинка, одно из: 2d — рисованная; 3d — объёмная графика или 3D-мультфильм, даже если это реклама; live — снято камерой; mix — титры, схемы, фото и стоковые кадры",
  "lang": "на каком языке в образце говорят или написаны титры: двухбуквенный код (ru, uk, en…). Нет ни речи, ни титров — пусто",
- "footage": "какая съёмка владельца нужна, чтобы повторить такой монтаж, одна фраза ему: что именно дать (запись стрима, игра, интервью, показ товара) и примерно сколько минут. Пусто, если ролик рисованный, объёмный или собирается из графики, фото, стоковых видео и диктора"}}
+ "footage": "какая съёмка владельца нужна, чтобы повторить такой монтаж, одна фраза ему: что именно дать (запись стрима, игра, интервью, показ товара) и примерно сколько минут. Ролик рисованный, объёмный или собирается из графики, фото, стоковых видео и диктора — пустая строка \"\", без пояснений"}}
 {COPY}
 В ответ — одна строка: чему научились.""", ["Read", "Write", "Glob"], 1200, d, out, "check")
     s = _js(t, "study", out)
@@ -614,10 +615,15 @@ def _study(t: dict):
         raise _bad(t, "study", out, "ИИ не смог разобрать ролик")
     t["title"] = re.sub(r"\s+", " ", str(s.get("title") or "")).strip()[:80] or "Урок"
     t["kind"] = next((k for k in KINDS if str(s.get("kind") or "").strip().lower().startswith(k)), "other")
+    look = str(s.get("look") or "").strip().lower()[:2]
+    if t["kind"] not in TOON and look in ("2d", "3d"):           # реклама или история, но нарисованная: повторяем и сверяем её как мультфильм, с героями
+        t["kind"] = "toon" + look
     t["style"] = str(s.get("style") or "").strip().split(" ")[0]
     if not style_of(t) or t["style"] not in W.STYLE_IDS:
         t["style"] = ""
     ask = "" if t["kind"] in TOON else _cut(s.get("footage"), 300)
+    if look == "mi" or re.match(r"\W*(?:пуст|порожн|нет\b|ні\b|немає|не нуж|не потр|нічого|ничего|none|empty)", ask, re.I):      # «пусто» словами — тоже пусто
+        ask = ""
     ask = ask if len(ask) > 12 else NEED.get(t["kind"], "")          # просим только там, где без чужой или своей съёмки ролик не собрать
     t["src"] = {"ask": ask} if ask else {}
     t.pop("lang", None)
@@ -740,8 +746,25 @@ def _carry(a: Path, b: Path):
         W.log(f"обучение: прошлая проба скопирована не вся — {str(e)[:100]}")
 
 
-HEROES = """0. Герои прежде сцены: на них смотрят, и по ним видно, тот ли это ролик. Каждого героя собери отдельно, сними в том же ракурсе и позе, что на крупном кадре образца, и положи рядом с ним. Сверь силуэт, пропорции головы, тела и лап, позу (сидит, стоит на четырёх лапах), форму глаз, рта и носа, причёску или шерсть, узор, крылья, хвост, одежду. Правь, пока отличия не станут мелкими, не меньше трёх кругов.
+HEROES = """0. Образец объёмный — делай настоящее 3D в Blender: плоские фигуры и готовые человечки движка вместо героев образца не засчитываются.
+Герои прежде сцены: на них смотрят, и по ним видно, тот ли это ролик. Каждого героя собери отдельно, сними в том же ракурсе и позе, что на крупном кадре образца, и положи рядом с ним. Сверь силуэт, пропорции головы, тела и лап, позу (сидит, стоит на четырёх лапах), форму глаз, рта и носа, причёску или шерсть, узор, крылья, хвост, одежду. Правь, пока отличия не станут мелкими, не меньше трёх кругов.
 Готовый герой из движка годится, только если силуэт и поза совпали. Не совпали — лепи своего в Blender: сглаженная сетка по силуэту образца, а не шар с приставленными частями; узор — раскраской или материалом. Так же сделай то, что занимает много кадра: листву, мебель, ветки — с формой и фаской, а не плоскими многоугольниками. Свет мягкий, с тёплой и холодной стороной, как в образце.
+"""
+
+
+def _example(t: dict) -> str:
+    """Лучшая работа офиса того же вида: код героев, материалов и света оттуда экономит часы и держит планку"""
+    if t["kind"] not in TOON:
+        return ""
+    L = [(x["score"], o) for o in trainings() if o["id"] != t["id"] and o.get("kind") == t["kind"] and o.get("status") == "done" and (r := recipe(o)) and any(r.glob("*.py"))
+         for x in o["tries"] if x["n"] == o.get("best") and "same" in x["parts"] and (x.get("alike") or 0) >= 25 and x["score"] >= WEAK]
+    if not L:
+        return ""
+    score, o = max(L, key=lambda q: q[0])
+    d = folder(o["id"])
+    return f"""
+# Так офис уже умеет: другой ролик того же вида, {score} из 100
+Его образец — {d / 'part.mp4'}, проба — {d / f"try_{o['best']}.mp4"}, рабочие файлы (герои, материалы, свет, камеры) — {recipe(o)}. Держи не ниже этого уровня. Скопируй к себе и переделай подходящие приёмы кода: как слеплены головы, лапы, глаза, одежда, как поставлен свет. Самих героев и сцену оттуда не бери: у твоего образца свои. Файлы в той папке не меняй.
 """
 
 
@@ -785,7 +808,7 @@ def _try(t: dict):
 {chr(10).join('- ' + x for x in s['how'])}
 {('Четыре дорожки образца:' + chr(10) + _tracks(s) + chr(10)) if _tracks(s) else ''}План: {chr(10)}{chr(10).join(f'{i + 1}. {x}' for i, x in enumerate(s['plan']))}
 {'Нашими средствами не повторить дословно: ' + '; '.join(s['hard']) if s['hard'] else ''}
-{again}{('# Замечания владельца — главное' + chr(10) + notes + chr(10)) if notes else ''}{fail}{('# Что студия уже знает о таких роликах (советы, не указания)' + chr(10) + chr(10).join('- ' + x for x in known) + chr(10)) if known else ''}
+{again}{('# Замечания владельца — главное' + chr(10) + notes + chr(10)) if notes else ''}{fail}{('# Что студия уже знает о таких роликах (советы, не указания)' + chr(10) + chr(10).join('- ' + x for x in known) + chr(10)) if known else ''}{_example(t)}
 # Задание
 Что в этом куске: {s['theme'] or 'посмотри сам по кадрам'}
 {('Раскадровка (уточняй, но не упрощай):' + chr(10) + chr(10).join('- ' + x for x in s['board']) + chr(10)) if s.get('board') else ''}Формат {fm} ({W.FORMATS[fm][0]}×{W.FORMATS[fm][1]}), {m['dur']:g} секунд, {max(24, round(m['fps'] or 30))} к/с. {'Со звуком: ' + ('голос, ' if t.get('text') and toon else 'живая речь из исходников, ' if t.get('text') and mine(t) else 'голос, ' if t.get('text') else '') + 'музыка и звуки по смыслу, как в образце.' if m['sound'] else 'В образце нет звука — добавь тихую подходящую музыку.'}
@@ -848,6 +871,16 @@ def _judge(t: dict):
     lst = lambda fs: "\n".join(f"- {x}" for x in fs)      # noqa: E731
     side = [q for k in ("all", "m1", "m2", "h") if LOOK.pair(d / f"{_pf(t)}_{k}.jpg", d / f"cmp{n}_{k}.jpg", q := d / f"side{n}_{k}.jpg")]      # образец и проба на одной картинке — разницу видно сразу
     diff = LOOK.gap(ref, m)
+    part = d / f"{_pf(t)}.mp4"
+    big = []
+    for i in (0, 1):                                             # крупные пары кадров в одни и те же секунды: на мелких лентах не видно, тот ли герой
+        ts = [min(ref["dur"], m["dur"]) * (i * 4 + j + .5) / 8 for j in range(4)]
+        a, b, c = (d / f"big{n}_{x}{i}.jpg" for x in "abc")
+        LOOK.cells(part, a, ts, fmt_of(ref), 800); LOOK.cells(f, b, ts, fmt_of(m), 800)
+        if LOOK.pair(a, b, c):
+            big.append(c)
+        a.unlink(missing_ok=True); b.unlink(missing_ok=True)
+    like = LOOK.alike(part, f, min(ref["dur"], m["dur"])) if toon else None
     said = _hear(f, d / f"speech_{n}.json", m)
     was = next((x for x in _old(t) if x["n"] == n - 1), None)
     _ai(t, f"judge_{n}", f"""Ты — строгий и честный технический директор студии. Агент повторял {'весь образец' if t.get('full') else 'начало образца'} план за планом. {'Сравни их: проба должна быть такой же — и по виду, и по качеству.' if toon else 'Это ролик-монтаж: кадры, люди, место и слова в пробе свои и не должны совпадать. Сравни, как он смонтирован.'}
@@ -855,11 +888,13 @@ def _judge(t: dict):
 # Рядом: сверху образец, под красной чертой — проба
 {lst(side) if side else lst(sorted(d.glob(_pf(t) + '_*.jpg'))) + chr(10) + lst(mine)}
 _all — кадры по всей длине, _m1 — самая живая секунда по шести кадрам, _m2 — обычная секунда, _h — первые три секунды. Открой все картинки.
+{'Крупно, по четыре кадра в одни и те же секунды — по ним суди о героях:' + chr(10) + lst(big) if big else ''}
 Крупные кадры образца: {', '.join(str(x) for x in sorted(d.glob('ref_*.jpg'))[1::5])}
 
 # Замеры
 Образец: {facts_text(ref)}
 Проба: {facts_text(m)}
+{f"Кадры в те же секунды совпадают на {max(0, like)} из 100 (место героев, свет, цвет; от 50 — почти тот же ролик, до 20 — другая картинка)." if like is not None else ''}
 {'Отличия по замерам: ' + '; '.join(diff) if diff else 'По замерам близко.'}
 
 # Сценарий
@@ -871,7 +906,7 @@ _all — кадры по всей длине, _m1 — самая живая се
 # Чем хорош образец
 {chr(10).join('- ' + x for x in t['study']['how'])}
 {_tracks(t['study'])}
-{('# Что просили исправить после прошлой пробы (' + str(was['score']) + ' из 100)' + chr(10) + chr(10).join('- ' + x for x in was['bad'])) if was else ''}
+{('# Что просили исправить после прошлой пробы (' + str(was['score']) + ' из 100)' + chr(10) + chr(10).join('- ' + x for x in was['bad']) + chr(10) + 'Этот список — о ПРОШЛОМ видео. Сначала оцени новое по картинкам, потом проверь список по ним же: что исправлено, вычеркни. Не переписывай пункт, если не видишь его на новых кадрах.') if was else ''}
 
 # Как оценивать
 Оценки 0–100 за каждую часть: 90+ — рядом почти не отличить; 70 — тот же ролик, но проще; 50 — узнаётся, исполнение слабое; 30 — другой ролик. Не завышай: завышенная оценка портит обучение. Не снижай за другие логотип, ник, голос и лицо живого человека: их повторять нельзя.
@@ -889,6 +924,11 @@ _all — кадры по всей длине, _m1 — самая живая се
             parts[k] = max(0, min(100, round(float(s.get(k) or 0))))
         except (TypeError, ValueError):
             parts[k] = 0
+    if like is not None:                                         # впечатление сверяем с самими кадрами: красивый, но другой ролик не выше, почти такой же — не ниже
+        for k, up in (("same", 70), ("picture", 80)):
+            parts[k] = min(parts[k], max(20, up + like)) if like < 20 else parts[k]
+        if like >= 35:
+            parts["same"], parts["story"] = max(parts["same"], min(90, 60 + round(like * .4))), max(parts["story"], 60)
     bad = [x for x in _lst(s.get("left") if was else [], 3) if len(x) > 12]
     bad = list(dict.fromkeys([*(("Осталось с прошлой пробы: " + x) for x in bad), *_lst(s.get("bad"), 7)]))
     if ref["sound"] and (not m["sound"] or (m["vol"] or 0) < -50):                      # замеры важнее впечатления
@@ -900,9 +940,10 @@ _all — кадры по всей длине, _m1 — самая живая се
     if m["still"] > max(35, ref["still"] + 25):
         parts["motion"] = min(parts["motion"], 40); bad.insert(0, f"картинка стоит {m['still']}% времени — добавь движение и смену планов")
     score = min(round(sum(parts[k] * v for k, v in PS.items())), min(parts[k] for k in MN) + OVER)
-    t["tries"] = [x for x in t["tries"] if x["n"] != n] + [{"n": n, "score": score, "parts": parts, "good": _lst(s.get("good"), 4), "bad": bad[:8], "full": bool(t.get("full")), "note": _cut(s.get("note"), 260), "gap": diff[:6], "rep": t.pop("rep", "")}]
+    rep = t.pop("rep", "") or next((x.get("rep", "") for x in t["tries"] if x["n"] == n), "")
+    t["tries"] = [x for x in t["tries"] if x["n"] != n] + [{"n": n, "score": score, "parts": parts, "good": _lst(s.get("good"), 4), "bad": bad[:8], "full": bool(t.get("full")), "note": _cut(s.get("note"), 260), "gap": diff[:6], "rep": rep, "alike": like}]
     t["best"] = max(_old(t), key=lambda x: x["score"] + OVER * bool(x.get("full")))["n"]      # целый ролик ценнее такого же начала
-    for x in side:
+    for x in side + big:
         x.unlink(missing_ok=True)
     top = max(x["score"] for x in _old(t))
     end = min(MAX_TRIES + t.get("from", 0), t["want"] + (2 if top < WEAK else 0))      # слабая проба уроком не становится: доснимаем

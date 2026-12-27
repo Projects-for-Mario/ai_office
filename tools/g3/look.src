@@ -77,6 +77,22 @@ def rhythm(f, dur: float) -> tuple:
     return round(6000 / step), round(hit / len(cuts) * 100) if len(cuts) >= 4 else 0
 
 
+def alike(ref, f, dur: float):
+    """Насколько кадры пробы совпадают с образцом в те же секунды: место героев, свет и цвет (сильно уменьшенные кадры, детали не важны).
+    50 и больше — почти тот же ролик, около 0 — похож только общим видом, меньше 0 — другая картинка. Не сравнить — None."""
+    w, h, n, s = 18, 32, 12, []
+
+    def small(v):
+        return subprocess.run(["ffmpeg", "-v", "error", "-i", str(v), "-t", f"{dur:.2f}", "-an", "-vf", f"fps={n / dur:.5f},scale={w}:{h}:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdin=subprocess.DEVNULL, capture_output=True, timeout=300, creationflags=NOWIN).stdout
+    a, b, k = small(ref), small(f), w * h * 3
+    for i in range(min(len(a), len(b)) // k):
+        x, y = a[i * k:(i + 1) * k], b[i * k:(i + 1) * k]
+        mx, my = _mean(x), _mean(y)
+        c = sum((p - mx) * (q - my) for p, q in zip(x, y)) / (math.sqrt(sum((p - mx) ** 2 for p in x) * sum((q - my) ** 2 for q in y)) or 1)
+        s.append(c - sum(abs(p - q) for p, q in zip(x, y)) / k / 255)
+    return round(_mean(s) * 100) if len(s) >= n // 2 else None
+
+
 def measure(f) -> dict:
     """Замеры без ИИ. Детализация считается на одинаковой ширине, поэтому ролики разного размера сравнимы."""
     p = probe(f)
@@ -214,6 +230,8 @@ def main():
     for f in [*base.parent.glob(f"{base.name}_ref_*.jpg"), *base.parent.glob(f"{base.name}_my_*.jpg")]:
         f.unlink(missing_ok=True)
     g = gap(r, m)
+    if (k := alike(a.ref, a.video, min(r["dur"], m["dur"]))) is not None:
+        print(f"кадры в те же секунды совпадают на {max(0, k)} из 100" + ("" if k >= 40 else " — мало: сверь на каждом плане ракурс, место и размер героев, цвет фона (для монтажа из своих кадров это нормально)"))
     print("отличия по замерам:" if g else "по замерам близко — остальное сравни глазами")
     for x in g:
         print("-", x)

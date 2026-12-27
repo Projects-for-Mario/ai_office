@@ -3687,22 +3687,23 @@ def _publish_one(w: dict, it: dict, n: int, f: Path, plat: str, when: dt.datetim
     return rec
 
 
-def pub_late(w: dict, it: dict) -> bool:
-    """Время выхода давно прошло (ПК был выключен) — не выкладываем пачкой, а переносим на ближайшее свободное.
-    Соцсети, где ролик уже вышел по расписанию, это не трогает."""
+def pub_move(w: dict, it: dict) -> bool:
+    """Выкладывать ли сейчас: да — False. Время давно прошло (ПК был выключен) или в этой соцсети только что вышел другой ролик —
+    офис сам выбирает новое время: когда больше зрителей и с паузой между роликами. Соцсети, где ролик уже стоит в расписании, это не трогает."""
     import repost as R
     t = dt.datetime.now()
+    if it.get("pub_now") == it.get("pub_at"):                   # владелец нажал «Опубликовать сейчас»
+        return False
     try:
-        if dt.datetime.fromisoformat(it["pub_at"]) >= t - dt.timedelta(minutes=R.LATE):
-            return False
+        ago = t - dt.datetime.fromisoformat(it["pub_at"])
     except (KeyError, ValueError):
         return False
     p = ws_for(w, it).get("publish") or {}
     nets = [k for k in R.NETS if p.get(k) and R.missing(w, it, k)]
-    if not nets:
+    late = ago > dt.timedelta(minutes=R.LATE)
+    if not nets or not late and (it.get("pub_fixed") and ago < dt.timedelta(minutes=15) or not any(R.near(w, k, it) for k in nets)):
         return False
-    k = nets[0] if len(nets) == 1 else "tiktok" if "tiktok" in nets else nets[0]
-    s = R.slots(w, k, R.conf(w, k)["times"], 1, [b for x in nets for b in R.taken(w, x)])[0]
+    s = R.best(w, nets, it["id"])
     at, moved = s.isoformat(timespec="minutes"), []
 
     def fn(x):
@@ -3712,9 +3713,10 @@ def pub_late(w: dict, it: dict) -> bool:
     R.edit(w["id"], it["id"], fn)
     if moved:
         names = ", ".join(R.NETS[x] for x in nets)
-        log(f"{w['name']}: «{it.get('title')}» — {names}: пропущено время выхода, перенёс на {at.replace('T', ' ')}")
-        _notify(f"🕒 {w['name']}: «{it.get('title') or 'ролик'}» не вышел в срок в {names} — ПК был выключен или офис занят. "
-                f"Перенёс на {s:%d.%m в %H:%M}. Нужно, чтобы ПК в это время работал.")
+        log(f"{w['name']}: «{it.get('title')}» — {names}: {'пропущено время выхода' if late else 'пауза между роликами'}, перенёс на {at.replace('T', ' ')}")
+        if late:
+            _notify(f"🕒 {w['name']}: «{it.get('title') or 'ролик'}» не вышел в срок в {names} — ПК был выключен или офис занят. "
+                    f"Перенёс на {s:%d.%m в %H:%M}. Нужно, чтобы ПК в это время работал.")
     return True
 
 
@@ -3901,7 +3903,7 @@ def tick():
                 else:
                     queue.append((rank(it), it.get("updated", ""), w, it))
             elif stt == "pub_wait" and w.get("active", True) and it.get("pub_at", "") <= dt.datetime.now().isoformat(timespec="minutes"):
-                if f"{w['id']}/{it['id']}" in STATE["publishing"] or pub_late(w, it):
+                if f"{w['id']}/{it['id']}" in STATE["publishing"] or pub_move(w, it):
                     continue
                 threading.Thread(target=publish_item, args=(w, it), daemon=True).start()
     import ahead
@@ -4265,7 +4267,7 @@ def _action(wid: str, iid: str, act: str, text: str, src: str, ai: dict | None, 
         if act == "publish_now":
             if w["stages"][it["stage"]].get("type") != "publish" and st_ not in ("ready", "done"):
                 return "Ролик ещё не дошёл до публикации"
-            it.update(status="pub_wait", pub_at=now()[:16], tries=0)
+            it.update(status="pub_wait", pub_at=now()[:16], pub_now=now()[:16], tries=0)
             item_save(wid, it)
             return "Публикую в ближайшую минуту"
         if act == "start":

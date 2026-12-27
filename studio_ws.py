@@ -509,6 +509,14 @@ def is_real(w: dict) -> bool:
     return _is_cartoon(w) and style_preset_of(w).get("engine") == "real"
 
 
+CINE = {"key": "", "limit": 10.0}        # ключ fal.ai и месячный лимит трат в долларах; ставит office.eleven_env(), ключ видит только этап съёмки
+
+
+def is_cine(w: dict) -> bool:
+    """Цех снимает живое кино платной нейросетью (cine.py): его выдаёт этап съёмки."""
+    return any(s.get("key") == "shoot" for s in w.get("stages") or [])
+
+
 def stage_timeout(w: dict) -> int:
     return 5 * 3600 if is_real(w) else 3 * 3600 if is_live(w) else STAGE_TIMEOUT
 
@@ -713,6 +721,8 @@ def builtin_tools() -> list[dict]:
          "what": "озвучка голосами Google Gemini по ключу владельца: голос играет реплику как актёр", "how": f'"{sp}" "{TOOLS / "tts.py"}" --text-file реплика.txt --voice gm_Puck --emotion angry --out реплика.mp3; лимит небольшой, поэтому только готовый текст'},
         {"id": "openai_tts", "emoji": "🤖", "name": "Голоса OpenAI", "ok": bool(os.environ.get("OPENAI_TTS_KEY")),
          "what": "озвучка голосами OpenAI по ключу владельца, хорошо говорят по-русски", "how": f'"{sp}" "{TOOLS / "tts.py"}" --text-file реплика.txt --voice oa_… --out реплика.mp3 (голоса: list); расходует платный лимит владельца, поэтому только готовый текст'},
+        {"id": "cine", "emoji": "🎬", "name": "Живое кино (нейросеть fal.ai)", "ok": bool(CINE["key"]) and sp.exists(), "limit": CINE["limit"],
+         "what": "снимает сцены с живыми людьми, речью и звуком по картинкам героев; платно, в пределах лимита владельца", "how": f'"{sp}" "{TOOLS / "cine.py"}" docs'},
         {"id": "gpu", "emoji": "🎮", "name": "Видеокарта", "ok": True,
          "what": (f"{gpu_info().get('name')} ({gpu_info().get('vram_gb')} ГБ)" if gpu_info().get("nvidia") else "NVIDIA не найдена — рендер на процессоре"),
          "how": ("кодируй видео ffmpeg -c:v h264_nvenc -preset p5 -cq 19 (в разы быстрее), Blender — EEVEE/Cycles OptiX, "
@@ -792,7 +802,7 @@ ROUTE = {
     "video_effects": ("anim cut", "человек говорит в камеру: графика за спиной, виджеты вокруг головы"), "ffmpeg_skill": ("cut anim", "нарезка, кадрирование 9:16, громкость, экспорт под площадки"), "blender": ("art anim", "своя 3D-сцена, которой нет в film3d.py"),
     "ear": ("voice", "готовая озвучка — сверить, что все слова прозвучали; русская запись — узнать, что и когда сказано"), "gemini_tts": ("voice", "персонажу или диктору выбран голос gm_…"),
     "eleven": ("voice", "персонажу или диктору выбран голос el_…, или владелец просит самое естественное звучание"), "openai_tts": ("voice", "выбран голос oa_…"),
-    "gpu": ("anim cut", ""), "publish": ("anim cut", ""),
+    "cine": ("shoot", "только в цехе «Живое кино»"), "gpu": ("anim cut", ""), "publish": ("anim cut", ""),
 }
 
 
@@ -818,7 +828,7 @@ def tools_text(kind: str = "", w: dict | None = None) -> str:
     import shelf
     out, off = [shelf.head(w, kind)] if w else [], set((w or {}).get("tools_off") or [])
     for t in tools_all():
-        if t["id"] in off:
+        if t["id"] in off or t["id"] == "cine" and not is_cine(w or {}):
             continue
         ks = ROUTE.get(t["id"], ("", ""))[0]
         if t["work"] and (not kind or not ks or kind in ks.split()):
@@ -956,7 +966,7 @@ def tool_test(tid: str) -> str:
 def copy_engines():
     """Движки студии (мультики, 3D, голоса, музыка) — из поставки в рабочую папку склада; Blender прописываем движку 3D."""
     TOOLS.mkdir(parents=True, exist_ok=True)
-    for n in ("toon", "live", "picture", "film3d", "blend3d", "sound", "tts", "stress", "ear", "prosody", "stream", "look"):
+    for n in ("toon", "live", "picture", "film3d", "blend3d", "sound", "tts", "stress", "ear", "prosody", "stream", "look", "cine"):
         try:
             src, dst = (BASE / "tools" / "g3" / f"{n}.src").read_text(encoding="utf-8"), TOOLS / f"{n}.py"
             if not dst.exists() or dst.read_text(encoding="utf-8") != src:
@@ -1105,6 +1115,18 @@ TEMPLATES = {
             st("script", "Сценарий", "Сценарист", "✍", "script.md на 15–30 секунд: первые 2 секунды — проблема или вопрос покупателя, затем товар крупно, 2–3 выгоды по одной на план, призыв к действию. Для каждого плана: какое фото/видео из input/, надпись до 5 слов, фраза диктора."),
             st("voice", "Озвучка", "Диктор", "🎙", "Озвучь фразы через tts.py со склада (голос — из «Голоса цеха», если выбран): voice/NN.mp3, timeline.json с длительностями (ffprobe)."),
             st("edit", "Монтаж", "Монтажёр", "🎬", "Собери final.mp4 1080x1920 из материалов владельца: товар не искажай и не перерисовывай, плавные наезды и смена планов каждые 1–3 секунды, крупные надписи графикой (Remotion), голос, тихая музыка без авторских прав. Последний план — призыв и контакты. cover.jpg — товар крупно и главная выгода, publish.json.", approve=True),
+            dict(PUBLISH),
+        ]},
+    "cinema": {
+        "name": "Живое кино", "emoji": "🎬", "icon": "🎬", "about": "Мини-сериалы и сцены с живыми людьми: сценарий, герои, съёмка нейросетью со звуком и речью. Платно: около $5 за минуту видео, нужен ключ fal.ai",
+        "goal": "Короткие драматические истории с живыми людьми: сильный крючок, поворот и обрыв на самом интересном.",
+        "format": "9:16", "duration": "30–60 секунд", "auto_per_day": 0, "ideas_mode": "mine", "inputs": {"links": False, "watch": False},
+        "stages": [
+            st("idea", "Идея истории", "Идейщик", "💡", "По заданию владельца придумай историю на один ролик: idea.md — кто герой, чего хочет, что мешает, поворот, на чём обрываемся. Если это серия, продолжи прошлую из истории цеха."),
+            st("script", "Сценарий", "Сценарист", "✍", "script.md: 4–8 сцен по 5–12 секунд. Для каждой: место, кто в кадре, что происходит по планам, реплики с тоном, звуки."),
+            st("cast", "Герои и места", "Художник", "🖌", "Нарисуй героев и места в cast/, собери film.json и посчитай цену съёмки. Владелец смотрит картинки и цену до того, как уйдут деньги.", approve=True),
+            st("shoot", "Съёмка сцен", "Оператор", "🎥", "Сними сцены по film.json, посмотри каждую и пересними только явный брак."),
+            st("edit", "Монтаж", "Монтажёр", "🎞", "Собери из снятых сцен final.mp4 с субтитрами, cover.jpg и publish.json.", approve=True),
             dict(PUBLISH),
         ]},
 }
@@ -2460,8 +2482,47 @@ def craft_live(w: dict, kind: str) -> str:
     return ""
 
 
+def craft_cine(w: dict, si: int) -> str:
+    """Живое кино: сцены снимает платная нейросеть, поэтому всё, что можно проверить бесплатно, проверяем до съёмки"""
+    k, sp = w["stages"][si].get("key"), studio_py(); C, P = f'"{sp}" "{TOOLS / "cine.py"}"', f'"{sp}" "{TOOLS / "picture.py"}"'
+    if k == "script":
+        return f"""
+Снимает нейросеть: сцена — 5–12 секунд с 2–4 планами внутри. Прочитай {C} docs.
+- Первая сцена — сразу конфликт. В каждой сцене что-то меняется. Последняя обрывается на вопросе.
+- 2–3 героя, 1–3 места. Реплики до 10 слов, не больше 2 слов на секунду сцены.
+- Удаётся: лица, взгляды, разговор, шаги, дождь, свет. Не удаётся: драки, толпа, текст в кадре, мелкая работа руками.
+- Героев придумай своих: не похожих на известных людей и персонажей."""
+    if k == "cast":
+        draw = f"""1) Картинки рисует {P} (сначала --help), команда make, --size 1:1. Каждый герой — cast/имя.png: один человек по пояс, лицо к камере, спокойное, ровный фон, та же одежда, что в истории. Место — cast/место.png без людей.
+   В --what пиши по-английски и начинай с "Photorealistic live-action film still". Герои вымышленные, на известных людей не похожи. ОТКРОЙ каждую картинку; не то — fix, не больше трёх правок.
+   Художник ответил «лимит картинок» — закончи этап одной строкой: ЖДУ КАРТИНКИ.""" if painter() else """1) Рисовать картинки некому: ChatGPT не подключён. Возьми фото из input/, если владелец их дал. Нет — напиши в ответе, что для одинаковых лиц нужно подключить ChatGPT в «Настройках», и пиши историю так, чтобы каждый герой был только в одной сцене."""
+        return f"""
+{draw}
+2) Собери film.json по {C} docs: "format": "{fmt(w)}", "lang": "{lang_code(w)}".
+3) {C} check film.json — исправь все ОШИБКИ. {C} ask film.json — прочитай задания глазами оператора: понятно ли, кто где стоит и что делает.
+4) В ответе первой строкой напиши владельцу цену съёмки из check. Сам ничего не снимай: команда shoot — только на следующем этапе."""
+    if k == "shoot":
+        return f"""
+Каждая съёмка тратит деньги владельца. Адреса, ключ и запросы к fal.ai руками не трогай, снимай только через {C}.
+1) {C} check film.json. 2) Сними ОДНУ самую важную сцену: {C} shoot film.json --scene N (таймаут 600000 мс). Сделай сетку кадров (ffmpeg, fps + scale + tile) и ОТКРОЙ: те ли лица, место, действие. Речь проверь распознаванием (transcribe).
+3) Всё верно — {C} shoot film.json снимет остальные. Нет — сначала исправь film.json.
+4) Проверь остальные так же. Переснимай только явный брак: чужое лицо, не та реплика, уродство крупно. Лучший дубль — поле "take" у сцены.
+«ЛИМИТ ТРАТ», «нет ключа» или «нет денег» — не ищи обход: закончи этап и передай эти слова владельцу."""
+    if k == "edit":
+        return f"""
+1) {C} cut film.json --out cut.mp4 — склейка и ровная громкость. Новых сцен не снимай.
+2) Субтитры — распознай речь cut.mp4 (transcribe), слова сверь с film.json; крупно, не на лицах и не в нижних 18% кадра.
+3) Музыка — только если помогает сцене, тихо под речь: {TOOLS / 'sound.py'}. Голоса не переозвучивай: губы сняты под них.
+4) final.mp4, cover.jpg (самое сильное лицо, 2–3 слова), publish.json. Сделай сетку кадров готового видео, ОТКРОЙ и исправь слабое."""
+    return ""
+
+
 def craft(w: dict, si: int) -> str:
     """Как сделать этап хорошо. Важнее старых описаний этапов: цеха, созданные раньше, тоже должны работать по-новому."""
+    if is_cine(w):
+        t = craft_cine(w, si)
+        if t:
+            return f"\n# КАК СДЕЛАТЬ ЭТОТ ЭТАП ХОРОШО\n{t.strip()}\n"
     kind = stage_kind(w["stages"][si])
     if not kind and stage_needs_video(w, si):
         kind = "anim"
@@ -2636,6 +2697,13 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 
 def start_stage(w: dict, it: dict):
     si, w = it["stage"], ws_for(w, it)
+    cine = {}
+    if is_cine(w):
+        cine = {"CINE_LIMIT": str(CINE["limit"])}
+        if w["stages"][si].get("key") == "shoot":
+            if not CINE["key"]:
+                raise RuntimeError("нужен ключ fal.ai — впиши его в «Склад» → «Живое кино» и запусти этап снова")
+            cine["FAL_KEY"] = CINE["key"]
     import adbanner as banners
     banners.restore(w, it)
     it.pop("retry_at", None)
@@ -2657,10 +2725,13 @@ def start_stage(w: dict, it: dict):
         paint = dict(ai_team.paint_env(), AIO_LOOK=style_preset_of(w).get("look", ""))
     else:
         paint = {}
+    if is_cine(w) and w["stages"][si].get("key") == "cast":
+        import ai_team
+        paint = ai_team.paint_env()
     cmd_, parse_, envx_ = stage_cmd(tools, adds, d, job / "last_message.txt", w, it, stage_kind(w["stages"][si]))
     wj(job / "job.json", {"cmd": cmd_, "parse": parse_, "cwd": str(d), "timeout": stage_timeout(w)})
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PIXABAY_KEY=_pixabay(), HF_HOME=str(BASE / "tts" / "hf"),
-               VIDEO_W=str(FORMATS[fmt(w)][0]), VIDEO_H=str(FORMATS[fmt(w)][1]), **paint, **envx_)
+               VIDEO_W=str(FORMATS[fmt(w)][0]), VIDEO_H=str(FORMATS[fmt(w)][1]), **paint, **cine, **envx_)
     p = subprocess.Popen([sys.executable, str(TOOLS / "runner.py"), str(job)], cwd=str(d), env=env,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          creationflags=DETACH)
@@ -2847,6 +2918,11 @@ def check_stage_result(w: dict, it: dict, res: dict) -> dict:
     if _NO_ACCESS_RX.search(text):
         return dict(res, ok=False, text=text + "\n\nИИ не получил доступ к папке ролика (запрос разрешения не прошёл) — файлы не созданы. "
                     "Если это ChatGPT (Codex) — обнови офис: в новой версии Codex работает в папке ролика без запросов разрешения.")
+    if is_cine(w) and w["stages"][si].get("key") == "shoot":      # без всех сцен монтировать нечего
+        d = item_dir(w["id"], it["id"]); film, got = rj(d / "film.json", {}) or {}, rj(d / "scenes" / "takes.json", {}) or {}
+        left = [str(x.get("id")) for x in film.get("scenes") or [] if not any(r.get("state") == "ok" for r in got.get(str(x.get("id"))) or [])]
+        if left or not film.get("scenes"):
+            return dict(res, ok=False, text=text + "\n\nСняты не все сцены" + (f": нет {', '.join(left)}" if left else "") + ".")
     if stage_needs_video(w, si) and not finals(w["id"], it["id"]):
         return dict(res, ok=False, text=text + "\n\nЭтап закончился, но готового видео (final.mp4) в папке ролика нет — повторяю этап.")
     if stage_needs_video(w, si) and it.get("format") in FORMATS and not it.get("fmt_redo"):

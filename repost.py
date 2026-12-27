@@ -14,6 +14,7 @@ NETS = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram"}
 GOOD = {"tiktok": ["18:00", "21:00", "12:00", "15:00", "09:00", "23:00"], "youtube": ["17:00", "20:00", "12:00", "14:30", "10:00", "22:00"],
         "instagram": ["18:30", "20:30", "11:30", "14:00", "09:00", "22:30"]}
 GAP = 45                    # минут между роликами в одной соцсети
+PAUSE = 60                  # минут: меньше между роликами одной соцсети не бывает, если владелец сам не поставил время чаще
 LATE = 90                   # опоздали больше (ПК был выключен) — не выкладываем пачкой, а ставим на следующее свободное время
 MAX_DAY = 6
 
@@ -85,13 +86,68 @@ def taken(w: dict, plat: str, skip: str = "") -> list[dt.datetime]:
         on = (W.ws_for(w, it).get("publish") or {}).get(plat)
         m = (it.get("more") or {}).get(plat) or {}
         for v in ([m.get("at")] if m.get("state") in ("wait", "busy") and it["id"] != skip else []) \
-                + ([it.get("pub_at")] if on and it.get("status") == "pub_wait" else []) \
+                + ([it.get("pub_at")] if on and it.get("status") == "pub_wait" and it["id"] != skip else []) \
                 + [x.get("at") for k, x in (it.get("pub") or {}).items() if k.startswith(plat + ":") and x.get("ok")]:
             try:
                 out.append(dt.datetime.fromisoformat(str(v)[:16]))
             except ValueError:
                 pass
     return out
+
+
+def peers(w: dict, plat: str) -> list[dict]:
+    """Цеха, которые выкладывают в тот же аккаунт: у Instagram один аккаунт канала бывает на несколько цехов."""
+    ag = (w.get("publish") or {}).get("instagram_agent")
+    if plat != "instagram" or ag in (None, "", "self"):
+        return [w]
+    return [w] + [x for x in W.ws_list() if x["id"] != w["id"] and x.get("active", True) and (x.get("publish") or {}).get("instagram_agent") == ag]
+
+
+def pause(w: dict, plat: str) -> int:
+    """Пауза в минутах. Владелец сам поставил времена чаще — слушаемся его."""
+    out = [PAUSE]
+    for times in ((w.get("publish") or {}).get("times") or [], conf(w, plat)["times"]):
+        try:
+            m = sorted(x.hour * 60 + x.minute for x in map(dt.time.fromisoformat, times))
+        except ValueError:
+            continue
+        out += [b - a for a, b in zip(m, m[1:]) if b > a]
+    return min(out)
+
+
+def near(w: dict, plat: str, it: dict) -> bool:
+    """В этой соцсети только что вышел, вот-вот выйдет по её расписанию или прямо сейчас выкладывается другой ролик."""
+    t, gap = dt.datetime.now(), dt.timedelta(minutes=pause(w, plat))
+    now_, me = t.isoformat(timespec="minutes"), (str(it.get("pub_at") or ""), it["id"])
+    for p in peers(w, plat):
+        for x in W.items(p["id"]):
+            if x["id"] == it["id"]:
+                continue
+            m = (x.get("more") or {}).get(plat) or {}
+            if m.get("state") == "busy" and str(m.get("at") or "") <= now_:
+                return True
+            if x.get("status") == "pub_wait" and (W.ws_for(p, x).get("publish") or {}).get(plat) and missing(p, x, plat) \
+                    and str(x.get("pub_at") or "~") <= now_ and (it.get("status") != "pub_wait" or (x["pub_at"], x["id"]) < me):
+                return True                                         # его очередь раньше
+            for k, v in (x.get("pub") or {}).items():
+                try:
+                    if k.startswith(plat + ":") and v.get("ok") and abs(dt.datetime.fromisoformat(str(v.get("at"))[:16]) - t) < gap:
+                        return True
+                except ValueError:
+                    pass
+    return False
+
+
+def best(w: dict, plats: list[str], iid: str) -> dt.datetime:
+    """Когда лучше выложить: больше зрителей, не ночью и не рядом с другими роликами этих соцсетей."""
+    import besttime
+    t = dt.datetime.now()
+    busy = {b.isoformat(timespec="minutes") for k in plats for p in peers(w, k) for b in taken(p, k, iid)}
+    if any(near(w, k, {"id": iid}) for k in plats):
+        busy.add(t.isoformat(timespec="minutes"))
+    p = w.get("publish") or {}
+    w = dict(w, publish={**p, **{k: k in plats for k in NETS}, "window": besttime.window(w) or {"from": "09:00", "to": "22:30"}})
+    return besttime.pick(w, busy, t + dt.timedelta(minutes=5)) or t + dt.timedelta(days=1)
 
 
 def slots(w: dict, plat: str, times: list[str], n: int, busy: list[dt.datetime]) -> list[dt.datetime]:
@@ -305,6 +361,12 @@ def tick(ws: list[dict]):
             lane = f"more:{w['id']}:{plat}"
             if due and lane not in W.STATE["publishing"]:       # в одну соцсеть — по одному
                 due.sort(key=lambda x: x[0])
+                m, it = due[0][1]["more"][plat], due[0][1]
+                if not m.get("now") and near(w, plat, it):
+                    s = best(w, [plat], it["id"]).isoformat(timespec="minutes")
+                    edit(w["id"], it["id"], _put(plat, at=s))
+                    W.log(f"{w['name']}: «{it.get('title')}» — {NETS[plat]}: пауза между роликами, перенёс на {s.replace('T', ' ')}")
+                    continue
                 W.STATE["publishing"].add(lane)
                 threading.Thread(target=_run, args=(w["id"], due[0][1]["id"], plat, lane), daemon=True).start()
 

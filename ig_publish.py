@@ -70,7 +70,7 @@ def video_id(video: Path) -> str:
     return f"{video.resolve()}|{st.st_size}|{int(st.st_mtime)}"
 
 
-def guard(cl, caption: str, since: float, skip=()):
+def guard(cl, caption: str, since: float, skip=(), sched: bool = False):
     """Библиотека сама повторяет команду «опубликовать», если ответ не дошёл, — так выходил второй такой же ролик.
     Перед повтором смотрим, не появился ли он в профиле. Возвращает отметку, давали ли команду вообще."""
     send, st = cl._send_private_request, {"sent": False, "lost": False}
@@ -78,6 +78,8 @@ def guard(cl, caption: str, since: float, skip=()):
     def f(endpoint, *a, **kw):
         if "configure_to_clips" not in str(endpoint):
             return send(endpoint, *a, **kw)
+        if st["lost"] and sched:                                 # запланированный в профиле не виден — повторять нельзя
+            raise Posted(None)
         if st["lost"]:
             time.sleep(15)
             m = find(cl, "", caption, since, skip)
@@ -108,11 +110,11 @@ def login(sess: Path):
     return cl
 
 
-def find(cl, pk: str, caption: str, since: float, skip=()):
+def find(cl, pk: str, caption: str, since: float, skip=(), n: int = 12):
     """Ролик среди последних в аккаунте: по id, а если он неизвестен — по началу подписи и времени выхода.
     skip — коды других наших роликов: у частей одного ролика подпись бывает одинаковой."""
     head = " ".join(caption.split())[:60]
-    for m in cl.user_clips(cl.account_info().pk, 12):
+    for m in cl.user_clips(cl.account_info().pk, n):
         if m.code in skip:
             continue
         if pk and str(m.pk) == pk or not pk and head and " ".join((m.caption_text or "").split())[:60] == head and m.taken_at.timestamp() >= since:
@@ -140,17 +142,22 @@ def upload(cl, video: Path, caption: str, thumb: Path | None, at: int, skip=()) 
             raise
     kw["extra_data"] = {"publish_mode": "scheduled",
                         "content_scheduling_metadata": json.dumps({"scheduled_publish_time": at}, separators=(",", ":"))}
-    pk = ""
+    pk, st = "", guard(cl, caption, t0 - SKEW, skip, True)
     try:
         pk = str(cl.clip_upload(video, caption, **kw).pk)
+    except Posted:
+        pass
     except Exception as e:
         last = cl.last_json if isinstance(cl.last_json, dict) else {}
-        if type(e).__name__ != "ClipConfigureError" or last.get("status") != "ok":
+        lost = st["lost"] and not getattr(getattr(e, "response", None), "status_code", None)     # ответ не дошёл вовсе
+        if not st["sent"] or not lost and last.get("status") != "ok":
+            e.clean = True                                       # Instagram ролик точно не принял
             raise
+        last = {} if lost else last
         pk = str((last.get("media") or {}).get("pk") or "")      # принят, но ответ без ролика: он ещё не опубликован
     for _ in range(2):                                           # не вышел ли он сразу, мимо расписания
         time.sleep(20)
-        m = find(cl, pk, caption, t0 - 60)
+        m = find(cl, pk, caption, t0 - 60, skip)
         if m:
             return {"ok": True, "code": m.code}
     return {"ok": True, "sched": True, "pk": pk}
@@ -169,19 +176,27 @@ def main(a: list[str]) -> dict:
         jf, j = journal(sess)
         vid = video_id(video)
         old, skip = j.get(vid), {v["code"] for k, v in j.items() if k != vid and v.get("code")}
+        if old and at and old.get("sched", 0) > time.time():     # уже ставили в расписание (или ответа не было): второй раз не ставим,
+            return {"ok": True, "sched": True, "pk": old.get("pk", "")}      # в назначенное время офис посмотрит, вышел ли он
         if old and not at:                                       # этот файл уже начинали выкладывать — вдруг он вышел
             for cap in {old.get("caption", ""), caption}:
-                m = find(cl, "", cap, old["t"] - SKEW, skip)
+                m = find(cl, "", cap, old["t"] - SKEW, skip, 60)       # за две недели могло выйти много новых
                 if m:
                     return {"ok": True, "code": m.code}
-        if not at:
-            j[vid] = {"t": old["t"] if old else time.time(), "caption": caption}
-            write(jf, j)                                         # до загрузки: если нас закроют, следующий об этом узнает
-        r = upload(cl, video, caption, Path(a[3]) if len(a) > 3 and a[3] else None, at, skip)
+        j[vid] = {"t": old["t"] if old else time.time(), "caption": caption, **({"sched": at} if at else {})}
+        write(jf, j)                                             # до загрузки: если нас закроют, следующий об этом узнает
         try:
-            if not at:
-                j[vid]["code"] = r["code"]
+            r = upload(cl, video, caption, Path(a[3]) if len(a) > 3 and a[3] else None, at, skip)
+        except Exception as e:
+            if getattr(e, "clean", False):
+                j[vid].pop("sched", None)
                 write(jf, j)
+            raise
+        try:
+            if not r.get("sched"):
+                j[vid].pop("sched", None)
+            j[vid].update(code=r.get("code", ""), pk=r.get("pk", ""))
+            write(jf, j)
             cl.dump_settings(sess)
         except OSError:                                          # ролик уже ушёл — из-за файла сессии ошибкой это не считаем
             pass

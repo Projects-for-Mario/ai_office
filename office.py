@@ -6537,10 +6537,11 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/ws/learn_upload":    # ролик, на котором учится агент, — потоком
             q = urllib.parse.parse_qs(u.query)
             n = int(self.headers.get("Content-Length") or 0)
-            dst = learn.upload_path(q.get("name", [""])[0]) if 0 < n <= 700_000_000 else None
+            big = q.get("mine", [""])[0] == "1"        # исходник для монтажа: запись стрима весит гигабайты
+            dst = learn.upload_path(q.get("name", [""])[0]) if 0 < n <= (6_000_000_000 if big else 700_000_000) else None
             if not dst:
                 self.close_connection = True
-                return self._json({"ok": False, "msg": "Нужно видео (mp4, mov, webm, mkv) до 700 МБ"}, 400)
+                return self._json({"ok": False, "msg": "Нужно видео (mp4, mov, webm, mkv) до 6 ГБ" if big else "Нужно видео (mp4, mov, webm, mkv) до 700 МБ"}, 400)
             left = n
             with open(dst, "wb") as fh:
                 while left > 0:

@@ -4,7 +4,9 @@
   look.py out.mp4                             — только замеры своего ролика
 Нужен только ffmpeg."""
 import argparse
+import array
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -47,6 +49,34 @@ def _mean(v):
     return sum(v) / len(v) if v else 0.0
 
 
+def rhythm(f, dur: float) -> tuple:
+    """Темп музыки и сколько склеек попадает на биты: (удары в минуту, %). Ритма не слышно — (0, 0)."""
+    n = min(dur, 90)
+    p = subprocess.run(["ffmpeg", "-v", "error", "-i", str(f), "-t", f"{n:.2f}", "-vn", "-af", "lowpass=f=180", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], stdin=subprocess.DEVNULL, capture_output=True, timeout=300, creationflags=NOWIN).stdout
+    a = array.array("h", p[:len(p) // 2 * 2])
+    e = [math.log(1 + sum(map(abs, a[i:i + 80])) / 80) for i in range(0, len(a) - 80, 80)]              # громкость баса каждые 10 мс
+    o = [max(0.0, e[i] - e[i - 2]) for i in range(2, len(e))]                                            # удары — где она резко выросла
+    if len(o) < 500 or sorted(o)[-len(o) // 100] < .3:                                                  # ударов нет: ровный гул или тишина
+        return 0, 0
+    m = _mean(o)
+    z = [x - m for x in o]
+    ac = {k: sum(x * y for x, y in zip(z, z[k:])) for k in range(30, 101)}                              # 60–200 ударов в минуту
+    k = max(ac, key=ac.get)
+    if ac[k] < .22 * sum(x * x for x in z):
+        return 0, 0
+    best = (0, 0, 0)
+    for j in range(-50, 51):                                                                            # точный шаг и начало сетки
+        step = k + j / 50
+        for ph in range(int(step)):
+            v = [o[int(ph + i * step)] for i in range(int((len(o) - 1 - ph) / step) + 1)]
+            best = max(best, (sum(v) / len(v), step, ph))
+    r = _ff("-i", f, "-t", f"{n:.2f}", "-an", "-vf", "scale=160:-2,select='gt(scene,0.3)',showinfo", "-f", "null", "-")      # для ритма склейки нужны с точностью до кадра
+    cuts = [float(x) * 100 - 2 for x in re.findall(r"showinfo.*?pts_time:([\d.]+)", r.stderr or "")]
+    _, step, ph = best
+    hit = sum(abs((c - ph + step / 2) % step - step / 2) <= 8 for c in cuts)
+    return round(6000 / step), round(hit / len(cuts) * 100) if len(cuts) >= 4 else 0
+
+
 def measure(f) -> dict:
     """Замеры без ИИ. Детализация считается на одинаковой ширине, поэтому ролики разного размера сравнимы."""
     p = probe(f)
@@ -68,6 +98,11 @@ def measure(f) -> dict:
                    detail=round(_mean([float(x) for x in re.findall(r"signalstats\.YAVG=([\d.]+)", d.stderr or "")]), 2))
     if i:
         out.update(lufs=float(i[-1]), lra=float(lra[-1]) if lra else 0.0)
+    if p["sound"]:
+        try:
+            out["bpm"], out["onbeat"] = rhythm(f, dur)
+        except Exception:
+            pass
     # самая живая секунда и обычная — по ним видно характер движения
     win = [(round(s / 4, 2), _mean([v for x, v in mv if s / 4 <= x < s / 4 + 1])) for s in range(int(max(0, dur - 1.1) * 4) + 1) if not any(s / 4 - .1 < c < s / 4 + 1 for c in cuts)]
     if win:
@@ -82,7 +117,7 @@ def facts(m: dict) -> str:
          + (f" (склейки: {', '.join(format(x, 'g') for x in m['at'][:24])})" if m.get("at") else "") + f"; неподвижная картинка {m['still']}% времени; ")
     if m.get("light") is not None:
         s += f"яркость {m['light']} из 255, контраст {m['contrast']}, насыщенность {m['color']:g}, детализация {m['detail']:g}, движение {m['move']:g}; "
-    return s + (f"громкость {format(m['lufs'], 'g') + ' LUFS' if m.get('lufs') is not None else str(m['vol']) + ' дБ'}, тишина {m['quiet']}% времени" if m["sound"] else "звука нет")
+    return s + (f"громкость {format(m['lufs'], 'g') + ' LUFS' if m.get('lufs') is not None else str(m['vol']) + ' дБ'}, тишина {m['quiet']}% времени" + (f"; музыка {m['bpm']} ударов в минуту" + (f", на биты попадает {m['onbeat']}% склеек" + (" — смонтировано в ритм" if m["onbeat"] >= 65 else "") if m["cuts"] >= 4 else "") if m.get("bpm") else "") if m["sound"] else "звука нет")
 
 
 def gap(ref: dict, m: dict) -> list[str]:
@@ -109,6 +144,8 @@ def gap(ref: dict, m: dict) -> list[str]:
     if ref["sound"] and not m["sound"]:
         out.append((9, "нет звука"))
     elif ref["sound"]:
+        if ref.get("onbeat", 0) >= 65 and m["cuts"] >= 3 and m.get("onbeat", 0) < ref["onbeat"] - 25:
+            out.append((1.4, f"склейки мимо ритма: на биты попадает {m.get('onbeat', 0)}% против {ref['onbeat']}%: сдвинь их на удары музыки"))
         if m["quiet"] > ref["quiet"] + 10:
             out.append((1.2, f"тишина {m['quiet']}% времени против {ref['quiet']}%: фон места, шаги, касания, музыка без дыр"))
         if ref.get("lufs") is not None and m.get("lufs") is not None and not -17.5 <= m["lufs"] <= -11:

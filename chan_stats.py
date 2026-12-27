@@ -71,7 +71,8 @@ def _save(kind: str, xid: str, net: str, data: dict):
         k = "youtube" if net == "yt_studio" else net
         box, days = s.setdefault("seen", {}).setdefault(k, {}), s.setdefault("days", {})
         _twins(box, days, k, vids)
-        gain, first = _seen(box, vids)
+        late: dict = {}
+        gain, first = _seen(box, vids, late, str(data.get("at") or ""))
         if k == "youtube":
             _whole(s, box, days, gain, first, data)
             s["daily"] = daily or s.get("daily")
@@ -80,7 +81,9 @@ def _save(kind: str, xid: str, net: str, data: dict):
             new: dict = {}
             for i in first:
                 new[str(box[i][2])[:10]] = new.get(str(box[i][2])[:10], 0) + box[i][0]
-            _days(days, k, gain, new, old.get("at") or "")
+            for since, n in late.items():
+                _days(days, k, n, {}, since)
+            _days(days, k, 0, new, "")
     if data.get("err") and old.get("at"):                        # не получилось — прошлые числа остаются
         data = dict(old, tried=data["tried"], err=data["err"])
     s["nets"][net] = data
@@ -124,14 +127,18 @@ def loc(t: str) -> str:
         return ""
 
 
-def _seen(box: dict, vids: list[dict]) -> tuple[int, list[str]]:
+def _seen(box: dict, vids: list[dict], late: dict | None = None, at_: str = "") -> tuple[int, list[str]]:
     """Просмотры только растут: соцсеть иногда отдаёт старое число — берём большее. {имя: [просмотры, текст, время, ссылка, старт, округлено]}
     Округлённое число («1,2 тыс.») годится только для первой встречи, прирост по нему не считаем; время «3 недели назад» точное не затирает.
+    late — прирост по времени, когда число ролика менялось в прошлый раз: старый ролик могли не читать неделями, и всё набранное за это
+    время — не сегодняшние просмотры. Когда читали, неизвестно — прирост относим ко дню выхода (в «старт»).
     Ответ: сколько прибавили уже знакомые ролики и кого увидели впервые."""
     gain, first = 0, []
     for v in vids:
         k = _vkey(v)
-        o = (list(box.get(k) or [None, "", "", ""]) + [0, 0])[:6]
+        o = box.get(k) or [None, "", "", ""]
+        o = list(o) + [0, 0, ""][len(o) - 4:]
+        was = o[0]
         n, near = v.get("views"), bool(v.get("near"))
         if n is None or (near and o[0] is not None) or (o[0] is not None and not o[5] and n <= o[0]):
             n = o[0]
@@ -142,6 +149,12 @@ def _seen(box: dict, vids: list[dict]) -> tuple[int, list[str]]:
             o[4], o[5] = n if o[4] else 0, 0
         else:
             gain += n - o[0]
+            if o[6] and late is not None:
+                late[o[6]] = late.get(o[6], 0) + n - o[0]
+            elif late is not None:
+                o[4] = (o[4] or 0) + n - o[0]
+        if n != was:
+            o[6] = at_
         at = (o[2] or v.get("at")) if v.get("guess") else (v.get("at") or o[2])
         box[k] = [n, v.get("title") or o[1], at or "", v.get("url") or o[3], *o[4:]]
     for k in sorted(box, key=lambda k: str(box[k][2]), reverse=True)[KEEP:]:

@@ -88,6 +88,18 @@ export async function personalNews(env, machine, read) {
   } catch (e) { return []; }
 }
 
+// «Принудительное обновление»: офис получает номер команды вместе с письмами или проверкой обновлений и сам говорит, на каком он этапе.
+const FORCE_V = 127, FORCE_ST = ["get", "wait", "done", "err"];      // с какой версии офис понимает команду
+export async function forceFor(env, machine, rep) {
+  try {
+    await tables(env);
+    const k = `force:${pc(machine)}`, f = await get(env, k);
+    if (!f) return undefined;
+    if (rep && rep.id === f.id && FORCE_ST.includes(rep.st) && rep.st !== f.st) { f.st = rep.st; f.t = Date.now(); await put(env, k, f); }
+    return f.st === "done" || f.st === "err" ? undefined : f.id;
+  } catch (e) { return undefined; }
+}
+
 // ---------------------------------------------------------------- подключение компьютера владельца
 async function link(env, body, D) {
   const id = pc(body.machine), was = await get(env, `adreq:${id}`, {}), t = Date.now();
@@ -168,6 +180,7 @@ async function state(env) {
     if (a.day === day(t)) { p.today = a.secs; p.doneToday = a.done; }
   }
   for (const a of adm) { const p = P.get(a.k.slice(6)); if (p) p.admin = true; }
+  for (const f of await all("SELECT k, v FROM opts WHERE k LIKE 'force:%'")) { const p = P.get(f.k.slice(6)), v = parse(f.v, {}); if (p) p.force = { at: v.id, st: v.st, t: v.t || 0 }; }
   const links = await notifLinks(env);
   for (const p of P.values()) p.tg = !!chatOf(env, p.pc, p.admin, p.email, links);
   const [B, L] = [await rel(env, "beta.json"), await rel(env, "latest.json")], pub = await get(env, "rel_pub", null);
@@ -267,7 +280,7 @@ export async function adminApi(env, path, body, D) {
   // ---- действия с человеком
   const id = pc(body.pc), { results } = await env.DB.prepare("SELECT l.*, u.email, u.name FROM licenses l LEFT JOIN users u ON u.id=l.user_id ORDER BY l.id DESC").all();
   const lics = results.filter(l => pc(l.machine) === id), seen = await env.DB.prepare("SELECT * FROM seen WHERE pc=?").bind(id).first();
-  if (!["revoke", "restore", "extend", "note", "tester", "dm", "dm_del"].includes(op)) return D.json({ ok: false, msg: "not found" }, 404);
+  if (!["revoke", "restore", "extend", "note", "tester", "dm", "dm_del", "force"].includes(op)) return D.json({ ok: false, msg: "not found" }, 404);
   if (!lics.length && !seen) return say("Такого компьютера нет", false);
   const machine = lics[0]?.machine || seen.machine, who = lics[0]?.name || id;
   if (op === "note") {
@@ -278,6 +291,20 @@ export async function adminApi(env, path, body, D) {
     await env.DB.prepare("INSERT INTO people(pc, tester) VALUES(?1,?2) ON CONFLICT(pc) DO UPDATE SET tester=?2").bind(id, body.on ? 1 : 0).run();
     await log(env, `${who}: ${body.on ? "получает обновления первым" : "получает обновления вместе со всеми"}`);
     return say(body.on ? "Теперь получает обновления вместе с тобой, до общего выпуска" : "Теперь получает обновления вместе со всеми");
+  }
+  if (op === "force") {
+    const k = `force:${id}`, f = await get(env, k);
+    if (body.on === false) {
+      if (f && f.st !== "sent") return say("Офис уже получил команду, отменить нельзя", false);
+      await drop(env, k); await log(env, `Принудительное обновление отменено: ${who}`);
+      return say("Отменено");
+    }
+    if (lics.length && lics.every(l => l.revoked)) return say("Доступ у офиса отключён, обновить его нельзя", false);
+    if (!((parse(seen?.stat, {}).v || 0) >= FORCE_V)) return say("Этот офис ещё не понимает такую команду: она работает с версии 1.1.27", false);
+    if (f && !["done", "err"].includes(f.st) && Date.now() - f.id < 86400000) return say("Команда уже отправлена, жду офис", false);
+    await put(env, k, { id: Date.now(), st: "sent" });
+    await log(env, `Принудительное обновление: ${who}`);
+    return say(Date.now() - seen.at < ONLINE ? "Команда отправлена. Офис получит её за минуту, если его окно открыто, иначе в течение 10 минут" : "Офис сейчас выключен, обновится, когда включится");
   }
   if (op === "dm") {
     const text = line(body.text, 2000);

@@ -1220,7 +1220,7 @@ def ws_update(wid: str, patch: dict) -> str:
     if not w:
         return "Нет такого цеха"
     import sklad
-    had = sklad.needs(w)
+    had, was_ = sklad.needs(w), json.loads(json.dumps({k: w.get(k) for k in ("goal", "style", "stages")} | {"bible": bible(wid)}))
     for k in ("name", "emoji", "goal", "style", "duration", "duration_wide", "lang", "color"):
         if k in patch:
             w[k] = str(patch[k])[:4000]
@@ -1328,6 +1328,11 @@ def ws_update(wid: str, patch: dict) -> str:
                         it["stage"] = ns
                         item_save(wid, it)
             w["stages"] = new
+    if gone := _replaced(was_, {**w, "bible": str(patch.get("bible", was_["bible"]))})[0]:                 # правило поменяли — выводы ИИ по старому правилу больше не учат («старше 5 дней не нарезать»)
+        ls = lessons(wid).splitlines()
+        keep = [x for x in ls if not _nums(x) & gone or re.match(r"- \d\d\.\d\d Владелец \(", x)]
+        if len(keep) < len(ls):
+            (ws_dir(wid) / "lessons.md").write_text("\n".join(keep) + "\n", encoding="utf-8")
     if isinstance(patch.get("banners"), list):         # баннеры и вставки: правила меняются, загруженные файлы остаются за ними
         import adbanner as banners
         w["banners"] = banners.clean(patch["banners"], w.get("banners"))
@@ -2595,7 +2600,7 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 {fmt_prompt(w)}
 
 {style_preset_prompt(w)}{hero_prompt(w)}{voices_prompt(w)}{style_prompt(w)}
-# Уроки цеха (выводы прошлых роликов и замечания владельца — соблюдай)
+# Уроки цеха (выводы прошлых роликов и замечания владельца — соблюдай; если вывод или прошлый отказ противоречит «Стилю и правилам» или задаче этапа, владелец правило поменял — действует правило)
 {lessons(w['id'])[-3000:] or 'пока нет'}
 
 {learn.prompt(w, si, it)}# Ролик
@@ -4467,6 +4472,81 @@ def _more_tools() -> str:
 """ if t else ""
 
 
+_NUM = re.compile(r"(\d+(?:[.,]\d+)?)\s*([^\W\d_]{2,})")
+
+
+def _nums(text) -> set:
+    """Числа с единицей: «5 дней» → ("5", "дн"). По ним видно, какое правило поменялось."""
+    return {(n.replace(",", "."), "дн" if u.lower().startswith(("дн", "ден")) else u.lower()[:4]) for n, u in _NUM.findall(str(text or ""))}
+
+
+def _rule_texts(w: dict) -> dict:
+    return {("", k): str(w.get(k) or "") for k in ("goal", "style", "bible")} | {("stage", s.get("key") or str(i)): str(s.get("do") or "") for i, s in enumerate(w.get("stages") or []) if isinstance(s, dict)}
+
+
+def _replaced(old: dict, new: dict) -> tuple[set, set]:
+    """Что поменялось в правилах цеха: (прежние числа, вместо которых встали другие; единицы, у которых появилось новое число)"""
+    a, b, gone, fresh = _rule_texts(old), _rule_texts(new), set(), set()
+    for k in a.keys() & b.keys():
+        was, now_ = _nums(a[k]), _nums(b[k])
+        units = {u for _, u in now_ - was}
+        gone |= {x for x in was - now_ if x[1] in units}
+        fresh |= units
+    return gone, fresh
+
+
+def _leftover(old: dict, new: dict, exact: bool = False) -> list[tuple]:
+    """Строки, где осталось прежнее число: правило поменяли в одном месте цеха, а в другом забыли. [(где, номер строки, строка)]"""
+    gone, fresh = _replaced(old, new)
+    a, out = _rule_texts(old), []
+    newest = set().union(*(_nums(t) - _nums(a.get(k, "")) for k, t in _rule_texts(new).items() if k in a), set())
+    for k, t in _rule_texts(new).items():
+        for i, ln in enumerate(t.splitlines()):
+            n = _nums(ln)
+            if n & gone or not exact and any(u in fresh and (x, u) not in newest for x, u in n) and not n & newest:
+                out.append((k, i, ln))
+    return out
+
+
+def _sync_rules(text: str, w: dict, data: dict):
+    """Архитектор порой меняет правило в стиле, а в задаче этапа оставляет старое — и цех работает по старому. Находим такие строки, просим поправить,
+    а что осталось — честно пишем в список изменений."""
+    old = {**w, "bible": bible(w["id"])}
+    view = lambda: {**old, **{k: data[k] for k in ("goal", "style", "bible", "stages") if k in data}}                      # noqa: E731
+    left = _leftover(old, view())[:20]
+    if left:
+        try:
+            ans = O["_json_from"](O["_claude"](f"""В цехе (конвейер видео) владелец попросил поменять настройку. Его слова:
+{text[:2000]}
+
+Уже поменяли: {json.dumps(data.get("changes") or [], ensure_ascii=False)[:1500]}
+Стиль цеха теперь: {str(view().get("style") or "")[:3000]}
+
+В этих строках могло остаться прежнее правило:
+{chr(10).join(f"{i}. {x[2]}" for i, x in enumerate(left))}
+
+Если строка противоречит новой настройке — исправь в ней только это, остальное слово в слово. Если она о другом — не трогай.
+Ответь ТОЛЬКО JSON: {{"lines": [{{"i": номер, "text": "исправленная строка"}}]}} — только исправленные строки, нет таких — пустой список.""", [], BASE, 240, light=False))
+            for x in (ans.get("lines") if isinstance(ans, dict) else None) or []:
+                i, t = x.get("i"), " ".join(str(x.get("text") or "").split("\n")).strip()
+                if not isinstance(i, int) or not 0 <= i < len(left) or not t:
+                    continue
+                (kind, key), n, _ = left[i]
+                box = next((s for j, s in enumerate(data["stages"]) if (s.get("key") or str(j)) == key), None) if kind else data
+                f = "do" if kind else key
+                if box is None:
+                    continue
+                ls = str(box.get(f) if f in box else view().get(f) or "").splitlines()
+                if n < len(ls):
+                    ls[n] = t
+                    box[f] = "\n".join(ls)
+        except Exception as e:
+            log(f"цех {w['id']}: сверка правил не вышла — {type(e).__name__}: {str(e)[:100]}")
+    names = {s.get("key") or str(i): s.get("name") for i, s in enumerate(data.get("stages") or [])}
+    for (kind, key), _, ln in _leftover(old, view(), exact=True)[:4]:
+        data.setdefault("changes", []).append(f"⚠ Проверь, здесь осталось прежнее число{f' (этап «{names.get(key)}»)' if kind else ''}: {ln.strip()[:200]}")
+
+
 def _redesign(jid: str, text: str, w: dict, ex: str = ""):
     """Доработка уже существующего цеха по описанию владельца: меняем только то, о чём просят."""
     import adbanner as banners
@@ -4479,7 +4559,8 @@ def _redesign(jid: str, text: str, w: dict, ex: str = ""):
     cur["sources"] = [c.get("url") for c in w.get("watch") or []]
     prompt = f"""Ты — архитектор ИИ-студии. У владельца уже работает цех (конвейер видео). Он хочет его доработать.
 Внеси ТОЛЬКО те изменения, о которых он просит (и то, что из них неизбежно следует) — остальное оставь как было,
-слово в слово. Ничего не «улучшай» заодно: лишний этап, площадка или правило — ошибка. У существующих этапов сохраняй поле "key",
+слово в слово. Одно правило часто записано в нескольких местах (goal, style, "do" разных этапов, библия): меняешь число или
+условие — поменяй его ВЕЗДЕ, этап работает по своему "do". Ничего не «улучшай» заодно: лишний этап, площадка или правило — ошибка. У существующих этапов сохраняй поле "key",
 у существующих баннеров — "id". Новым этапам придумай новый key латиницей.
 Этапы выполняет ИИ (Claude Code) на ПК владельца, пользуясь ТОЛЬКО этим складом инструментов:
 {tools_text()}
@@ -4514,6 +4595,7 @@ def _redesign(jid: str, text: str, w: dict, ex: str = ""):
             raise ValueError("архитектор вернул пустой ответ — попробуй описать по‑другому")
         look = str(data.get("look") or "")[:6000] if examples.frames(ex) else ""
         data = {k: v for k, v in _strict(text, data, w).items() if k in keys + ("bible", "missing", "changes", "sources")}      # героя и стиль рисовки меняют отдельно
+        _sync_rules(text, w, data)
         if "banners" in data:                      # показываем владельцу, что и куда встанет, и чего не хватает
             bs = banners.clean(data["banners"], w.get("banners"))
             data["banners"] = [dict(b, where=banners.where(b), need=not (b["file"] or b["text"])) for b in bs]

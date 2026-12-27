@@ -176,14 +176,20 @@ def apply():
 
 
 def _ytconf(mbit: float):
-    """Лимит скачивания для yt-dlp в наших окружениях: его читает и загрузчик офиса, и сотрудник-ИИ, который запускает yt-dlp сам."""
+    """Лимит скачивания для yt-dlp в наших окружениях: его читает и загрузчик офиса, и сотрудник-ИИ, который запускает yt-dlp сам.
+
+    Пишем только латиницей: yt-dlp читает файл в кодировке Windows и от буквы «И» в UTF-8 не запускается вовсе."""
     for v in O["venvs"]() if "venvs" in O else []:
         for sp in list(Path(v).glob("Lib/site-packages")) + list(Path(v).glob("lib/python*/site-packages")):
             f = sp / "yt-dlp.conf"
             try:
+                if f.exists():
+                    if not any(m in f.read_text(encoding="utf-8", errors="replace") for m in ("AI-Office", "ИИ-офис")):
+                        continue                             # файл человека не трогаем
+                    f.chmod(0o666)                           # защищённый от записи тоже наш: так правили файл руками 27.12
                 if mbit and (sp / "yt_dlp").exists():
-                    f.write_text(f"# пишет ИИ-офис: Нагрузка ПК\n--limit-rate {rate_arg(mbit)}\n", encoding="utf-8")
-                elif f.exists() and "ИИ-офис" in f.read_text(encoding="utf-8"):
+                    f.write_text(f"# AI-Office: PC load\n--limit-rate {rate_arg(mbit)}\n", encoding="ascii")
+                elif f.exists():
                     f.unlink()
             except OSError:
                 pass

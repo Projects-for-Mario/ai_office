@@ -1065,16 +1065,16 @@ def _studio_items(page, ch: str) -> dict:
                 if "interrupted" not in str(e):
                     raise
                 time.sleep(4)
-        for _ in range(20):
+        for _ in range(60):                       # сразу после запуска офиса ПК занят, и список появляется не за секунды
             time.sleep(1)
             if res:
                 break
         _dismiss(page)
         idle, old = 0, time.time() - 62 * 86400
         page.mouse.move(700, 600)
-        for _ in range(40 if res else 0):         # листаем до двух месяцев назад
+        for _ in range(90 if res else 0):         # листаем до двух месяцев назад; следующая порция на занятом ПК идёт до 20 секунд
             n = len(res)
-            if idle > 2 or min((v["created"] or time.time()) for v in res.values()) < old:
+            if idle > 9 or min((v["created"] or time.time()) for v in res.values()) < old:
                 break
             page.mouse.wheel(0, 3000)
             moved = page.evaluate(LIST_DOWN)      # список лежит в своей прокрутке: колесо мимо неё оставляло нас на первых 50 роликах

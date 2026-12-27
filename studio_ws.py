@@ -1220,7 +1220,7 @@ def ws_update(wid: str, patch: dict) -> str:
     if not w:
         return "Нет такого цеха"
     import sklad
-    had, was_ = sklad.needs(w), json.loads(json.dumps({k: w.get(k) for k in ("goal", "style", "stages")}))
+    had, was_ = sklad.needs(w), json.loads(json.dumps({k: w.get(k) for k in ("goal", "style", "stages")} | {"bible": bible(wid)}))
     for k in ("name", "emoji", "goal", "style", "duration", "duration_wide", "lang", "color"):
         if k in patch:
             w[k] = str(patch[k])[:4000]
@@ -1328,7 +1328,7 @@ def ws_update(wid: str, patch: dict) -> str:
                         it["stage"] = ns
                         item_save(wid, it)
             w["stages"] = new
-    if gone := _replaced(was_, w)[0]:                 # правило поменяли — выводы ИИ по старому правилу больше не учат («старше 5 дней не нарезать»)
+    if gone := _replaced(was_, {**w, "bible": str(patch.get("bible", was_["bible"]))})[0]:                 # правило поменяли — выводы ИИ по старому правилу больше не учат («старше 5 дней не нарезать»)
         ls = lessons(wid).splitlines()
         keep = [x for x in ls if not _nums(x) & gone or re.match(r"- \d\d\.\d\d Владелец \(", x)]
         if len(keep) < len(ls):

@@ -17,6 +17,7 @@ import pcload as L  # noqa: E402
 
 PY, RES, OWN = str(APP / "runtime/venv/Scripts/python.exe"), {}, []
 L.CONF, L.SUSP = Path(tempfile.gettempdir()) / "pcload_smoke.json", Path(tempfile.gettempdir()) / "pcload_paused.json"
+PY_REAL = getattr(sys, "_base_executable", "") or sys.executable                                   # настоящий python.exe, не заглушка окружения
 L.ROOTS = Path(tempfile.gettempdir()) / "pcload_roots.json"
 L.ROOTS.unlink(missing_ok=True)
 L.CONF.unlink(missing_ok=True)
@@ -182,6 +183,45 @@ def detached():
     shutil.rmtree(d, ignore_errors=True)
 
 
+def unreal():
+    """Unreal для офиса (в группе или с ключом -AIOffice) виден и под лимитами, открытый человеком — нет."""
+    d = Path(tempfile.mkdtemp())                              # вне папки офиса: Unreal ставится отдельно
+    exe = d / "UnrealEditor.exe"
+    shutil.copy(PY_REAL, exe)
+    for f in Path(PY_REAL).parent.glob("*.dll"):
+        shutil.copy(f, d)
+    env = dict(os.environ, PYTHONHOME=str(Path(PY_REAL).parent))
+    code = "import time; time.sleep(40)"
+    L.put({"cpu": 50})
+    own = L._Popen([str(exe), "-c", code], env=env, creationflags=L.NOWIN)
+    mark = L._Popen([str(exe), "-c", code, "-AIOffice"], env=env, creationflags=L.NOWIN)
+    job = L.Popen([str(exe), "-c", code], env=env, creationflags=L.NOWIN)
+    OWN.extend([own, mark, job])
+    time.sleep(2)
+    L.sample(True)
+    L.sample(True)
+    check("пробные Unreal запущены", all(p.poll() is None for p in (own, mark, job)), L._cmd(mark.pid)[-60:])
+    check("Unreal с ключом -AIOffice в показаниях и под лимитами", mark.pid in L.S["per"] and mark.pid in L.job_pids(), str(L.S["err"]))
+    check("Unreal, запущенный офисом, в показаниях", job.pid in L.S["per"] and job.pid in L.job_pids())
+    check("Unreal, открытый человеком, не тронут", own.pid not in L.S["per"] and own.pid not in L.job_pids() and own.pid not in L.S["soft"])
+    names = [x["name"] for x in L.who()]
+    check("строка «Unreal Engine» в списке одна", names.count("Unreal Engine") == 1, str(names))
+    m, k = L.ctypes.c_size_t(), L.ctypes.c_size_t()
+
+    def cores():
+        h = L._open(own.pid, 0x1000)
+        L.K.GetProcessAffinityMask(L.wt.HANDLE(h), L.ctypes.byref(m), L.ctypes.byref(k))
+        L.K.CloseHandle(h)
+        return bin(m.value).count("1")
+    L._soft({own.pid})                                       # вне группы: лимит числом ядер, снятие лимита возвращает все
+    a = cores()
+    L.put({"mode": "full"})
+    L._soft({own.pid})
+    check("вне группы процессор ограничен ядрами и отпускается", a == max(1, round(L.NCPU / 2)) and cores() == L.NCPU, f"{a} → {cores()} из {L.NCPU}")
+    stop([own, mark, job])
+    shutil.rmtree(d, ignore_errors=True)
+
+
 def info():
     t = time.time()
     L.sample(True)
@@ -232,7 +272,7 @@ def ytconf():
         shutil.rmtree(v, ignore_errors=True)
 
 
-for f in (info, ytconf, cpu, pause, memory, net, tree, detached):
+for f in (info, ytconf, cpu, pause, memory, net, tree, detached, unreal):
     part(f)
 for p in OWN:
     if p.poll() is None:

@@ -1,0 +1,395 @@
+"""Живое кино: снимает сцены нейросетью MiniMax H3 Max через fal.ai. ПЛАТНО: деньги владельца, поэтому каждая съёмка записывается и упирается в его месячный лимит.
+
+  cine.py docs                          — как устроен film.json
+  cine.py check film.json               — ошибки и цена съёмки (бесплатно)
+  cine.py ask   film.json --scene 2     — показать задание, которое уйдёт нейросети (бесплатно)
+  cine.py shoot film.json [--scene 2] [--again]   — снять сцены; уже снятые не переснимаются. --again — ещё один дубль той же сцены
+  cine.py cut   film.json --out final.mp4         — склеить последние дубли в готовый ролик (бесплатно)
+  cine.py money                         — сколько потрачено в этом месяце и сколько осталось
+
+Сцена снимается 1–5 минут: ставь команде таймаут 600000 мс. Прервалась — запусти снова: заказанная сцена докачается, второй раз деньги не уйдут.
+"""
+import argparse
+import base64
+import hashlib
+import io
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from contextlib import contextmanager
+from pathlib import Path
+
+QUEUE = "https://queue.fal.run/"
+MODEL = "minimax/h3-max/reference-to-video"
+PRICE = {"480P": .05, "768P": .08}                        # долларов за секунду готового видео, звук входит (fal.ai, 27.12.2026)
+FREE_TOKENS, TOKEN_USD = 4096, .02 / 1000                 # картинки-образцы: первые 4096 бесплатно, дальше $0.02 за 1000
+SIZES = {"9:16": (1080, 1920), "16:9": (1920, 1080), "1:1": (1080, 1080)}
+MAX_TAKES, MAX_REFS, WAIT = 3, 6, 9 * 60
+SPEND = Path(__file__).resolve().parent / "cine_spend.json"
+NOWIN = 0x08000000 if os.name == "nt" else 0
+LANGS = {"ru": "Russian", "uk": "Ukrainian", "en": "English", "de": "German", "es": "Spanish", "fr": "French", "it": "Italian", "pl": "Polish", "pt": "Portuguese", "tr": "Turkish"}
+
+DOCS = """film.json:
+{"format": "9:16", "quality": "768P", "lang": "ru",
+ "look": "live-action cinematic drama, natural skin, soft window light, 35mm lens, shallow depth of field",
+ "people": {"Анна": {"img": "cast/anna.png", "look": "woman of 30, short dark hair, grey coat", "voice": "low calm female voice"}},
+ "places": {"кухня": {"img": "cast/kitchen.png", "look": "small old kitchen at night, one lamp above the table"}},
+ "scenes": [{"id": 1, "seconds": 8, "place": "кухня", "who": ["Анна"],
+   "action": "Wide shot: Anna stands by the window with a letter. Cut to close-up: her eyes move along the lines, she stops breathing.",
+   "lines": [{"who": "Анна", "text": "Он всё знал.", "tone": "whispering, shocked"}],
+   "sound": "rain behind the glass, a clock ticking, no music"}]}
+
+- quality: 768P (обычное) или 480P (черновик дешевле). seconds: целое, 4–15. На минуту ролика — 6–8 сцен.
+- look, action, tone, sound, voice — по-английски. Реплики (text) — на языке ролика, их герои произносят сами, губы совпадают с голосом.
+- Сцена — это маленький фильм с 2–4 планами внутри: пиши склейки словами «Cut to close-up: …». Одно событие на сцену, у него есть начало и конец.
+- Речь: не больше 2,2 слова на секунду сцены, до трёх реплик, говорят по очереди. Не больше трёх героев в сцене.
+- look героя и voice во всех сценах берутся отсюда: внешность в action не описывай, называй героя по имени.
+- Картинки people и places обязательны для тех, кто появляется больше чем в одной сцене: по ним нейросеть держит одно лицо. На сцену уходит до шести картинок.
+- Дублей у сцены не больше трёх. Переснимай только явный брак: чужое лицо, лишние пальцы крупно, не та реплика."""
+
+
+class Stop(Exception):
+    pass
+
+
+def say(*a):
+    print(*a, flush=True)
+
+
+def rj(p, default):
+    try:
+        return json.loads(Path(p).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def wj(p, data):
+    p = Path(p); t = p.with_name(p.name + ".tmp")
+    t.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(t, p)
+
+
+# ─────────────────────────────────────────────────────────── деньги
+def limit():
+    try:
+        return max(0.0, float(os.environ.get("CINE_LIMIT") or 0))
+    except ValueError:
+        return 0.0
+
+
+def month():
+    return time.strftime("%Y-%m")
+
+
+def spent():
+    return round(sum(r["usd"] for r in (rj(SPEND, []) or []) if r.get("month") == month()), 4)
+
+
+@contextmanager
+def locked():
+    """Два цеха снимают одновременно — деньги считаем по очереди"""
+    lk, t0 = SPEND.with_suffix(".lock"), time.time()
+    while True:
+        try:
+            os.close(os.open(lk, os.O_CREAT | os.O_EXCL)); break
+        except (FileExistsError, PermissionError):
+            try:
+                if time.time() - lk.stat().st_mtime > 60:
+                    lk.unlink()
+            except OSError:
+                pass
+            if time.time() - t0 > 90:
+                raise Stop("учёт трат занят — запусти команду ещё раз") from None
+            time.sleep(.2)
+    try:
+        yield
+    finally:
+        lk.unlink(missing_ok=True)
+
+
+def reserve(usd, what):
+    """Записать трату ДО заказа. Не помещается в лимит — не заказываем."""
+    with locked():
+        have = spent()
+        if have + usd > limit() + 1e-6:
+            raise Stop(f"ЛИМИТ ТРАТ: сцена стоит ${usd:.2f}, в этом месяце потрачено ${have:.2f} из ${limit():.2f}. Лимит меняет владелец: «Склад» → «Живое кино»")
+        if SPEND.exists() and not isinstance(rj(SPEND, None), list):
+            raise Stop(f"файл учёта трат повреждён: {SPEND}. Без него снимать нельзя")
+        rows = rj(SPEND, []); rid = f"{time.time():.6f}-{os.getpid()}"
+        wj(SPEND, rows + [{"id": rid, "month": month(), "usd": round(usd, 4), "what": what}])
+        return rid
+
+
+def refund(rid):
+    with locked():
+        wj(SPEND, [r for r in rj(SPEND, []) if r.get("id") != rid])
+
+
+# ─────────────────────────────────────────────────────────── сценарий съёмки
+def load(path):
+    p = Path(path).resolve()
+    try:
+        f = json.loads(p.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as e:
+        raise Stop(f"{p.name} не читается: {e}") from None
+    if not isinstance(f, dict):
+        raise Stop(f"{p.name}: внутри должен быть объект, как в docs")
+    f["_dir"] = p.parent
+    return f
+
+
+def refs_of(f, s):
+    """Картинки сцены: сначала герои, потом место"""
+    out = [(n, "person", (f.get("people") or {}).get(n) or {}) for n in s.get("who") or []]
+    if s.get("place"):
+        out.append((s["place"], "place", (f.get("places") or {}).get(s["place"]) or {}))
+    return [(n, k, f["_dir"] / x["img"]) for n, k, x in out if x.get("img")][:MAX_REFS]
+
+
+def problems(f):
+    bad, tips, S = [], [], f.get("scenes") or []
+    if f.get("format", "9:16") not in SIZES:
+        bad.append("format — 9:16, 16:9 или 1:1")
+    if f.get("quality", "768P") not in PRICE:
+        bad.append("quality — 768P или 480P")
+    if not S:
+        bad.append("нет сцен")
+    ids = [s.get("id") for s in S]
+    if any(not isinstance(i, int) or i < 1 for i in ids) or len(set(ids)) != len(ids):
+        bad.append("id сцен — разные целые числа от 1")
+    seen = {}
+    for s in S:
+        n, sec = s.get("id"), s.get("seconds")
+        if not isinstance(sec, int) or not 4 <= sec <= 15:
+            bad.append(f"сцена {n}: seconds — целое от 4 до 15"); continue
+        if not str(s.get("action") or "").strip():
+            bad.append(f"сцена {n}: пустое action")
+        for w in s.get("who") or []:
+            seen[w] = seen.get(w, 0) + 1
+            if w not in (f.get("people") or {}):
+                bad.append(f"сцена {n}: героя «{w}» нет в people")
+        if s.get("place") and s["place"] not in (f.get("places") or {}):
+            bad.append(f"сцена {n}: места «{s['place']}» нет в places")
+        for q in s.get("lines") or []:
+            if q.get("who") not in (s.get("who") or []):
+                bad.append(f"сцена {n}: говорит «{q.get('who')}», а в who его нет")
+        words = sum(len(str(q.get("text") or "").split()) for q in s.get("lines") or [])
+        if words > sec * 2.2:
+            bad.append(f"сцена {n}: {words} слов не успеть за {sec} с — сократи реплики или добавь секунды")
+        if len(s.get("who") or []) > 3:
+            tips.append(f"сцена {n}: больше трёх героев — лица поплывут")
+        for name, _, p in refs_of(f, s):
+            if not p.exists():
+                bad.append(f"сцена {n}: нет картинки «{name}» — {p.name}")
+    for w, k in seen.items():
+        if k > 1 and not ((f.get("people") or {}).get(w) or {}).get("img"):
+            bad.append(f"герой «{w}» в {k} сценах, а картинки нет: лицо каждый раз будет новым")
+    return bad, tips
+
+
+def prompt_of(f, s):
+    P, L = f.get("people") or {}, refs_of(f, s)
+    out = [f"Visual style: {f['look']}." if f.get("look") else ""]
+    num = {(k, n): i + 1 for i, (n, k, _) in enumerate(L)}
+    for n in s.get("who") or []:
+        x = P.get(n) or {}
+        pic = f"Image {num['person', n]} is {n}; keep exactly this face, hair and clothes. " if ("person", n) in num else ""
+        out.append(f"{pic}{n}: {x.get('look', '')}." + (f" Voice of {n}: {x['voice']}." if x.get("voice") else ""))
+    if s.get("place"):
+        pl = (f.get("places") or {}).get(s["place"]) or {}
+        out.append((f"Image {num['place', s['place']]} is the location. " if ("place", s["place"]) in num else "") + f"Location: {pl.get('look', '')}.")
+    out.append("Action: " + s["action"].strip())
+    lang = LANGS.get(str(f.get("lang") or "ru")[:2], "")
+    for q in s.get("lines") or []:
+        out.append(f"{q['who']} says{' in ' + lang if lang else ''}{', ' + q['tone'] if q.get('tone') else ''}: \"{q['text']}\"")
+    out.append("Lips match the spoken words. Nobody says anything else." if s.get("lines") else "Nobody speaks.")
+    out.append(f"Sound: {s['sound']}." if s.get("sound") else "Natural sound of the place, no music.")
+    out.append("No subtitles, captions, letters, logos or watermarks in the picture.")
+    return "\n".join(x for x in out if x)
+
+
+def picture(p):
+    """Картинка для заказа: не больше 1024×1024 точек — четыре такие входят в бесплатную часть. Возвращает (data-ссылка, токены)"""
+    from PIL import Image
+    im = Image.open(p).convert("RGB"); w, h = im.size
+    k = min(1.0, (1024 * 1024 / (w * h)) ** .5)
+    if k < 1:
+        im = im.resize((max(1, int(w * k)), max(1, int(h * k))), Image.LANCZOS)
+    b = io.BytesIO(); im.save(b, "JPEG", quality=92)
+    return "data:image/jpeg;base64," + base64.b64encode(b.getvalue()).decode(), -(-im.size[0] * im.size[1] // 1024)
+
+
+def cost(f, s):
+    from PIL import Image
+    tok = 0
+    for _, _, p in refs_of(f, s):
+        if p.exists():
+            with Image.open(p) as im:
+                tok += min(1024, -(-im.size[0] * im.size[1] // 1024))
+    return s["seconds"] * PRICE[f.get("quality", "768P")] + max(0, tok - FREE_TOKENS) * TOKEN_USD
+
+
+# ─────────────────────────────────────────────────────────── съёмка
+def call(url, body=None, timeout=120):
+    if not url.startswith(QUEUE):                         # ключ уходит только на fal
+        raise Stop(f"неожиданный адрес от fal.ai: {url[:80]}")
+    r = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(), headers={"Authorization": "Key " + os.environ.get("FAL_KEY", ""), "Content-Type": "application/json"})
+    with urllib.request.urlopen(r, timeout=timeout) as x:
+        return json.loads(x.read() or b"{}")
+
+
+def why(e):
+    try:
+        t = e.read().decode("utf-8", "replace")
+    except Exception:
+        t = ""
+    if e.code in (401, 403):
+        return f"fal.ai не принял ключ или на счёте нет денег ({e.code}): {t[:200]}"
+    return f"fal.ai ответил {e.code}: {t[:400]}"
+
+
+def takes_file(f):
+    return f["_dir"] / "scenes" / "takes.json"
+
+
+def takes(f):
+    return rj(takes_file(f), {}) or {}
+
+
+def keep(f, sid, rows):
+    d = takes(f); d[str(sid)] = rows; wj(takes_file(f), d)
+
+
+def shoot(f, s, again):
+    sid, text = s["id"], prompt_of(f, s)
+    body = {"prompt": text, "duration": s["seconds"], "resolution": f.get("quality", "768P"), "aspect_ratio": f.get("format", "9:16"), "generate_audio": True, "prompt_expansion_mode": "disabled"}
+    pics = [picture(p) for _, _, p in refs_of(f, s)]
+    if pics:
+        body["reference_image_urls"] = [u for u, _ in pics]
+    key = hashlib.sha1(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
+    rows = takes(f).get(str(sid)) or []
+    row = next((r for r in rows if r["state"] == "sent"), None)              # заказана и оплачена — сначала забираем её
+    if not row:
+        done = next((r for r in reversed(rows) if r["key"] == key and r["state"] == "ok" and (f["_dir"] / r["file"]).exists()), None)
+        if done and not again:
+            say(f"сцена {sid}: уже снята — {done['file']}"); return
+        if sum(r["state"] in ("ok", "lost") for r in rows) >= MAX_TAKES:
+            raise Stop(f"сцена {sid}: уже {MAX_TAKES} дубля. Возьми лучший (поле take у сцены) или попроси владельца")
+        usd = cost(f, s); rid = reserve(usd, f"{f['_dir'].parent.parent.name}/{f['_dir'].name} сцена {sid}")
+        try:
+            a = call(QUEUE + MODEL, body)
+        except urllib.error.HTTPError as e:              # заказ не принят — деньги не ушли
+            refund(rid); raise Stop(f"сцена {sid}: {why(e)}") from None
+        except (OSError, ValueError) as e:               # ответа нет: заказ мог уйти, трату оставляем в учёте
+            keep(f, sid, rows + [{"key": key, "state": "lost", "usd": usd}])
+            raise Stop(f"сцена {sid}: связь пропала во время заказа ({e}). Проверь интернет, потом запусти ещё раз") from None
+        row = {"key": key, "state": "sent", "usd": round(usd, 4), "id": a.get("request_id"), "status": a.get("status_url"), "answer": a.get("response_url")}
+        rows.append(row); keep(f, sid, rows)
+        say(f"сцена {sid}: заказана, ${usd:.2f}")
+    t0 = time.time()
+    while True:
+        try:
+            st = call(row["status"])
+            if st.get("status") == "COMPLETED":
+                break
+        except urllib.error.HTTPError as e:
+            if e.code < 500 and e.code != 429:
+                row["state"] = "lost"; keep(f, sid, rows); raise Stop(f"сцена {sid}: {why(e)}") from None
+        except OSError:
+            pass                                         # интернет моргнул — спросим ещё раз
+        if time.time() - t0 > WAIT:
+            raise Stop(f"сцена {sid}: ещё снимается. Запусти ту же команду снова — она дождётся, второй раз платить не нужно")
+        time.sleep(6)
+    if st.get("error"):
+        row["state"] = "lost"; keep(f, sid, rows); raise Stop(f"сцена {sid}: нейросеть не сняла — {str(st['error'])[:300]}")
+    try:
+        url = call(row["answer"])["video"]["url"]
+    except urllib.error.HTTPError as e:
+        if e.code < 500 and e.code != 429:
+            row["state"] = "lost"; keep(f, sid, rows)
+        raise Stop(f"сцена {sid}: {why(e)}") from None
+    name = f"scenes/{sid:02d}_t{1 + sum(r['state'] == 'ok' for r in rows)}.mp4"; out = f["_dir"] / name; part = out.with_suffix(".part")
+    with urllib.request.urlopen(url, timeout=300) as r, open(part, "wb") as w:
+        while b := r.read(1 << 20):
+            w.write(b)
+    os.replace(part, out)
+    row.update(state="ok", file=name); keep(f, sid, rows)
+    say(f"сцена {sid}: снята — {name}")
+
+
+# ─────────────────────────────────────────────────────────── склейка
+def has_audio(p):
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", str(p)], capture_output=True, text=True, creationflags=NOWIN)
+    return bool(r.stdout.strip())
+
+
+def cut(f, out):
+    T, files = takes(f), []
+    for s in f["scenes"]:
+        ok = [r for r in T.get(str(s["id"])) or [] if r["state"] == "ok"]
+        n = s.get("take") or len(ok)
+        if not ok or not 1 <= n <= len(ok):
+            raise Stop(f"сцена {s['id']}: нет дубля {n or ''} — сначала shoot")
+        files.append(f["_dir"] / ok[n - 1]["file"])
+    W, H = SIZES[f.get("format", "9:16")]; cmd, fl = ["ffmpeg", "-y", "-v", "error"], []
+    for p in files:
+        cmd += ["-i", str(p)]
+    for i, p in enumerate(files):
+        fl.append(f"[{i}:v]scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H},fps=30,setsar=1,format=yuv420p[v{i}]")
+        fl.append(f"[{i}:a]aresample=48000,aformat=channel_layouts=stereo,apad[a{i}]" if has_audio(p) else f"anullsrc=r=48000:cl=stereo[a{i}]")
+        d = float(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=duration", "-of", "csv=p=0", str(p)], capture_output=True, text=True, creationflags=NOWIN).stdout.strip())
+        fl[-1] = fl[-1].replace(f"[a{i}]", f",atrim=0:{d:.3f},asetpts=PTS-STARTPTS[a{i}]")
+    fl.append("".join(f"[v{i}][a{i}]" for i in range(len(files))) + f"concat=n={len(files)}:v=1:a=1[v][a0x]"); fl.append("[a0x]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a]")
+    r = subprocess.run(cmd + ["-filter_complex", ";".join(fl), "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-crf", "18", "-preset", "medium", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)], capture_output=True, text=True, creationflags=NOWIN)
+    if r.returncode:
+        raise Stop("ffmpeg: " + r.stderr[-500:])
+    say(f"готово: {out}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("cmd", choices=("docs", "check", "ask", "shoot", "cut", "money")); ap.add_argument("film", nargs="?", default="film.json")
+    ap.add_argument("--scene", type=int); ap.add_argument("--again", action="store_true"); ap.add_argument("--out", default="final.mp4")
+    a = ap.parse_args()
+    if a.cmd == "docs":
+        return say(DOCS)
+    if a.cmd == "money":
+        return say(f"в этом месяце потрачено ${spent():.2f} из ${limit():.2f}")
+    f = load(a.film); bad, tips = problems(f)
+    if bad:
+        raise Stop("\n".join("ОШИБКА: " + b for b in bad))
+    todo = [s for s in f["scenes"] if a.scene in (None, s["id"])]
+    if not todo:
+        raise Stop(f"сцены {a.scene} нет")
+    if a.cmd == "check":
+        for t in tips:
+            say("СОВЕТ: " + t)
+        for s in f["scenes"]:
+            say(f"сцена {s['id']}: {s['seconds']} с, ${cost(f, s):.2f}")
+        return say(f"всего {sum(s['seconds'] for s in f['scenes'])} с, съёмка ${sum(cost(f, s) for s in f['scenes']):.2f} без пересъёмок. Потрачено в этом месяце ${spent():.2f} из ${limit():.2f}")
+    if a.cmd == "ask":
+        return say("\n\n".join(prompt_of(f, s) for s in todo))
+    if a.cmd == "cut":
+        return cut(f, a.out)
+    if not os.environ.get("FAL_KEY"):
+        raise Stop("нет ключа fal.ai: владелец вписывает его в «Склад» → «Живое кино»")
+    if a.again and a.scene is None:
+        raise Stop("--again переснимает одну сцену: добавь --scene N")
+    (f["_dir"] / "scenes").mkdir(exist_ok=True)
+    for s in todo:
+        shoot(f, s, a.again)
+    say(f"потрачено в этом месяце ${spent():.2f} из ${limit():.2f}")
+
+
+if __name__ == "__main__":
+    for _s in (sys.stdout, sys.stderr):
+        if hasattr(_s, "reconfigure"):
+            _s.reconfigure(encoding="utf-8", errors="replace")
+    try:
+        main()
+    except Stop as e:
+        say(e); sys.exit(2)

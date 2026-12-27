@@ -1874,7 +1874,8 @@ const keyBox = (id, ph, go, link, txt, x) => `<div class="kbox"><div class="row"
 const KEYS = { stock: x => keyBox('pixKey', 'Ключ Pixabay', "keySave('pixabay_key','pixKey')", 'https://pixabay.com/api/docs/', 'Бесплатно: зарегистрируйся, и ключ появится в тексте страницы.', x),
   eleven: x => keyBox('elKeyT', 'Ключ ElevenLabs (sk_…)', "keySave('eleven_key','elKeyT')", 'https://elevenlabs.io/app/settings/api-keys', 'Есть бесплатный лимит.', x),
   gemini_tts: x => keyBox('gmKeyT', 'Ключ Gemini', "keySave('gemini_tts_key','gmKeyT')", 'https://aistudio.google.com/apikey', 'Есть бесплатный лимит в день.', x),
-  openai_tts: x => keyBox('oaKeyT', 'Ключ OpenAI (sk-…)', "keySave('openai_tts_key','oaKeyT')", 'https://platform.openai.com/api-keys', 'Оплата по расходу.', x) };
+  openai_tts: x => keyBox('oaKeyT', 'Ключ OpenAI (sk-…)', "keySave('openai_tts_key','oaKeyT')", 'https://platform.openai.com/api-keys', 'Оплата по расходу.', x),
+  cine: x => keyBox('falKeyT', 'Ключ fal.ai', "keySave('fal_key','falKeyT')", 'https://fal.ai/dashboard/keys', 'Платно: деньги кладёшь на счёт fal.ai сам.', x) + `<div class="row" style="margin-top:8px;flex-wrap:nowrap"><label for="cineLim">Лимит в месяц, $</label><input id="cineLim" inputmode="decimal" style="width:80px" value="${esc(x.limit)}"><button class="btn" onclick="keySave('cine_limit','cineLim')">Сохранить</button></div>` };
 async function keySave(path, id){ const r = await post('/api/ws/' + path, { key: $('#' + id).value.trim() }); toast(r.msg); document.activeElement.blur(); await load(); renderToolGrid(true); }
 function toolBtns(x){
   if (x.state === 'queue' || x.state === 'work') return '';

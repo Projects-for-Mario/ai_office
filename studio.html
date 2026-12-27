@@ -1624,7 +1624,8 @@ function wsParts(w, bible){
       <div class="two"><div><label>Горизонтальных в день (0 — только по заданиям)</label><input type="number" id="f_auto_wide" min="0" max="20" value="${w.auto_wide || 0}"></div>
         <div><label>Длительность горизонтальных</label><input type="text" id="f_duration_wide" value="${esc(w.duration_wide || '')}" placeholder="как у вертикальных"></div></div></div>
     <div class="two"><div><label>Сам начинает роликов в день (0 — только по заданиям)</label><input type="number" id="f_auto" min="0" max="20" value="${w.auto_per_day || 0}"></div>
-      <div><label>Не больше роликов в работе одновременно</label><input type="number" id="f_backlog" min="1" max="20" value="${w.backlog || 2}"></div></div>`,
+      <div><label>Не больше роликов в работе одновременно</label><input type="number" id="f_backlog" min="1" max="20" value="${w.backlog || 2}"></div></div>
+    <div class="muted" style="margin-top:4px">Одобренные идеи цех снимает подряд: ролик готов — начинает следующий, даже если прошлые ещё ждут твоего просмотра.</div>`,
     nets: `<div class="row netsw"><label style="margin:0"><input type="checkbox" id="f_tt"${p.tiktok ? ' checked' : ''}> TikTok</label>
       <label style="margin:0"><input type="checkbox" id="f_yt"${p.youtube ? ' checked' : ''}> YouTube</label>
       <label style="margin:0"><input type="checkbox" id="f_ig"${p.instagram ? ' checked' : ''}> Instagram Reels</label></div>`,

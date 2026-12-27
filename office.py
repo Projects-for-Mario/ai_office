@@ -6294,6 +6294,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(social_state(q.get("id", [""])[0]))
         elif u.path == "/api/ws/design":
             self._json(studio_ws.design_status(q.get("job", [""])[0]))
+        elif u.path == "/api/ws/niche":
+            self._json(niche.view())
         elif u.path == "/api/ws/workshop":
             w_ = studio_ws.ws_get(q.get("ws", [""])[0])
             self._json({"ws": w_, "bible": studio_ws.bible(w_["id"]) if w_ else "", "lessons": studio_ws.lessons(w_["id"]) if w_ else "",
@@ -8865,6 +8867,7 @@ import examples  # noqa: E402
 import learn  # noqa: E402
 import besttime  # noqa: E402
 import cuts  # noqa: E402
+import niche  # noqa: E402
 import payouts  # noqa: E402
 import sklad  # noqa: E402
 import streams  # noqa: E402
@@ -9518,7 +9521,11 @@ def ws_post(path: str, b: dict) -> dict:
             it["draft"] = True
             W.item_save(wid_, it)
             return {"id": it["id"]}
+        if path == "niche":             # подбор ниши: начать или убрать список
+            return niche.forget() if b.get("act") == "forget" else {"id": niche.start(str(b.get("text") or ""), str(b.get("base") or ""))}
         if path == "design":
+            if b.get("niche") and not b.get("ws") and niche.wants(str(b.get("text") or "")):      # «найди популярную нишу» — сначала цифры, потом цех
+                return {"niche": niche.start(str(b["text"]), str(b.get("base") or ""))}
             return {"job": W.design(b.get("text", ""), b.get("base", ""), b.get("ws", ""), str(b.get("ex") or ""))}
         if path == "learn":             # обучение ИИ: всё, что делают кнопки страницы
             return learn.act(b)

@@ -483,6 +483,12 @@ def _design_job(text: str, w: dict | None, lang: str) -> str:
 
     def run():
         try:
+            import niche
+            if not w and niche.wants(text):                 # нишу выбирает владелец — по цифрам, на странице нового цеха
+                niche.start(text)
+                say = "Порівнюю ніші за переглядами на YouTube. Список зʼявиться на сторінці нового цеху за кілька хвилин." if lang == "uk" else "Сравниваю ниши по просмотрам на YouTube. Список появится на странице нового цеха через несколько минут."
+                JOBS[jid].update(state="ok", say=say, show=[], links=[{"label": "Открыть подбор", "url": "/studio#new"}])
+                return
             d = studio_ws.design(text, "", w["id"] if w else "")
             end = time.time() + 900
             while (r := studio_ws.design_status(d)).get("state") == "working" and time.time() < end:

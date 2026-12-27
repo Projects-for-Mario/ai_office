@@ -122,6 +122,8 @@
   .more { margin-top:14px; } .more > summary { cursor:pointer; font-weight:600; font-size:14px; } .more.card > summary { font-size:15px; }
   .netsw { gap:8px; } .netsw label { display:inline-flex; align-items:center; gap:8px; font-size:14px; color:var(--ink); background:var(--card2); border:1px solid var(--line); border-radius:11px; padding:9px 14px; cursor:pointer; } .netsw label:has(:checked) { border-color:var(--accent); }
   .wzx { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:8px; margin:0 0 10px; } .wzx .btn { padding:11px 12px; text-align:left; } .wzr h2 { margin:0; }
+  .nir { display:grid; grid-template-columns:1fr auto; gap:4px 16px; padding:14px 0; border-top:1px solid var(--line); } .nir > div { min-width:0; } .nir b { font-size:16px; } .nir .btn { align-self:start; }
+  .nim { display:flex; flex-wrap:wrap; gap:4px 18px; margin:6px 0; font-size:14px; } .nir a { overflow-wrap:anywhere; } @media (max-width:640px) { .nir { grid-template-columns:1fr; } }
   .flowl { display:flex; flex-wrap:wrap; gap:7px; margin-top:14px; } .flowl span { display:inline-flex; align-items:center; gap:7px; background:var(--card2); border:1px solid var(--line); border-radius:10px; padding:7px 11px; font-size:13.5px; } .flowl em { font-style:normal; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; } .flowl i { font-style:normal; font-size:12px; color:var(--warn); } .flowl .me { border-color:color-mix(in srgb,var(--warn) 45%,transparent); }
   .kitl { display:flex; flex-wrap:wrap; gap:6px 16px; margin-top:5px; font-size:14px; } .kitl .muted, .kitf .muted { font-size:12.5px; } .kitf { display:flex; gap:10px; align-items:flex-start; margin:10px 0 0; color:var(--ink); cursor:pointer; font-size:14px; font-weight:400; } .kitf i { display:block; font-style:normal; color:var(--muted); font-size:13px; }
   .now { display:flex; align-items:center; gap:9px; flex-wrap:wrap; font-size:14.5px; margin:0 0 14px; } .now i { width:9px; height:9px; border-radius:50%; background:var(--muted); flex:none; } .now.k-do i, .now.k-wait i { background:var(--warn); } .now.k-run i { background:var(--accent2); } .now.k-ok i { background:var(--ok); } .now .btn { padding:6px 12px; }
@@ -1798,22 +1800,56 @@ function viewNew(first){
       <div class="wzx">${WZX.map((x, i) => `<button class="btn" onclick="wzEx(${i})">${x[0]}</button>`).join('')}</div>
       <textarea id="wzText" style="min-height:140px" oninput="wzCheck()" placeholder="О чём ролики, какой длины, что должно быть в кадре, куда и когда публиковать, показывать ли тебе перед выходом"></textarea>
       <div id="wzHint" class="row" style="gap:6px;margin-top:8px"></div>
-      <div class="row" style="margin-top:12px"><button class="btn go" id="wzGo" onclick="designIt()">Собрать цех</button><span class="muted" id="wzMsg">ИИ подумает 1–3 минуты и покажет, что получится. До твоего согласия ничего не создастся.</span></div>
+      <div class="row" style="margin-top:12px"><button class="btn go" id="wzGo" onclick="designIt()">Собрать цех</button><button class="btn" id="wzNi" onclick="nicheGo()">🔎 Подобрать нишу</button><span class="muted" id="wzMsg">ИИ подумает 1–3 минуты и покажет, что получится. До твоего согласия ничего не создастся.</span></div>
+      <div class="muted" style="margin-top:8px">Не знаешь, о чём снимать? Офис сравнит просмотры свежих роликов на YouTube и предложит до 5 ниш. Пожелания, если есть, напиши в поле выше.</div>
       <details class="more"><summary>Есть пример ролика, задание от заказчика или хочешь взять шаблон</summary>
         <div class="muted" style="margin-top:8px">Задание вставь в описание целиком, вместе с условиями и выплатами: цех соберётся ровно по нему.</div>${exBox()}
         <label>Готовый шаблон</label><div class="grid">${Object.entries(S.templates).map(([k, t]) => `<div class="card click tpl" data-k="${k}" onclick="pickTpl('${k}')"><b>${esc(t.emoji)} ${esc(t.name)}</b><div class="muted">${esc(t.about)}</div></div>`).join('')}</div><button class="btn" style="margin-top:10px" onclick="useTpl()">Взять шаблон без описания</button></details></div>
-    <div id="wzEdit"></div>`;
-  TPL = '';
+    <div id="nicheBox"></div><div id="wzEdit"></div>`;
+  TPL = ''; NICHE = null; nicheLoad(true);
 }
+// подбор ниши: варианты предлагает ИИ, порядок — по просмотрам свежих роликов на YouTube
+let NICHE = null, NICHET = 0;
+const nNum = n => n >= 1e6 ? (n / 1e6).toFixed(1).replace('.0', '').replace('.', ',') + ' млн' : n >= 1e4 ? Math.round(n / 1e3) + ' тыс.' : String(n);
+async function nicheGo(){
+  if (AIST && AIST.ready === false) { toast('Сначала подключи ИИ'); return; }
+  const r = await post('/api/ws/niche', { text: $('#wzText').value.trim(), base: TPL }); if (r.id) nicheLoad();
+}
+async function nicheLoad(quiet){
+  clearTimeout(NICHET); let r; try { r = await api('/api/ws/niche'); } catch (e) { r = null; }
+  const b = $('#nicheBox'); if (!b) return;
+  if (!r) { NICHET = setTimeout(() => nicheLoad(quiet), 5000); return; }
+  const was = NICHE && NICHE.state; NICHE = r; if ($('#wzNi')) $('#wzNi').disabled = r.state === 'working';
+  if (r.state === 'working') {
+    b.innerHTML = `<div class="card" style="margin-top:12px"><b>🔎 Подбираю нишу</b><div style="margin-top:6px">${r.step === 'count' ? `<span>Сравниваю просмотры на YouTube:</span> ${r.done} / ${r.all}` : r.step === 'write' ? 'Описываю лучшие варианты' : 'Придумываю варианты для сравнения'}</div><div class="muted" style="margin-top:4px">Обычно это несколько минут. Страницу можно закрыть: список сохранится здесь.</div></div>`;
+    NICHET = setTimeout(nicheLoad, 3000); return;
+  }
+  if (r.state === 'error') { b.innerHTML = quiet ? '' : `<div class="card" style="margin-top:12px"><b>Подобрать нишу не получилось</b><div style="margin-top:6px">${esc(r.msg || '')}</div><div class="row" style="margin-top:10px"><button class="btn go" onclick="nicheGo()">Попробовать ещё раз</button><button class="btn" onclick="designIt(1)">Собрать цех без подбора</button></div></div>`; return; }
+  if (r.state !== 'ok') { b.innerHTML = ''; return; }
+  const list = `<div class="muted" style="margin:6px 0 10px">По открытым данным YouTube: ролики за последний месяц, сверху — где обычный ролик набирает больше. Это не обещание просмотров.</div>${r.rows.map(nicheRow).join('')}<div class="row" style="margin-top:6px"><button class="btn ghost" onclick="nicheGo()">Подобрать другие</button><button class="btn ghost" onclick="nicheDrop()">Убрать список</button></div>`;
+  b.innerHTML = quiet ? `<details class="card more" style="margin-top:12px"><summary>🔎 Последний подбор ниш</summary>${list}</details>` : `<div class="card" style="margin-top:12px"><b style="font-size:17px">🔎 Какую нишу берём?</b>${list}</div>`;
+  if (was === 'working') b.scrollIntoView({ behavior: document.documentElement.dataset.lite ? 'auto' : 'smooth' });
+}
+const nicheRow = (x, i) => `<div class="nir"><div><b>${i + 1}. ${esc(x.name)}</b>${Object.entries(x.m).map(([f, m]) => `<div class="nim"><span>${FMT[f][0]} <span>${FMT[f][1]}</span></span>${m ? `<span><span>обычный ролик:</span> <b style="font-size:14px">${nNum(m.mid)}</b></span><span><span>больше 10 тыс. просмотров:</span> ${m.good} / ${m.n}</span>${m.rivals ? `<span><span>каналов в выдаче:</span> ${m.rivals}</span>` : ''}` : '<span class="muted">свежих роликов мало, судить рано</span>'}</div>`).join('')}
+    ${x.why ? `<div>✅ ${esc(x.why)}</div>` : ''}${x.risk ? `<div class="muted" style="margin-top:3px">⚠️ ${esc(x.risk)}</div>` : ''}
+    <details class="more"><summary>Примеры и описание цеха</summary>${Object.values(x.m).flatMap(m => m ? m.top : []).map(t => `<div style="margin-top:4px"><a href="${esc(t.url)}" target="_blank" rel="noopener">${esc(t.title)}</a> <span class="muted">${nNum(t.views)}</span></div>`).join('')}<div style="margin-top:10px;white-space:pre-wrap">${esc(x.text)}</div></details></div>
+  <button class="btn go" onclick="nichePick(${i})">Собрать цех</button></div>`;
+function nichePick(i){
+  const x = NICHE.rows[i], e = $('#wzText'), old = e.value.trim();
+  if (old && old !== NICHE.text && !NICHE.rows.some(r => r.text === old) && !confirm('Заменить твой текст описанием этой ниши?')) return;
+  e.value = x.text; TPL = S.templates[NICHE.base] ? NICHE.base : ''; wzCheck(); e.scrollIntoView({ block: 'center' }); designIt(1);
+}
+async function nicheDrop(){ await post('/api/ws/niche', { act: 'forget' }); nicheLoad(true); }
 function pickTpl(k){ TPL = TPL === k ? '' : k; document.querySelectorAll('.tpl').forEach(e => e.classList.toggle('sel', e.dataset.k === TPL)); }
 async function useTpl(){ if (!TPL) { toast('Выбери шаблон'); return; } if ($('#wzText').value.trim().length >= 15) { toast('Собираю по твоему описанию на основе шаблона'); return designIt(); } const r = await post('/api/ws/template', { key: TPL }); showDraft(r.data, []); }
-async function designIt(){
+async function designIt(asIs){
   const text = $('#wzText').value.trim();
   if (text.length < 15) { toast('Опиши подробнее — хотя бы пару предложений'); return; }
   if (/ИМЯ_КАНАЛА|ІМʼЯ_КАНАЛУ/.test(text)) { toast('Впиши имя канала вместо «ИМЯ_КАНАЛА»'); $('#wzText').focus(); return; }
   if (EX.busy) { toast('Пример ещё загружается'); return; }
   $('#wzGo').disabled = true; $('#wzMsg').textContent = '🧠 Архитектор продумывает цех… (1–3 минуты)';
-  const { job } = await post('/api/ws/design', { text, base: TPL, ex: exId() });
+  const { job, niche } = await post('/api/ws/design', { text, base: TPL, ex: exId(), niche: asIs === 1 ? 0 : 1 });
+  if (niche) { $('#wzGo').disabled = false; $('#wzMsg').textContent = 'Нишу лучше выбрать по цифрам: сравниваю варианты ниже'; return nicheLoad(); }      // «найди популярную нишу»
   const t0 = Date.now();
   const tick = async () => {
     const r = await api('/api/ws/design?job=' + job);

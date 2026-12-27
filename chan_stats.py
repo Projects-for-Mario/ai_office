@@ -108,7 +108,7 @@ def _twins(box: dict, days: dict, net: str, vids: list[dict]):
         if k == t or t not in box or t.startswith("@"):
             continue
         x = box.pop(t)
-        if k not in box:
+        if k not in box and len({_vkey(o) for o in vids if _vkey(dict(o, url="")) == t}) == 1:      # два ролика с одной подписью за день — чей был счёт, не узнать
             box[k] = x
             continue
         n, d = (x[0] or 0) - (x[4] if len(x) > 4 else 0), days.get(str(x[2])[:10]) or {}
@@ -228,7 +228,8 @@ def lately(s: dict, net: str, at: str = "") -> dict:
     per.update((s.get("exact") or {}).get(net) or {})
     old = bool(at) and at < (now - dt.timedelta(hours=36)).isoformat(timespec="minutes")
     cap = total(s, net)[0] or 0
-    return {k: None if old and at[:10] < d0 else min(cap, sum(v for d, v in per.items() if d >= d0)) for k, d0 in (("week", mon), ("month", first))}
+    res = {k: None if old and at[:10] < d0 else min(cap, sum(v for d, v in per.items() if d >= d0)) for k, d0 in (("week", mon), ("month", first))}
+    return {k: None if old and not v else v for k, v in res.items()}      # давно не проверяли — ноль значит «не знаем», а не «никто не смотрел»
 
 
 def seen(s: dict, net: str) -> list[dict]:

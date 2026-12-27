@@ -62,6 +62,17 @@ jobs:
         with:
           python-version: "3.11"      # у пользователей офис работает на 3.11 — модули и байткод собираются под неё
 
+      # Русская надпись без украинского перевода останавливает сборку в самом начале: список — в журнале шага
+      - name: Перевод на украинский (все надписи)
+        shell: pwsh
+        run: |
+          $env:UK_MODULES = Join-Path $env:RUNNER_TEMP "uk"
+          New-Item -ItemType Directory -Force $env:UK_MODULES | Out-Null
+          npm install --silent --no-audit --no-fund --prefix $env:UK_MODULES acorn@8.14.0
+          if ($LASTEXITCODE) { throw "npm: не поставился acorn" }
+          python -X utf8 build/uk_check/run.py
+          exit $LASTEXITCODE
+
       - name: Инструменты сборки (Nuitka, uv, Inno Setup)
         shell: pwsh
         run: |

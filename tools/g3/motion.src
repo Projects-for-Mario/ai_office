@@ -88,7 +88,8 @@ def key_of(img, what, fmt, seconds, w):
 
 
 def clip(img, what, out, fmt, seconds, w):
-    out = Path(out); out.parent.mkdir(parents=True, exist_ok=True); mark = out.with_suffix(".key"); key = key_of(img, what, fmt, seconds, w)
+    # программа запускается из своей папки, поэтому пути полные
+    out, img = Path(out).resolve(), Path(img).resolve(); out.parent.mkdir(parents=True, exist_ok=True); mark = out.with_suffix(".key"); key = key_of(img, what, fmt, seconds, w)
     if out.exists() and mark.exists() and mark.read_text() == key:
         return False
     tmp = out.parent / f".{out.stem}"; shutil.rmtree(tmp, ignore_errors=True); tmp.mkdir()

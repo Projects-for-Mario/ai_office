@@ -9,6 +9,8 @@
 import argparse
 import json
 import math
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -20,6 +22,7 @@ import toon  # noqa: E402
 from toon import C4, clamp, ease, fill, lerp, rrect, text_out, text_w  # noqa: E402
 
 load = toon.load
+NOWIN, REEL = 0x08000000 if os.name == "nt" else 0, 24        # REEL — кадров в секунду у снятых клипов
 CELL = 16                                                 # шаг сетки, за которую «тянем» картинку
 MOVES = ("push", "pull", "left", "right", "up", "down", "hold")
 ROLES = ("plan", "medium", "close", "react", "feel", "over", "back", "wide", "detail")
@@ -182,7 +185,7 @@ def direct(movie, sc, fr, first, hist):
     ids = ids or [main]; L, dur, out, used = sc["L"], sc["dur"], [], {}
 
     def pick(who, kinds, alone=True):
-        got = [i for i in ids if who in fr[i]["who"] and not fr[i]["who"][who].get("back") and fr[i].get("role", "plan") in kinds and (not alone or i != main)]
+        got = [i for i in ids if who in fr[i]["who"] and not fr[i].get("motion") and not fr[i]["who"][who].get("back") and fr[i].get("role", "plan") in kinds and (not alone or i != main)]
         return min(got, key=lambda i: (used.get(i, 0), i == (out[-1]["frame"] if out else ""))) if got else None
 
     def cut(t, frame, who=None, **kw):
@@ -254,7 +257,7 @@ def build(movie, root):
 class Painter(toon.Painter):
     def __init__(self, film):
         W, H = toon.W, toon.H
-        self.f, self.surf, self.lay, self.img, self.grain, self.root = film, skia.Surface(W, H), skia.Surface(W, H), {}, None, toon.ROOT
+        self.reels = {}; self.f, self.surf, self.lay, self.img, self.grain, self.root = film, skia.Surface(W, H), skia.Surface(W, H), {}, None, toon.ROOT
         self.nx, self.ny = W // CELL + 2, H // CELL + 2
         gx, gy = np.meshgrid(np.linspace(0, W, self.nx), np.linspace(0, H, self.ny)); self.P = np.stack([gx.ravel(), gy.ravel()], 1)
         i = (np.arange(self.ny - 1)[:, None] * self.nx + np.arange(self.nx - 1)).ravel(); self.idx = np.stack([i, i + 1, i + self.nx, i + 1, i + self.nx + 1, i + self.nx], 1).ravel().tolist()
@@ -272,6 +275,16 @@ class Painter(toon.Painter):
             body = np.max([q["body"] for q in Q.values()], 0) if Q else np.zeros(len(self.P))
             self.img[k] = dict(im=base, sh=base.makeShader(skia.TileMode.kClamp, skia.TileMode.kClamp, skia.SamplingOptions(skia.FilterMode.kLinear)), px=px, w=Q, bg=1 - body, who=f["who"], f=f)
         return self.img[k]
+
+    def reel(self, k):
+        """Клип, снятый видеокартой (motion.py): все его кадры; нет или не читается — пусто, кадр оживляем сами"""
+        if k not in self.reels:
+            p = self.root / str(self.f["frames"][k].get("clip") or ""); self.reels = {}
+            if p.is_file():
+                W, H = toon.W, toon.H; w, h = W // 2 * 2, H // 2 * 2
+                r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(p), "-vf", f"fps={REEL},scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h}", "-c:v", "mjpeg", "-q:v", "3", "-f", "image2pipe", "-"], capture_output=True, creationflags=NOWIN)
+                self.reels[k] = [b"\xff\xd8\xff" + b for b in r.stdout.split(b"\xff\xd8\xff")[1:]]
+        return self.reels.get(k) or []
 
     def tone(self, px, x, y, r):
         """Средний цвет картинки в точке"""
@@ -374,6 +387,11 @@ class Painter(toon.Painter):
         """Один план: гнём картинку, дорисовываем лицо, ставим камеру. Возвращает камеру и лица на экране"""
         W, H = toon.W, toon.H; F = self.frame(q["frame"]); P = self.P; c = self.lay.getCanvas(); A = sc["act"].get(q["frame"], {}); st = {n: at(s, t) for n, s in A.items()}
         cx, cy, z, rot = self.cam(F, q, t, st, sc); D = np.zeros_like(P); w0 = 0
+        R = self.reel(q["frame"])
+        if R:                                                # движение уже снято: картинку не гнём и лицо не дорисовываем, только камера. Клип кончился — идём назад, без скачка
+            i = int((t - q["t"]) * REEL) % max(1, 2 * len(R) - 2); im = skia.Image.MakeFromEncoded(R[i if i < len(R) else 2 * len(R) - 2 - i]); z = 1 + (z - 1) * .5; cx, cy = lerp(W / 2, cx, .5), lerp(H / 2, cy, .5)
+            c.save(); c.clear(skia.ColorBLACK); c.translate(W / 2, H / 2); c.scale(z, z); c.translate(-cx, -cy); c.drawImageRect(im, skia.Rect.MakeWH(W, H), skia.SamplingOptions(skia.CubicResampler.CatmullRom())); c.restore()
+            return {n: ((m["head"][0] - cx) * z + W / 2, (m["head"][1] - cy) * z + H / 2, m["head"][2] * z) for n, m in F["who"].items()}, (cx, cy, z)
         for n, m in F["who"].items():
             D += bend(m, F["w"][n], P, st[n])
         par = float(F["f"].get("depth", .30)); D[:, 0] += F["bg"] * (cx - W / 2) * par * .55; D[:, 1] += F["bg"] * (cy - H / 2) * par * .4      # даль отстаёт от камеры
@@ -648,6 +666,7 @@ DOCS = f"""# Живые кадры: movie.json (координаты — точ�
    "plan": {{ "img": "art/plan.png", "role": "plan", "light": [300, 500, 420, "#ffcf8a"],   ← источник света в кадре: он живёт и мерцает
              "who": {{ "Имя": {{ "head": [x, y, радиус], "eyes": [[x, y, r], [x, y, r]], "mouth": [x, y, ширина], "neck": [x, y],
                                 "limbs": [[x0, y0, x1, y1, полуширина]], "mouth_kind": "none — рта нет по замыслу", "back": true, "tilt": 0 }} }} }},
+   "walk": {{ "img": "art/walk.png", "role": "wide", "motion": "по-английски: что движется в кадре", "clip": "clips/….mp4 — впишет motion.py; в таком кадре движок лицо не трогает, губы под речь не двигаются" }},
    "a_medium": {{ "img": "art/a_medium.png", "role": "{'|'.join(ROLES[1:])}", "of": "plan", "who": {{ … }} }} }},
  "scenes": [ {{ "frame": "plan",   ← общий план сцены; остальные кадры того же места — "of": "plan", режиссёр берёт их сам
     "lines": [ {{ "who": "Имя", "text": "Реплика", "emotion": "angry", "pause": 0.3 }} ],

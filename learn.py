@@ -143,7 +143,7 @@ def public(les: dict) -> dict | None:
 def shop_kinds(w: dict) -> set[str]:
     if W._is_cartoon(w):
         if W.is_live(w):                                  # объёмная манера учится у 3D-мультиков, нарисованная — у рисованных
-            return {"toon3d"} if W.style_preset_of(w)["id"] in ("live_film", "live_felt") else {"toon2d"}
+            return {"real"} if W.is_cine(w) else {"toon3d"} if W.style_preset_of(w)["id"] in ("live_film", "live_felt") else {"toon2d"}
         return {"real", "toon3d"} if W.is_real(w) else {"toon3d"} if W._is3d(w) else {"toon2d"}
     import streams
     t = " ".join([w.get("name", ""), w.get("goal", ""), w.get("style", "")] + [s.get("do", "")[:300] for s in w.get("stages") or []]).lower()

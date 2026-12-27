@@ -93,6 +93,15 @@ def ask(cmd, a, refs, size):
     return f"{orient}. {what}. {look} {CLEAN}", [a.get("role") or "reference"] * n
 
 
+def real(text):
+    """Живое кино: те же приёмы метода, но на картинке настоящие люди и места, а не мультик"""
+    for a, b in (("an original cartoon", "a live-action film"), ("a cartoon scene", "a live-action film scene"), ("the same cartoon scene", "the same live-action film scene"), ("Character model sheet of ONE original character", "Casting sheet of ONE fictional adult actor in costume"),
+                 ("redraw it in the style of the samples", "photograph it again in the light and colours of the samples")):
+        text = text.replace(a, b)
+    return ("Photorealistic frame of a live-action film shot on a real camera, NOT a drawing, NOT a 3D render: natural skin with pores and small flaws, real fabric, real light, correct hands. "
+            "Everyone is fictional and does not resemble any celebrity or real public person. " + text)
+
+
 # ─────────────────────────────────────────────────────────── чем рисуем
 def codex_exe():
     p = os.environ.get("AIO_CODEX") or shutil.which("codex") or ""
@@ -249,6 +258,8 @@ def draw(cmd, a):
     if size not in SIZE:
         raise RuntimeError(f"--size: {', '.join(SIZE)}")
     text, roles = ask(cmd, a, refs, size)
+    if os.environ.get("AIO_REAL"):
+        text = real(text)
     root = Path.cwd()
     sig = hashlib.sha256((text + size + "".join(hashlib.sha256(r.read_bytes()).hexdigest() for r in refs)).encode()).hexdigest()[:20]
     with LOCK:

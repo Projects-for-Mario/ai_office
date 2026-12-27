@@ -1,0 +1,155 @@
+"""Оживить кадр: из готовой картинки — короткий клип с настоящим движением (походка, волосы, дождь, ткань). Считает видеокарта ЭТОГО компьютера, бесплатно.
+
+  motion.py way                         — что умеет этот компьютер
+  motion.py movie movie.json            — снять клипы для всех кадров, у которых есть "motion"; готовые не пересчитываются
+  motion.py clip art/a.png --what "…" --out clips/a.mp4 [--seconds 3]     — один клип
+
+Нет подходящей видеокарты — это не ошибка: команда так и скажет, а live.py оживит те же кадры сам (камера, свет, губы, взгляд). Ролик выйдет на любом ПК.
+Клип считается от нескольких минут до получаса: ставь команде таймаут 600000 мс и повторяй её, пока не напишет «все клипы готовы».
+"""
+import argparse
+import ctypes
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+KIT = HERE / "motion"                                      # программа и модели, ставит «Склад»
+NOWIN = 0x08000000 if os.name == "nt" else 0
+FPS = 24
+SIZES = {"9:16": (480, 832), "16:9": (832, 480), "1:1": (640, 640)}
+BIG = {"9:16": (704, 1280), "16:9": (1280, 704), "1:1": (960, 960)}
+# от скольких ГБ видеопамяти → сколько секунд клипа и какой размер. Мельче 5,5 ГБ не беремся
+WAYS = [(11.5, 5.0, True), (7.5, 4.0, False), (5.5, 2.7, False)]
+AVOID = "static, still picture, morphing face, extra fingers, deformed hands, extra limbs, text, subtitles, watermark, oversaturated, blurry"
+
+
+class Stop(Exception):
+    pass
+
+
+def say(*a):
+    print(*a, flush=True)
+
+
+def ram_gb():
+    try:
+        if os.name == "nt":
+            class M(ctypes.Structure):
+                _fields_ = [("n", ctypes.c_ulong), ("load", ctypes.c_ulong), *((f"f{i}", ctypes.c_ulonglong) for i in range(7))]
+            m = M(); m.n = ctypes.sizeof(M); ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+            return m.f0 / 2 ** 30
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2 ** 30
+    except (OSError, ValueError, AttributeError):
+        return 0
+
+
+def files():
+    """Программа и три части модели"""
+    exe = next(iter(sorted(KIT.rglob("sd-cli.exe" if os.name == "nt" else "sd-cli"))), None) if KIT.exists() else None
+    one = lambda rx: next(iter(sorted(KIT.glob(rx))), None)
+    return exe, one("Wan2_2-TI2V-5B-Turbo-*.gguf"), one("umt5-xxl-encoder-*.gguf"), one("Wan2.2_VAE.safetensors")
+
+
+def way():
+    """Чем оживляем на этом ПК: (секунд, крупно ли, видеопамять) или причина, почему видеокартой не выйдет"""
+    v = float(os.environ.get("AIO_VRAM") or 0); r = ram_gb()
+    if v < WAYS[-1][0]:
+        return None, "нет видеокарты NVIDIA с 6 ГБ памяти или она отключена в «Нагрузке ПК»"
+    if r < 14:
+        return None, f"мало оперативной памяти: {r:.0f} ГБ, нужно 16"
+    if not all(files()):
+        return None, "нейросеть для движения не установлена («Склад» → «Живое движение»)"
+    sec, big = next((s, b) for g, s, b in WAYS if v >= g)
+    return (sec, big, v), ""
+
+
+def command(img, what, out, fmt, seconds, w, seed):
+    exe, dit, enc, vae = files(); W, H = (BIG if w[1] else SIZES)[fmt]; n = int(min(seconds, w[0]) * FPS) // 4 * 4 + 1      # модель берёт 4k+1 кадр
+    return [str(exe), "-M", "vid_gen", "--diffusion-model", str(dit), "--t5xxl", str(enc), "--vae", str(vae), "-i", str(img), "-p", what, "-n", AVOID,
+            "--steps", "4", "--cfg-scale", "1", "--sampling-method", "euler", "--flow-shift", "5", "-W", str(W), "-H", str(H), "--video-frames", str(n), "--fps", str(FPS), "-s", str(seed),
+            "--offload-to-cpu", "--max-vram", f"{max(4.0, w[2] - 1):.1f}", "--diffusion-fa", "--vae-tiling", "--vae-tile-size", "256x256", "-o", str(out)]
+
+
+def fit(img, out, fmt, big):
+    """Картинка ровно в размер модели, иначе лицо сплющит"""
+    from PIL import Image, ImageOps
+    ImageOps.fit(Image.open(img).convert("RGB"), (BIG if big else SIZES)[fmt], Image.LANCZOS).save(out)
+
+
+def key_of(img, what, fmt, seconds, w):
+    h = hashlib.sha1(Path(img).read_bytes()); h.update(json.dumps([what, fmt, seconds, w[0], w[1], files()[1].name]).encode())
+    return h.hexdigest()[:16]
+
+
+def clip(img, what, out, fmt, seconds, w):
+    out = Path(out); out.parent.mkdir(parents=True, exist_ok=True); mark = out.with_suffix(".key"); key = key_of(img, what, fmt, seconds, w)
+    if out.exists() and mark.exists() and mark.read_text() == key:
+        return False
+    tmp = out.parent / f".{out.stem}"; shutil.rmtree(tmp, ignore_errors=True); tmp.mkdir()
+    try:
+        fit(img, tmp / "in.png", fmt, w[1]); t0 = time.time()
+        with open(out.with_suffix(".log"), "w", encoding="utf-8", errors="replace") as log:
+            r = subprocess.run(command(tmp / "in.png", what, tmp / "out.avi", fmt, seconds, w, int(key[:6], 16)), stdout=log, stderr=subprocess.STDOUT, cwd=str(files()[0].parent), creationflags=NOWIN)
+        if r.returncode or not (tmp / "out.avi").exists():
+            tail = out.with_suffix(".log").read_text(encoding="utf-8", errors="replace").strip()[-400:]
+            raise Stop(f"клип {out.name} не вышел (код {r.returncode}): {tail}")
+        p = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(tmp / "out.avi"), "-an", "-c:v", "libx264", "-crf", "14", "-pix_fmt", "yuv420p", "-r", str(FPS), str(tmp / "out.mp4")], capture_output=True, text=True, creationflags=NOWIN)
+        if p.returncode:
+            raise Stop("ffmpeg: " + p.stderr[-300:])
+        os.replace(tmp / "out.mp4", out); mark.write_text(key); say(f"{out.name}: готов за {(time.time() - t0) / 60:.1f} мин")
+        return True
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def movie(path):
+    p = Path(path).resolve(); m = json.loads(p.read_text(encoding="utf-8-sig")); root = p.parent; fmt = m.get("format") if m.get("format") in SIZES else "9:16"
+    todo = {k: f for k, f in (m.get("frames") or {}).items() if str(f.get("motion") or "").strip()}
+    if not todo:
+        return say("кадров с полем motion нет — оживлять видеокартой нечего")
+    w, no = way()
+    if not w:
+        for f in todo.values():
+            f.pop("clip", None)
+        p.write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
+        return say(f"этот компьютер клипы не снимает: {no}. Это нормально — кадры оживит live.py, продолжай")
+    bad = []
+    for i, (k, f) in enumerate(todo.items(), 1):
+        name = f"clips/{hashlib.sha1(k.encode()).hexdigest()[:8]}.mp4"
+        try:
+            say(f"{i} из {len(todo)}: «{k}»"); clip(root / f["img"], f["motion"], root / name, fmt, float(f.get("seconds") or w[0]), w); f["clip"] = name
+        except (Stop, OSError) as e:
+            f.pop("clip", None); bad.append(k); say(f"«{k}»: {e}")
+        now = json.loads(p.read_text(encoding="utf-8-sig"))                     # пока считали, movie.json могли поправить
+        if k in now.get("frames", {}):
+            now["frames"][k].pop("clip", None); now["frames"][k].update({"clip": f["clip"]} if f.get("clip") else {}); p.write_text(json.dumps(now, ensure_ascii=False, indent=1), encoding="utf-8")
+    say("все клипы готовы" if not bad else f"не вышли: {', '.join(bad)} — эти кадры оживит live.py")
+
+
+def main():
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument("cmd", choices=("way", "movie", "clip")); a.add_argument("src", nargs="?", default="movie.json"); a.add_argument("--what", default=""); a.add_argument("--out", default="clip.mp4")
+    a.add_argument("--seconds", type=float, default=0); a.add_argument("--format", default="9:16", choices=list(SIZES)); q = a.parse_args(); w, no = way()
+    if q.cmd == "way":
+        return say(f"движение снимает видеокарта: клипы до {w[0]:.1f} с, {'1280' if w[1] else '832'} точек по длинной стороне" if w else f"движение делает live.py без видеокарты: {no}")
+    if q.cmd == "movie":
+        return movie(q.src)
+    if not w:
+        raise Stop(no)
+    clip(q.src, q.what, q.out, q.format, q.seconds or w[0], w)
+
+
+if __name__ == "__main__":
+    for _s in (sys.stdout, sys.stderr):
+        if hasattr(_s, "reconfigure"):
+            _s.reconfigure(encoding="utf-8", errors="replace")
+    try:
+        main()
+    except Stop as e:
+        say(e); sys.exit(2)

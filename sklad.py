@@ -686,6 +686,63 @@ def ck_content():
     return "проект настроен"
 
 
+SDC = "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1248-c48ce01/"
+MOTION = [("sd.zip", SDC + "sd-master-c48ce01-bin-win-cuda12-x64.zip", "программа", "67370b8a2b784de229973e43e4409afd08329ad57927781206512078ab3936b4"),
+          ("cudart.zip", SDC + "cudart-sd-bin-win-cu12-x64.zip", "библиотеки NVIDIA", "fe20366827d357c00797eebb58244dddab7fd9a348d70090c3871004c320f38d"),
+          ("Wan2_2-TI2V-5B-Turbo-Q4_K_M.gguf", "liaqateagle/Wan2.2-TI2V-5B-Turbo-GGUF/resolve/main/Wan2_2-TI2V-5B-Turbo-Q4_K_M.gguf", "модель движения", ""),
+          ("umt5-xxl-encoder-Q4_K_M.gguf", "city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q4_K_M.gguf", "понимание текста", ""),
+          ("Wan2.2_VAE.safetensors", "QuantStack/Wan2.2-TI2V-5B-GGUF/resolve/main/VAE/Wan2.2_VAE.safetensors", "сборка картинки", "")]
+
+
+def in_motion(j):
+    """Клипы на видеокарте: программа stable-diffusion.cpp и модель Wan 2.2 5B (Apache 2.0)"""
+    import hashlib
+    if not NT:
+        raise Fail("пока работает только на Windows")
+    g = W.gpu_info()
+    if (g.get("vram_gb") or 0) < 5.5:
+        raise Fail("нужна видеокарта NVIDIA с 6 ГБ памяти. Без неё мини-сериал тоже получится: кадры оживит сам офис")
+    d = TOOLS / "motion"; d.mkdir(parents=True, exist_ok=True)
+    if shutil.disk_usage(d).free < 14 * 2 ** 30:
+        raise Fail("нужно 14 ГБ свободного места на диске с офисом")
+    for name, url, what, sha in MOTION:
+        f = d / name; done = d / (name + ".ok")
+        if done.exists():
+            continue
+        j.get(url if url.startswith("https") else ["https://huggingface.co/" + url, "https://hf-mirror.com/" + url], f, what, 100_000_000)
+        if sha:
+            h = hashlib.sha256()
+            with open(f, "rb") as r:
+                while ch := r.read(1 << 20):
+                    h.update(ch)
+            if h.hexdigest() != sha:
+                f.unlink(missing_ok=True); raise Fail(f"{what}: файл пришёл повреждённым — нажми ещё раз")
+            j.say(f"распаковываю: {what}…")
+            with zipfile.ZipFile(f) as z:
+                z.extractall(d / "bin")
+            f.unlink(missing_ok=True)
+        done.write_text("1")
+    exe = next((d / "bin").rglob("sd-cli.exe"), None)
+    if not exe:
+        for x in d.glob("*.zip.ok"):
+            x.unlink()
+        raise Fail("в архиве нет программы sd-cli.exe — нажми ещё раз")
+    for x in list((d / "bin").rglob("*.dll")):              # библиотеки NVIDIA ищутся только рядом с программой
+        if x.parent != exe.parent and not (exe.parent / x.name).exists():
+            shutil.move(str(x), str(exe.parent / x.name))
+    W.copy_engines()
+
+
+def ck_motion():
+    e = next((TOOLS / "motion").rglob("sd-cli.exe" if NT else "sd-cli"), None)
+    if not e or not W.motion_ready():
+        raise Fail("установлено не полностью")
+    r = subprocess.run([str(e), "--help"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, cwd=str(e.parent), creationflags=NOWIN)
+    if "vid_gen" not in (r.stdout or "") + (r.stderr or ""):
+        raise Fail("программа не запускается: обнови драйвер NVIDIA")
+    return "программа и модель на месте"
+
+
 # id: (установка, проверка, сколько места/времени)
 RECIPES = {
     "ffmpeg": (in_ffmpeg, ck_ffmpeg, "~100 МБ"), "python_media": (in_python, ck_python, "~300 МБ"), "toon": (in_toon, ck_toon, "~20 МБ"), "real3d": (in_blender, ck_blender, "~400 МБ"),
@@ -693,6 +750,7 @@ RECIPES = {
     "remotion": (in_remotion, ck_remotion, "~400 МБ"), "sculta": (in_sculta, ck_sculta, "~60 МБ"), "stock": (None, ck_stock, "нужен бесплатный ключ"), "download": (in_download, ck_download, "~5 МБ"), "stream": (in_stream, ck_stream, "~5 МБ"),
     "p5brush": (in_p5, ck_p5, "~50 МБ"), "hyperframes": (in_hyper, ck_skill("hyperframes"), "~100 МБ"), "remotion_skills": (in_rskills, ck_skill("remotion"), "~5 МБ"), "video_effects": (in_effects, ck_effects, "~700 МБ"),
     "ffmpeg_skill": (in_ffskill, ck_ffskill, "~5 МБ"), "skills": (in_find, ck_skill("find-skills"), "мгновенно"), "contentskills": (in_content, ck_content, "~1.5 ГБ, 10–30 минут"), "blender": (in_blender, ck_blender, "~400 МБ"),
+    "motion": (in_motion, ck_motion, "~10 ГБ, видеокарта NVIDIA"),
 }
 BASIC = ("ffmpeg", "python_media", "toon", "voice", "ear", "sound", "download", "stream", "skills")          # без них цеха не работают — офис ставит сам
 GOOD = (*BASIC, "subs", "sculta", "remotion", "remotion_skills", "p5brush", "ffmpeg_skill", "blender")      # кнопка «Установить всё нужное»

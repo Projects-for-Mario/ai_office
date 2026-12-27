@@ -3016,11 +3016,6 @@ def eleven_env():
         os.environ["GEMINI_TTS_KEY"] = kg
     else:
         os.environ.pop("GEMINI_TTS_KEY", None)
-    try:                                     # fal.ai — платная съёмка: ключ не в общем окружении, его получает только этап съёмки
-        st = read_settings(SETTINGS)
-        studio_ws.CINE.update(key=secure.dec(st.get("FAL_KEY", "")) or "", limit=max(0.0, float(st.get("CINE_LIMIT") or 10)))
-    except Exception:
-        studio_ws.CINE.update(key="", limit=0.0)
     return bool(k)
 
 
@@ -9404,23 +9399,6 @@ def ws_post(path: str, b: dict) -> dict:
             settings_set_office("GEMINI_TTS_KEY", k)
             eleven_env()
             return {"msg": "Ключ Gemini сохранён — голоса Gemini появятся в подборе" if k else "Ключ Gemini удалён"}
-        if path == "fal_key":           # fal.ai (живое кино); храним зашифрованным, назад не показываем
-            k = re.sub(r"\s", "", str(b.get("key") or ""))
-            if k and not re.fullmatch(r"[A-Za-z0-9\-]{8,80}:[A-Za-z0-9]{16,120}", k):
-                return {"msg": "Это не похоже на ключ fal.ai (в нём две части через двоеточие)"}
-            settings_set_office("FAL_KEY", k)
-            eleven_env()
-            return {"msg": "Ключ fal.ai сохранён — цех «Живое кино» может снимать" if k else "Ключ fal.ai удалён"}
-        if path == "cine_limit":        # больше этого в месяц офис на съёмку не потратит
-            try:
-                v = float(str(b.get("key") or "").replace(",", ".").replace("$", ""))
-            except ValueError:
-                v = -1
-            if not 0 <= v <= 1000:
-                return {"msg": "Лимит — число от 0 до 1000 долларов"}
-            settings_set_office("CINE_LIMIT", f"{v:g}")
-            eleven_env()
-            return {"msg": "Лимит трат на съёмку сохранён"}
         if path == "voice_state":
             return W.voice_test_state(b.get("ws", ""))
         if path == "cover_upload":      # своя обложка ролика

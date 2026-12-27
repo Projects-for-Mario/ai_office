@@ -3761,6 +3761,20 @@ def idea_rank(x: dict) -> tuple:
     return -float(x.get("top") or 0), x.get("by") != "owner", x.get("created", "")
 
 
+def may_start(mine: list[dict], per_day: int, backlog: int, today: str) -> tuple[bool, bool]:
+    """Пора ли цеху самому начать ролик: (по одобренной идее, по идее самого цеха). mine — ролики цеха этого формата.
+    Одобренная идея не ждёт ни просмотра готовых роликов, ни завтрашнего дня: прошлые сняты — начинаем следующую.
+    Свои идеи цех по-прежнему начинает по счёту в день и пока на просмотре не скопилось много."""
+    if per_day <= 0:
+        return False, False
+    made = sum(1 for i in mine if i.get("source") in ("auto", "idea") and i.get("created", "").startswith(today))
+    busy = sum(1 for i in mine if i.get("status") in ("queued", "working"))
+    wait = sum(1 for i in mine if i.get("status") in ("review", "owner"))
+    # ролик сорвался — следующую идею сразу не берём, иначе одна и та же поломка испортит все идеи подряд
+    broken = any(i.get("status") in ("failed", "needs_login") and str(i.get("updated", "")).startswith(today) for i in mine)
+    return (not busy and not broken) or (made < per_day and busy < backlog), made < per_day and busy + wait < backlog
+
+
 def _finish_bg(key: str, w: dict, it: dict, res: dict):
     import adbanner as banners
     try:
@@ -3846,17 +3860,18 @@ def tick():
         today = dt.date.today().isoformat()
         for f, n in plan:
             mine = [i for i in its if not f or (fmt(w, i) == "16:9") == (f == "16:9")]
-            made = sum(1 for i in mine if i.get("source") in ("auto", "idea") and i.get("created", "").startswith(today))
-            open_ = sum(1 for i in mine if i.get("status") in ("queued", "working", "review", "owner"))
-            if made >= n or open_ >= int(w.get("backlog") or 2):
+            by_idea, by_self = may_start(mine, n, int(w.get("backlog") or 2), today)
+            if not by_idea and not by_self:
                 continue
             mode, lst = w.get("ideas_mode") or "auto", ideas(w["id"])
             ready = [x for x in lst if x["status"] == "approved" and (not f or not x.get("format") or (x["format"] == "16:9") == (f == "16:9"))]
-            if ready:                                        # сначала одобренные идеи (владельца — первыми)
+            if ready and by_idea:                            # сначала одобренные идеи (владельца — первыми)
                 x = sorted(ready, key=idea_rank)[0]
                 idea_set(w["id"], x["id"], "start", auto=True, format=f)
                 it = item_get(w["id"], [i for i in ideas(w["id"]) if i["id"] == x["id"]][0]["iid"])
                 queue.append((rank(it), it["updated"], w, it))
+            elif ready or not by_self:
+                continue
             elif mode == "auto":
                 it = item_new(w["id"], "", "auto")
                 if f:

@@ -141,7 +141,7 @@ if (FRAMED) {
   let done = false;
   addEventListener("message", e => { if (e.origin !== SHELL || e.source !== parent || !e.data || e.data.t !== "init" || done) return; done = true; STANDALONE = STANDALONE || !!e.data.standalone; boot(e.data.token, e.data.code); });
   addEventListener("message", e => { if (e.origin === SHELL && e.source === parent && e.data && e.data.t === "bip") { BIP = { prompt() {} }; hsDraw(); } });
-  up({ t: "hello" });
+  up({ t: "lang", l: PL }); up({ t: "hello" });
 } else {
   if (!IOS) { const l = document.createElement("link"); l.rel = "manifest"; l.href = "/manifest.json"; document.head.appendChild(l); }
   addEventListener("DOMContentLoaded", () => boot(store.get(), location.hash.slice(1)));
@@ -168,7 +168,16 @@ async function askLink(b) {
 
 // ---------- запросы
 let FAILN = 0;
-function online(ok) { FAILN = ok ? 0 : FAILN + 1; const l = $("#link"), off = FAILN > 1; l.className = off ? "off" : ""; l.lastElementChild.textContent = off ? "нет связи с ПК" : "ПК на связи"; if (ok) up({ t: "alive" }); }
+function online(ok) { FAILN = ok ? 0 : FAILN + 1; const l = $("#link"), off = FAILN > 1; l.className = off ? "off" : ""; l.lastElementChild.textContent = off ? "нет связи с ПК" : "ПК на связи"; if (ok) { OKAT = Date.now(); up({ t: "alive" }); } }
+// ролик идёт или человек пишет — страницу не обновляем, но связь проверяем: без вестей постоянная страница через 45 секунд откроет офис заново
+let OKAT = Date.now(), PINGS = 0;
+async function ping() {
+  if (Date.now() - OKAT < 180000) up({ t: "alive" });      // связь моргнула — ролик и текст важнее, три минуты ждём
+  if (PINGS) return; PINGS = 1; const a = new AbortController(), t = setTimeout(() => a.abort(), 20000);
+  try { online((await fetch("/ping?n=1", { cache: "no-store", signal: a.signal })).ok); } catch { online(false); }
+  clearTimeout(t); PINGS = 0;
+}
+let ALT = 0; function moving() { OKAT = Date.now(); if (OKAT - ALT > 3000) { ALT = OKAT; up({ t: "alive" }); } }      // файл качается — ПК на связи
 async function api(op, b, quiet) {
   let r; const was = TOK;
   try { r = await fetch("/api/" + op, { method: "POST", headers: HD(), body: JSON.stringify(b || {}) }); }
@@ -224,7 +233,7 @@ async function draw(first) {
     if (first && HOME) PAGE[p](first);
     if (!first || !HOME || p !== "make") { const h = await api("home", {}, !first); if (!h || !h.shops || key !== JSON.stringify(CUR)) return; const had = HOME; if (had && had.version !== h.version && p !== "new" && p !== "make" && !busy()) return location.reload(); HOME = h; badge(); if (["new", "more", "make"].includes(p)) { if (!had) PAGE[p](true); } else PAGE[p](!had); }
   } else {
-    if (!first && busy()) return;
+    if (!first && busy()) return ping();
     const d = await api(p, { ws: CUR.ws, id: CUR.id, a: CUR.a }, !first); if (!d || key !== JSON.stringify(CUR)) return;
     if (!d.shop) {
       if (d.again && !first && !BADP) return;                 // страница уже открыта — разовый сбой её не стирает
@@ -235,13 +244,34 @@ async function draw(first) {
     if (BADP) first = true;
     BADP = false; AGAIN = "";
     if (!first && busy()) return;
-    PAGE[p](first, d);
+    PAGE[p](first, d); if (BACK) putBack();
   }
 }
 function badge() { const n = HOME.wait.length, b = $("#nb"); b.hidden = !n; b.textContent = n; }
-function begin() { gate(false); history.replaceState({ p: "home" }, ""); CUR = { p: "home" }; draw(true); hsCode(); if (ADD) { ADD = false; if (!hsOff()) homeScreen(); } }
-setInterval(() => { if (TOK && !document.hidden && !$("#gate").classList.contains("on")) draw(false); }, 6000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden && TOK) { draw(false); if (Date.now() - HSAT > 1200000) hsCode(); } });
+// где человек был: если страницу пришлось открыть заново (обрыв связи, обновление офиса), возвращаем туда же — с роликом, местом в нём и текстом
+let BACK = null;
+function keep() {
+  const v = $("video.big"), c = $("#cm");
+  try { sessionStorage.setItem("at", JSON.stringify({ t: Date.now(), cur: CUR, vf: v ? mfile(v.currentSrc || v.src) : "", vt: v ? v.currentTime : 0, cm: c ? c.value : "" })); } catch {}
+}
+const mfile = u => (/[?&]f=([^&]+)/.exec(u) || [])[1] || "";
+function kept() { try { const x = JSON.parse(sessionStorage.getItem("at") || "null"); return x && Date.now() - x.t < 1800000 && x.cur && x.cur.p && x.cur.p !== "home" ? x : null; } catch { return null; } }
+function putBack() {
+  const x = BACK, v = $("video.big"), c = $("#cm"); BACK = null; if (JSON.stringify(x.cur) !== JSON.stringify(CUR)) return;
+  if (c && x.cm && !c.value) c.value = x.cm;
+  if (!v || !(x.vt > 1)) return;
+  const s = v.parentNode.querySelector('select[aria-label="Версия видео"]'), o = s && [...s.options].find(i => mfile(i.value) === x.vf);
+  if (o) { s.value = o.value; v.src = o.value; }
+  if (mfile(v.src) === x.vf) v.addEventListener("loadedmetadata", () => { v.currentTime = x.vt; }, { once: true });
+}
+function begin() {
+  gate(false); BACK = kept(); history.replaceState({ p: "home" }, ""); CUR = { p: "home" };
+  if (BACK) { go(BACK.cur.p, BACK.cur); if (ROOT.includes(CUR.p)) BACK = null; } else draw(true);
+  hsCode(); if (ADD) { ADD = false; if (!hsOff()) homeScreen(); }
+}
+setInterval(() => { if (TOK && !document.hidden && !$("#gate").classList.contains("on")) { draw(false); if (!BACK) keep(); } }, 6000);
+addEventListener("pagehide", () => { if (TOK && !BACK) keep(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) { if (TOK && !BACK) keep(); return; } if (TOK) { up({ t: "alive" }); draw(false); if (Date.now() - HSAT > 1200000) hsCode(); } });
 const shopOf = id => (HOME && HOME.shops.find(s => s.id === id)) || { id, name: "", emoji: "🏭", stages: [] };
 const stageOf = (s, x) => s.stages[x.stage] || { name: "", emoji: "", who: "" };
 const open_ = x => `go('item',{ws:'${esc(x.ws)}',id:'${esc(x.id)}',title:'Ролик'})`;
@@ -514,7 +544,7 @@ const lrnSt = x => { const b = x.tries.find(i => i.n === x.best); return x.statu
 async function lrnDo(b) { const r = await api("learn_do", b); if (!r) return; toast(r.msg); LAST = ""; document.activeElement.blur(); const d = await api("learn"); if (d && CUR.p === "learn") PAGE.learn(false, d); else if (d && CUR.p === "learn1") PAGE.learn1(true, d); }
 function lrnUp(inp) { const f = inp.files[0], l = $("#lfl"); inp.value = ""; if (!f) return; if (f.size > 95e6) return toast(`«${f.name}» больше 95 МБ — загрузи его на ПК`);
   const say = t => { l.firstChild.textContent = t; }, x = new XMLHttpRequest(); LUP = { busy: true }; x.open("POST", `/api/upload?learn=1&name=${encodeURIComponent(f.name || "video.mp4")}`); for (const [k, v] of Object.entries(HD())) x.setRequestHeader(k, v);
-  x.upload.onprogress = e => say(`Загружаю: ${Math.round(e.loaded / e.total * 100)}%`); const end = r => { LUP = r.ok ? { file: r.file, name: f.name } : null; say(r.ok ? `✅ ${f.name}` : "🎞 Или выбрать видео"); if (!r.ok) toast(r.msg || "Загрузка не удалась"); };
+  x.upload.onprogress = e => moving() || say(`Загружаю: ${Math.round(e.loaded / e.total * 100)}%`); const end = r => { LUP = r.ok ? { file: r.file, name: f.name } : null; say(r.ok ? `✅ ${f.name}` : "🎞 Или выбрать видео"); if (!r.ok) toast(r.msg || "Загрузка не удалась"); };
   x.onload = () => { let r = {}; try { r = JSON.parse(x.responseText); } catch {} end(r); }; x.onerror = () => end({}); x.send(f); }
 // ролик распознан — агент спрашивает исходники (только если без них не повторить) и язык (только если в ролике говорят или есть титры)
 let LSRC = {}; const lrnSrc = id => LSRC[id] = LSRC[id] || { url: "", files: [], prog: "", lang: "" }, lrnSrcFl = s => s.files.map((f, i) => `<div class="row" style="margin-top:8px"><span class="g1 m cl">🎞 ${esc(f.name)}</span><button class="btn s" onclick="lrnSrc(CUR.id).files.splice(${i},1);$('#lsf').innerHTML=lrnSrcFl(lrnSrc(CUR.id))" aria-label="Убрать">✕</button></div>`).join("");
@@ -526,7 +556,7 @@ function lrnAsk(x, d) { const a = x.ask, s = lrnSrc(x.id), L = Object.entries(d.
     <button class="btn p w" style="margin-top:14px" onclick="lrnGive('${x.id}')">▶ Продолжить</button>${a.text ? `<button class="btn w" style="margin-top:10px" onclick="lrnGive('${x.id}',1)">Снять без моих исходников</button><p class="m" style="margin:8px 0 0">Без исходников агент возьмёт бесплатные стоковые видео и графику: монтаж будет похож, а кадры другие.</p>` : ""}</div>`; }
 async function lrnSrcUp(id, inp) { const s = lrnSrc(id), fs = [...inp.files], say = t => { s.prog = t; const p = $("#lsp"); if (p) p.textContent = t || "🎞 Выбрать видео"; }; inp.value = ""; if (s.prog) return toast("Подожди, видео ещё загружается");
   for (const f of fs) { if (f.size > 95e6) { toast(`«${f.name}» больше 95 МБ — загрузи его на ПК`); continue; } say("Загружаю: 0%");
-    const r = await new Promise(ok => { const x = new XMLHttpRequest(); x.open("POST", `/api/upload?learn=1&name=${encodeURIComponent(f.name || "video.mp4")}`); for (const [k, v] of Object.entries(HD())) x.setRequestHeader(k, v); x.upload.onprogress = e => say(`Загружаю: ${Math.round(e.loaded / e.total * 100)}%`); x.onload = () => { let r = {}; try { r = JSON.parse(x.responseText); } catch {} ok(r); }; x.onerror = () => ok({}); x.send(f); });
+    const r = await new Promise(ok => { const x = new XMLHttpRequest(); x.open("POST", `/api/upload?learn=1&name=${encodeURIComponent(f.name || "video.mp4")}`); for (const [k, v] of Object.entries(HD())) x.setRequestHeader(k, v); x.upload.onprogress = e => moving() || say(`Загружаю: ${Math.round(e.loaded / e.total * 100)}%`); x.onload = () => { let r = {}; try { r = JSON.parse(x.responseText); } catch {} ok(r); }; x.onerror = () => ok({}); x.send(f); });
     r.ok ? s.files.push({ file: r.file, name: f.name }) : toast(r.msg || "Загрузка не удалась"); const b = $("#lsf"); if (b && CUR.id === id) b.innerHTML = lrnSrcFl(s); }
   say(""); }
 async function lrnGive(id, skip) { const s = lrnSrc(id), x = LRND && LRND.items.find(i => i.id === id); if (s.prog) return toast("Подожди, видео ещё загружается");
@@ -537,7 +567,7 @@ async function lrnNew() { if (LUP && LUP.busy) return toast("Подожди, в�
 // ---------- новый ролик
 function nStyle() { const l = shopOf(CUR.ws).styles || [], f0 = shopOf(CUR.ws).format; $("#nfm").innerHTML = `<h2>Формат видео</h2>${fmtChips(f0 === "1:1" ? "" : f0 || "9:16", "chipOn(this)")}`; $("#nst").innerHTML = l.length ? `<h2>Стиль этого ролика</h2><select id="nsty" aria-label="Стиль ролика"><option value="">🎨 Как в настройках цеха</option>${l.map(([k, n]) => `<option value="${esc(k)}">${esc(n)}</option>`).join("")}</select>` : ""; }
 function addFiles(inp) { for (const f of inp.files) f.size > 95e6 ? toast(`«${f.name}» больше 95 МБ — загрузи его на ПК`) : FILES.push(f); inp.value = ""; $("#fl").innerHTML = FILES.map((f, i) => `<div class="card row" style="margin:10px 0 0;padding:10px 14px"><span class="g1 m cl">${esc(f.name)} · ${(f.size / 1048576).toFixed(1)} МБ</span><button class="btn s" onclick="FILES.splice(${i},1);addFiles({files:[]})" aria-label="Убрать">✕</button></div>`).join(""); }
-function send(ws, id, f, on, ban) { return new Promise(ok => { const x = new XMLHttpRequest(); x.open("POST", `/api/upload?ws=${encodeURIComponent(ws)}&id=${encodeURIComponent(id)}&name=${encodeURIComponent(f.name)}${ban ? "&banner=" + ban : ""}`); for (const [k, v] of Object.entries(HD())) x.setRequestHeader(k, v); x.upload.onprogress = e => on(Math.round(e.loaded / e.total * 100)); x.onload = () => { let r = {}; try { r = JSON.parse(x.responseText); } catch {} ok(r.ok ? "" : r.msg || "ошибка " + x.status); }; x.onerror = () => ok("связь оборвалась"); x.send(f); }); }
+function send(ws, id, f, on, ban) { return new Promise(ok => { const x = new XMLHttpRequest(); x.open("POST", `/api/upload?ws=${encodeURIComponent(ws)}&id=${encodeURIComponent(id)}&name=${encodeURIComponent(f.name)}${ban ? "&banner=" + ban : ""}`); for (const [k, v] of Object.entries(HD())) x.setRequestHeader(k, v); x.upload.onprogress = e => moving() || on(Math.round(e.loaded / e.total * 100)); x.onload = () => { let r = {}; try { r = JSON.parse(x.responseText); } catch {} ok(r.ok ? "" : r.msg || "ошибка " + x.status); }; x.onerror = () => ok("связь оборвалась"); x.send(f); }); }
 async function create() {
   const b = $("#ngo"), ws = CUR.ws, text = $("#nb").value.trim(), ai = aiRead("#nai"), fs = FILES.slice(), sty = ($("#nsty") || {}).value || "", f1 = $("#nf1").classList.contains("on"), fm = ($("#nfm .chip.on") || { dataset: {} }).dataset.f || ""; b.disabled = true; let r;
   if (fs.length) {
@@ -566,7 +596,7 @@ async function exAdd(inp) {
   const fs = [...inp.files], id = EX.id; inp.value = ""; EX.busy++;
   for (const f of fs) {
     if (f.size > 95e6) { toast(`«${f.name}» больше 95 МБ — загрузи его на ПК`); continue; }
-    const r = await new Promise(ok => { const x = new XMLHttpRequest(); x.open("POST", `/api/upload?ex=${id}&name=${encodeURIComponent(f.name || "image.png")}`); for (const [k, v] of Object.entries(HD())) x.setRequestHeader(k, v); x.upload.onprogress = e => exDraw(`Загружаю: ${Math.round(e.loaded / e.total * 100)}%`); x.onload = () => { let q = {}; try { q = JSON.parse(x.responseText); } catch {} ok(q); }; x.onerror = () => ok({ msg: "Загрузка не удалась" }); x.send(f); });
+    const r = await new Promise(ok => { const x = new XMLHttpRequest(); x.open("POST", `/api/upload?ex=${id}&name=${encodeURIComponent(f.name || "image.png")}`); for (const [k, v] of Object.entries(HD())) x.setRequestHeader(k, v); x.upload.onprogress = e => moving() || exDraw(`Загружаю: ${Math.round(e.loaded / e.total * 100)}%`); x.onload = () => { let q = {}; try { q = JSON.parse(x.responseText); } catch {} ok(q); }; x.onerror = () => ok({ msg: "Загрузка не удалась" }); x.send(f); });
     if (EX.id !== id) return; if (r.frames) EX.n = r.frames.length; if (r.ok && f.type.startsWith("image/")) EX.pics.push(URL.createObjectURL(f)); if (!r.ok) toast(r.msg);
   }
   EX.busy--; exDraw();
@@ -658,7 +688,20 @@ async function saveVid() {      // iPhone: «Сохранить видео» е�
   }
   const a = document.createElement("a"); a.href = u + "&dl=1"; a.download = name; document.body.appendChild(a); a.click(); a.remove(); toast("Сохраняю видео на телефон");
 }
-async function full(u, on) { const r = await fetch(u); if (!r.ok) throw 0; const n = +r.headers.get("Content-Length"), rd = r.body.getReader(), P = []; let g = 0; for (;;) { const { done, value } = await rd.read(); if (done) break; P.push(value); g += value.length; on(Math.round(g / n * 100)); } return new Blob(P); }
+// качаем частями по 8 МБ: на мобильной связи обрыв продолжает с того же места, а не начинает заново
+async function full(u, on) {
+  const P = []; let g = 0, n = 0, bad = 0;
+  while (!n || g < n) {
+    try {
+      const r = await fetch(u, { headers: { Range: `bytes=${g}-` } }); if (r.status === 401 || r.status === 404) bad = 9; if (!r.ok) throw 0;
+      const m = /\/(\d+)$/.exec(r.headers.get("Content-Range") || ""), rd = r.body.getReader();
+      if (!m) { P.length = 0; g = 0; } n = m ? +m[1] : +r.headers.get("Content-Length");
+      for (;;) { const { done, value } = await rd.read(); if (done) break; P.push(value); g += value.length; bad = 0; moving(); on(Math.min(99, Math.floor(g / n * 100))); }
+      if (!n) break;
+    } catch (e) { if (++bad > 8) throw e; await new Promise(k => setTimeout(k, 1500 * bad)); }
+  }
+  return new Blob(P);
+}
 async function cov(op, x, b) { b.disabled = true; b.textContent = "🧠 Делаю…"; $("#ch").value = ""; refresh(await api(op, { ws: CUR.ws, id: CUR.id, ...x })); }
 function covUp(inp) { const f = inp.files[0]; if (!f) return; const im = new Image(); im.onload = async () => { const k = Math.min(1, 1920 / Math.max(im.width, im.height)), c = document.createElement("canvas"); c.width = im.width * k; c.height = im.height * k; c.getContext("2d").drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(im.src); refresh(await api("cover_upload", { ws: CUR.ws, id: CUR.id, img: c.toDataURL("image/jpeg", .92) })); }; im.onerror = () => toast("Не удалось открыть картинку"); im.src = URL.createObjectURL(f); }
 const TTB = '<button class="btn w s" id="ttg" style="margin-top:8px" onclick="ttGen()">✨ Придумать 5 названий</button><div id="ttl"></div>';

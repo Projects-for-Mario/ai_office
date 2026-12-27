@@ -193,32 +193,36 @@ def unreal():
     env = dict(os.environ, PYTHONHOME=str(Path(PY_REAL).parent))
     code = "import time; time.sleep(40)"
     L.put({"cpu": 50})
-    own = L._Popen([str(exe), "-c", code], env=env, creationflags=L.NOWIN)
+    # «открытый человеком» — не потомок офиса: запускаем через cmd start, который сразу закрывается
+    L._Popen(["cmd", "/c", "start", "/b", "", str(exe), "-c", "import time;time.sleep(41)"], env=env, creationflags=L.NOWIN, stdout=subprocess.DEVNULL).wait(20)
     mark = L._Popen([str(exe), "-c", code, "-AIOffice"], env=env, creationflags=L.NOWIN)
     job = L.Popen([str(exe), "-c", code], env=env, creationflags=L.NOWIN)
-    OWN.extend([own, mark, job])
+    OWN.extend([mark, job])
     time.sleep(2)
+    own = next((q for q, x in L.snap().items() if x["exe"] == "UnrealEditor.exe" and "sleep(41)" in L._cmd(q)), 0)
     L.sample(True)
     L.sample(True)
-    check("пробные Unreal запущены", all(p.poll() is None for p in (own, mark, job)), L._cmd(mark.pid)[-60:])
+    check("пробные Unreal запущены", own and all(p.poll() is None for p in (mark, job)), f"{own} {L._cmd(mark.pid)[-60:]}")
     check("Unreal с ключом -AIOffice в показаниях и под лимитами", mark.pid in L.S["per"] and mark.pid in L.job_pids(), str(L.S["err"]))
     check("Unreal, запущенный офисом, в показаниях", job.pid in L.S["per"] and job.pid in L.job_pids())
-    check("Unreal, открытый человеком, не тронут", own.pid not in L.S["per"] and own.pid not in L.job_pids() and own.pid not in L.S["soft"])
+    check("Unreal, открытый человеком, не тронут", own not in L.S["per"] and own not in L.job_pids() and own not in L.S["soft"])
     names = [x["name"] for x in L.who()]
     check("строка «Unreal Engine» в списке одна", names.count("Unreal Engine") == 1, str(names))
     m, k = L.ctypes.c_size_t(), L.ctypes.c_size_t()
 
     def cores():
-        h = L._open(own.pid, 0x1000)
+        h = L._open(own, 0x1000)
         L.K.GetProcessAffinityMask(L.wt.HANDLE(h), L.ctypes.byref(m), L.ctypes.byref(k))
         L.K.CloseHandle(h)
         return bin(m.value).count("1")
-    L._soft({own.pid})                                       # вне группы: лимит числом ядер, снятие лимита возвращает все
+    L._soft({own})                                       # вне группы: лимит числом ядер, снятие лимита возвращает все
     a = cores()
     L.put({"mode": "full"})
-    L._soft({own.pid})
+    L._soft({own})
     check("вне группы процессор ограничен ядрами и отпускается", a == max(1, round(L.NCPU / 2)) and cores() == L.NCPU, f"{a} → {cores()} из {L.NCPU}")
-    stop([own, mark, job])
+    L.kill_tree(own)
+    stop([mark, job])
+    time.sleep(1)
     shutil.rmtree(d, ignore_errors=True)
 
 

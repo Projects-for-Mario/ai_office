@@ -9,6 +9,7 @@
   picture.py frame  --shot medium --who "Имя" --what "поза, взгляд" --out art/a_medium.png --ref art/plan.png --ref cast/А.png
                                                      — кадры: medium close react feel over back wide detail
   picture.py fix    art/plan.png --what "одна правка" [--ref cast/А.png]     — исправить готовую картинку, остальное не трогать; прежняя — plan_v1.png
+  picture.py talk   art/a_close.png --who "the woman on the left"   — настоящие люди: тот же кадр с открытым ртом и закрытыми глазами, 4 файла (…_blink, _e, _a, _o). Из них live.py делает живую речь
   picture.py make   --what "любая картинка" --out x.png [--size 9:16] [--ref …]
   picture.py batch  list.json                        — несколько картинок сразу: [{"cmd":"frame","shot":"close","who":"…","what":"…","out":"…","ref":["…"]}]
   picture.py cut    in.png --out hero_cut.png        — убрать зелёный фон (#00ff00) и получить прозрачный: герой или предмет отдельным слоем
@@ -35,6 +36,11 @@ from pathlib import Path
 NOWIN = 0x08000000 if os.name == "nt" else 0
 SIZE = {"9:16": (1088, 1920), "16:9": (1920, 1088), "1:1": (1536, 1536)}
 MAX = int(os.environ.get("AIO_PIC_MAX") or 40)                        # картинок на один ролик: защита лимита и кошелька владельца
+TALK = {"blink": "{who}: the eyes are gently and naturally closed in the middle of a blink, relaxed upper eyelids with lashes. Mouth unchanged, closed",
+        "e": "{who}: in the middle of speaking a quiet sentence, lips slightly parted, a thin natural gap, edges of the upper teeth barely visible. Eyes unchanged, open",
+        "a": "{who}: in the middle of speaking, saying the vowel 'ah': mouth moderately open, jaw lowered a little, natural teeth and dark mouth interior, not shouting. Eyes unchanged, open",
+        "o": "{who}: in the middle of speaking, saying the vowel 'oh': lips softly rounded with a small opening. Eyes unchanged, open"}
+SAME = ". Everything else must stay pixel-for-pixel identical: same person, same head position, size and angle, same camera, hair strands, light, clothes, hands, objects and background"
 CLEAN = "No text, letters, numbers, captions, labels, arrows, logos, signatures, watermarks, borders or frames anywhere in the picture."
 SHOTS = {
     "medium": "waist-up shot of {who}, the main shot for dialogue: head and shoulders fill 55-65% of the frame height, body turned slightly, eyes looking at the partner next to the camera",
@@ -334,7 +340,7 @@ def main():
     except Exception:
         pass
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("cmd", choices=["ways", "style", "sheet", "place", "plan", "frame", "fix", "make", "batch", "cut"])
+    p.add_argument("cmd", choices=["ways", "style", "sheet", "place", "plan", "frame", "fix", "talk", "make", "batch", "cut"])
     p.add_argument("file", nargs="?", default="")
     for k in ("what", "who", "shot", "look", "size", "out", "what-file"):
         p.add_argument("--" + k, default="")
@@ -361,6 +367,19 @@ def main():
             with ThreadPoolExecutor(3) as ex:
                 for r in ex.map(one, L):
                     say(r); bad += r.startswith("ОШИБКА")
+            return sys.exit(1) if bad else None
+        if a.cmd == "talk":
+            f = Path(a.file); who, bad = a.who or "the person", 0
+
+            def part(k):
+                try:
+                    return draw("fix", {"look": "", "size": a.size, "force": a.force, "what": TALK[k].format(who=who) + SAME, "ref": [str(f)], "out": str(f.with_name(f"{f.stem}_{k}{f.suffix}"))})
+                except Exception as x:
+                    return f"ОШИБКА: {k}: {x}"
+            with ThreadPoolExecutor(3) as ex:
+                for r in ex.map(part, TALK):
+                    say(r); bad += r.startswith("ОШИБКА")
+            say('впиши в movie.json этому кадру: "faces": ' + json.dumps({"Имя": {k: f.with_name(f"{f.stem}_{k}{f.suffix}").as_posix() for k in TALK}}, ensure_ascii=False))
             return sys.exit(1) if bad else None
         if a.cmd == "fix":
             v["ref"], v["out"] = [a.file, *a.ref], a.out or a.file

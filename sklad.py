@@ -330,7 +330,7 @@ def ck_python():
 
 
 def in_toon(j):
-    W.copy_engines(); j.pip("skia-python", "numpy"); need_ffmpeg(j)
+    W.copy_engines(); j.pip("skia-python", "numpy", "opencv-python-headless"); need_ffmpeg(j)
 
 
 def ck_toon():

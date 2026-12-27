@@ -7,6 +7,7 @@
   live.py check | sheet | still --t 3 | cover --t 3 --text "…" | render movie.json --out final.mp4
 """
 import argparse
+import importlib.util
 import json
 import math
 import os
@@ -273,7 +274,16 @@ class Painter(toon.Painter):
             s.getCanvas().drawImageRect(im, skia.Rect.MakeXYWH((W - w) / 2, (H - h) / 2, w, h), skia.SamplingOptions(skia.CubicResampler.CatmullRom()))
             base = s.makeImageSnapshot(); px = base.toarray(colorType=skia.kRGBA_8888_ColorType)[..., :3]; Q = {n: weights(m, self.P) for n, m in f["who"].items()}
             body = np.max([q["body"] for q in Q.values()], 0) if Q else np.zeros(len(self.P))
-            self.img[k] = dict(im=base, sh=base.makeShader(skia.TileMode.kClamp, skia.TileMode.kClamp, skia.SamplingOptions(skia.FilterMode.kLinear)), px=px, w=Q, bg=1 - body, who=f["who"], f=f)
+            faces = {}                                       # фото-кадр: губы и веки перерисовал художник (picture.py talk)
+            for n, m in f["who"].items():
+                pics = {}
+                for kind, file in ((f.get("faces") or {}).get(n) or {}).items():
+                    q = skia.Surface(W, H); v = skia.Image.open(str(self.root / file)); z_ = max(W / v.width(), H / v.height()); q.getCanvas().drawImageRect(v, skia.Rect.MakeXYWH((W - v.width() * z_) / 2, (H - v.height() * z_) / 2, v.width() * z_, v.height() * z_), skia.SamplingOptions(skia.CubicResampler.CatmullRom()))
+                    pics[kind] = q.makeImageSnapshot().toarray(colorType=skia.kRGBA_8888_ColorType)[..., :3].copy()
+                if pics:
+                    import face
+                    faces[n] = face.Face(px.copy(), pics, m)
+            self.img[k] = dict(im=base, faces=faces, sh=base.makeShader(skia.TileMode.kClamp, skia.TileMode.kClamp, skia.SamplingOptions(skia.FilterMode.kLinear)), px=px, w=Q, bg=1 - body, who=f["who"], f=f)
         return self.img[k]
 
     def reel(self, k):
@@ -392,15 +402,21 @@ class Painter(toon.Painter):
             i = int((t - q["t"]) * REEL) % max(1, 2 * len(R) - 2); im = skia.Image.MakeFromEncoded(R[i if i < len(R) else 2 * len(R) - 2 - i]); z = 1 + (z - 1) * .5; cx, cy = lerp(W / 2, cx, .5), lerp(H / 2, cy, .5)
             c.save(); c.clear(skia.ColorBLACK); c.translate(W / 2, H / 2); c.scale(z, z); c.translate(-cx, -cy); c.drawImageRect(im, skia.Rect.MakeWH(W, H), skia.SamplingOptions(skia.CubicResampler.CatmullRom())); c.restore()
             return {n: ((m["head"][0] - cx) * z + W / 2, (m["head"][1] - cy) * z + H / 2, m["head"][2] * z) for n, m in F["who"].items()}, (cx, cy, z)
+        sh = F["sh"]
+        if F["faces"]:                                       # меняем саму картинку под речь и моргание, мимику деталями не гнём
+            s_ = skia.Surface(W, H); g = s_.getCanvas(); g.drawImage(F["im"], 0, 0)
+            for n, fc in F["faces"].items():
+                a = np.dstack([fc.draw(st[n]["open"], st[n]["wide"], st[n]["blink"]), (fc.rim * 255).astype(np.uint8)]); g.drawImage(skia.Image.fromarray(np.ascontiguousarray(a), colorType=skia.kRGBA_8888_ColorType), fc.box[0], fc.box[1]); st[n] = dict(st[n], open=0, smile=0, bi=0, bo=0, lx=0, ly=0, x=st[n]["x"] * .55, y=st[n]["y"] * .55, rot=st[n]["rot"] * .6, st=st[n]["st"] * .25)
+            sh = s_.makeImageSnapshot().makeShader(skia.TileMode.kClamp, skia.TileMode.kClamp, skia.SamplingOptions(skia.FilterMode.kLinear))
         for n, m in F["who"].items():
             D += bend(m, F["w"][n], P, st[n])
         par = float(F["f"].get("depth", .30)); D[:, 0] += F["bg"] * (cx - W / 2) * par * .55; D[:, 1] += F["bg"] * (cy - H / 2) * par * .4      # даль отстаёт от камеры
         D[:, 0] *= np.minimum(1, np.minimum(P[:, 0], W - P[:, 0]) / 40); D[:, 1] *= np.minimum(1, np.minimum(P[:, 1], H - P[:, 1]) / 40)
         V = (P + D).tolist(); c.save(); c.clear(skia.ColorBLACK); c.translate(W / 2, H / 2); c.rotate(rot); c.scale(z, z); c.translate(-cx, -cy)
-        c.drawVertices(skia.Vertices(skia.Vertices.kTriangles_VertexMode, [skia.Point(a, b) for a, b in V], self.tex, self.white, self.idx), skia.Paint(Shader=F["sh"], AntiAlias=False), skia.BlendMode.kModulate)
+        c.drawVertices(skia.Vertices(skia.Vertices.kTriangles_VertexMode, [skia.Point(a, b) for a, b in V], self.tex, self.white, self.idx), skia.Paint(Shader=sh, AntiAlias=False), skia.BlendMode.kModulate)
         heads = {}
         for n, m in F["who"].items():
-            if m.get("back"):
+            if m.get("back") or n in F["faces"]:
                 continue
             s = st[n]; pts = [m["mouth"][:2] if m["mouth"] else m["head"][:2], *(e[:2] for e in m["eyes"]), m["head"][:2]]; p = np.array(pts, float); d = bend(m, weights(m, p), p, dict(s, open=0, lx=0, ly=0, bi=0, bo=0)); a = math.degrees(s["rot"]); sy = 1 + s["st"]
             for i, fn in ((0, self.lips), *(((1, self.lids),) if m["eyes"] else ())):
@@ -556,6 +572,12 @@ def need(movie, root):
                 er.append(f"кадр «{k}»: «{n}» не описан в chars")
             if not w.get("head"):
                 er.append(f"кадр «{k}», {n}: нет head [x, y, радиус]"); continue
+            pics = (f.get("faces") or {}).get(n) or {}
+            er += [f"кадр «{k}», {n}: нет картинки {v}" for v in pics.values() if not (root / str(v)).is_file()] + [f"кадр «{k}», {n}: в faces лишнее «{q}», бывает: blink e a o" for q in pics if q not in ("blink", "e", "a", "o")]
+            if pics and not importlib.util.find_spec("cv2"):
+                er.append(f'для faces нужна библиотека OpenCV, поставь: "{sys.executable}" -m pip install opencv-python-headless')
+            if os.environ.get("AIO_REAL") and not pics and w.get("mouth") and not w.get("back") and not f.get("motion") and float(w["head"][2]) > toon.W * .10:
+                tip.append(f"кадр «{k}», {n}: лицо крупное, а faces нет — рот будет нарисованным. Сделай picture.py talk или не давай этому кадру реплик")
             x, y, r = map(float, w["head"][:3])
             for nm, pts in (("eyes", w.get("eyes") or []), ("mouth", [w["mouth"]] if w.get("mouth") else [])):
                 for q in pts:
@@ -665,7 +687,8 @@ DOCS = f"""# Живые кадры: movie.json (координаты — точ�
  "frames": {{
    "plan": {{ "img": "art/plan.png", "role": "plan", "light": [300, 500, 420, "#ffcf8a"],   ← источник света в кадре: он живёт и мерцает
              "who": {{ "Имя": {{ "head": [x, y, радиус], "eyes": [[x, y, r], [x, y, r]], "mouth": [x, y, ширина], "neck": [x, y],
-                                "limbs": [[x0, y0, x1, y1, полуширина]], "mouth_kind": "none — рта нет по замыслу", "back": true, "tilt": 0 }} }} }},
+                                "limbs": [[x0, y0, x1, y1, полуширина]], "mouth_kind": "none — рта нет по замыслу", "back": true, "tilt": 0 }} }},
+             "faces": {{ "Имя": {{ "blink": "art/plan_blink.png", "e": "art/plan_e.png", "a": "art/plan_a.png", "o": "art/plan_o.png" }} }} }},   ← только для настоящих людей: рот и веки с перерисованного кадра (picture.py talk)
    "walk": {{ "img": "art/walk.png", "role": "wide", "motion": "по-английски: что движется в кадре", "clip": "clips/….mp4 — впишет motion.py; в таком кадре движок лицо не трогает, губы под речь не двигаются" }},
    "a_medium": {{ "img": "art/a_medium.png", "role": "{'|'.join(ROLES[1:])}", "of": "plan", "who": {{ … }} }} }},
  "scenes": [ {{ "frame": "plan",   ← общий план сцены; остальные кадры того же места — "of": "plan", режиссёр берёт их сам

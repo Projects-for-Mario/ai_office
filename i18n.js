@@ -44,6 +44,7 @@
     if (deep < 3) {
       let m = /^([^\p{L}\d«(]+)([\s\S]+)$/u.exec(t); if (m) { const r = core(m[2], deep + 1); if (r !== m[2]) return m[1] + r; }
       m = /^([\s\S]*[\p{L}»)])([^\p{L}\d»)]+)$/u.exec(t); if (m) { const r = core(m[1], deep + 1); if (r !== m[1]) return r + m[2]; }
+      m = /^([^а-яёА-ЯЁ]{1,40}?): ([\s\S]*: [\s\S]*)$/.exec(t); if (m) { const r = core(m[2], deep + 1); if (r !== m[2]) return m[1] + ": " + r; }      // «TikTok: причина: подробности»
       for (const s of [" · ", " — ", ". ", ": ", ", "]) if (t.includes(s)) {
         const a = t.split(s), b = a.map(x => core(x, deep + 1)); if (s === " · " ? b.some((x, i) => x !== a[i]) : b.every((x, i) => x !== a[i] || !CY.test(x))) return b.join(s);      // половину фразы не переводим: выйдет смесь языков
       }

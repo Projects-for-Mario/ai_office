@@ -24,6 +24,8 @@ import sys
 import time
 from pathlib import Path
 
+BORN = time.time()                                # офис обрывает чтение просмотров через 400 секунд
+
 ROOT = Path(__file__).resolve().parent / "tiktok"
 
 
@@ -1074,6 +1076,8 @@ def _studio_items(page, ch: str) -> dict:
         page.mouse.move(700, 600)
         for _ in range(90 if res else 0):         # листаем до двух месяцев назад; следующая порция на занятом ПК идёт до 20 секунд
             n = len(res)
+            if time.time() - BORN > 290:          # медленный ПК: лучше отдать прочитанное, чем не отдать ничего
+                break
             if idle > 9 or min((v["created"] or time.time()) for v in res.values()) < old:
                 break
             page.mouse.wheel(0, 3000)

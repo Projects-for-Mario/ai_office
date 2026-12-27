@@ -71,7 +71,8 @@ def _save(kind: str, xid: str, net: str, data: dict):
         k = "youtube" if net == "yt_studio" else net
         box, days = s.setdefault("seen", {}).setdefault(k, {}), s.setdefault("days", {})
         _twins(box, days, k, vids)
-        gain, first = _seen(box, vids)
+        late: dict = {}
+        gain, first = _seen(box, vids, late, str(data.get("at") or ""))
         if k == "youtube":
             _whole(s, box, days, gain, first, data)
             s["daily"] = daily or s.get("daily")
@@ -80,7 +81,9 @@ def _save(kind: str, xid: str, net: str, data: dict):
             new: dict = {}
             for i in first:
                 new[str(box[i][2])[:10]] = new.get(str(box[i][2])[:10], 0) + box[i][0]
-            _days(days, k, gain, new, old.get("at") or "")
+            for since, n in late.items():
+                _days(days, k, n, {}, since)
+            _days(days, k, 0, new, "")
     if data.get("err") and old.get("at"):                        # не получилось — прошлые числа остаются
         data = dict(old, tried=data["tried"], err=data["err"])
     s["nets"][net] = data
@@ -108,7 +111,7 @@ def _twins(box: dict, days: dict, net: str, vids: list[dict]):
         if k == t or t not in box or t.startswith("@"):
             continue
         x = box.pop(t)
-        if k not in box:
+        if k not in box and len({_vkey(o) for o in vids if _vkey(dict(o, url="")) == t}) == 1:      # два ролика с одной подписью за день — чей был счёт, не узнать
             box[k] = x
             continue
         n, d = (x[0] or 0) - (x[4] if len(x) > 4 else 0), days.get(str(x[2])[:10]) or {}
@@ -124,14 +127,18 @@ def loc(t: str) -> str:
         return ""
 
 
-def _seen(box: dict, vids: list[dict]) -> tuple[int, list[str]]:
+def _seen(box: dict, vids: list[dict], late: dict | None = None, at_: str = "") -> tuple[int, list[str]]:
     """Просмотры только растут: соцсеть иногда отдаёт старое число — берём большее. {имя: [просмотры, текст, время, ссылка, старт, округлено]}
     Округлённое число («1,2 тыс.») годится только для первой встречи, прирост по нему не считаем; время «3 недели назад» точное не затирает.
+    late — прирост по времени, когда число ролика менялось в прошлый раз: старый ролик могли не читать неделями, и всё набранное за это
+    время — не сегодняшние просмотры. Когда читали, неизвестно — прирост относим ко дню выхода (в «старт»).
     Ответ: сколько прибавили уже знакомые ролики и кого увидели впервые."""
     gain, first = 0, []
     for v in vids:
         k = _vkey(v)
-        o = (list(box.get(k) or [None, "", "", ""]) + [0, 0])[:6]
+        o = box.get(k) or [None, "", "", ""]
+        o = list(o) + [0, 0, ""][len(o) - 4:]
+        was = o[0]
         n, near = v.get("views"), bool(v.get("near"))
         if n is None or (near and o[0] is not None) or (o[0] is not None and not o[5] and n <= o[0]):
             n = o[0]
@@ -142,6 +149,12 @@ def _seen(box: dict, vids: list[dict]) -> tuple[int, list[str]]:
             o[4], o[5] = n if o[4] else 0, 0
         else:
             gain += n - o[0]
+            if o[6] and late is not None:
+                late[o[6]] = late.get(o[6], 0) + n - o[0]
+            elif late is not None:
+                o[4] = (o[4] or 0) + n - o[0]
+        if n != was:
+            o[6] = at_
         at = (o[2] or v.get("at")) if v.get("guess") else (v.get("at") or o[2])
         box[k] = [n, v.get("title") or o[1], at or "", v.get("url") or o[3], *o[4:]]
     for k in sorted(box, key=lambda k: str(box[k][2]), reverse=True)[KEEP:]:
@@ -228,7 +241,8 @@ def lately(s: dict, net: str, at: str = "") -> dict:
     per.update((s.get("exact") or {}).get(net) or {})
     old = bool(at) and at < (now - dt.timedelta(hours=36)).isoformat(timespec="minutes")
     cap = total(s, net)[0] or 0
-    return {k: None if old and at[:10] < d0 else min(cap, sum(v for d, v in per.items() if d >= d0)) for k, d0 in (("week", mon), ("month", first))}
+    res = {k: None if old and at[:10] < d0 else min(cap, sum(v for d, v in per.items() if d >= d0)) for k, d0 in (("week", mon), ("month", first))}
+    return {k: None if old and not v else v for k, v in res.items()}      # давно не проверяли — ноль значит «не знаем», а не «никто не смотрел»
 
 
 def seen(s: dict, net: str) -> list[dict]:
@@ -725,9 +739,9 @@ def of_agent(a: dict) -> dict | None:
     try:
         _tt_ids(a["id"])
         with O["olock"]:
-            tt = O["odb"].execute("SELECT views, COALESCE(done_at, slot, sent_at, ''), caption, id, tt_id, stats_at FROM tiktok_posts WHERE agent=? AND status='done' AND views IS NOT NULL "
+            tt = O["odb"].execute("SELECT views, COALESCE(slot, done_at, sent_at, ''), caption, id, tt_id, stats_at FROM tiktok_posts WHERE agent=? AND status='done' AND views IS NOT NULL "
                                   "ORDER BY 2 DESC", (a["id"],)).fetchall()
-        vids = [{"title": (r[2] or "")[:90], "views": int(r[0] or 0), "at": r[1][:16], "url": f"/video/{r[4] or f'post{r[3]}'}"} for r in tt]
+        vids = [{"title": (r[2] or "")[:90], "views": int(r[0] or 0), "at": r[1][:16], "url": f"/video/{r[4] or f'post{r[3]}'}", "guess": True} for r in tt]      # done_at — когда офис загрузил, а вышел ролик в slot; точное время из TikTok не затираем
         at = max(max((str(r[5] or "")[:16] for r in tt), default=""), ((load("ag", a["id"]).get("nets") or {}).get("tiktok") or {}).get("at") or "", str(O["ometa"](f"tt_fol_at:{a['id']}") or "")[:16]) or now
         nets["tiktok"] = {"followers": num(O["ometa"](f"tt_fol:{a['id']}")), "at": at, "videos": vids[:12], "err": O["ometa"](f"tt_err:{a['id']}") or ""}
         _keep(a["id"], "tiktok", vids, at)

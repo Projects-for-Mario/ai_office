@@ -1030,10 +1030,18 @@ def _studio_rows(node, res: dict):
             _studio_rows(x, res)
 
 
+LIST_DOWN = """() => {
+  const all = [document.scrollingElement, ...document.querySelectorAll('div,main,section,ul,tbody')].filter(e => e && e.scrollHeight > e.clientHeight + 40
+    && e.clientHeight > 200 && (e === document.scrollingElement || /auto|scroll|overlay/.test(getComputedStyle(e).overflowY)));
+  for (const e of all) { e.scrollTop = Math.max(0, e.scrollHeight - e.clientHeight - 60); e.scrollTop = e.scrollHeight; e.dispatchEvent(new Event('scroll', { bubbles: true })); }
+  return all.map(e => `${e.tagName} ${String(e.className).slice(0, 40)} ${Math.round(e.scrollTop)}/${e.scrollHeight}`).slice(0, 6);
+}"""
+
+
 def _studio_items(page, ch: str) -> dict:
     """Свои ролики с просмотрами из TikTok Studio — раздела, где офис и загружает ролики. На открытой странице профиля TikTok
     вместо списка показывает проверку «я не робот»."""
-    res, seen, body = {}, [], ""
+    res, seen, body, moved = {}, [], "", []
 
     def on_resp(r):
         if "tiktok" not in r.url or "json" not in str(r.headers.get("content-type", "")):
@@ -1069,7 +1077,8 @@ def _studio_items(page, ch: str) -> dict:
             if idle > 2 or min((v["created"] or time.time()) for v in res.values()) < old:
                 break
             page.mouse.wheel(0, 3000)
-            time.sleep(1.5)
+            moved = page.evaluate(LIST_DOWN)      # список лежит в своей прокрутке: колесо мимо неё оставляло нас на первых 50 роликах
+            time.sleep(2)
             idle = idle + 1 if len(res) == n else 0
         body = page.locator("body").inner_text(timeout=5000)[:1500]
     except Exception as e:
@@ -1077,7 +1086,7 @@ def _studio_items(page, ch: str) -> dict:
     finally:
         page.remove_listener("response", on_resp)
     try:      # для разбора: какие ответы пришли (только имена полей, без ключей и содержимого)
-        (chan_dir(ch) / "last_studio.txt").write_text(f"{dt.datetime.now():%Y-%m-%d %H:%M}\nроликов: {len(res)}\n"
+        (chan_dir(ch) / "last_studio.txt").write_text(f"{dt.datetime.now():%Y-%m-%d %H:%M}\nроликов: {len(res)}\nпрокрутка: {moved}\n"
                                                       + "\n".join(f"{u} +{n} {s}" for u, n, s in sorted(seen, key=lambda x: -x[1])[:25]) + f"\n\n{body}", encoding="utf-8")
     except OSError:
         pass

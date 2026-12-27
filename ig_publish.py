@@ -176,25 +176,26 @@ def main(a: list[str]) -> dict:
         jf, j = journal(sess)
         vid = video_id(video)
         old, skip = j.get(vid), {v["code"] for k, v in j.items() if k != vid and v.get("code")}
-        if old and old.get("unsure") and at:                     # в расписание уже ставили, а ответа не было: второй раз не ставим,
-            return {"ok": True, "sched": True, "pk": ""}         # в назначенное время офис посмотрит, вышел ли он
+        if old and at and old.get("sched", 0) > time.time():     # уже ставили в расписание (или ответа не было): второй раз не ставим,
+            return {"ok": True, "sched": True, "pk": old.get("pk", "")}      # в назначенное время офис посмотрит, вышел ли он
         if old and not at:                                       # этот файл уже начинали выкладывать — вдруг он вышел
             for cap in {old.get("caption", ""), caption}:
                 m = find(cl, "", cap, old["t"] - SKEW, skip, 60)       # за две недели могло выйти много новых
                 if m:
                     return {"ok": True, "code": m.code}
-        j[vid] = {"t": old["t"] if old else time.time(), "caption": caption, **({"unsure": True} if at else {})}
+        j[vid] = {"t": old["t"] if old else time.time(), "caption": caption, **({"sched": at} if at else {})}
         write(jf, j)                                             # до загрузки: если нас закроют, следующий об этом узнает
         try:
             r = upload(cl, video, caption, Path(a[3]) if len(a) > 3 and a[3] else None, at, skip)
         except Exception as e:
             if getattr(e, "clean", False):
-                j[vid].pop("unsure", None)
+                j[vid].pop("sched", None)
                 write(jf, j)
             raise
         try:
-            j[vid].pop("unsure", None)
-            j[vid]["code"] = r.get("code", "")
+            if not r.get("sched"):
+                j[vid].pop("sched", None)
+            j[vid].update(code=r.get("code", ""), pk=r.get("pk", ""))
             write(jf, j)
             cl.dump_settings(sess)
         except OSError:                                          # ролик уже ушёл — из-за файла сессии ошибкой это не считаем

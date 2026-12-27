@@ -739,9 +739,9 @@ def of_agent(a: dict) -> dict | None:
     try:
         _tt_ids(a["id"])
         with O["olock"]:
-            tt = O["odb"].execute("SELECT views, COALESCE(done_at, slot, sent_at, ''), caption, id, tt_id, stats_at FROM tiktok_posts WHERE agent=? AND status='done' AND views IS NOT NULL "
+            tt = O["odb"].execute("SELECT views, COALESCE(slot, done_at, sent_at, ''), caption, id, tt_id, stats_at FROM tiktok_posts WHERE agent=? AND status='done' AND views IS NOT NULL "
                                   "ORDER BY 2 DESC", (a["id"],)).fetchall()
-        vids = [{"title": (r[2] or "")[:90], "views": int(r[0] or 0), "at": r[1][:16], "url": f"/video/{r[4] or f'post{r[3]}'}"} for r in tt]
+        vids = [{"title": (r[2] or "")[:90], "views": int(r[0] or 0), "at": r[1][:16], "url": f"/video/{r[4] or f'post{r[3]}'}", "guess": True} for r in tt]      # done_at — когда офис загрузил, а вышел ролик в slot; точное время из TikTok не затираем
         at = max(max((str(r[5] or "")[:16] for r in tt), default=""), ((load("ag", a["id"]).get("nets") or {}).get("tiktok") or {}).get("at") or "", str(O["ometa"](f"tt_fol_at:{a['id']}") or "")[:16]) or now
         nets["tiktok"] = {"followers": num(O["ometa"](f"tt_fol:{a['id']}")), "at": at, "videos": vids[:12], "err": O["ometa"](f"tt_err:{a['id']}") or ""}
         _keep(a["id"], "tiktok", vids, at)

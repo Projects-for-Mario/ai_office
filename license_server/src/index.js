@@ -6,7 +6,7 @@ import { adminApi, adminButton, firstPc, forceFor, personalNews, readButton, rel
 // сервер подписывает ключ (Ed25519, тот же формат, что office_license.py) → программа забирает ключ сама.
 // Один аккаунт = один компьютер; программа раз в сутки сверяется (/api/check), отзыв действует сразу.
 
-const SRV = 9;                                    // номер версии сервера, виден в /api/info: так понятно, что на сервере уже развёрнут новый код
+const SRV = 10;                                    // номер версии сервера, виден в /api/info: так понятно, что на сервере уже развёрнут новый код
 const EPOCH = Date.UTC(2026, 0, 1);
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
@@ -275,26 +275,30 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;display:none}#w{po
 <div id="w"><img src="/p/${id}/icon.png?v=2" alt="" width="72" height="72" style="border-radius:17px;justify-self:center"><b id="t">Ищу офис…</b><p id="d"></p></div><script>
 (function(){
 var ID=${JSON.stringify(id)},K="office:"+ID,F=null,O="",alive=0,code=location.hash.slice(1),bip=null;
+var UK={"Ищу офис…":"Шукаю офіс…","Офис не найден":"Офіс не знайдено","Включи доступ с телефона на ПК: Настройки → Телефон":"Увімкни доступ із телефона на ПК: Налаштування → Телефон","Нет интернета на телефоне":"Немає інтернету на телефоні","Подключусь сам, как только появится":"Під’єднаюся сам, щойно з’явиться","ПК не отвечает":"ПК не відповідає","Проверь, что компьютер включён и в сети. Подключусь сам":"Перевір, що комп’ютер увімкнено і він у мережі. Під’єднаюся сам"};
+function uk(){var l="";try{l=localStorage.getItem("lang")||""}catch(e){}return l?l==="uk":/^uk/i.test(navigator.language||"")}
+function tr(s){return uk()&&UK[s]||s}
 var ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
 if(!ios){var l=document.createElement("link");l.rel="manifest";l.href="/p/"+ID+"/manifest.json";document.head.appendChild(l)}
 if(navigator.standalone===true&&/iPhone|iPod/.test(navigator.userAgent)){var fit=function(){var a=screen.width,b=screen.height,H=innerWidth<innerHeight?Math.max(a,b):Math.min(a,b),h=(H>innerHeight&&H-innerHeight<100?H:innerHeight)+"px",s=document.getElementById("fs")||document.head.appendChild(Object.assign(document.createElement("style"),{id:"fs"}));s.textContent="html,body{height:"+h+"}iframe{position:absolute;height:"+h+"}"};fit();addEventListener("resize",fit)}
 var ic=document.createElement("link");ic.rel="apple-touch-icon";ic.href="/p/"+ID+"/icon.png";document.head.appendChild(ic);
 function get(){try{return localStorage.getItem(K)||""}catch(e){return""}}
-function say(t,d){document.getElementById("t").textContent=t;document.getElementById("d").textContent=d||"";document.getElementById("w").style.display="grid";if(F)F.style.display="none"}
-function open_(u){if(F)F.remove();O=u;alive=Date.now()+25000;F=document.createElement("iframe");F.allow="fullscreen; autoplay; clipboard-write; web-share; microphone";F.allowFullscreen=true;F.src=u+"/";document.body.appendChild(F)}
+function say(t,d){document.getElementById("t").textContent=tr(t);document.getElementById("d").textContent=tr(d||"");document.getElementById("w").style.display="grid";if(F)F.style.display="none"}
+function open_(u){if(F)F.remove();O=u;alive=Date.now()+60000;F=document.createElement("iframe");F.allow="fullscreen; autoplay; clipboard-write; web-share; microphone";F.allowFullscreen=true;F.src=u+"/";document.body.appendChild(F)}
 function find(){fetch("/p/"+ID+"/where",{cache:"no-store"}).then(function(r){return r.json()}).then(function(r){
  if(!r.url)return say("Офис не найден","Включи доступ с телефона на ПК: Настройки → Телефон");
  if(r.url!==O||Date.now()>alive)open_(r.url)}).catch(function(){say("Нет интернета на телефоне","Подключусь сам, как только появится")})}
 addEventListener("beforeinstallprompt",function(e){e.preventDefault();bip=e;if(F&&O)F.contentWindow.postMessage({t:"bip"},O)});
 addEventListener("message",function(e){if(!F||e.source!==F.contentWindow||e.origin!==O||!e.data)return;var m=e.data;
  alive=Date.now()+45000;
+ if(m.t==="lang"){try{localStorage.setItem("lang",m.l==="uk"?"uk":"ru")}catch(x){}}
  if(m.t==="hello"){document.getElementById("w").style.display="none";F.style.display="block";F.contentWindow.postMessage({t:"init",token:get(),code:code,standalone:navigator.standalone===true||matchMedia("(display-mode: standalone)").matches},O);code="";if(bip)F.contentWindow.postMessage({t:"bip"},O)}
  if(m.t==="install"&&bip){bip.prompt();bip=null}
  if(m.t==="save"){try{m.token?localStorage.setItem(K,String(m.token).slice(0,200)):localStorage.removeItem(K)}catch(x){}history.replaceState(null,"",location.pathname)}
  if(m.t==="code"&&/^[\\w-]{8,64}$/.test(m.code||""))history.replaceState(null,"",location.pathname+"#"+m.code)});
 setInterval(function(){if(document.hidden)return;if(Date.now()>alive){say("ПК не отвечает","Проверь, что компьютер включён и в сети. Подключусь сам");find()}},8000);
 document.addEventListener("visibilitychange",function(){if(!document.hidden){alive=Math.max(alive,Date.now()+12000);find()}});
-find()})()</script></body></html>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": csp, "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" } });
+document.getElementById("t").textContent=tr("Ищу офис…");find()})()</script></body></html>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": csp, "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" } });
 }
 async function phoneRoute(env, path) {
   const [, , id, sub] = path.split("/");

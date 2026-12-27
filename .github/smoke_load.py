@@ -206,7 +206,33 @@ def info():
     check("страница собирается", v["win"] and v["lim"]["mode"] == "full" and v["who"], json.dumps(v["who"], ensure_ascii=False)[:200])
 
 
-for f in (info, cpu, pause, memory, net, tree, detached):
+def ytconf():
+    """Файл лимита для yt-dlp: читается в любой кодировке Windows, старый файл с кириллицей заменяется, чужой цел."""
+    v = Path(tempfile.mkdtemp())
+    sp = v / "Lib/site-packages"
+    (sp / "yt_dlp").mkdir(parents=True)
+    f, keep = sp / "yt-dlp.conf", L.O.get("venvs")
+    L.O["venvs"] = lambda: [v]
+    try:
+        f.write_text("# пишет ИИ-офис: Нагрузка ПК\n--limit-rate 1K\n", encoding="utf-8")
+        f.chmod(0o444)
+        L._ytconf(100)
+        t = f.read_bytes()
+        check("лимит yt-dlp записан латиницей", t.isascii() and b"--limit-rate 12207K" in t, str(t))
+        L._ytconf(0)
+        check("лимит yt-dlp снимается", not f.exists())
+        f.write_text("--proxy x\n", encoding="utf-8")
+        L._ytconf(100)
+        L._ytconf(0)
+        check("свой yt-dlp.conf человека цел", f.exists() and f.read_text(encoding="utf-8") == "--proxy x\n")
+    finally:
+        L.O.pop("venvs", None)
+        if keep:
+            L.O["venvs"] = keep
+        shutil.rmtree(v, ignore_errors=True)
+
+
+for f in (info, ytconf, cpu, pause, memory, net, tree, detached):
     part(f)
 for p in OWN:
     if p.poll() is None:

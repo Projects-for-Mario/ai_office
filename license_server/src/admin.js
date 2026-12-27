@@ -7,6 +7,7 @@ import { pc } from "./learn.js";
 const ONLINE = 15 * 60000;                    // офис отмечается раз в 10 минут
 const LINK_MS = 15 * 60000;
 const STAT = ["v", "ws", "work", "queue", "wait", "day", "done", "fail", "ch", "ui"];
+const WHY = ["pub", "noai", "login", "limit", "access", "mem", "tool", "quality", "nofile", "gone", "hung", "net", "start", "other"], WHY_ST = ["idea", "script", "art", "voice", "anim", "pub"];      // вид ошибки и этап: только слова из списка
 const day = (t = Date.now()) => new Date(t).toLocaleDateString("sv-SE", { timeZone: "Europe/Berlin" });
 const parse = (s, d) => { try { return JSON.parse(s) ?? d; } catch (e) { return d; } };
 const ver = n => `1.${Math.floor(n / 100)}.${n % 100}`;
@@ -40,6 +41,7 @@ const rel = async (env, k) => (env.REL ? parse(await env.REL.get(k), {}) : {});
 export function cleanStat(s) {
   const out = {};
   for (const k of STAT) { const n = Math.floor(Number(s?.[k])); if (Number.isFinite(n)) out[k] = Math.max(0, Math.min(999999, n)); }
+  if (Array.isArray(s?.why)) out.why = s.why.slice(0, 5).filter(x => Array.isArray(x) && WHY.includes(x[0])).map(x => [x[0], WHY_ST.includes(x[1]) ? x[1] : "", Math.max(1, Math.min(999, Math.floor(Number(x[2])) || 1))]);
   return out;
 }
 export async function touch(env, body, lid) {

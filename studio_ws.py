@@ -2278,6 +2278,38 @@ def stage_kind(s: dict) -> str:
     return ""
 
 
+# вид ошибки для автора программы: только слово из этого списка, сам текст ошибки офис не передаёт. Порядок важен: сверху — точные признаки
+_FAIL_RX = [(k, re.compile(rx, re.I)) for k, rx in (
+    ("pub", r"^(tiktok|youtube|instagram):\d"),
+    ("noai", r"ИИ не подключ|Подключение ИИ»|\bclaude\b.{0,40}not found|\bcodex\b.{0,40}not found"),
+    ("login", r"not logged in|please run /login|unauthori[sz]ed|invalid api key|authentication|\b401\b|token.{0,20}expired"),
+    ("limit", r"лимит|usage limit|hit your .{0,20}limit|limit reached|rate.?limit|quota|out of credits"),
+    ("access", r"не получил доступ к папке|PermissionError|permission denied|отказано в доступе"),
+    ("mem", r"MemoryError|out of memory|не хватает памяти|мало памяти|No space left"),
+    ("tool", r"(ffmpeg|ffprobe|blender|chrome|playwright|node)\b.{0,60}(not found|не найден|не установлен|No such file)|ModuleNotFoundError"),
+    ("quality", r"^(Проверка сценария|Проверка качества|Видео не в том формате)|нашла брак"),
+    ("nofile", r"final\.mp4"),
+    ("gone", r"процесс этапа пропал"),
+    ("hung", r"завис(?!и[мт])|timed? ?out|timeout|таймаут"),
+    ("net", r"getaddrinfo|ECONN|connection (error|reset|refused|aborted)|network error|SSLError|нет интернета"),
+    ("start", r"^не запустился"))]
+
+
+def fail_info(limit: int = 5) -> list:
+    """Почему остановились ролики: [вид ошибки, этап, сколько]. Названий роликов и текстов здесь нет."""
+    n = {}
+    for w in ws_list():
+        for i in items(w["id"]):
+            if i.get("status") != "failed" or i.get("draft"):
+                continue
+            e = str(i.get("error") or "").strip()
+            kind = next((k for k, rx in _FAIL_RX if rx.search(e)), "other")
+            st = w.get("stages") or []
+            stage = "pub" if kind == "pub" else stage_kind(st[i["stage"]]) if 0 <= int(i.get("stage") or 0) < len(st) else ""
+            n[kind, stage] = n.get((kind, stage), 0) + 1
+    return [[k, s, c] for (k, s), c in sorted(n.items(), key=lambda x: -x[1])[:limit]]
+
+
 _SCRIPT_CRAFT = """
 Ты пишешь как комедийный сценарист и режиссёр анимации, а не как маркетолог. Зрителя держит ИСТОРИЯ, не «польза».
 - Одна сцена-ситуация, один понятный конфликт: герой ОЧЕНЬ чего-то хочет → ему мешают → каждая попытка хуже прошлой → поворот.

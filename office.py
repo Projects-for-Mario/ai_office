@@ -9279,15 +9279,22 @@ def ui_open() -> bool:
     return time.time() - UI_SEEN["at"] < 180
 
 
+def _fail_info() -> list:
+    try:
+        return studio_ws.fail_info()
+    except Exception:                                    # из-за справки об ошибках не должны пропасть остальные числа
+        return []
+
+
 def work_stat() -> dict:
-    """Что офис сообщает автору программы вместе с проверкой обновлений: версия и числа. Названий, текстов и файлов здесь нет."""
+    """Что офис сообщает автору программы вместе с проверкой обновлений: версия, числа и вид ошибки (слово из списка). Названий, текстов и файлов здесь нет."""
     ws, today = studio_ws.state_lite(), f"{dt.datetime.now():%Y-%m-%d}"
     its = [i for w in ws for i in studio_ws.items(w["id"]) if not i.get("draft")]
     ch = sum(1 for a in load_agents() if agent_pids(a))
     return {"v": office_dist.version().get("version", 0), "ws": len(ws), "work": sum(len(w["working"]) for w in ws), "queue": sum(w["queued"] for w in ws),
             "wait": sum(w["review"] for w in ws), "done": sum(w["done"] for w in ws), "fail": sum(1 for i in its if i.get("status") == "failed"),
             "day": sum(1 for i in its if i.get("status") == "done" and str(i.get("done_at") or "").startswith(today)), "ch": ch,
-            "ui": int(time.time() - UI_SEEN["at"] < 900)}
+            "ui": int(time.time() - UI_SEEN["at"] < 900), "why": _fail_info()}
 
 
 RUN_VER = office_dist.version().get("version", 0)      # версия, с которой запущен этот процесс: на диске новая появляется раньше перезапуска

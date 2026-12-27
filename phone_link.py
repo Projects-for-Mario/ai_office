@@ -105,23 +105,36 @@ def _h(t: str) -> str:
 
 
 def new_code(kind: str = "qr", by: str = "") -> str:
-    """qr — короткий код с экрана ПК (10 минут, его можно набрать руками); app — длинный, для значка на экране «Домой»."""
+    """qr — короткий код с экрана ПК (10 минут, его можно набрать руками); tgc — такой же, но приходит в Telegram владельца;
+    app — длинный одноразовый: переносит вход из Telegram в Safari и из Safari в значок на экране «Домой»."""
     with LOCK:
         t = time.time()
-        for k in [k for k, v in CODES.items() if v["till"] < t or (kind == "qr" and v["kind"] == "qr")]:
+        for k in [k for k, v in CODES.items() if v["till"] < t or (kind in SHORT and v["kind"] == kind)]:
             CODES.pop(k, None)
-        code = "".join(secrets.choice(ALPH) for _ in range(8)) if kind == "qr" else secrets.token_hex(16)      # только буквы и цифры: «-» в конце ссылки мессенджер может отрезать
-        CODES[code] = {"till": t + {"qr": 600, "app": 1800}[kind], "kind": kind, "by": by}
-        if kind != "qr":                          # длинные коды переживают перезапуск офиса и работают, когда отвечает сторож
+        code = "".join(secrets.choice(ALPH) for _ in range(8)) if kind in SHORT else secrets.token_hex(16)      # только буквы и цифры: «-» в конце ссылки мессенджер может отрезать
+        CODES[code] = {"till": t + {"qr": 600, "tgc": 600, "app": APP_DAYS * 86400}[kind], "kind": kind, "by": by}
+        if kind not in SHORT:                     # длинные коды переживают перезапуск офиса и работают, когда отвечает сторож
             c = conf()
-            c["codes"] = {k: v for k, v in (c.get("codes") or {}).items() if v > t} | {_h(code): CODES[code]["till"]}
+            live = sorted(((k, v) for k, v in (c.get("codes") or {}).items() if v > t), key=lambda x: x[1])[-39:]
+            c["codes"] = dict(live) | {_h(code): CODES[code]["till"]}
+            for k in [k for k, v in CODES.items() if v["kind"] not in SHORT and _h(k) not in c["codes"]]:
+                CODES.pop(k, None)
             save(c)
-        if kind == "qr":
+        if kind in SHORT:
             FAILS["n"] = 0
         return code
 
 
+def drop_codes(c: dict):
+    """Телефон отключили — ни старая ссылка, ни невостребованный код его обратно не впустят. Код с экрана ПК остаётся."""
+    c["links"], c["codes"] = {}, {}
+    for k in [k for k, v in CODES.items() if v["kind"] != "qr"]:
+        CODES.pop(k, None)
+
+
 LINK_DAYS = 30
+APP_DAYS = 7                                   # значок часто добавляют сейчас, а открывают завтра: получаса не хватало
+SHORT = ("qr", "tgc")
 
 
 def new_link() -> str:
@@ -185,8 +198,8 @@ def prune() -> int:
         return n
 
 
-def pair(code: str, name: str, b: dict | None = None, host: str = "") -> str | None:
-    """Код → токен устройства. Код с экрана ПК одноразовый (после 20 неверных попыток сгорает), ссылка из Telegram — многоразовая."""
+def pair(code: str, name: str, b: dict | None = None, host: str = "") -> tuple[str, bool] | None:
+    """Код → (токен устройства, многоразовый ли код). Код с экрана ПК одноразовый (после 20 неверных попыток сгорает), ссылка из Telegram — многоразовая."""
     raw = str(code or "").strip()
     short = re.sub(r"[^0-9A-Z]", "", raw.upper())
     with LOCK:
@@ -203,7 +216,7 @@ def pair(code: str, name: str, b: dict | None = None, host: str = "") -> str | N
         if not x or x["till"] < time.time():
             FAILS["n"] += 1
             if FAILS["n"] >= 20:
-                for k in [k for k, v in CODES.items() if v["kind"] == "qr"]:
+                for k in [k for k, v in CODES.items() if v["kind"] in SHORT]:
                     CODES.pop(k, None)
             return None
         tok, did = secrets.token_urlsafe(32), secrets.token_hex(4)
@@ -217,7 +230,7 @@ def pair(code: str, name: str, b: dict | None = None, host: str = "") -> str | N
         c["devices"] = (devs + [new])[-20:]
         save(c)
     log(f"привязан телефон «{name}»")
-    return f"{did}.{tok}"
+    return f"{did}.{tok}", x["kind"] == "tg"
 
 
 def device(token: str, host: str = "", sig: str = "") -> dict | None:
@@ -659,12 +672,12 @@ class H(BaseHTTPRequestHandler):
             if n > 2000:
                 return self._drop({"msg": "плохой запрос"}, 400)
             b = self._body(n)
-            tok = pair(b.get("code", ""), b.get("name", ""), b, self._host())
-            if not tok:
+            got = pair(b.get("code", ""), b.get("name", ""), b, self._host())
+            if not got:
                 time.sleep(1)
-                live = any(v["kind"] == "qr" and v["till"] > time.time() for v in list(CODES.values()))
-                return self._json({"msg": "Код не совпал — сверь цифры с экраном ПК" if live else "Код устарел — на ПК нажми «По QR-коду» и введи новый"}, 403)
-            return self._json({"token": tok})
+                live = any(v["kind"] in SHORT and v["till"] > time.time() for v in list(CODES.values()))
+                return self._json({"msg": "Код не совпал — сверь цифры" if live else "Код устарел. Нажми «Прислать код в Telegram» или возьми новый на ПК"}, 403)
+            return self._json({"token": got[0], "multi": got[1]})
         if u.path == "/api/new_link":            # не у ПК и без кода: ссылка уходит только в Telegram владельца, сюда её не отдаём
             return self._drop({"msg": send_link()}, 200)
         d = device((self.headers.get("Authorization") or "").removeprefix("Bearer ").strip(), self._host(), _sig({"sig": self.headers.get("X-Phone")}))
@@ -939,10 +952,11 @@ def _server() -> str:
 LINK = {"at": 0.0, "day": "", "n": 0}
 
 
-def _link_text(head: str) -> dict:
+def _link_text(head: str, code: str = "") -> dict:
     url = f'{ST["stable"] or ST["url"]}/#{new_link()}'
+    short = f"\n\nПросит код на экране входа? Введи <code>{code[:4]}-{code[4:]}</code>, он действует 10 минут." if code else ""
     return {"text": f"📱 <b>{head}</b>\n\n👉 <a href=\"{url}\"><b>Открыть ИИ-офис</b></a>\n\nНажми — вход выполнится сам, код не нужен. В офисе будет кнопка «На экран „Домой“»: "
-                    "с ней он открывается как обычное приложение.\n\nСсылка многоразовая. Никому её не пересылай: по ней входят в твой офис.",
+                    f"с ней он открывается как обычное приложение.{short}\n\nСсылка многоразовая. Никому её не пересылай: по ней входят в твой офис.",
             "open": {"text": "📱 Открыть ИИ-офис", "url": url}}
 
 
@@ -954,14 +968,14 @@ def send_link() -> str:
         if LINK["day"] != day:
             LINK.update(day=day, n=0)
         if t - LINK["at"] < 60:
-            return "Ссылка уже отправлена — посмотри в Telegram. Новую можно попросить через минуту"
+            return "Код уже отправлен — посмотри в Telegram. Новый можно попросить через минуту"
         if LINK["n"] >= 10 or not ST["url"]:
-            return "Сейчас ссылку прислать нельзя — попробуй позже"
+            return "Сейчас код прислать нельзя — попробуй позже"
         LINK.update(at=t, n=LINK["n"] + 1)
-    r = O["notify_call"]("/api/notify/send", _link_text("Вход в ИИ-офис с телефона"))
+    r = O["notify_call"]("/api/notify/send", _link_text("Вход в ИИ-офис с телефона", new_code("tgc")))
     if r.get("ok"):
         log("отправил в Telegram новую ссылку для входа с телефона")
-        return "✅ Отправил ссылку в Telegram — открой её в этом браузере"
+        return "✅ Отправил в Telegram. Введи здесь 8 цифр из сообщения"
     return "Не получилось: Telegram не подключён к офису или нет связи с сервером"
 
 
@@ -1151,7 +1165,7 @@ def revoke(did: str, one: bool = False) -> bool:
         c = conf()
         n = len(c["devices"])
         c["devices"] = [d for d in c["devices"] if d["id"] != did and (one or d.get("phone") != did) and (did != OLD or "host" in d)]
-        c["links"] = {}                          # иначе отключённый телефон вошёл бы снова по старой ссылке
+        drop_codes(c)                            # иначе отключённый телефон вошёл бы снова по старой ссылке
         save(c)
         return len(c["devices"]) < n
 
@@ -1176,7 +1190,7 @@ def post(op: str, b: dict) -> dict:
         if op == "on":
             c["on"] = bool(b.get("on"))
             if not c["on"]:
-                c["links"] = {}
+                drop_codes(c)
             save(c)
             msg = "Включаю доступ с телефона…" if c["on"] else "Доступ с телефона выключен"
         elif op in ("lan", "awake"):

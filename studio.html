@@ -1816,7 +1816,7 @@ async function nicheGo(){
   const r = await post('/api/ws/niche', { text: $('#wzText').value.trim(), base: TPL }); if (r.id) nicheLoad();
 }
 async function nicheLoad(quiet){
-  clearTimeout(NICHET); let r; try { r = await api('/api/ws/niche'); } catch (e) { r = null; }
+  clearTimeout(NICHET); let r; try { r = await post('/api/ws/niche', { act: 'view' }); } catch (e) { r = null; }
   const b = $('#nicheBox'); if (!b) return;
   if (!r) { NICHET = setTimeout(() => nicheLoad(quiet), 5000); return; }
   const was = NICHE && NICHE.state; NICHE = r; if ($('#wzNi')) $('#wzNi').disabled = r.state === 'working';

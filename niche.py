@@ -267,3 +267,12 @@ def forget() -> dict:
     CUR = {}
     FILE.unlink(missing_ok=True)
     return {"state": "none"}
+
+
+def post(path: str, b: dict) -> dict | None:
+    """Запросы страниц. None — не про нишу, пусть отвечает офис."""
+    text, base = str(b.get("text") or ""), str(b.get("base") or "")
+    if path == "design":
+        return {"niche": start(text, base)} if b.get("niche") and not b.get("ws") and wants(text) else None
+    act = b.get("act")
+    return view() if act == "view" else forget() if act == "forget" else {"id": start(text, base)}

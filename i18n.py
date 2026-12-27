@@ -32,7 +32,8 @@ def _load():
     for ru, uk in words.items():
         if "{0}" in ru and len(re.findall(r"[а-яё]", ru, re.I)) >= 4:
             rx = r"\s*(.*?)\s*".join(re.escape(x) for x in re.split(r"\s*\{\d+\}\s*", ru))
-            tpl.append((len(ru), rx, uk))
+            word = max(re.findall(r"[а-яёa-z]+", re.sub(r"\{\d+\}", " ", ru).lower()), key=len)      # без этого слова шаблон не подойдёт — не тратим на него время
+            tpl.append((len(ru), rx, uk, word))
     tpl.sort(key=lambda x: -x[0])
     _C.update(key=key, js=js, exact=words, tpl=tpl)
 
@@ -58,8 +59,10 @@ def to_uk(text: str, deep: int = 0) -> str:
     _load()
     if t in _C["exact"]:
         return _C["exact"][t]
-    first = None
-    for _, rx, uk in _C["tpl"]:
+    first, low = None, t.lower()
+    for _, rx, uk, word in _C["tpl"]:
+        if word not in low:
+            continue
         m = re.fullmatch(rx, t, re.S)
         if not m:
             continue
@@ -82,4 +85,39 @@ def to_uk(text: str, deep: int = 0) -> str:
         m = re.match(r"([^\w«(]+)(.+)", t, re.S)
         if m:
             return m[1] + to_uk(m[2], deep + 1)
+        a, _, z = t.partition(": ")                    # «TikTok: причина: подробности» — причина бывает с двоеточием внутри
+        if ": " in z and not re.search(r"[а-яё]", a, re.I) and (x := to_uk(z, deep + 1)) != z:
+            return f"{a}: {x}"
+        for s in (" · ", " — ", ": "):                 # составная строка; половину фразы не переводим — выйдет смесь языков
+            if s in t:
+                old = t.split(s)
+                new = [to_uk(x, deep + 1) for x in old]
+                if any(x != y for x, y in zip(old, new, strict=True)) and (s == " · " or all(x != y or not re.search(r"[а-яё]", x, re.I) for x, y in zip(old, new, strict=True))):
+                    return s.join(new)
     return t
+
+
+def tg(text: str) -> str:
+    """Письмо в Telegram на языке офиса: по строкам и между тегами, разметка и ссылки не меняются. Ошибка перевода письмо не задержит."""
+    if ui_lang() != "uk" or not text:
+        return text
+    try:
+        out, code = [], 0                              # подпись к ролику внутри <code> бывает в несколько строк
+        for line in str(text).split("\n"):
+            for i, x in enumerate(parts := re.split(r"(<[^<>]+>)", line)):
+                if i % 2:                              # тег; внутри <code> — промты и команды, их не трогаем
+                    code += (x.startswith("<code")) - (x == "</code>")
+                elif x.strip() and not code:
+                    a, z = x[:len(x) - len(x.lstrip())], x[len(x.rstrip()):]
+                    parts[i] = a + to_uk(x) + z
+            out.append("".join(parts))
+        return "\n".join(out)
+    except Exception:
+        return text
+
+
+def tg_buttons(rows):
+    """Подписи кнопок под письмом; что кнопка делает, остаётся прежним."""
+    if ui_lang() != "uk" or not isinstance(rows, list):
+        return rows
+    return [[dict(b, text=tg(b["text"])) if isinstance(b, dict) and b.get("text") else b for b in r] if isinstance(r, list) else r for r in rows]

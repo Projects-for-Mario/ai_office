@@ -1051,6 +1051,11 @@ class Bot:
         self.log_pos: dict[str, int] = {}
 
     def api(self, method: str, **params):
+        for k in ("text",):
+            if params.get(k):
+                params[k] = i18n.tg(params[k])[:4000]
+        if isinstance(params.get("reply_markup"), dict) and params["reply_markup"].get("inline_keyboard"):
+            params["reply_markup"] = {"inline_keyboard": i18n.tg_buttons(params["reply_markup"]["inline_keyboard"])}
         data = urllib.parse.urlencode({k: (json.dumps(v) if isinstance(v, (dict, list)) else v)
                                        for k, v in params.items()}).encode()
         req = urllib.request.Request(f"https://api.telegram.org/bot{self.token}/{method}", data=data)
@@ -8960,7 +8965,10 @@ def notify_call(path: str, body: dict | None = None, timeout: int = 20) -> dict:
     try:
         if not office_dist._lic().server():
             return {"ok": False, "msg": "нет сервера лицензий"}
-        return office_dist._srv_post(path, dict(office_dist._creds(), **(body or {})), timeout=timeout)
+        body = dict(body or {})
+        if body.get("text"):
+            body.update(text=i18n.tg(body["text"]), **({"buttons": i18n.tg_buttons(body["buttons"])} if body.get("buttons") else {}))
+        return office_dist._srv_post(path, dict(office_dist._creds(), **body), timeout=timeout)
     except urllib.error.HTTPError as e:
         return {"ok": False, "msg": "ключ активации не действует" if e.code == 403 else f"сервер ответил {e.code}"}
     except Exception as e:
@@ -9019,6 +9027,7 @@ def _tg_preview(vid: Path) -> Path | None:
 
 
 def _post_video(path: Path, fields: dict) -> dict:
+    fields = dict(fields, text=i18n.tg(fields.get("text") or ""))
     """Видео на сервер лицензий (multipart) — он перешлёт его в Telegram с кнопками."""
     import uuid
     bd = uuid.uuid4().hex

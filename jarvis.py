@@ -457,6 +457,7 @@ def _ws_set(w: dict, patch: dict) -> str:
         if k == "publish":
             n = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram", "auto": "автопубликация", "ahead": "планирование заранее"}
             return ", ".join([f"{n[x]} {'вкл' if y else 'выкл'}" for x, y in v.items() if x in n] + (["время " + ", ".join(map(str, v["times"]))] if isinstance(v.get("times"), list) else [])
+                             + (["время горизонтальных " + (", ".join(map(str, v["times_wide"])) or "общее")] if isinstance(v.get("times_wide"), list) else [])
                              + [f"{n[x]} — {({'tall': 'только вертикальные', 'wide': 'только горизонтальные'}).get(y, 'все видео')}" for x, y in (v.get("only") if isinstance(v.get("only"), dict) else {}).items() if x in n])
         return ("вкл" if v else "выкл") if isinstance(v, bool) else str(v)[:60] if isinstance(v, (str, int, float)) else "изменён"
     done = [f"{WS_FIELDS[k]} — {val(k, v)}" for k, v in patch.items()]
@@ -813,7 +814,7 @@ def think(text: str, history: list, page: str) -> dict:
   act first — сделать этот ролик вне очереди («срочно», «в первую очередь», «поставь первым»), first_off — вернуть в общую очередь
 {{"do":"ws_set","target":"…","patch":{{…}}}} — настройки цеха, в patch только то, что просят: name, goal, style (правила стиля), format ("9:16" вертикальные|"16:9" горизонтальные|"1:1"|"both" цех делает и те, и другие), duration, duration_wide (для горизонтальных), lang,
   auto_per_day (0–20 роликов в день сам; при format "both" — вертикальных), auto_wide (горизонтальных в день при "both"), ideas_mode ("auto" сам придумывает|"approve" предлагает владельцу|"mine" только идеи владельца), tg_notify, active, style_preset,
-  hero {{"on":bool,"name","desc"}}, publish {{"tiktok":bool,"youtube":bool,"instagram":bool,"auto":bool,"ahead":bool (ставить ролики в расписание самой соцсети заранее — выйдут и при выключенном ПК),"times":["HH:MM"] (точное время) или "window":{{"from":"HH:MM","to":"HH:MM"}} (промежуток, лучшее время офис выбирает сам), "hashtags":"…","only":{{"youtube":"wide"|"tall"|""}} (соцсеть только для горизонтальных|вертикальных|для всех)}}, approve {{"key этапа":bool}} (проверка владельцем после этапа)
+  hero {{"on":bool,"name","desc"}}, publish {{"tiktok":bool,"youtube":bool,"instagram":bool,"auto":bool,"ahead":bool (ставить ролики в расписание самой соцсети заранее — выйдут и при выключенном ПК),"times":["HH:MM"] (точное время), "times_wide":["HH:MM"] (своё время для горизонтальных при "both"; [] — как у вертикальных) или "window":{{"from":"HH:MM","to":"HH:MM"}} (промежуток, лучшее время офис выбирает сам), "hashtags":"…","only":{{"youtube":"wide"|"tall"|""}} (соцсеть только для горизонтальных|вертикальных|для всех)}}, approve {{"key этапа":bool}} (проверка владельцем после этапа)
 {{"do":"ws_create","text":"полное описание нового цеха"}} — собрать новый цех; {{"do":"ws_change","target":"…","text":"что изменить в этапах и сотрудниках"}} — сложная переделка
 {{"do":"ws_pause"|"ws_resume"|"ws_delete","target":"…"}}  {{"do":"agent_start"|"agent_stop","target":"id канала"}}
 {{"do":"repost","target":"…","net":"tiktok|youtube|instagram","n":сколько в день, если сказано}} — готовые ролики цеха, которых ещё нет в этой соцсети, поставить туда в расписание

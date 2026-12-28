@@ -415,6 +415,8 @@ def ws_for(w: dict, it: dict | None) -> dict:
     if f == "16:9" and w.get("both") and str(w.get("duration_wide") or "").strip():
         kw["duration"] = w["duration_wide"]
     p = w.get("publish") or {}
+    if f == "16:9" and w.get("both") and p.get("times_wide"):      # у горизонтальных своё время выхода
+        p = kw["publish"] = dict(p, times=p["times_wide"])
     off = [k for k, v in (p.get("only") or {}).items() if p.get(k) and v in ("tall", "wide") and (v == "wide") != (f == "16:9")]
     if off:
         kw["publish"] = dict(p, **{k: False for k in off})
@@ -1285,11 +1287,13 @@ def ws_update(wid: str, patch: dict) -> str:
             p["hashtags"] = str(patch["publish"]["hashtags"])[:500]
         if "must" in patch["publish"]:                # строка, которая обязана быть в каждом описании
             p["must"] = re.sub(r"[ \t]+", " ", str(patch["publish"]["must"] or "")).strip()[:200]
-        if "times" in patch["publish"]:
-            t = patch["publish"]["times"]
+        for k in ("times", "times_wide"):             # times_wide — для горизонтальных, когда цех делает оба формата; пусто — как у вертикальных
+            if k not in patch["publish"]:
+                continue
+            t = patch["publish"][k] or []
             t = t if isinstance(t, list) else re.split(r"[,\s]+", str(t))
-            p["times"] = sorted({x.zfill(5) for x in t if re.fullmatch(r"\d{1,2}:\d{2}", x or "")})
-            if p["times"] and "window" not in patch["publish"]:
+            p[k] = sorted({x.zfill(5) for x in map(str, t) if re.fullmatch(r"\d{1,2}:\d{2}", x)})
+            if p[k] and "window" not in patch["publish"]:
                 p.pop("window", None)                     # назвали точное время — промежуток больше не действует
         if "window" in patch["publish"]:              # «с … до …»: лучшее время внутри офис выбирает сам
             import besttime
@@ -3100,10 +3104,16 @@ def _notify(text: str):
 
 # ======================================================================= публикация
 
-def next_slot(w: dict) -> dt.datetime:
-    times = (w.get("publish") or {}).get("times") or ["12:00", "19:00"]
+def next_slot(w: dict, it: dict | None = None) -> dt.datetime:
+    """Ближайшее свободное время цеха. У горизонтальных своё время — тогда форматы не занимают время друг у друга."""
+    full, me = w, it
+    w = ws_for(w, it)
+    p = w.get("publish") or {}
+    times, own = p.get("times") or ["12:00", "19:00"], bool(me and full.get("both") and p.get("times_wide") and not p.get("window"))
     taken = set()
     for it in items(w["id"]):
+        if own and (fmt(full, it) == "16:9") != (fmt(full, me) == "16:9"):
+            continue
         for v in (it.get("pub") or {}).values():
             if isinstance(v, dict) and v.get("slot"):
                 taken.add(v["slot"][:16])
@@ -3901,7 +3911,7 @@ def tick():
                         it["status"] = "ready"         # площадки не выбраны — лежит готовым, владелец скачает сам
                         item_save(w["id"], it)
                     else:
-                        it["status"], it["pub_at"] = "pub_wait", next_slot(w).isoformat(timespec="minutes")
+                        it["status"], it["pub_at"] = "pub_wait", next_slot(w, it).isoformat(timespec="minutes")
                         item_save(w["id"], it)
                         if not it.get("desc_owner"):     # SMM-агент дописывает описание
                             threading.Thread(target=desc_auto, args=(w["id"], it["id"]), daemon=True).start()
@@ -4380,7 +4390,8 @@ def nets_said(text: str) -> dict:
 
 _FORMAT_DOC = """"format" — "9:16" вертикальные видео | "16:9" горизонтальные | "1:1" квадратные | "both" цех делает отдельно вертикальные и отдельно горизонтальные. Владелец о формате не сказал — "9:16".
 При "both": "auto_per_day" — сколько вертикальных в день, "auto_wide" — сколько горизонтальных, "duration_wide" — длительность горизонтальных, если названа отдельно;
-"publish.only" — {"youtube":"wide","tiktok":"tall"}, если соцсеть нужна только для одного формата; соцсеть, куда идут оба формата («вертикальные в TikTok и YouTube, горизонтальные только в YouTube» — это YouTube), сюда не пиши. В "do" этапов размер кадра не пиши: его подставляет офис для каждого ролика."""
+"publish.only" — {"youtube":"wide","tiktok":"tall"}, если соцсеть нужна только для одного формата; соцсеть, куда идут оба формата («вертикальные в TikTok и YouTube, горизонтальные только в YouTube» — это YouTube), сюда не пиши. "publish.times_wide" — ["HH:MM"], если время выхода горизонтальных названо отдельно («вертикальные в 18:00, горизонтальные в 19:00» — это "times":["18:00"], "times_wide":["19:00"]); иначе не указывай.
+В "do" этапов размер кадра не пиши: его подставляет офис для каждого ролика."""
 _BANNER_DOC = """"banners" — баннеры и рекламные вставки, если владелец о них говорит (не говорит — пустой список). Вставляет их сам офис после монтажа, ЭТАП ДЛЯ ЭТОГО НЕ НУЖЕН и
 в "do" о них не пиши. Правило: {"name":"коротко","kind":"insert"|"overlay","on":true, …}.
  insert — картинка или клип на весь экран МЕЖДУ фрагментами основного видео: "at":"middle" (в середине; "count": сколько раз, равномерно) | "every" ("every": каждые N секунд) |
@@ -4410,7 +4421,7 @@ def _strict(text: str, data: dict, cur: dict | None = None) -> dict:
     import streams
     said, p = nets_said(text), data.get("publish") if isinstance(data.get("publish"), dict) else {}
     old = (cur or {}).get("publish") or {}
-    want, p = p, {k: v for k, v in p.items() if k in ("times", "window", "hashtags", "only", "must") and v}
+    want, p = p, {k: v for k, v in p.items() if k in ("times", "times_wide", "window", "hashtags", "only", "must") and v}
     if cur is None and p.get("must") and not all(x in text.lower() for x in re.findall(r"[\w@.]{4,}", str(p["must"]).lower())):      # строку владелец не диктовал
         p.pop("must")
     for k in NET_RX:                               # площадку не назвали — она не появится и не пропадёт
@@ -4679,7 +4690,7 @@ def _design(jid: str, text: str, base: str, ex: str = ""):
 
 Перед ответом перечитай описание и проверь: всё ли из него есть в цехе и нет ли в цехе того, о чём владелец не говорил. Лишнее убери.
 Ответь ТОЛЬКО JSON: {{"name","emoji","goal","style","format","duration","duration_wide","lang","auto_per_day","auto_wide","inputs","ideas_mode","hero","stages":[…],
-"style_preset","bible","banners":[…],"missing":[{{"name","why"}}],"publish":{{"tiktok":bool,"youtube":bool,"instagram":bool,"only":{{}},"times":["HH:MM"],"window":{{"from","to"}},"hashtags","must"}},
+"style_preset","bible","banners":[…],"missing":[{{"name","why"}}],"publish":{{"tiktok":bool,"youtube":bool,"instagram":bool,"only":{{}},"times":["HH:MM"],"times_wide":["HH:MM"],"window":{{"from","to"}},"hashtags","must"}},
 "sources":[…],"payout":{{…}}|null,"cuts":{{"n"}}|null,"live":bool|null,"tools":["id"],
 "does":["что цех будет делать — короткими строками, словами владельца"],"skips":["чего в цехе нет, потому что об этом не просили, или что осталось уточнить — до 4 строк"]}}"""
     try:

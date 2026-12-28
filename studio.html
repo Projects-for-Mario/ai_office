@@ -1622,9 +1622,10 @@ function wsParts(w, bible){
     <div class="two"><div><label>Длительность</label><input type="text" id="f_duration" value="${esc(w.duration || '')}"></div>
       <div><label>Язык роликов</label><select id="f_lang">${(l => [["ru", "Русский"], ["uk", "Українська"], ["en", "English"], ["pl", "Polski"], ["de", "Deutsch"], ["es", "Español"]].concat([l].filter(x => !["ru", "uk", "en", "pl", "de", "es"].includes(x)).map(x => [x, x])).map(([k, n]) => `<option value="${esc(k)}" ${k === l ? 'selected' : ''}>${esc(n)}</option>`).join(''))(/^(ru|рус|рос)/i.test(w.lang || 'ru') ? 'ru' : /^(uk|ua|укр)/i.test(w.lang) ? 'uk' : w.lang)}</select></div></div>`,
     plan: `<div id="fmtWide" class="card" style="margin-top:12px;background:rgba(255,255,255,.03);${w.both || w.format === 'both' ? '' : 'display:none'}"><b>🖥 Горизонтальные видео — отдельно</b>
-      <div class="muted" style="margin-top:4px">Поля «Длительность» и «Сам начинает роликов в день» — для вертикальных, а здесь своё для горизонтальных. В задании и в идее формат можно выбрать самому.</div>
+      <div class="muted" style="margin-top:4px">Поля «Длительность», «Сам начинает роликов в день» и «Время публикаций» — для вертикальных, а здесь своё для горизонтальных. В задании и в идее формат можно выбрать самому.</div>
       <div class="two"><div><label>Горизонтальных в день (0 — только по заданиям)</label><input type="number" id="f_auto_wide" min="0" max="20" value="${w.auto_wide || 0}"></div>
-        <div><label>Длительность горизонтальных</label><input type="text" id="f_duration_wide" value="${esc(w.duration_wide || '')}" placeholder="как у вертикальных"></div></div></div>
+        <div><label>Длительность горизонтальных</label><input type="text" id="f_duration_wide" value="${esc(w.duration_wide || '')}" placeholder="как у вертикальных"></div></div>
+      <label>Время публикации горизонтальных (через запятую)</label><input type="text" id="f_times_wide" value="${esc((p.times_wide || []).join(', '))}" placeholder="как у вертикальных"></div>
     <div class="two"><div><label>Сам начинает роликов в день (0 — только по заданиям)</label><input type="number" id="f_auto" min="0" max="20" value="${w.auto_per_day || 0}"></div>
       <div><label>Не больше роликов в работе одновременно</label><input type="number" id="f_backlog" min="1" max="20" value="${w.backlog || 2}"></div></div>
     <div class="muted" style="margin-top:4px">Одобренные идеи цех снимает подряд: ролик готов — начинает следующий, даже если прошлые ещё ждут твоего просмотра.</div>`,
@@ -1662,7 +1663,7 @@ function fmtForm(){ $('#fmtWide').style.display = $('#f_format').value === 'both
 function readForm(){
   return { name: $('#f_name').value, emoji: $('#f_emoji').value, format: $('#f_format').value, goal: $('#f_goal').value, style: $('#f_style').value,
     duration: $('#f_duration').value, lang: $('#f_lang').value, auto_wide: +$('#f_auto_wide').value || 0, duration_wide: $('#f_duration_wide').value, auto_per_day: +$('#f_auto').value || 0, backlog: +$('#f_backlog').value || 2,
-    publish: { tiktok: $('#f_tt').checked, youtube: $('#f_yt').checked, instagram: $('#f_ig').checked, instagram_agent: $('#f_ig_agent').value, times: $('#f_times').value, window: $('#f_tmode').value === 'win' ? { from: $('#f_wfrom').value, to: $('#f_wto').value } : null, hashtags: $('#f_tags').value, must: $('#f_must').value, ahead: $('#f_ahead').checked, only: { tiktok: $('#f_only_tt').value, youtube: $('#f_only_yt').value, instagram: $('#f_only_ig').value } },
+    publish: { tiktok: $('#f_tt').checked, youtube: $('#f_yt').checked, instagram: $('#f_ig').checked, instagram_agent: $('#f_ig_agent').value, times: $('#f_times').value, times_wide: $('#f_times_wide').value, window: $('#f_tmode').value === 'win' ? { from: $('#f_wfrom').value, to: $('#f_wto').value } : null, hashtags: $('#f_tags').value, must: $('#f_must').value, ahead: $('#f_ahead').checked, only: { tiktok: $('#f_only_tt').value, youtube: $('#f_only_yt').value, instagram: $('#f_only_ig').value } },
     inputs: { links: $('#f_in_links').checked, watch: $('#f_in_watch').checked },
     style_preset: ($('#f_style_preset') || {}).value || undefined,
     ideas_mode: (document.querySelector('input[name=f_imode]:checked') || {}).value || undefined,

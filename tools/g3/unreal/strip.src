@@ -1,0 +1,9 @@
+"""python strip.py <папка кадров> <итог.jpg> <ширина> <кадров на план> <планы> [планов в ряд] — движение внутри плана"""
+import sys, os, glob; from PIL import Image, ImageDraw
+src, out, w, k = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]); ids = sys.argv[5].split(","); h = w * 16 // 9; per = int(sys.argv[6]) if len(sys.argv) > 6 else 1; o = Image.new("RGB", (w * k * per, h * -(-len(ids) // per)))
+for j, s in enumerate(ids):
+    fs = sorted(glob.glob(f"{src}/{s}/*.png")); n = len(fs)
+    for i in range(k):
+        if not n: continue
+        f = fs[round(1 + (n - 2) * i / (k - 1))]; im = Image.open(f).convert("RGB").resize((w, h)); ImageDraw.Draw(im).text((6, 6), s + " " + os.path.basename(f)[:4], fill=(255, 60, 60)); o.paste(im, ((j % per * k + i) * w, j // per * h))
+o.save(out, quality=88)

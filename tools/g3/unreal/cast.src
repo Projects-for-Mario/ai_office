@@ -1,0 +1,32 @@
+"""Выполняется в живом редакторе: собрать нового вымышленного человека из набора MetaHuman. Кого — cast.json: [["Имя латиницей", "Заготовка"]], список заготовок в отчёте cast_report.json. Один герой ~6 минут, нужен интернет и вход Epic."""
+import json, os, time, traceback
+import unreal
+REP = {"steps": []}; T = time.time()
+EAL = unreal.EditorAssetLibrary; SUB = unreal.get_editor_subsystem(unreal.MetaHumanCharacterEditorSubsystem); PRE = "/MetaHumanCharacter/Optional/Presets/"
+def step(n, f):
+    try: r = f(); REP["steps"].append([n, "ok", str(r)[:1500], round(time.time() - T)])
+    except Exception: r = None; REP["steps"].append([n, "error", traceback.format_exc()[-1500:], round(time.time() - T)])
+    json.dump(REP, open(os.path.join(H, "cast_report.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1); return r
+def cast(name, src):
+    p = "/Game/People/" + name; c = unreal.load_asset(p) if EAL.does_asset_exist(p) else EAL.duplicate_asset(PRE + src, p); EAL.save_loaded_asset(c)
+    def cloud():
+        if SUB.can_build_meta_human(character=c) and c.has_high_resolution_textures: return "не нужно"
+        if not SUB.try_add_object_to_edit(c): raise RuntimeError("не открылся для правки")
+        try:
+            if not SUB.can_build_meta_human(character=c): a = unreal.MetaHumanCharacterAutoRiggingRequestParams(); a.blocking = True; a.report_progress = False; a.rig_type = unreal.MetaHumanRigType.JOINTS_AND_BLEND_SHAPES; SUB.request_auto_rigging(c, a)
+            r = [SUB.can_build_meta_human(character=c)]; b = unreal.MetaHumanCharacterTextureRequestParams(); b.blocking = True; b.report_progress = False; SUB.request_texture_sources(c, b); return r + [SUB.can_build_meta_human(character=c), c.has_high_resolution_textures]
+        finally:
+            if SUB.is_object_added_for_editing(c): SUB.remove_object_to_edit(c)
+    def build():
+        if not SUB.try_add_object_to_edit(c): raise RuntimeError("не открылся для правки")
+        try:
+            q = unreal.MetaHumanCharacterEditorBuildParameters(); q.pipeline_type = unreal.MetaHumanDefaultPipelineType.OPTIMIZED; q.pipeline_quality = unreal.MetaHumanQualityLevel.MEDIUM
+            q.absolute_build_path = "/Game/MetaHumans"; q.common_folder_path = "/Game/MetaHumans/Common"; q.enable_wardrobe_item_validation = False; return SUB.build_meta_human(character=c, params=q)
+        finally:
+            if SUB.is_object_added_for_editing(c): SUB.remove_object_to_edit(c)
+    step(name + " облако", cloud); EAL.save_loaded_asset(c); step(name + " сборка", build); step(name + " запись", lambda: EAL.save_directory("/Game", only_if_is_dirty=True, recursive=True)); unreal.SystemLibrary.collect_garbage()
+step("заготовки", lambda: sorted({str(x).split(".")[0].rsplit("/", 1)[1] for x in EAL.list_assets(PRE, recursive=False)}))
+for n, s in json.load(open(os.path.join(H, "cast.json"), encoding="utf-8")):
+    if EAL.does_asset_exist(f"/Game/MetaHumans/{n}/BP_{n}"): step(n, lambda: "уже собран")
+    else: cast(n, s)
+step("части", lambda: [str(a.package_name) for a in unreal.AssetRegistryHelpers.get_asset_registry().get_assets_by_path("/Game/MetaHumans", recursive=True) if str(a.asset_class_path.asset_name) in ("Blueprint", "SkeletalMesh", "GroomAsset") and "/Common/" not in str(a.package_name)])

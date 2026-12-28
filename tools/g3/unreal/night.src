@@ -1,0 +1,25 @@
+"""python night.py <ffmpeg> [планы через запятую] [планов в части]. Чистовая съёмка частями: каждая часть в свежем редакторе, чтобы хватило памяти. Кадры потом сжимаются в ролик на план"""
+import json, os, subprocess, sys, time, glob
+F = os.path.dirname(os.path.abspath(__file__)); C = os.path.join(F, "cmd"); os.makedirs(C, exist_ok=True); R = os.path.join(F, "render.txt"); PY = sys.executable; FF = sys.argv[1]
+S = [s["id"] for s in json.load(open(os.path.join(F, "shots.json")))]; ids = sys.argv[2].split(",") if len(sys.argv) > 2 else S; k = int(sys.argv[3]) if len(sys.argv) > 3 else 16
+T0 = time.time()
+def say(*a): print(time.strftime("%H:%M:%S"), *a, flush=True)
+def rm(p): os.path.exists(p) and os.remove(p)
+def pack(s):
+    fs = sorted(glob.glob(f"{F}/shots/{s}/*.png")); n = next(x["n"] for x in json.load(open(os.path.join(F, "shots.json"))) if x["id"] == s)
+    if len(fs) < n: say("не хватает кадров", s, len(fs), n); return
+    fs = fs[:n]; fs[0], fs[-1] = fs[1], fs[-2]; L = f"{F}/clips/{s}.txt"; os.makedirs(F + "/clips", exist_ok=True); open(L, "w").write("".join(f"file '{f}'\nduration 0.0416667\n" for f in (x.replace(chr(92), "/") for x in fs)))
+    subprocess.run([FF, "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-r", "24", "-i", L, "-r", "24", "-frames:v", str(n), "-c:v", "libx264", "-crf", "12", "-preset", "medium", "-pix_fmt", "yuv420p", f"{F}/clips/{s}.mp4"])
+todo = [ids[i:i + k] for i in range(0, len(ids), k)]; again = 0
+while todo:
+    P = todo.pop(0); [rm(p) for p in (R, C + "/ready.txt", C + "/quit.py")]; say("часть", P); log = open(os.path.join(F, "run_live.log"), "w"); p = subprocess.Popen([PY, os.path.join(F, "run.py"), "40"], cwd=F, stdout=log, creationflags=0x08000000)
+    while not os.path.exists(C + "/ready.txt") and p.poll() is None: time.sleep(2)
+    open(f"{C}/n{int(time.time())}.py", "w", encoding="utf-8").write('for f in ("lib", "set", "film"): exec(open(H + f"/{f}.py", encoding="utf-8").read())\nprint(shoot(%r, "shots", False))' % (P,))
+    while not os.path.exists(R) and p.poll() is None: time.sleep(3)
+    say("снято", open(R).read() if os.path.exists(R) else "редактор закрылся раньше"); time.sleep(3); open(C + "/quit.py", "w").write("1")
+    try: p.wait(90)
+    except subprocess.TimeoutExpired: subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"]); say("закрыл принудительно")
+    for s in P: pack(s)
+    lost = [s for s in P if not os.path.exists(f"{F}/clips/{s}.mp4") or os.path.getmtime(f"{F}/clips/{s}.mp4") < T0]; say("сжато, не снято:", lost)
+    if lost and again < 3: again += 1; todo.insert(0, lost)
+say("ВСЁ")

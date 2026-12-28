@@ -1,0 +1,61 @@
+"""python run.py <минут> — открыть живой редактор Unreal (live.py) и следить за памятью. Обычно его зовут ue.py и night.py. Останавливает только свой процесс."""
+import ctypes, json, subprocess, sys, time
+from pathlib import Path
+H = Path(__file__).resolve().parent
+CFG = json.loads((H / "ue.json").read_text(encoding="utf-8"))
+NW = 0x08000000
+
+
+class M(ctypes.Structure):
+    _fields_ = [("n", ctypes.c_ulong), ("l", ctypes.c_ulong), *((f"f{i}", ctypes.c_ulonglong) for i in range(7))]
+
+
+def free():
+    m = M()
+    m.n = ctypes.sizeof(M)
+    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+    return m.f1 / 2**30, m.f3 / 2**30
+
+
+def say(*a):
+    print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+
+def busy():
+    """Второй редактор на том же проекте и той же видеокарте не поместится"""
+    return "UnrealEditor" in subprocess.run(["tasklist", "/FI", "IMAGENAME eq UnrealEditor*"], capture_output=True, text=True, errors="replace", creationflags=NW).stdout
+
+
+def gpu():
+    try:
+        return int(subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"], capture_output=True, text=True, creationflags=NW).stdout.split()[0])
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def main():
+    lim, t = float(sys.argv[1]), time.time()
+    while busy():
+        if time.time() - t > 3600:
+            say("Unreal занят другой работой больше часа")
+            sys.exit(2)
+        say("Unreal занят другой работой, жду")
+        time.sleep(20)
+    low, top, bad, t = 99., 0, 0, time.time()
+    say("старт, свободно ГБ", free())
+    with open(H / "editor.log", "w") as f:
+        p = subprocess.Popen([CFG["exe"], CFG["project"], "-ExecCmds=py " + (H / "live.py").as_posix(), "-unattended", "-nosplash", "-nosound", "-RenderOffscreen", "-stdout", "-AIOffice"], stdout=f, stderr=subprocess.STDOUT, creationflags=NW | 0x4000)
+        while p.poll() is None:
+            time.sleep(2)
+            a, c = free()
+            low, top = min(low, a), max(top, gpu())
+            bad = bad + 1 if a < .25 or c < .8 else 0
+            if bad > 20 or time.time() - t > lim * 60:
+                subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, creationflags=NW)
+                say("остановлен:", "мало памяти" if bad > 20 else "вышло время")
+                break
+    say("код", p.wait(), f"{(time.time() - t) / 60:.1f} мин, видеопамять до {top} МБ, меньше всего свободно {low:.1f} ГБ")
+
+
+if __name__ == "__main__":
+    main()

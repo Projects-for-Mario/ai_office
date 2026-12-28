@@ -1,0 +1,70 @@
+"""Общие руки: сетки, материалы, расстановка. Выполняется в живом редакторе: exec(open(H + '/lib.py').read())"""
+import json, math, os, time, traceback
+import unreal
+CFG = json.load(open(os.path.join(H, "ue.json"), encoding="utf-8")); F = H; D = CFG["game"]; EAL = unreal.EditorAssetLibrary; MEL = unreal.MaterialEditingLibrary; TOOLS = unreal.AssetToolsHelpers.get_asset_tools(); ACT = unreal.get_editor_subsystem(unreal.EditorActorSubsystem); LES = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem); V = unreal.Vector; C = unreal.LinearColor; MISS = []
+def put(o, **kw):
+    for k, v in kw.items():
+        try: o.set_editor_property(k, v)
+        except Exception as e: MISS.append(f"{type(o).__name__}.{k}: {str(e)[:120]}"); print("!", MISS[-1])
+    return o
+def go(n, f):
+    t = time.time()
+    try: r = f(); print(n, "ок", round(time.time() - t, 1), "с", str(r)[:600] if r is not None else ""); return r
+    except Exception: print(n, "ОШИБКА", traceback.format_exc()[-1500:])
+def ls(p): return [str(x).split(".")[0] for x in EAL.list_assets(p, recursive=True)]
+def R3(roll=0, pitch=0, yaw=0): return unreal.Rotator(roll=roll, pitch=pitch, yaw=yaw)
+def meshes(only=None):
+    G = json.load(open(os.path.join(F, "geo.json"))); O = unreal.GeometryScriptNormalsOptions() if hasattr(unreal, "GeometryScriptNormalsOptions") else None; n = 0
+    for k, g in G.items():
+        if only and k not in only: continue
+        m = unreal.DynamicMesh(); b = unreal.GeometryScriptSimpleMeshBuffers(); b.vertices = [V(*p) for p in g["v"]]; b.uv0 = [unreal.Vector2D(*u) for u in g["u"]]; b.triangles = [unreal.IntVector(*t) for t in g["t"]]
+        unreal.GeometryScript_MeshEdits.append_buffers_to_mesh(m, b, 0)
+        so = unreal.GeometryScriptSplitNormalsOptions(); so.split_by_opening_angle = True; so.opening_angle_deg = 38.; co = unreal.GeometryScriptCalculateNormalsOptions(); unreal.GeometryScript_Normals.compute_split_normals(m, so, co)
+        p = f"{D}/Mesh/{k}"
+        if EAL.does_asset_exist(p):
+            w = unreal.load_asset(p); wo = unreal.GeometryScriptCopyMeshToAssetOptions(); unreal.GeometryScript_AssetUtils.copy_mesh_to_static_mesh(m, w, wo, unreal.GeometryScriptMeshWriteLOD())
+        else:
+            o = unreal.GeometryScriptCreateNewStaticMeshAssetOptions(); r = unreal.GeometryScript_NewAssetUtils.create_new_static_mesh_asset_from_mesh(m, p, o); w = r[0] if isinstance(r, tuple) else r
+        EAL.save_asset(p, False); n += 1
+    return n
+def textures():
+    ts = []
+    for f in os.listdir(F + "/tex"):
+        t = unreal.AssetImportTask(); t.filename = f"{F}/tex/{f}"; t.destination_path = D + "/Tex"; t.destination_name = "T_" + f[:-4]; t.automated = t.replace_existing = t.save = True; ts.append(t)
+    TOOLS.import_asset_tasks(ts); return ls(D + "/Tex")
+def material(name, tex=None, color=(1, 1, 1), rough=.7, spec=.35, glow=0, proj=None, size=100, wind=0, noise=0, force=False):
+    """tex — картинка; proj — оси мира ('xz','xy','yz'), size — см на повтор; wind — качать низ ткани"""
+    p = f"{D}/Mat/{name}"
+    if EAL.does_asset_exist(p):
+        if not force: return unreal.load_asset(p)
+        m = unreal.load_asset(p); MEL.delete_all_material_expressions(m)
+    else: m = TOOLS.create_asset(name, D + "/Mat", unreal.Material, unreal.MaterialFactoryNew())
+    E = lambda cls, x, y, **kw: put(MEL.create_material_expression(m, getattr(unreal, "MaterialExpression" + cls), x, y), **kw); MP = unreal.MaterialProperty; J = MEL.connect_material_expressions; put(m, two_sided=True)
+    col = E("VectorParameter", -700, 0, parameter_name="Color", default_value=C(*color, 1)); out = col
+    if tex:
+        s = E("TextureSampleParameter2D", -700, 200, parameter_name="Tex", texture=unreal.load_asset(f"{D}/Tex/T_{tex}"))
+        if proj:
+            w = E("WorldPosition", -1300, 200); k = E("ComponentMask", -1150, 200, r="x" in proj, g="y" in proj, b="z" in proj, a=False); J(w, "", k, ""); q = E("Constant2Vector", -1150, 320, r=1 / size, g=-1 / size); a = E("Multiply", -950, 200); J(k, "", a, "A"); J(q, "", a, "B"); J(a, "", s, "UVs")
+        x = E("Multiply", -450, 100); J(col, "", x, "A"); J(s, "RGB", x, "B"); out = x
+    if glow:
+        put(m, shading_model=unreal.MaterialShadingModel.MSM_UNLIT); g = E("ScalarParameter", -450, 300, parameter_name="Glow", default_value=glow); y = E("Multiply", -250, 100); J(out, "", y, "A"); J(g, "", y, "B"); MEL.connect_material_property(y, "", MP.MP_EMISSIVE_COLOR)
+    else:
+        MEL.connect_material_property(out, "", MP.MP_BASE_COLOR)
+        for v, pr, nm, yy in ((rough, MP.MP_ROUGHNESS, "Rough", 400), (spec, MP.MP_SPECULAR, "Spec", 500)): MEL.connect_material_property(E("ScalarParameter", -300, yy, parameter_name=nm, default_value=v), "", pr)
+    if wind:
+        c = E("Custom", -400, 700, code="float p = saturate(UV.y); float a = p * p * W; float t = T * 6.2; return float3(sin(t * .8 + p * 5) * 9 * a * .4, (28 + 16 * sin(t * 1.1 + UV.x * 9 + p * 6) + 8 * sin(t * 2.3 + UV.x * 17 - p * 9)) * a, (10 * a + 5 * sin(t * 1.7 + UV.x * 6) * a));", output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT3); ins = []
+        for n in ("UV", "W", "T"): i = unreal.CustomInput(); i.set_editor_property("input_name", n); ins.append(i)
+        c.set_editor_property("inputs", ins); J(E("TextureCoordinate", -700, 700), "", c, "UV"); J(E("ScalarParameter", -700, 800, parameter_name="Wind", default_value=wind), "", c, "W"); J(E("Time", -700, 900), "", c, "T"); MEL.connect_material_property(c, "", MP.MP_WORLD_POSITION_OFFSET)
+    MEL.recompile_material(m); EAL.save_loaded_asset(m); return m
+def spawn(cls, name, loc, rot=None, folder="set"):
+    a = ACT.spawn_actor_from_class(cls, V(*loc), rot or R3()); a.set_actor_label(name); return a
+def obj(mesh, name, loc, m, rot=None, scale=1, shadow=True):
+    a = spawn(unreal.StaticMeshActor, name, loc, rot); c = a.get_component_by_class(unreal.StaticMeshComponent); put(c, mobility=unreal.ComponentMobility.MOVABLE, cast_shadow=shadow); c.set_static_mesh(unreal.load_asset(f"{D}/Mesh/{mesh}"))
+    for i in range(max(1, c.get_num_materials())): c.set_material(i, m)
+    a.set_actor_scale3d(V(*(scale if hasattr(scale, "__len__") else (scale,) * 3))); return a
+def look(a, b): return unreal.MathLibrary.find_look_at_rotation(V(*a), V(*b))
+def light(name, loc, to, cd, color, w, h, radius=1500, shadow=True):
+    a = spawn(unreal.RectLight, name, loc, look(loc, to)); c = a.get_component_by_class(unreal.RectLightComponent); put(c, mobility=unreal.ComponentMobility.MOVABLE, intensity_units=unreal.LightUnits.CANDELAS, intensity=cd, source_width=w, source_height=h, attenuation_radius=radius, barn_door_length=0.0, cast_shadows=shadow); c.set_light_color(C(*color, 1)); return a
+def bulb(name, loc, cd, color, r=4, radius=900):
+    a = spawn(unreal.PointLight, name, loc); c = a.get_component_by_class(unreal.PointLightComponent); put(c, mobility=unreal.ComponentMobility.MOVABLE, intensity_units=unreal.LightUnits.CANDELAS, intensity=cd, source_radius=r, attenuation_radius=radius); c.set_light_color(C(*color, 1)); return a
+def openl(p): unreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True); return LES.load_level(p)

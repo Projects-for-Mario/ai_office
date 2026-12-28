@@ -1,0 +1,65 @@
+"""Одежда: свободная оболочка вокруг тела (поле расстояний), складки, манжеты. Итог wear.json"""
+import json
+import numpy as np, trimesh
+from scipy.spatial import cKDTree
+from scipy.ndimage import label, gaussian_filter, binary_dilation
+from skimage.measure import marching_cubes
+from poses import qm, qv
+B = json.load(open("in/bodies.json")); MESH = json.load(open("in/mesh.json")); OUT = {}; SKIN = json.load(open("in/skin.json")); rng = np.random.default_rng(4)
+def ref(who):
+    W, P = {}, {}
+    for b, (pa, t) in MESH[who].items(): q = np.array(t[3:]); p = np.array(t[:3]); W[b], P[b] = (qm(W[pa], q), P[pa] + qv(W[pa], p)) if pa in W else (q, p)
+    return P
+def cloud(v, t, step=.7): m = trimesh.Trimesh(v, t, process=False); n = int(m.area / step ** 2 * 1.6); return m.sample(n, seed=1) if n else v
+def shell(pts, off, h=1.1, blobs=(), sm=1.15):      # знак по заливке снаружи
+    lo, hi = pts.min(0) - off - 5, pts.max(0) + off + 5; n = np.ceil((hi - lo) / h).astype(int); g = np.stack(np.meshgrid(*[lo[i] + np.arange(n[i]) * h for i in range(3)], indexing="ij"), -1); d = cKDTree(pts).query(g.reshape(-1, 3), distance_upper_bound=off + 8)[0].reshape(n); d = np.minimum(d, off + 8)
+    lab, _ = label(d > 2.6); out = lab == lab[0, 0, 0]; out = binary_dilation(out, iterations=3, mask=d > min(off, 1.2) * .9); f = np.where(out, d, -d) - off
+    for c, r in blobs: f = np.minimum(f, np.linalg.norm(g - c, axis=-1) - r) if np.isscalar(r) else f
+    f = gaussian_filter(f, sm); v, t, _, _ = marching_cubes(f, 0); m = trimesh.Trimesh(v * h + lo, t[:, ::-1], process=False); trimesh.smoothing.filter_taubin(m, .5, .53, 12); return np.array(m.vertices), np.array(m.faces)
+def norms(v, t): m = trimesh.Trimesh(v, t, process=False); n = np.array(m.vertex_normals); return n if m.volume > 0 else -n
+def nz(p, k, s): return (np.sin(p[:, 0] * k + s + 1.7 * np.sin(p[:, 2] * k * .7 + s)) + np.sin(p[:, 1] * k * 1.3 + 2 * s + 1.3 * np.sin(p[:, 0] * k * .8)) + np.sin(p[:, 2] * k * 1.1 + 3 * s + 1.9 * np.sin(p[:, 1] * k * .9 + p[:, 0] * k * .5))) / 3
+def arm(v, P, s):      # координата вдоль руки 0 плечо, 1 локоть, 2 запястье, расстояние до оси
+    A, E, H = P[f"upperarm_{s}"], P[f"lowerarm_{s}"], P[f"hand_{s}"]; r = []
+    for a, b in ((A, E), (E, H)): d = b - a; k = ((v - a) @ d) / (d @ d); r.append((k, np.linalg.norm(v - a - np.clip(k, 0, 1)[:, None] * d, axis=1)))
+    u = r[1][1] < r[0][1]; return np.where(u, 1 + r[1][0], r[0][0]), np.minimum(r[0][1], r[1][1])
+def around(v, A, E, per, dots):      # развёртка вокруг оси A-E: угол и длина
+    d = (E - A) / np.linalg.norm(E - A); y = np.array([0, 1., 0]); y = y - d * (y @ d); y /= np.linalg.norm(y); x = np.cross(d, y); q = v - A; return np.stack([np.arctan2(q @ x, q @ y) / (2 * np.pi) * per, (q @ d) / dots], 1)
+def unwrap(v, t, n, P, dots):      # свой кусок выкройки на каждый треугольник: рукава, ноги, туловище, плечи сверху
+    c = v[t].mean(1); fn = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]]); fn /= np.linalg.norm(fn, axis=1)[:, None] + 1e-9; sg = np.sign(P["upperarm_l"][0]); left = c[:, 0] * sg > 0; reg = np.zeros(len(t), int); maps = [(np.stack([np.arctan2(v[:, 0], v[:, 1] + 1) / (2 * np.pi) * 5, -v[:, 2] / dots], 1), 5)]
+    al, dl = arm(v, P, "l"); ar, dr = arm(v, P, "r"); sh = abs(P["upperarm_l"][0])
+    for s, lf, a in (("l", left, al), ("r", ~left, ar)):
+        A, E, H = (P[f"{q}_{s}"] for q in ("upperarm", "lowerarm", "hand")); L = np.linalg.norm(E - A) / dots; ta = a[t].mean(1); up = around(v, A, E, 2, dots); lo = around(v, E, H, 2, dots); lo[:, 1] += L; far = (np.abs(c[:, 0]) > sh + 3) & lf & (c[:, 2] > P["thigh_l"][2] - 25); i = len(maps); maps += [(up, 2), (lo, 2)]; far &= (dl if s == "l" else dr)[t].mean(1) < 11.5; reg[far & (ta < 1)] = i; reg[far & (ta >= 1)] = i + 1
+    for s, lf in (("l", left), ("r", ~left)): reg[lf & (c[:, 2] < P["thigh_l"][2] - 9)] = len(maps); maps.append((around(v, P[f"thigh_{s}"], P[f"foot_{s}"], 3, dots) * [1, 1], 3))
+    top = (reg == 0) & (np.abs(fn[:, 2]) > .72) & (c[:, 2] > P["spine_03"][2]); reg[top] = len(maps); maps.append((v[:, :2] / dots, 1e9))
+    key, vv, uu, nn, tt = {}, [], [], [], t.copy()
+    for i, (tr, g) in enumerate(zip(t, reg)):
+        w, per = maps[g]; q = w[tr, 0]; mx = q.max(); wide = mx - q.min() > per / 2
+        for j in range(3):
+            k = int(tr[j]); sft = wide and q[j] < mx - per / 2; kk = (k, int(g), bool(sft))
+            if kk not in key: key[kk] = len(vv); vv.append(v[k]); nn.append(n[k]); uu.append(w[k] + np.array([per if sft else 0, 0]))
+            tt[i, j] = key[kk]
+    return vv, tt, uu, nn
+def finish(key, v, t, keep, P, dots=20., thick=.55):
+    f = keep[t].all(1); t = t[f]; m = trimesh.Trimesh(v, t, process=False); cc = trimesh.graph.connected_component_labels(m.face_adjacency, node_count=len(t)); big = np.bincount(cc).argmax(); t = t[np.isin(cc, [i for i, c in enumerate(np.bincount(cc)) if c > .15 * np.bincount(cc)[big]])]; us, inv = np.unique(t, return_inverse=True); v = v[us]; t = inv.reshape(-1, 3)
+    for _ in range(2):      # подравнять край
+        e = np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1); u, c = np.unique(e, axis=0, return_counts=True); be = u[c == 1]; acc = np.zeros_like(v); cnt = np.zeros(len(v)); np.add.at(acc, be[:, 0], v[be[:, 1]]); np.add.at(acc, be[:, 1], v[be[:, 0]]); np.add.at(cnt, be.ravel(), 1); k = cnt > 1; v[k] = (v[k] + acc[k] / cnt[k][:, None]) / 2
+    n = norms(v, t); e = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]); s = np.sort(e, 1); _, iv, c = np.unique(s, axis=0, return_inverse=True, return_counts=True); be = e[c[iv.ravel()] == 1]; N = len(v); vi = v - n * thick; t = np.concatenate([t, t[:, ::-1] + N, np.stack([be[:, 1], be[:, 0], be[:, 0] + N], 1), np.stack([be[:, 1], be[:, 0] + N, be[:, 1] + N], 1)]); v = np.concatenate([v, vi]); n = np.concatenate([n, -n])
+    vv, tt, uu, nn = unwrap(v, t, n, P, dots)
+    who = key.split("_")[0]; b = B[who]; sv = np.concatenate([np.array(b[f"SKM_{who}_BodyMesh"]["v"]), np.array(b[f"{who}_Outfits"]["v"])]); sw = SKIN[who]["body"] + SKIN[who]["fit"]; names = sorted({x[0] for w in sw for x in w}); ix = {x: i for i, x in enumerate(names)}
+    from scipy.sparse import lil_matrix, csr_matrix
+    r, c, d = zip(*[(i, ix[x], q) for i, w in enumerate(sw) for x, q in w]); SM = csr_matrix((d, (r, c)), shape=(len(sw), len(names))); dd, ii = cKDTree(sv).query(np.array(vv), k=10); g = np.exp(-(dd - dd[:, :1]) / 1.2); g /= g.sum(1, keepdims=True); M = csr_matrix((g.ravel(), (np.repeat(np.arange(len(vv)), 10), ii.ravel())), shape=(len(vv), len(sw))) @ SM; WL = []
+    for i in range(len(vv)): a, q = M.indices[M.indptr[i]:M.indptr[i + 1]], M.data[M.indptr[i]:M.indptr[i + 1]]; o = np.argsort(-q)[:8]; q = q[o] / q[o].sum(); WL.append([x for a_, q_ in zip(a[o], q) if q_ > .01 for x in (int(a_), round(float(q_), 3))])
+    OUT[key] = {"b": names, "w": WL, "v": np.round(vv, 3).tolist(), "t": tt.tolist(), "u": np.round(uu, 4).tolist(), "n": np.round(nn, 4).tolist()}; print(key, len(vv), len(tt))
+def dress(who):
+    P = ref(who); b = B[who]; bv, bt = np.array(b[f"SKM_{who}_BodyMesh"]["v"]), np.array(b[f"SKM_{who}_BodyMesh"]["t"]); ov, ot = np.array(b[f"{who}_Outfits"]["v"]), np.array(b[f"{who}_Outfits"]["t"]); fv = np.array(b[f"SKM_{who}_FaceMesh"]["v"]); hip = P["thigh_l"][2]; neck = P["neck_01"]; zt = bv[:, 2].max()
+    body = cloud(bv, bt); fc = fv[fv[:, 2] < neck[2] + 6]; ring = bv[bv[:, 2] > zt - 2.5]; cap = ring.mean(0) + (ring[rng.integers(0, len(ring), 6000)] - ring.mean(0)) * np.sqrt(rng.random((6000, 1))); core = np.concatenate([body, fc, cap]); shirt = cloud(ov, ot); allc = shirt; shirt = shirt[shirt[:, 2] > hip - 10]; print(who, "бедро", hip, "шея", neck, "верх тела", zt, "запястье", P["hand_l"]); sgn = np.sign(P["hand_l"][0])
+    def common(v, t, amp, cut, low, high, front=None):
+        n = norms(v, t); al, dl = arm(v, P, "l"); ar, dr = arm(v, P, "r"); isarm = (np.abs(v[:, 0]) > abs(P["upperarm_l"][0]) + 2) & (np.minimum(dl, dr) < 11); a = np.where(v[:, 0] * sgn > 0, al, ar); el = np.exp(-((a - 1.0) / .22) ** 2) * isarm; wr = np.exp(-((a - 1.75) / .2) ** 2) * isarm; wa = np.exp(-((v[:, 2] - hip - 9) / 9) ** 2) * ~isarm
+        d = amp * (nz(v, .33, 1.) + .5 * nz(v, .8, 4.)) + .45 * (el + wr) * np.sin(a * 46 + 2.5 * nz(v, .3, 2)) + .4 * wa * np.sin(v[:, 2] * 1.0 + 2.5 * nz(v, .18, 5)); r = np.hypot(v[:, 0] - neck[0], v[:, 1] - neck[1]); keep = np.where(isarm, a < cut, (v[:, 2] > low) & ((v[:, 2] < high) | ((r > 8.2) & (v[:, 2] < high + 6 * np.clip((neck[1] + 5 - v[:, 1]) / 8, 0, 1))))); d = d + 1.0 * np.clip((hip + 22 - v[:, 2]) / 10, 0, 1) * ~isarm + .55 * isarm * np.clip((a - .5) / .5, 0, 1) + 1.5 * el + 1.7 * np.maximum(*[np.exp(-(np.linalg.norm(v - P[f'upperarm_{q}'], axis=1) / 13) ** 4) for q in 'lr']); return v + n * d[:, None], keep, a, isarm, n
+    nb = neck + np.array([0, -1.5, 0]); hood = [(nb + np.array([np.sin(x) * 10.5, -np.cos(x) * 8.5 - 1, 1.5 - 3.5 * max(0, np.cos(x)) + .8 * np.cos(3 * x)]), 2.6 + 1.5 * max(0, np.cos(x))) for x in np.linspace(-2.2, 2.2, 27)] if who == "Max" else []
+    v, t = shell(np.concatenate([core, shirt]), 1.5 if who == "Max" else 1.7, blobs=hood); v2, k, *_ = common(v, t, .32, 1.93, hip - (4 if who == "Max" else 9), neck[2] + (1.5 if who == "Max" else 1)); finish(f"{who}_top", v2, t, k, P)
+    leg = np.concatenate([body[body[:, 2] < hip + 10], allc[(allc[:, 2] > hip - 22) & (allc[:, 2] < hip + 18)]]); leg = leg[np.abs(leg[:, 0]) < abs(P['thigh_l'][0]) + 15]; v, t = shell(leg, 1.7); foot = body[body[:, 2] < 16]; fv_, ft = shell(foot, .9 if who == 'Max' else 1.3, h=.9); finish(f'{who}_feet', fv_, ft, fv_[:, 2] < (13 if who == 'Max' else 6.5), P); n = norms(v, t); kn = np.exp(-((v[:, 2] - P["calf_l"][2]) / 7) ** 2); an = np.exp(-((v[:, 2] - 14) / 8) ** 2); v2 = v + n * (.35 * nz(v, .3, 3) + (.35 * kn + .55 * an) * np.sin(v[:, 2] * .95 + 2 * nz(v, .3, 6)) + 1.0 * np.clip(1 - v[:, 2] / hip, 0, 1) - 1.5 * np.clip((v[:, 2] - hip + 12) / 8, 0, 1))[:, None]; k = (v[:, 2] > 8.5) & (v[:, 2] < hip + 14) & (np.abs(v[:, 0]) < abs(P["thigh_l"][0]) + 14); finish(f"{who}_pants", v2, t, k, P)
+    if who == "Max":
+        col = [(nb + np.array([np.sin(x) * 10.8, -np.cos(x) * 9.5, 1.8]), 3.6) for x in np.linspace(-2.35, 2.35, 27)]; v, t = shell(np.concatenate([core, shirt]), 3.6, h=1.2, blobs=col + [(c, r + 1.2) for c, r in hood]); v2, k, a, isarm, n = common(v, t, .3, 1.88, hip - 7, neck[2] + 3.5); q = np.where(isarm, a * 29 / 7.5, v[:, 2] / 8.5); puff = 1.1 * np.sqrt(np.abs(np.sin(np.pi * q))) - .5; v2 = v2 + n * puff[:, None]; k = k & ~((np.abs(v[:, 0]) < 5 + 2.5 * np.clip((neck[2] - 12 - v[:, 2]) / 50, 0, 1)) & (v[:, 1] > P["spine_03"][1]) & (v[:, 2] < neck[2] + 12))
+        finish("Max_jacketY", v2, t, k, P); OUT["Max_jacket"] = OUT.pop("Max_jacketY")
+dress("Elsa"); dress("Max"); json.dump(OUT, open("wear.json", "w"))

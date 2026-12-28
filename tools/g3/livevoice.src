@@ -48,18 +48,19 @@ def lock(f):
 
 
 def room(most):
-    """Ждать, пока на видеокарте хватит памяти: рядом с игрой запись идёт в десятки раз медленнее и мешает играть"""
+    """Ждать, пока на видеокарте хватит памяти: рядом с игрой запись идёт в десятки раз медленнее и мешает играть. Не дождались — False"""
     t, said = time.time(), False
     while time.time() - t < most:
         try:
             q = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=30, creationflags=0x08000000 if os.name == "nt" else 0)
             if int(q.stdout.split()[0]) >= NEED:
-                return
+                return True
         except (OSError, ValueError, IndexError, subprocess.SubprocessError):
-            return
+            return True
         if not said:
             print("видеокарта занята игрой или рендером — жду, пока освободится", flush=True); said = True
         time.sleep(20)
+    return False
 
 
 def unlock(f):
@@ -74,7 +75,10 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")
     os.environ.update(HF_HOME=str(H / "hf"), HF_HUB_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1", HF_HUB_DISABLE_SYMLINKS_WARNING="1")
     how, j = sys.argv[1], json.loads(Path(sys.argv[2]).read_text(encoding="utf-8")); out = Path(j["out"]); out.mkdir(parents=True, exist_ok=True); takes = int(j.get("takes", 3)); lang = LANG.get(j.get("lang", "ru"), "Auto")
-    gl = H / "gpu.lock"; room(float(j.get("wait", 2700))); lock(gl)
+    gl = H / "gpu.lock"
+    if not room(float(j.get("wait", 2700))):
+        print("НЕТ ВИДЕОПАМЯТИ: видеокарта так и не освободилась", flush=True); sys.exit(3)
+    lock(gl)
     try:
         import soundfile as sf
         import torch

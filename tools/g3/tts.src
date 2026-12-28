@@ -534,6 +534,8 @@ def live_run(items, d, lang, takes=3):
     while need():
         pid = int(pf.read_text() or 0) if pf.exists() else 0
         if not (pid and "ГОЛОС ГОТОВ" not in read() and (q.poll() is None if q else lv.alive(pid))):
+            if "НЕТ ВИДЕОПАМЯТИ" in read() and (tries or time.time() - log.stat().st_mtime < 1200):      # ждать второй раз столько же незачем
+                raise RuntimeError("видеокарта занята, живой голос не дождался свободной памяти")
             if tries > 1:
                 raise RuntimeError("живой голос не записался: " + (read().strip().splitlines() or ["пустой ответ"])[-1][:160])
             tries += 1; job = {"items": need(), "takes": takes, "lang": lang, "refs": str(LIVE), "out": str(d)}; (d / "job.json").write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")

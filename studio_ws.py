@@ -956,7 +956,7 @@ def tool_test(tid: str) -> str:
 def copy_engines():
     """Движки студии (мультики, 3D, голоса, музыка) — из поставки в рабочую папку склада; Blender прописываем движку 3D."""
     TOOLS.mkdir(parents=True, exist_ok=True)
-    for n in ("toon", "live", "picture", "film3d", "blend3d", "sound", "tts", "stress", "ear", "prosody", "stream", "look"):
+    for n in ("toon", "live", "picture", "film3d", "blend3d", "sound", "tts", "livevoice", "stress", "ear", "prosody", "stream", "look"):
         try:
             src, dst = (BASE / "tools" / "g3" / f"{n}.src").read_text(encoding="utf-8"), TOOLS / f"{n}.py"
             if not dst.exists() or dst.read_text(encoding="utf-8") != src:
@@ -1245,7 +1245,7 @@ def ws_update(wid: str, patch: dict) -> str:
             who = str(who).strip()[:40]
             if not x:
                 vs.pop(who, None)
-            elif who and re.fullmatch(r"st_[0-9]|(cb_)?[a-z]{2}-[A-Z]{2}-\w+Neural|el_[A-Za-z0-9]{10,40}|oa_[a-z]{2,12}", str(x.get("voice", ""))):
+            elif who and re.fullmatch(r"st_[0-9]|(cb_)?[a-z]{2}-[A-Z]{2}-\w+Neural|el_[A-Za-z0-9]{10,40}|oa_[a-z]{2,12}|gm_[A-Za-z]{2,20}|qw_[a-z0-9]{2,20}", str(x.get("voice", ""))):
                 vs[who] = {"voice": x["voice"], "rate": re.sub(r"[^\d+\-%]", "", str(x.get("rate") or "+0%"))[:5] or "+0%"}
                 if x["voice"].startswith("cb_"):      # образец тембра для Chatterbox храним в цехе (проба может смениться)
                     src = vt_dir(w["id"]) / f"{x['voice'][3:]}.mp3"
@@ -1951,12 +1951,28 @@ def gemini_voices() -> list[tuple[str, str]]:
     return [(f"gm_{v}", f"{n} (Gemini)") for v, n in GEMINI_VOICES] if os.environ.get("GEMINI_TTS_KEY") else []
 
 
+LIVE_VOICES = {"paren": "Парень — мужской, тёплый, с улыбкой", "klerk": "Клерк — мужской, сухой, усталый", "dyadya": "Дядя — мужской, низкий, добродушный", "ded": "Дед — мужской, ворчливый", "malchik": "Мальчик — детский, звонкий",
+               "devushka": "Девушка — женский, мягкий", "mama": "Мама — женский, бойкий", "babushka": "Бабушка — женский, строгий, с хитрецой"}
+
+
+def live_voices() -> list[tuple[str, str]]:
+    """Живые голоса (Qwen3-TTS на видеокарте), если программа стоит на этом ПК: где она — в voices/live/home.txt."""
+    d = TOOLS / "voices" / "live"
+    try:
+        home = Path((d / "home.txt").read_text(encoding="utf-8-sig").strip())
+    except OSError:
+        home = TOOLS / "tiny_voice"
+    if not (home / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")).exists():
+        return []
+    return [(f"qw_{f.stem}", f"{LIVE_VOICES.get(f.stem, f.stem)} (живой, видеокарта)") for f in sorted(d.glob("*.wav")) if re.fullmatch(r"[a-z0-9]{2,20}", f.stem) and f.with_suffix(".txt").exists()]
+
+
 def voice_candidates() -> list[tuple[str, str]]:
     st = [(f"st_{i}", f"{n} — {k}, {d} (студийный)") for i, (n, k, d) in enumerate((
         ("Алиса", "женский", "звонкая, бойкая"), ("Вика", "женский", "высокая, юная"), ("Соня", "женский", "мягкая, тёплая"), ("Лара", "женский", "яркая, уверенная"),
         ("Марта", "женский", "низкая, спокойная"), ("Лёва", "мужской", "лёгкий, молодой"), ("Борис", "мужской", "низкий, уверенный"), ("Глеб", "мужской", "ровный, дикторский"),
         ("Тимур", "мужской", "живой, разговорный"), ("Захар", "мужской", "бас, солидный")))]
-    out = (st if (TOOLS / "voices" / "supertonic3" / "voice.bin").exists() else []) + list(VOICE_CANDIDATES)
+    out = live_voices() + (st if (TOOLS / "voices" / "supertonic3" / "voice.bin").exists() else []) + list(VOICE_CANDIDATES)
     if tts_py().exists():                  # Chatterbox на видеокарте: тот же тембр, но живая эмоциональная подача
         out += [("cb_ru-RU-DmitryNeural", "Дмитрий — живой, с эмоциями (Chatterbox, видеокарта)"),
                 ("cb_en-US-BrianMultilingualNeural", "Брайан — живой, с эмоциями (Chatterbox, видеокарта)"),
@@ -1977,7 +1993,7 @@ def voice_test(wid: str, text: str):
         f.unlink()
     (d / "text.txt").write_text(text, encoding="utf-8")
     uk = bool(re.search(r"[іїєґ]", text, re.I))
-    cands = [c for c in voice_candidates() if not (uk and c[0].startswith(("cb_", "ru-")))]      # эти по-украински не говорят
+    cands = [c for c in voice_candidates() if not (uk and c[0].startswith(("cb_", "ru-", "qw_")))]      # эти по-украински не говорят
     st = {"busy": True, "done": 0, "total": len(cands), "err": ""}
     wj(d / "state.json", st)
     for v, _ in cands:
@@ -2052,7 +2068,8 @@ def voices_prompt(w: dict) -> str:
 Отдельные реплики — готовые команды, меняй только файлы и --emotion:
 {lines}
 Студийные (st_) и мультики понимают --emotion именем: angry, happy, scared, sad, laugh, surprised, love, shy… Chatterbox (--engine chatterbox) — играет эмоции, --emotion 0.4 спокойно …
-0.9 крик/истерика: подбирай под эмоцию реплики. ElevenLabs, Gemini и OpenAI играют эмоцию сами — передавай её тем же --emotion.
+0.9 крик/истерика: подбирай под эмоцию реплики. Живые голоса (qw_) пишутся на видеокарте 10–25 минут на мультик: команда ответила «ЕЩЁ НЕ ГОТОВО» — это не ошибка, повтори её же
+с таймаутом 600000 мс, она продолжит; голос не меняй, --tone и запятые вместо «!» им не нужны, дубль не понравился — добавь реплике "take": 2 в movie.json. ElevenLabs, Gemini и OpenAI играют эмоцию сами — передавай её тем же --emotion.
 Если команда голоса упала (нет ключа, лимит, нет видеокарты) — озвучь эту реплику голосом st_6/st_1 или {'uk-UA-OstapNeural/PolinaNeural' if lang_code(w) == 'uk' else 'ru-RU-DmitryNeural/SvetlanaNeural'}
 и напиши в отчёте, что случилось. Все команды сами чистят звук и выравнивают громкость. Мультяшный тембр — только --tone −4…+4 (или chars.<имя>.tone);
 эхо и свои фильтры не добавляй — от этого голос звучит роботом. Эмоцию передавай текстом: восклицания, многоточия, короткие фразы.

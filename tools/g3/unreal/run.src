@@ -43,8 +43,8 @@ def main():
         time.sleep(20)
     low, top, bad, t = 99., 0, 0, time.time()
     say("старт, свободно ГБ", free())
-    with open(H / "editor.log", "w") as f:
-        p = subprocess.Popen([CFG["exe"], CFG["project"], "-ExecCmds=py " + (H / "live.py").as_posix(), "-unattended", "-nosplash", "-nosound", "-RenderOffscreen", "-stdout", "-AIOffice"], stdout=f, stderr=subprocess.STDOUT, creationflags=NW | 0x4000)
+    with open(H / "editor.log", "w") as f:                      # без AsyncCompute=0 видеокарта сбоила в начале съёмки: 2 раза из 6, с ним 0 из 6
+        p = subprocess.Popen([CFG["exe"], CFG["project"], "-ExecCmds=py " + (H / "live.py").as_posix(), "-unattended", "-nosplash", "-nosound", "-RenderOffscreen", "-stdout", "-AIOffice", "-DPCVars=r.RDG.AsyncCompute=0"], stdout=f, stderr=subprocess.STDOUT, creationflags=NW | 0x4000)
         while p.poll() is None:
             time.sleep(2)
             a, c = free()

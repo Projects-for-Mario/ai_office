@@ -21,5 +21,6 @@ while todo:
     except subprocess.TimeoutExpired: subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"]); say("закрыл принудительно")
     for s in P: pack(s)
     lost = [s for s in P if not os.path.exists(f"{F}/clips/{s}.mp4") or os.path.getmtime(f"{F}/clips/{s}.mp4") < T0]; say("сжато, не снято:", lost)
-    if lost and again < 3: again += 1; todo.insert(0, lost)
+    again = again + 1 if len(lost) == len(P) else 0                     # подряд впустую
+    if lost and again < 5: todo.insert(0, lost)
 say("ВСЁ")

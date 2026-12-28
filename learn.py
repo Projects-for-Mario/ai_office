@@ -1383,7 +1383,8 @@ def act(b: dict) -> dict:
         if t["n"] - t.get("from", 0) >= MAX_TRIES:
             return {"msg": f"Больше {MAX_TRIES} проб на один ролик не снимаю — начни новое обучение"}
         note = re.sub(r"\s+", " ", str(b.get("text") or "")).strip()[:500]
-        again = not t.get("part")                                    # учились в старой версии на своей теме: разбираем заново и повторяем сам образец
+        # учились в старой версии: на своей теме или приняли рисованную рекламу за обычный ролик (вид картинки ещё не спрашивали) — разбираем заново
+        again = not t.get("part") or t["kind"] not in TOON and "people" not in t
         if again:
             t["from"] = t["n"]
             t.pop("full", None)

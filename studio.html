@@ -1640,7 +1640,7 @@ function wsParts(w, bible){
     <div><label>Хэштеги всегда</label><input type="text" id="f_tags" value="${esc(p.hashtags || '')}"></div>
     <label>Обязательная строка в описании каждого ролика (необязательно)</label><input type="text" id="f_must" maxlength="200" value="${esc(p.must || '')}" placeholder="Например: Twitch: имя">
     <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" id="f_ahead"${p.ahead === false ? '' : ' checked'}> 🗓 Ставить ролики в расписание соцсети заранее</label>
-    <div class="muted">TikTok и YouTube — всегда: ролик выйдет, даже если ПК выключен. Instagram — если разрешит: офис проверяет это раз в день, а пока нельзя — выкладывает сам, когда включён.</div>`,
+    <div class="muted">TikTok и YouTube — всегда: ролик выйдет, даже если ПК выключен. В Instagram офис выкладывает сам в назначенное время — ПК должен быть включён.</div>`,
     look: `${isCartoon(w) ? styleForm(w) : ''}${heroForm(w)}`,
     ai: `<h3>🧠 ИИ цеха</h3>
     <div class="muted">«Как в офисе» — работу делят ИИ, подключённые в «Настройки → Подключение ИИ». Выберешь один — все этапы этого цеха сделает он. Для отдельного ролика тоже можно выбрать свой.</div>

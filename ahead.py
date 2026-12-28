@@ -1,8 +1,8 @@
 """Планирование заранее: ролик загружается сразу и ставится в расписание самой соцсети — выйдет, даже если ПК выключен.
 
-TikTok и YouTube умеют это всегда. Instagram — не у всех: раз в день пробуем на ролике, которому и так скоро выходить
-(если Instagram время не учтёт и покажет ролик сразу, он выйдет максимум на час раньше). Получилось — планируем и дальше,
-нет — проверим завтра. Что бы ни случилось, ролик не теряется: не встал в расписание — офис сам выложит его в назначенное время.
+TikTok и YouTube умеют это всегда. В Instagram офис выкладывает сам в назначенное время: на пробах он принимал ролик в расписание,
+отвечал «готово» и не публиковал (28.12.2026). Планируем там, только если раньше это уже подтвердилось (can = "yes").
+Что бы ни случилось, ролик не теряется: не встал в расписание — офис сам выложит его в назначенное время.
 
 Запись о таком ролике: it["pub"]["tiktok:0"] = {"ok": True, "sched": True, "slot": "2026-12-23T18:00", …}; "check" — непонятно, встал ли."""
 import datetime as dt
@@ -13,7 +13,6 @@ import studio_ws as W
 
 HORIZON = {"tiktok": 9, "youtube": 14, "instagram": 14}        # дней вперёд (у TikTok предел — 10)
 SOON = 50                   # минут: ближе — в расписание соцсети уже не успеть, офис выложит сам
-TRY = (30, 75)              # Instagram проверяем на ролике, которому выходить через столько минут
 QUIET = 3                   # минут без правок: дать дописать название и описание
 MAX_DAY = {"tiktok": 15, "youtube": 10, "instagram": 8}         # роликов в сутки в расписание одной соцсети (только загруженные: сорванная попытка места не занимает)
 TRIES = 3                   # после стольких неудач подряд говорим владельцу, но пробуем дальше — до самого срока
@@ -79,10 +78,8 @@ def info(w: dict) -> dict:
             out[p] = "ролики встают в расписание соцсети заранее и выходят, даже если ПК выключен"
         elif s.get("can") == "wait":
             out[p] = "проверяю, выйдет ли запланированный ролик сам"
-        elif s.get("can") == "no":
-            out[p] = "запланировать пока нельзя — проверю снова на следующий день, а ролики выкладывает офис, когда ПК включён"
         else:
-            out[p] = "проверю возможность планировать на ближайшем ролике, а пока выкладывает офис, когда ПК включён"
+            out[p] = "выкладывает офис в назначенное время — ПК должен быть включён"
         if on(w) and p != "instagram" and s.get("err"):
             out[p] = f"{s['err_at'][8:10]}.{s['err_at'][5:7]} в {s['err_at'][11:16]} в расписание не встал: {s['err']}"
     return out
@@ -123,7 +120,7 @@ def wait_why(w: dict, it: dict, k: str, at: str, s: dict) -> dict:
     elif left < SOON:
         x.update(st="self", msg=str(a.get("msg") or ""))
     elif k == "instagram" and s.get("can") != "yes":
-        x.update(st="self", msg="планировать Instagram пока не даёт — проверяю это раз в день" if s.get("can") == "no" else "проверяю, даёт ли Instagram планировать")
+        x.update(st="self", msg="в Instagram офис выкладывает сам — ПК должен быть включён")
     elif left > HORIZON[k] * 1440:
         x.update(st="later", at=_iso(out - dt.timedelta(days=HORIZON[k])))
     elif str(a.get("next") or "") > _iso(t) or pause > _iso(t + dt.timedelta(minutes=10)):
@@ -238,7 +235,7 @@ def _may(w: dict, st: dict, at: str, plat: str, it: dict, src: str, quiet: bool 
     if _full(s, plat):
         return False
     if plat == "instagram" and s.get("can") != "yes":
-        return s.get("can") != "wait" and str(s.get("next") or "") <= _iso(t) and TRY[0] <= left <= TRY[1]
+        return False
     if quiet and src == "new" and str(it.get("updated") or "") > _iso(t - dt.timedelta(minutes=QUIET)):
         return False
     return SOON <= left <= HORIZON[plat] * 1440
@@ -449,12 +446,10 @@ def _watch(wid: str, x: dict):
         put([dict(x, n=x["n"] + 1, next=_iso(_now() + dt.timedelta(minutes=30)))])
         return
     put([])
-    if r.get("seen") is None:                               # посмотреть так и не вышло — ничего не утверждаем
-        if (state(wid).get("instagram") or {}).get("can") == "wait":
-            _set(wid, "instagram", can="no", next=_tomorrow(), msg="не получилось проверить")
-        return
-    _set(wid, "instagram", can="no", next=_tomorrow(), msg="запланированный ролик не вышел")
-    miss = "Instagram принял ролик, но в назначенное время он не появился"
+    unsure = r.get("seen") is None                          # посмотреть так и не вышло: молча считать ролик вышедшим нельзя
+    if not unsure or (state(wid).get("instagram") or {}).get("can") == "wait":
+        _set(wid, "instagram", can="no", next=_tomorrow(), msg="не получилось проверить" if unsure else "запланированный ролик не вышел")
+    miss = "не получилось проверить, вышел ли ролик в Instagram" if unsure else "Instagram принял ролик, но в назначенное время он не появился"
 
     def lost(i):
         v = (i.get("pub") or {}).get(x["k"])

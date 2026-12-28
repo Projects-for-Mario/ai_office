@@ -632,7 +632,9 @@ def live_cast(p, refs, chars):
     for n, c in rest:
         base = next((k for k in chars if k != n and k in out and n.lower().startswith(k.lower() + " ")), None); g = {"ж": "ж", "f": "ж", "м": "м", "m": "м"}.get(str(c.get("sex", ""))[:1].lower()) or gender(c.get("voice") or ""); old = c.get("build") == "granny" or c.get("hair") == "grandpa"
         pool = ["malchik" if g == "м" else "devushka"] if c.get("build") == "kid" else ["ded", "klerk"] if old and g == "м" else ["babushka", "mama"] if old else ["dyadya", "klerk", "ded", "paren"] if g == "м" and c.get("build") in ("strong", "round") else ["klerk", "dyadya", "paren", "ded"] if g == "м" else ["mama", "devushka", "babushka"]
-        pool = ["qw_" + v for v in pool if "qw_" + v in have] or have
+        pool = ["qw_" + v for v in pool if "qw_" + v in have]
+        if not pool and not base:                           # подходящего живого голоса ещё нет — у героя остаётся прежний
+            continue
         out[n] = out[base] if base else next((v for v in pool if v not in out.values() and v not in names.values()), next((v for v in pool if v not in out.values()), pool[0]))
     return out
 

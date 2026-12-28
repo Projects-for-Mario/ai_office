@@ -90,6 +90,7 @@ audio{width:100%;height:42px;margin-top:6px}
 .cst{display:grid;grid-template-columns:minmax(0,1fr) repeat(4,auto);gap:4px 12px;font-variant-numeric:tabular-nums;align-items:center;font-size:13px;color:var(--muted);margin-top:11px;white-space:nowrap}
 .cv{display:flex;gap:4px 12px;flex-wrap:wrap;font-size:13px;margin-top:3px}
 .cst b{color:var(--txt);text-align:right} .cst em{text-align:right} .cst em:first-child{text-align:left} .cst span{overflow:hidden;text-overflow:ellipsis} .late{font-style:normal;font-size:10.5px;padding:0 5px;border-radius:6px;background:var(--line)} .cst small{font-size:11.5px;font-weight:400;color:var(--muted)} .cst em{font-style:normal;font-size:11.5px;opacity:.85} .cst u{grid-column:2/-1;text-decoration:none;white-space:normal;text-align:right}
+.adm{position:absolute;left:0;right:0;top:calc(var(--top) + 55px);width:100%;height:calc(100% - var(--top) - 55px - var(--bot) - 63px);border:0;background:var(--bg)}
 </style>
 </head>
 <body>
@@ -160,6 +161,21 @@ async function doPair(code, n) {
   }
 }
 
+// ---------- админ-панель: та же страница, что на ПК, в рамке. Входа у неё нет: запросы идут через нас, а пускать ли этот телефон, решает ПК
+async function admShow() {
+  put('<div class="empty">Загружаю…</div>', true);
+  if (!HOME) { const h = await api("home", {}); if (!h || !h.shops || CUR.p !== "admin") return; HOME = h; badge(); }
+  const a = HOME.adm || {};
+  if (!a.on) return put('<div class="empty">Админ-панель есть только в офисе владельца программы</div>', true);
+  if (a.ok) return put('<iframe class="adm" src="/admin" title="Админ-панель"></iframe>', true);
+  put(`<div class="card"><div class="t" style="font-size:18px">Подтверди, что это ты</div><p class="m">Код придёт в Telegram, подключённый к офису. Это нужно один раз для этого телефона.</p><button class="btn p w" onclick="admCode(this)">Прислать код в Telegram</button>
+    <div id="adc" hidden><label class="f" for="adi">Код из Telegram</label><input type="text" id="adi" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" style="text-align:center;font-size:24px;letter-spacing:6px" oninput="this.value=this.value.replace(/\\D/g,'');if(this.value.length===6)admOpen()"></div></div>`, true);
+}
+async function admCode(b) { b.disabled = true; const r = await api("adm_code"); b.disabled = false; if (!r) return; toast(r.msg); if (r.sent && $("#adc")) { $("#adc").hidden = false; $("#adi").value = ""; $("#adi").focus(); b.className = "btn w"; b.textContent = "Прислать ещё раз"; } }
+async function admOpen() { const i = $("#adi"); if (i.disabled) return; i.disabled = true; const r = await api("adm_open", { code: i.value }); i.disabled = false; if (!r) return; toast(r.msg); if (r.ok) { HOME.adm.ok = true; return admShow(); } i.value = ""; if (r.old) $("#adc").hidden = true; else i.focus(); }
+async function admPost(op, b) { const r = await api("adm", { op, b }, true); if (!r) return { ok: false, msg: "Нет связи с ПК" }; if (r.need === "code" && HOME) { HOME.adm.ok = false; if (CUR.p === "admin") { toast(r.msg); admShow(); } } return r; }
+function admNum(n) { if (HOME && HOME.adm) HOME.adm.n = n; }
+
 async function askLink(b) {
   b.disabled = true; let m = "Нет связи с ПК — попробуй ещё раз";
   try { m = (await (await fetch("/api/new_link", { method: "POST", body: "{}" })).json()).msg || m; } catch {}
@@ -219,7 +235,7 @@ function go(p, a, rep) { stopMedia(); CUR = { p, ...(a || {}) }; history[rep ? "
 addEventListener("popstate", e => { if (e.state) { stopMedia(); shut(); CUR = e.state; draw(true); } });
 document.querySelectorAll("#nav button").forEach(b => b.onclick = () => go(b.dataset.g, b.dataset.g === "new" && CUR.ws ? { ws: CUR.ws } : {}));
 function stopMedia() { document.querySelectorAll("video,audio").forEach(v => { v.pause(); v.removeAttribute("src"); v.load(); }); }
-const TITLES = { home: "ИИ-офис", shops: "Цеха", new: "Новый ролик", ready: "Готовые ролики", more: "Ещё", make: "Новый цех", repost: "Допубликация", learn: "Обучение ИИ" };
+const TITLES = { home: "ИИ-офис", shops: "Цеха", new: "Новый ролик", ready: "Готовые ролики", more: "Ещё", make: "Новый цех", repost: "Допубликация", learn: "Обучение ИИ", admin: "Админ-панель" };
 const ROOT = ["home", "shops", "new", "ready", "more"];
 let LAST = "", AGAIN = "", BADP = false;
 function put(html, first) { if (!first && html === LAST) return; LAST = html; $("#vv").innerHTML = html; if (first) $("#v").scrollTop = 0; }
@@ -227,7 +243,8 @@ function busy() { const a = document.activeElement; return a && /INPUT|TEXTAREA|
 async function draw(first) {
   const p = CUR.p, key = JSON.stringify(CUR);
   $("#bk").style.display = ROOT.includes(p) ? "none" : ""; if (first) $("#ti").textContent = TITLES[p] || CUR.title || "";
-  document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("on", b.dataset.g === (ROOT.includes(p) ? p : ["make", "learn", "learn1"].includes(p) ? "more" : "shops")));
+  document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("on", b.dataset.g === (ROOT.includes(p) ? p : ["make", "learn", "learn1", "admin"].includes(p) ? "more" : "shops")));
+  if (p === "admin") return first ? admShow() : ping();
   if (first && !(HOME && ROOT.includes(p))) put('<div class="empty">Загружаю…</div>', true);
   if (ROOT.includes(p) || p === "make") {
     if (first && HOME) PAGE[p](first);
@@ -386,7 +403,7 @@ const PAGE = {
   },
   ready(f) { const c = HOME.clips || []; put(HOME.ready.length + c.length ? `${HOME.ready.length ? `<div class="grid">${HOME.ready.map(vid).join("")}</div>` : ""}${c.length ? `<h2>Каналы — ждут публикации</h2><div class="grid">${c.map(clip).join("")}</div>` : ""}` : '<div class="empty">Готовых роликов пока нет</div>', f); },
   more(f) {
-    put(`<div class="card"><button class="sw" onclick="homeScreen()">📲 <span>Значок на экран «Домой»</span></button><button class="sw" onclick="go('make')">🏭 <span>Новый цех по описанию</span></button><button class="sw" onclick="go('learn')">🎓 <span>Обучение ИИ</span></button><button class="sw" onclick="showAi()">🧠 <span>Какие ИИ подключены</span></button></div>
+    put(`<div class="card"><button class="sw" onclick="homeScreen()">📲 <span>Значок на экран «Домой»</span></button><button class="sw" onclick="go('make')">🏭 <span>Новый цех по описанию</span></button><button class="sw" onclick="go('learn')">🎓 <span>Обучение ИИ</span></button><button class="sw" onclick="showAi()">🧠 <span>Какие ИИ подключены</span></button>${(HOME.adm || {}).on ? `<button class="sw" onclick="go('admin')">🛡 <span>Админ-панель</span>${HOME.adm.n ? `<b class="pill review" style="margin-left:auto">${HOME.adm.n}</b>` : ""}</button>` : ""}</div>
     <h2>Офис на ПК</h2><div class="card" id="ofc"><div class="m">Загружаю…</div></div><div id="nws"></div>
     <h2>Язык</h2><div class="chips">${[["uk", "Українська"], ["ru", "Русский"]].map(([k, n]) => `<button class="chip ${PL === k ? "on" : ""}" onclick="setLang('${k}')">${n}</button>`).join("")}</div>
     <h2>Цвет</h2><div class="chips">${[["", "Фиолетовый"], ["red", "Красный"], ["ocean", "Синий"], ["emerald", "Зелёный"], ["graphite", "Графит"], ["yb_aqua", "Жёлто-синий, бирюза"], ["yb_coral", "Жёлто-синий, коралл"], ["yk_orange", "Жёлто-чёрный, оранжевый"], ["yk_cyan", "Жёлто-чёрный, голубой"]].map(([k, n]) => `<button class="chip ${theme() === k ? "on" : ""}" onclick="setTheme('${k}')">${n}</button>`).join("")}</div>

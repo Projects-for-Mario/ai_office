@@ -117,7 +117,7 @@ def find(cl, pk: str, caption: str, since: float, skip=(), n: int = 12):
     for m in cl.user_clips(cl.account_info().pk, n):
         if m.code in skip:
             continue
-        if pk and str(m.pk) == pk or head and " ".join((m.caption_text or "").split())[:60] == head and m.taken_at.timestamp() >= since:
+        if pk and str(m.pk) == pk or not pk and head and " ".join((m.caption_text or "").split())[:60] == head and m.taken_at.timestamp() >= since:
             return m
     return None
 

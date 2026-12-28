@@ -3602,9 +3602,12 @@ def ig_seen(w: dict, it: dict, x: dict) -> dict:
     n = int(x["k"].split(":")[1])
     cf = item_dir(w["id"], it["id"]) / ".job" / f"ig_caption_{n}.txt"
     py, sess, sid, err = ig_auth(w)
-    if err or not cf.exists():
+    if err:
         return {"seen": None}
     try:
+        if not cf.exists():                                     # автоочистка убрала рабочую папку опубликованного ролика
+            cf.parent.mkdir(exist_ok=True)
+            cf.write_text(publish_meta(w, it, n)["caption"], encoding="utf-8")
         r = ig_run(py, sid, ["seen", sess, cf, x.get("pk") or "-", dt.datetime.fromisoformat(x["slot"]).timestamp()])
     except Exception:
         return {"seen": None}

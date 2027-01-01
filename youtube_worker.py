@@ -746,6 +746,61 @@ def _related_after(page, ch: str, vid: str, title: str) -> bool:
         return False
 
 
+def _finish(page, done, what: str, limit: int = 150) -> tuple[bool, str]:
+    """Последняя кнопка загрузки и подтверждение Студии: (вышло ли, ссылка). Пока кнопка на экране, ролик остаётся черновиком, что бы ни было
+    написано рядом: «Обработка видео…» висит на обложке в самом окне загрузки, и раньше офис принимал её за подтверждение."""
+    _press(page, done, what)
+    t0, gone = time.time(), 0.0
+    again = t0
+    while time.time() - t0 < limit:
+        # бывает окно-предупреждение («опубликовать всё равно?») — подтверждаем
+        for sel in ("ytcp-prechecks-warning-dialog #primary-action-button",
+                    "ytcp-dialog[opened] #primary-action-button"):
+            try:
+                b = page.locator(sel).first
+                if b.is_visible():
+                    b.click(timeout=5000)
+                    again = time.time()
+            except Exception:
+                pass
+        try:
+            if done.is_visible():
+                if time.time() - again > 40 and done.get_attribute("aria-disabled") != "true":      # нажатие не дошло: это тот же ролик, второго не будет
+                    _press(page, done, what)
+                    again = time.time()
+                gone = 0.0
+                time.sleep(1)
+                continue
+            # окно «Публикация видео запланирована» / «Видео опубликовано» (текст в shadow DOM — ищем локатором)
+            conf = page.get_by_text(re.compile(r"Публикация видео запланирована|Видео опубликовано|Обработка видео|"
+                                               r"мы установим для|Video scheduled|Video published|Публікацію відео заплановано|Відео (опубліковано|заплановано)|Обробка відео|Video (geplant|veröffentlicht)|"
+                                               r"Video processing|we.ll set", re.I))
+            if any(x.is_visible() for x in conf.all()[:40]):      # первыми в странице лежат скрытые заготовки окон
+                try:
+                    lk = page.get_by_text(re.compile(r"youtube\.com/shorts/[\w-]{11}|youtu\.be/[\w-]{11}")).first.inner_text(timeout=5000)
+                    m = re.search(r"(?:shorts/|youtu\.be/)([\w-]{11})", lk)
+                    return True, "https://youtu.be/" + m.group(1) if m else ""
+                except Exception:
+                    return True, ""
+        except Exception:
+            pass
+        gone = gone or time.time()
+        if time.time() - gone > 20:                      # окно загрузки закрылось, а знакомых слов нет — проверит _is_out
+            break
+        time.sleep(1)
+    return False, ""
+
+
+def _is_out(page, cid: str, vid: str, sched: bool) -> bool:
+    """Вышел ли ролик (или встал в расписание) по данным самой Студии: черновик в списке закрытый и без времени выхода."""
+    try:
+        v = next((x for x in _content(page, cid) if x["videoId"] == vid), {})
+        return bool(_when(v)) and (sched or str(v.get("privacy") or "").upper().endswith("PUBLIC"))
+    except Exception as e:
+        print("проверка по списку роликов:", str(e)[:200], flush=True)
+        return False
+
+
 def cmd_upload(ch: str, video: str, meta_file: str, when: str):
     meta = json.loads(Path(meta_file).read_text(encoding="utf-8"))
     sched = None
@@ -868,36 +923,12 @@ def cmd_upload(ch: str, video: str, meta_file: str, when: str):
             if done.get_attribute("aria-disabled") != "true":
                 break
             time.sleep(1)
-        _press(page, done, "Запланировать" if sched else "Опубликовать")
-        ok = False
-        for _ in range(120):
-            # бывает окно-предупреждение («опубликовать всё равно?») — подтверждаем
-            for sel in ("ytcp-prechecks-warning-dialog #primary-action-button",
-                        "ytcp-dialog[opened] #primary-action-button"):
-                try:
-                    b = page.locator(sel).first
-                    if b.is_visible():
-                        b.click(timeout=5000)
-                except Exception:
-                    pass
-            try:      # окно «Публикация видео запланирована» / «Видео опубликовано» (текст в shadow DOM — ищем локатором)
-                conf = page.get_by_text(re.compile(r"Публикация видео запланирована|Видео опубликовано|Обработка видео|"
-                                                   r"мы установим для|Video scheduled|Video published|Публікацію відео заплановано|Відео (опубліковано|заплановано)|Обробка відео|Video (geplant|veröffentlicht)|"
-                                                   r"Video processing|we.ll set", re.I))
-                if conf.count() and any(x.is_visible() for x in conf.all()[:3]):
-                    ok = True
-                    try:
-                        lk = page.get_by_text(re.compile(r"youtube\.com/shorts/[\w-]{11}|youtu\.be/[\w-]{11}")).first.inner_text(timeout=5000)
-                        m2 = re.search(r"(?:shorts/|youtu\.be/)([\w-]{11})", lk)
-                        if m2:
-                            link = "https://youtu.be/" + m2.group(1)
-                    except Exception:
-                        pass
-                    break
-            except Exception:
-                pass
-            time.sleep(1)
+        ok, got = _finish(page, done, "Запланировать" if sched else "Опубликовать")
+        link = got or link
         _snap(page, ch, "4_after_done")
+        m = re.search(r"(?:shorts/|youtu\.be/|v=)([\w-]{11})", link or "")
+        if not ok and m:
+            ok = _is_out(page, cid, m.group(1), bool(sched))
         if not ok:          # повтор загрузил бы ролик второй раз — решает владелец
             out(False, "после «Запланировать» YouTube не показал подтверждение — проверь в YouTube Studio, не остался ли ролик черновиком", maybe_posted=True)
         time.sleep(3)          # даём Студии сохранить, прежде чем закрыть браузер

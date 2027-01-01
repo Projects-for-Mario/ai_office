@@ -3695,22 +3695,6 @@ def _publish_one(w: dict, it: dict, n: int, f: Path, plat: str, when: dt.datetim
     return rec
 
 
-def yt_delete(w: dict, it: dict, n: int) -> dict:
-    """Удалить с YouTube вышедший ролик, чтобы выложить его заново. maybe — кнопку нажали, а удалился ли он, не видно."""
-    v, jd = (it.get("pub") or {}).get(f"youtube:{n}") or {}, item_dir(w["id"], it["id"]) / ".job"
-    jd.mkdir(exist_ok=True)
-    m = re.search(r"(?:youtu\.be/|[?&]v=|/shorts/|/video/)([\w-]{11})", str(v.get("url") or ""))
-    titles = [(rj(jd / f"yt_meta_{n}.json", {}) or {}).get("title"), publish_meta(w, it, n)["title"]]      # название могли поменять уже после выхода
-    own = str(v.get("msg") or "").startswith("уже там")                                # выкладывал сам владелец: когда, не знаем
-    jf = jd / f"yt_delete_{n}.json"
-    wj(jf, {"vid": m.group(1) if m else "", "titles": [t for t in titles if t], "at": "" if own else str(v.get("slot") or v.get("at") or "")[:16]})
-    with O["TT_LOCK"]:
-        try:
-            return O["yt_run"](["delete", w["id"], str(jf)], 1200)
-        except Exception as e:
-            return {"ok": False, "msg": "YouTube Studio не ответила вовремя" if isinstance(e, subprocess.TimeoutExpired) else str(e)[:200], "maybe": isinstance(e, subprocess.TimeoutExpired)}
-
-
 def pub_move(w: dict, it: dict) -> bool:
     """Выкладывать ли сейчас: да — False. Время давно прошло (ПК был выключен) или в этой соцсети только что вышел другой ролик —
     офис сам выбирает новое время: когда больше зрителей и с паузой между роликами. Соцсети, где ролик уже стоит в расписании, это не трогает."""

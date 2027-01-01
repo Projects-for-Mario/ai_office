@@ -6,6 +6,7 @@
 Состояния: wait — ждёт времени · busy — выкладывается · login — нужен вход · check — непонятно, вышел ли · failed — не вышел."""
 import datetime as dt
 import re
+import subprocess
 import threading
 
 import studio_ws as W
@@ -336,6 +337,22 @@ def _doubt(n: int, msg: str):
 ASK = "Посмотри в YouTube Studio: ролика нет — нажми «Сейчас», он на месте — «Уже там»"
 
 
+def yt_delete(w: dict, it: dict, n: int) -> dict:
+    """Удалить с YouTube вышедший ролик, чтобы выложить его заново. maybe — кнопку нажали, а удалился ли он, не видно."""
+    v, jd = (it.get("pub") or {}).get(f"youtube:{n}") or {}, W.item_dir(w["id"], it["id"]) / ".job"
+    jd.mkdir(exist_ok=True)
+    m = re.search(r"(?:youtu\.be/|[?&]v=|/shorts/|/video/)([\w-]{11})", str(v.get("url") or ""))
+    titles = [(W.rj(jd / f"yt_meta_{n}.json", {}) or {}).get("title"), W.publish_meta(w, it, n)["title"]]      # название могли поменять уже после выхода
+    own = str(v.get("msg") or "").startswith("уже там")                                # выкладывал сам владелец: когда, не знаем
+    jf = jd / f"yt_delete_{n}.json"
+    W.wj(jf, {"vid": m.group(1) if m else "", "titles": [t for t in titles if t], "at": "" if own else str(v.get("slot") or v.get("at") or "")[:16]})
+    with W.O["TT_LOCK"]:
+        try:
+            return W.O["yt_run"](["delete", w["id"], str(jf)], 1200)
+        except Exception as e:
+            return {"ok": False, "msg": "YouTube Studio не ответила вовремя" if isinstance(e, subprocess.TimeoutExpired) else str(e)[:200], "maybe": isinstance(e, subprocess.TimeoutExpired)}
+
+
 def _wipe(w: dict, iid: str) -> bool:
     """Удаляет прежний ролик с YouTube. True — можно загружать заново прямо сейчас."""
     import ahead
@@ -346,7 +363,7 @@ def _wipe(w: dict, iid: str) -> bool:
         if not v.get("ok"):
             continue
         edit(wid, iid, _put("youtube", cur=n, msg="удаляю прежний ролик…"))
-        r = W.yt_delete(w, it, n)
+        r = yt_delete(w, it, n)
         if r.get("maybe"):
             edit(wid, iid, _doubt(n, f"не понял, удалился ли прежний ролик. {ASK}"))
             W.log(f"{w['name']}: «{title}» — удаление с YouTube не подтвердилось: {str(r.get('msg'))[:150]}")

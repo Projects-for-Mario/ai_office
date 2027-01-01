@@ -1,0 +1,7 @@
+{
+ "version": 135,
+ "display": "1.1.35",
+ "notes": "YouTube без повторных загрузок. Исправлена ошибка: офис мог не заметить удачную загрузку и загрузить ролик второй раз.",
+ "zip": "D:\\a\\ai_office\\ai_office\\dist\\ai_office_v135.zip",
+ "installer": "D:\\a\\ai_office\\ai_office\\dist\\AIOffice-Setup-v1.1.35.exe"
+}

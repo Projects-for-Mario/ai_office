@@ -241,6 +241,127 @@ def _http(method: str, url: str, body: dict | None = None, timeout=15) -> dict:
         return json.loads(r.read().decode("utf-8"))
 
 
+def _smbios_uuid(raw: bytes) -> str:
+    """Номер материнской платы из таблицы SMBIOS (запись «System Information»). Пустые и заводские одинаковые номера не считаются."""
+    i = 8                                                       # заголовок RawSMBIOSData
+    while i + 4 <= len(raw):
+        kind, size = raw[i], raw[i + 1]
+        if size < 4:
+            break
+        if kind == 1 and size >= 24:
+            u = raw[i + 8:i + 24].hex()
+            return "" if len(set(u)) < 4 or u in ("00020003000400050006000700080009", "03000200040005000006000700080009") else u
+        end = raw.find(b"\0\0", i + size)
+        if end < 0:
+            break
+        i = end + 2
+    return ""
+
+
+def hardware_code() -> str:
+    """Отпечаток железа: не меняется после переустановки Windows, поэтому второй пробный период не включится. Сам номер никуда не уходит."""
+    try:
+        import ctypes
+        get, sig = ctypes.windll.kernel32.GetSystemFirmwareTable, 0x52534D42
+        n = get(sig, 0, None, 0)
+        buf = ctypes.create_string_buffer(n)
+        u = _smbios_uuid(buf.raw) if n and get(sig, 0, buf, n) else ""
+    except Exception:
+        u = ""
+    return hashlib.sha256(("ai-office:hw:" + u).encode()).hexdigest()[:32] if u else ""
+
+
+def _pc_name() -> str:
+    return os.environ.get("COMPUTERNAME", "")[:60]
+
+
+def _key_id(key: str) -> int:
+    return int.from_bytes(_unb32(key.replace("AIO-", "", 1))[13:15], "big")
+
+
+def can_trial() -> bool:
+    """Ключа на этом ПК не было: можно спросить пробный период. Положен ли он, решает сервер."""
+    return bool(server()) and not has_private() and not LIC.exists()
+
+
+def trial_start() -> dict:
+    """Первая установка: сервер сам выдаёт ключ на несколько дней. Срок считает он, а не часы этого ПК."""
+    if not can_trial():
+        return {"ok": False, "reason": "used"}
+    try:
+        r = _http("POST", f"{server()}/api/trial", {"machine": machine_code(), "hw": hardware_code(), "pc": _pc_name()}, timeout=25)
+    except Exception:
+        return {"ok": False, "reason": "net", "msg": "Нет связи с сервером. Проверь интернет, попробую ещё раз сам"}
+    if not r.get("ok"):
+        return {"ok": False, "reason": r.get("reason", ""), "msg": r.get("msg", "")}
+    res = activate(str(r.get("key", "")))
+    if res["ok"]:
+        st = _state()
+        st.update(trial=r.get("lid"), known=True, block="", last_ok=dt.datetime.now().isoformat(timespec="minutes"))
+        STATE_FILE.write_text(json.dumps(st), encoding="utf-8")
+    return {"ok": res["ok"], "until": r.get("until", ""), "msg": res["msg"]}
+
+
+def plans() -> dict:
+    """Сроки и цены для формы продления: их меняет автор на сервере."""
+    try:
+        return _http("GET", f"{server()}/api/plans", timeout=15) if server() else {"ok": False}
+    except Exception:
+        return {"ok": False}
+
+
+def renew(b: dict) -> dict:
+    """Заявка на продление: автор получает её в Telegram."""
+    if not server():
+        return {"ok": False, "msg": "в этой копии нет сервера лицензий — введи ключ вручную"}
+    try:
+        r = _http("POST", f"{server()}/api/renew", {"machine": machine_code(), "pc": _pc_name(), "days": b.get("days"),
+                                                   **{k: str(b.get(k) or "")[:500] for k in ("name", "contact", "note")}}, timeout=25)
+    except Exception:
+        return {"ok": False, "msg": "Заявка не ушла: нет связи с сервером. Проверь интернет и нажми ещё раз"}
+    if r.get("ok"):
+        st = _state()
+        st.pop("req", None)                                     # ответ ждём по коду ПК, а не по старой заявке
+        st["renew"] = dt.datetime.now().isoformat(timespec="minutes")
+        STATE_FILE.write_text(json.dumps(st), encoding="utf-8")
+    return r
+
+
+def renew_state() -> dict:
+    """Что с заявкой, пока офис ещё работает. Автор одобрил — берём новый ключ без перезапуска."""
+    if not server() or has_private():
+        return {"status": "none"}
+    try:
+        r = _http("GET", f"{server()}/api/bymachine/{machine_code()}", timeout=15)
+    except Exception:
+        return {"status": "error"}
+    st, new = _state(), str(r.get("key") or "")
+    if r.get("status") == "approved":
+        if not st.get("renew"):
+            return {"status": "none"}
+        cur = LIC.read_text(encoding="utf-8").strip() if LIC.exists() else ""
+        if new and new != cur and check_key(new)[0]:
+            LIC.write_text(new, encoding="utf-8")
+        st.pop("renew", None)
+        st.update(block="", last_ok=dt.datetime.now().isoformat(timespec="minutes"))
+        STATE_FILE.write_text(json.dumps(st), encoding="utf-8")
+    return {"status": r.get("status", "none")}
+
+
+def next_check() -> float:
+    """Через сколько секунд снова сверяться с сервером: обычно раз в 12 часов, а если ждём ответа или кончается пробный период — раньше."""
+    s, st, info = 12 * 3600.0, _state(), status()
+    now = dt.datetime.now()
+    try:
+        if st.get("renew") and now - dt.datetime.fromisoformat(st["renew"]) < dt.timedelta(days=7):
+            s = 600.0
+        if info.get("trial") and info.get("until"):
+            s = min(s, (dt.datetime.fromisoformat(info["until"]) + dt.timedelta(days=1, minutes=1) - now).total_seconds())
+    except ValueError:
+        pass
+    return max(60.0, s)
+
+
 def online_start() -> dict:
     """Регистрация/вход: заявка на сервере, ссылка на страницу входа (почта или Google)."""
     srv = server()
@@ -273,6 +394,7 @@ def online_poll_machine() -> dict:
         res = activate(r["key"])
         if res["ok"]:
             st = _state()
+            st.pop("renew", None)
             st.update(last_ok=dt.datetime.now().isoformat(timespec="minutes"), block="")
             STATE_FILE.write_text(json.dumps(st), encoding="utf-8")
         return {"status": "approved", "ok": res["ok"], "msg": res["msg"]}
@@ -306,10 +428,12 @@ def online_check() -> dict:
     st = _state()
     try:
         r = _http("POST", f"{srv}/api/check", {"key": key, "machine": machine_code()})
+        st = _state()                                           # пока ждали ответ, человек мог отправить заявку
         if r.get("ok"):
             st.update(last_ok=dt.datetime.now().isoformat(timespec="minutes"), block="", known=bool(r.get("known")))
             if r.get("key") and r["key"] != key and check_key(r["key"])[0]:      # автор сменил срок: берём новый ключ
                 LIC.write_text(r["key"], encoding="utf-8")
+                st.pop("renew", None)
         elif r.get("known"):
             st["block"] = r.get("msg") or "ключ больше не действует"
     except Exception:
@@ -341,12 +465,23 @@ def status() -> dict:
     if ok and info.get("id") in revoked:
         ok, msg = False, "ключ отозван — свяжись с владельцем программы"
     return {"active": ok, "owner": False, "code": machine_code(), "msg": msg, "until": info.get("until", ""),
-            "contacts": contacts(), "online": bool(server()), "pending": bool(st.get("req"))}
+            "contacts": contacts(), "online": bool(server()), "pending": bool(st.get("req")), "can_trial": can_trial(), "renew": bool(st.get("renew")),
+            "trial": bool(st.get("trial")) and info.get("id") == st["trial"], "left": _left(info.get("until", ""))}
+
+
+def _left(until: str) -> int | None:
+    """Сколько дней осталось: 0 — последний день, None — без срока."""
+    return max(0, (dt.date.fromisoformat(until) - dt.date.today()).days) if until else None
 
 
 def activate(key: str) -> dict:
     ok, msg, info = check_key(key.strip())
     if ok:
+        old = LIC.read_text(encoding="utf-8").strip() if LIC.exists() else ""
+        st = _state()
+        if st.get("block") and old and info["id"] != _key_id(old):      # прежний ключ закрыт, а этот новый: запрет к нему не относится
+            st["block"] = ""
+            STATE_FILE.write_text(json.dumps(st), encoding="utf-8")
         LIC.write_text(key.strip(), encoding="utf-8")
     return {"ok": ok, "msg": "✅ Офис активирован" if ok else msg}
 

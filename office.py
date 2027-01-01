@@ -6203,8 +6203,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Location", "/")
             self.send_header("Content-Length", "0")
             self.end_headers()
-        elif u.path in ("/", "/home", "/home.html", "/studio", "/studio.html", "/admin"):
-            body = (BASE / ("admin.html" if u.path == "/admin" else "studio.html" if u.path.startswith("/studio") else "home.html")).read_bytes()
+        elif u.path in ("/", "/home", "/home.html", "/studio", "/studio.html", "/admin", "/license"):
+            body = (BASE / ("activate.html" if u.path == "/license" else "admin.html" if u.path == "/admin" else "studio.html" if u.path.startswith("/studio") else "home.html")).read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
@@ -8912,6 +8912,19 @@ def license_api(path: str, b: dict) -> dict | None:
             log("офис активирован через аккаунт — запускаю полностью")
             threading.Timer(3.0, respawn).start()
         return r
+    if path == "/api/license/trial":
+        r = L.trial_start()
+        if r.get("ok"):
+            LICENSE["ok"] = True
+            log(f"первый запуск: включён пробный период до {r.get('until')}, запускаю полностью")
+            threading.Timer(3.0, respawn).start()
+        return r
+    if path == "/api/license/plans":
+        return L.plans()
+    if path == "/api/license/renew":
+        return L.renew(b)
+    if path == "/api/license/renew_state":
+        return L.renew_state()
     if path == "/api/license/activate":
         r = L.activate(b.get("key", ""))
         if r["ok"]:
@@ -9322,6 +9335,12 @@ def work_stat() -> dict:
 RUN_VER = office_dist.version().get("version", 0)      # версия, с которой запущен этот процесс: на диске новая появляется раньше перезапуска
 
 
+def _lic_left() -> dict | None:
+    """Для меню: пробный период идёт или оплаченный срок скоро закончится."""
+    s = office_license.status()
+    return {"trial": s["trial"], "left": s["left"]} if s.get("left") is not None and (s["trial"] or s["left"] <= 3) else None
+
+
 def ui_state() -> dict:
     """Всё для бокового меню одним лёгким ответом: счётчики, версия, новости, ИИ, нагрузка."""
     ws, ag = studio_ws.state_lite(), load_agents()
@@ -9331,7 +9350,7 @@ def ui_state() -> dict:
             "ai": _kept("ai", 20, AI.ready), "news": _news_n(), "dm": office_dist.dm_new(), "admin": admin_panel.can(), "adm": admin_panel.badge(),
             "n": {"wait": sum(w["review"] for w in ws), "work": sum(len(w["working"]) for w in ws), "queue": sum(w["queued"] for w in ws),
                   "done": sum(w["done"] for w in ws), "ch": _kept("ch", 10, lambda: sum(1 for a in ag if agent_pids(a))) if ag else 0},
-            "chans": len(ag), "lite": lite == "1" or lite == "auto" and pcload.weak(), "cpu": pcload.sample().get("cpu")}
+            "lic": _kept("lic", 60, _lic_left), "chans": len(ag), "lite": lite == "1" or lite == "auto" and pcload.weak(), "cpu": pcload.sample().get("cpu")}
 
 
 def load_names() -> dict:
@@ -9921,8 +9940,10 @@ def main():
             pass
         return
     def _lic_watch():
+        wait = min(600, office_license.next_check())
         while True:
-            time.sleep(600)
+            time.sleep(wait)
+            wait = 12 * 3600
             try:
                 office_license.online_check()
                 if not office_license.status()["active"]:
@@ -9933,9 +9954,9 @@ def main():
                             stop_agent(a, keep_want=True)
                     respawn()
                     return
+                wait = office_license.next_check()
             except Exception:
                 pass
-            time.sleep(12 * 3600)
     threading.Thread(target=_lic_watch, daemon=True).start()
     threading.Thread(target=net_watch, daemon=True).start()
     if read_settings(SETTINGS).get("AUTOSTART_AGENTS", "1") == "1":

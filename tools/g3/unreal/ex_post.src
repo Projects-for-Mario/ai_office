@@ -1,0 +1,48 @@
+"""Сборка: планы подряд, снег, пар изо рта, белая мгла, субтитры по словам, таблички времени, звук мультфильма"""
+import json, math, subprocess, sys
+import numpy as np
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageFilter
+SH = json.load(open("shots.json")); LN = json.load(open("timeline.json", encoding="utf-8"))["lines"]; W, H = 1080, 1920; FF = sys.argv[1] if len(sys.argv) > 1 else "ffmpeg"; SRC = sys.argv[2] if len(sys.argv) > 2 else "in/shots"; OUT = sys.argv[3] if len(sys.argv) > 3 else "film.mp4"
+FT = lambda s, n="Inter-ExtraBold.otf": ImageFont.truetype("/usr/share/fonts/opentype/inter/" + n, s); R = np.random.default_rng(8)
+SNOW = {"14": (260, 900, .9), "15": (200, 700, .7), "16": (60, 60, .5), "20": (420, 1300, .9), "21": (420, 1500, .9), "22": (460, 1500, .95), "26": (70, 40, .6), "27": (120, 160, .7), "28": (160, 300, .7), "29": (900, 2600, 1), "30": (160, 120, .8), "31": (220, 90, .8), "32": (90, 60, .7), "33": (150, 90, .8), "35": (120, 80, .8), "36": (170, 90, .8), "37": (120, 80, .7), "38": (80, 60, .7), "39": (170, 90, .8), "40": (120, 80, .7), "41": (110, 80, .7), "42": (160, 80, .7), "44": (110, 60, .6), "45": (60, 50, .6), "46": (90, 60, .7), "47": (60, 50, .6)}
+MAXP = 900; PX, PY, PZ, PP = R.random(MAXP), R.random(MAXP), R.random(MAXP) ** 1.6, R.random(MAXP) * 6.28
+def snow(im, sid, t):
+    n, wind, a = SNOW[sid]; z = .35 + 1.3 * PZ[:n]; x = ((PX[:n] * 1.3 - .15) * W - t * wind * z + 26 * np.sin(t * 1.7 + PP[:n])) % (W * 1.2) - W * .1; y = (PY[:n] * 1.2 * H + t * (190 + wind * .22) * z) % (H * 1.1) - H * .05; r = 1.6 + 4.6 * z ** 2; L = wind * z / 48 * .55
+    far = Image.new("L", (W, H)); near = Image.new("L", (W, H)); dd = [ImageDraw.Draw(far), ImageDraw.Draw(near)]
+    for X, Y, q, l, zz in zip(x, y, r, L, z):
+        c = int(255 * a * (.35 + .4 * min(1, zz))); d = dd[int(zz > 1)]; vy = (190 + wind * .22) * zz / 48 * .55
+        if l > 4: d.line((X - l * .3, Y + vy * .3, X + l * 1.3, Y - vy * 1.3), fill=int(c * .55), width=max(1, round(q * .8))); d.ellipse((X - q * .6, Y - q * .6, X + q * .6 + l * .4, Y + q * .6), fill=c)
+        else: d.ellipse((X - q, Y - q, X + q, Y + q), fill=c)
+    lay = ImageChops.lighter(far.filter(ImageFilter.GaussianBlur(1.6)), near.filter(ImageFilter.GaussianBlur(4.5))); return Image.composite(Image.new("RGB", (W, H), (238, 244, 252)), im, lay)
+def text(im, s, xy, size, fill, stroke=(12, 12, 16), sw=9, anchor="mm"): ImageDraw.Draw(im).text(xy, s, font=FT(size), fill=fill, stroke_width=sw, stroke_fill=stroke, anchor=anchor)
+def subs(im, t):
+    for l in LN:
+        ws = l["words"]; tx = l["text"].split()
+        if not (l["start"] - .05 <= t <= l["end"] + .25): continue
+        k = max([i for i, w in enumerate(ws) if w["start"] - .04 <= t] or [0]); toks = tx if len(tx) == len(ws) else [w["w"] for w in ws]; groups = [[]]
+        for i, w in enumerate(toks):
+            if sum(len(toks[j]) + 1 for j in groups[-1]) + len(w) > 17 and groups[-1]: groups.append([])
+            groups[-1].append(i)
+        g = next(x for x in groups if k in x); f = FT(70); sp = f.getlength(" "); wd = [f.getlength(toks[i].upper()) for i in g]; x = W / 2 - (sum(wd) + sp * (len(g) - 1)) / 2; d = ImageDraw.Draw(im)
+        for i, w in zip(g, wd): d.text((x, 1500), toks[i].upper(), font=f, fill=(255, 214, 64) if i == k else (255, 255, 255), stroke_width=8, stroke_fill=(14, 14, 18), anchor="lm"); x += w + sp
+        return
+PL = [("12:00", 24.35, 26.1), ("18:00", 33.6, 35.7), ("20:00", 42.35, 43.8)]
+def plates(im, t):
+    for s, a, b in PL:
+        if a <= t <= b: u = min(1, (t - a) / .18, (b - t) / .15); u = 1 - (1 - u) ** 3; y = -130 + 330 * u; d = ImageDraw.Draw(im); d.rounded_rectangle((70, y - 62, 372, y + 62), 22, fill=(250, 248, 240), outline=(20, 22, 30), width=7); d.text((221, y - 2), s, font=FT(84), fill=(20, 22, 30), anchor="mm")
+    if t < 1.75: u = min(1, .6 + t / .15, (1.75 - t) / .12); y = 250; text(im, "ОТКРЫТЬ ОКНО", (W / 2, y), int(98 * u), (255, 214, 64), sw=11); text(im, "В −10?!", (W / 2, y + 122), int(118 * u), (255, 255, 255), sw=12)
+ICE = {"27", "28", "29", *(str(i) for i in range(31, 48) if i not in (32, 34, 43))}; LUT = [round(255 * (i / 255) ** .86) for i in range(256)] * 3
+def main():
+    p = subprocess.Popen([FF, "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", "24", "-i", "-", "-i", "in/sound.wav", "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-crf", "17", "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", OUT], stdin=subprocess.PIPE)
+    for s in SH:
+        q = subprocess.Popen([FF, "-loglevel", "error", "-i", f"{SRC}/{s['id']}.mp4", "-f", "rawvideo", "-pix_fmt", "rgb24", "-vf", f"scale={W}:{H}", "-"], stdout=subprocess.PIPE); last = None
+        for f in range(s["n"]):
+            b = q.stdout.read(W * H * 3); im = Image.frombytes("RGB", (W, H), b) if len(b) == W * H * 3 else last.copy() if last else Image.new("RGB", (W, H)); last = im.copy(); t = (s["f0"] + f) / 24
+            if s["id"] in ICE: im = im.point(LUT)
+            if s["id"] in SNOW: im = snow(im, s["id"], t)
+            wh = np.clip((t - 39.2) / .55, 0, 1) if t < 39.87 else np.clip(1 - (t - 39.87) / .35, 0, 1) if t < 40.3 else 0
+            if wh > 0: im = Image.blend(im, Image.new("RGB", (W, H), (244, 248, 253)), float(wh))
+            plates(im, t); subs(im, t); p.stdin.write(im.tobytes())
+        q.kill()
+    p.stdin.close(); print("код", p.wait())
+if __name__ == "__main__": main()

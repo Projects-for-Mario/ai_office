@@ -339,7 +339,7 @@ STYLE_PRESETS = [
      "prompt": "Современная плоская графика: 3–4 цвета в кадре, чистая композиция, лаконичный юмор."},
     {"id": "comic", "emoji": "💥", "name": "Комикс", "engine": "toon", "toon": "comic",
      "desc": "Страница комикса: жирные контуры, точки-растр, надписи-взрывы «БАМ!».",
-     "prompt": "Комикс / поп-арт: яркие насыщенные цвета, частые крупные планы, fx boom со словами-взрывами, speedlines на ударах."},
+     "prompt": "Комикс / поп-арт: яркие насыщенные цвета, крупные планы — только на сильных эмоциях, в остальных герой виден по пояс или целиком вместе с местом действия, fx boom со словами-взрывами, speedlines на ударах."},
     {"id": "pixel", "emoji": "👾", "name": "Пиксель-арт", "engine": "toon", "toon": "pixel",
      "desc": "Ретро-игра: крупные пиксели и ограниченная палитра.",
      "prompt": "Ретро-игра 8–16 бит: простые силуэты, контрастные цвета, отсылки к играм (жизни, уровни, боссы) — без чужих персонажей."},
@@ -415,6 +415,8 @@ def ws_for(w: dict, it: dict | None) -> dict:
     if f == "16:9" and w.get("both") and str(w.get("duration_wide") or "").strip():
         kw["duration"] = w["duration_wide"]
     p = w.get("publish") or {}
+    if f == "16:9" and w.get("both") and p.get("times_wide"):      # у горизонтальных своё время выхода
+        p = kw["publish"] = dict(p, times=p["times_wide"])
     off = [k for k, v in (p.get("only") or {}).items() if p.get(k) and v in ("tall", "wide") and (v == "wide") != (f == "16:9")]
     if off:
         kw["publish"] = dict(p, **{k: False for k in off})
@@ -956,7 +958,7 @@ def tool_test(tid: str) -> str:
 def copy_engines():
     """Движки студии (мультики, 3D, голоса, музыка) — из поставки в рабочую папку склада; Blender прописываем движку 3D."""
     TOOLS.mkdir(parents=True, exist_ok=True)
-    for n in ("toon", "live", "picture", "film3d", "blend3d", "sound", "tts", "stress", "ear", "prosody", "stream", "look"):
+    for n in ("toon", "live", "picture", "film3d", "blend3d", "sound", "tts", "livevoice", "stress", "ear", "prosody", "stream", "look"):
         try:
             src, dst = (BASE / "tools" / "g3" / f"{n}.src").read_text(encoding="utf-8"), TOOLS / f"{n}.py"
             if not dst.exists() or dst.read_text(encoding="utf-8") != src:
@@ -1245,7 +1247,7 @@ def ws_update(wid: str, patch: dict) -> str:
             who = str(who).strip()[:40]
             if not x:
                 vs.pop(who, None)
-            elif who and re.fullmatch(r"st_[0-9]|(cb_)?[a-z]{2}-[A-Z]{2}-\w+Neural|el_[A-Za-z0-9]{10,40}|oa_[a-z]{2,12}", str(x.get("voice", ""))):
+            elif who and re.fullmatch(r"st_[0-9]|(cb_)?[a-z]{2}-[A-Z]{2}-\w+Neural|el_[A-Za-z0-9]{10,40}|oa_[a-z]{2,12}|gm_[A-Za-z]{2,20}|qw_[a-z0-9]{2,20}", str(x.get("voice", ""))):
                 vs[who] = {"voice": x["voice"], "rate": re.sub(r"[^\d+\-%]", "", str(x.get("rate") or "+0%"))[:5] or "+0%"}
                 if x["voice"].startswith("cb_"):      # образец тембра для Chatterbox храним в цехе (проба может смениться)
                     src = vt_dir(w["id"]) / f"{x['voice'][3:]}.mp3"
@@ -1285,11 +1287,13 @@ def ws_update(wid: str, patch: dict) -> str:
             p["hashtags"] = str(patch["publish"]["hashtags"])[:500]
         if "must" in patch["publish"]:                # строка, которая обязана быть в каждом описании
             p["must"] = re.sub(r"[ \t]+", " ", str(patch["publish"]["must"] or "")).strip()[:200]
-        if "times" in patch["publish"]:
-            t = patch["publish"]["times"]
+        for k in ("times", "times_wide"):             # times_wide — для горизонтальных, когда цех делает оба формата; пусто — как у вертикальных
+            if k not in patch["publish"]:
+                continue
+            t = patch["publish"][k] or []
             t = t if isinstance(t, list) else re.split(r"[,\s]+", str(t))
-            p["times"] = sorted({x.zfill(5) for x in t if re.fullmatch(r"\d{1,2}:\d{2}", x or "")})
-            if p["times"] and "window" not in patch["publish"]:
+            p[k] = sorted({x.zfill(5) for x in map(str, t) if re.fullmatch(r"\d{1,2}:\d{2}", x)})
+            if p[k] and "window" not in patch["publish"]:
                 p.pop("window", None)                     # назвали точное время — промежуток больше не действует
         if "window" in patch["publish"]:              # «с … до …»: лучшее время внутри офис выбирает сам
             import besttime
@@ -1396,7 +1400,25 @@ def add_lesson(wid: str, text: str):
     f = ws_dir(wid) / "lessons.md"
     lines = [l for l in (lessons(wid).splitlines()) if l.strip()]
     lines.append(f"- {dt.datetime.now():%d.%m} {text.strip()[:300]}")
-    f.write_text("\n".join(lines[-40:]) + "\n", encoding="utf-8")
+    drop = [i for i, l in enumerate(lines) if "Владелец (" not in l][:max(0, len(lines) - 40)]      # слова владельца выводами сотрудников не вытесняем
+    f.write_text("\n".join([l for i, l in enumerate(lines) if i not in drop][-60:]) + "\n", encoding="utf-8")
+
+
+def lessons_text(wid: str) -> str:
+    """Уроки для задания: сначала все замечания владельца, потом свежие выводы сотрудников без повторов.
+    Раньше брали последние 3000 знаков, и десятки одинаковых выводов вытесняли слова владельца."""
+    lines = [l for l in lessons(wid).splitlines() if l.strip()]
+    own = [l for l in lines if "Владелец (" in l][-12:]
+    got, seen = [], []
+    for l in reversed([l for l in lines if "Владелец (" not in l]):
+        ws = {x[:5] for x in re.findall(r"[а-яёa-zіїєґ]{4,}", re.sub(r"^- [\d.]+ (\[[^\]]*\])?", "", l).lower())}
+        if any(len(ws & x) > .5 * min(len(ws), len(x) or 1) for x in seen):
+            continue
+        seen.append(ws)
+        got.append(l)
+        if len(got) >= 12:
+            break
+    return ("Замечания владельца (главное):\n" + "\n".join(own) + "\n" if own else "") + ("Выводы сотрудников:\n" + "\n".join(reversed(got)) if got else "")
 
 
 # ======================================================================= карточки (ролики)
@@ -1712,6 +1734,15 @@ def hero_approve(wid: str, sid: str = "") -> str:
 
 
 def hero_prompt(w: dict) -> str:
+    name, spec = hero_toon(w)
+    return _hero_prompt(w) + (f"""
+Для движка toon.py герой уже собран. В movie.json поставь chars["{name}"] один в один так (меняются только voice и tone):
+{json.dumps(spec, ensure_ascii=False)}
+Сам кепку, наушники, причёску и одежду героя не подбирай и не рисуй в ext.py. Нужен он же в другой одежде — заведи второго персонажа с другим именем и той же основой.
+""" if name else "")
+
+
+def _hero_prompt(w: dict) -> str:
     h = hero_of(w)
     if not h["on"]:
         return ""
@@ -1951,12 +1982,28 @@ def gemini_voices() -> list[tuple[str, str]]:
     return [(f"gm_{v}", f"{n} (Gemini)") for v, n in GEMINI_VOICES] if os.environ.get("GEMINI_TTS_KEY") else []
 
 
+LIVE_VOICES = {"paren": "Парень — мужской, тёплый, с улыбкой", "klerk": "Клерк — мужской, сухой, усталый", "dyadya": "Дядя — мужской, низкий, добродушный", "ded": "Дед — мужской, ворчливый", "malchik": "Мальчик — детский, звонкий",
+               "devushka": "Девушка — женский, мягкий", "mama": "Мама — женский, бойкий", "babushka": "Бабушка — женский, строгий, с хитрецой"}
+
+
+def live_voices() -> list[tuple[str, str]]:
+    """Живые голоса (Qwen3-TTS на видеокарте), если программа стоит на этом ПК: где она — в voices/live/home.txt."""
+    d = TOOLS / "voices" / "live"
+    try:
+        home = Path((d / "home.txt").read_text(encoding="utf-8-sig").strip())
+    except OSError:
+        home = TOOLS / "tiny_voice"
+    if not (home / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")).exists():
+        return []
+    return [(f"qw_{f.stem}", f"{LIVE_VOICES.get(f.stem, f.stem)} (живой, видеокарта)") for f in sorted(d.glob("*.wav")) if re.fullmatch(r"[a-z0-9]{2,20}", f.stem) and f.with_suffix(".txt").exists()]
+
+
 def voice_candidates() -> list[tuple[str, str]]:
     st = [(f"st_{i}", f"{n} — {k}, {d} (студийный)") for i, (n, k, d) in enumerate((
         ("Алиса", "женский", "звонкая, бойкая"), ("Вика", "женский", "высокая, юная"), ("Соня", "женский", "мягкая, тёплая"), ("Лара", "женский", "яркая, уверенная"),
         ("Марта", "женский", "низкая, спокойная"), ("Лёва", "мужской", "лёгкий, молодой"), ("Борис", "мужской", "низкий, уверенный"), ("Глеб", "мужской", "ровный, дикторский"),
         ("Тимур", "мужской", "живой, разговорный"), ("Захар", "мужской", "бас, солидный")))]
-    out = (st if (TOOLS / "voices" / "supertonic3" / "voice.bin").exists() else []) + list(VOICE_CANDIDATES)
+    out = live_voices() + (st if (TOOLS / "voices" / "supertonic3" / "voice.bin").exists() else []) + list(VOICE_CANDIDATES)
     if tts_py().exists():                  # Chatterbox на видеокарте: тот же тембр, но живая эмоциональная подача
         out += [("cb_ru-RU-DmitryNeural", "Дмитрий — живой, с эмоциями (Chatterbox, видеокарта)"),
                 ("cb_en-US-BrianMultilingualNeural", "Брайан — живой, с эмоциями (Chatterbox, видеокарта)"),
@@ -1977,7 +2024,7 @@ def voice_test(wid: str, text: str):
         f.unlink()
     (d / "text.txt").write_text(text, encoding="utf-8")
     uk = bool(re.search(r"[іїєґ]", text, re.I))
-    cands = [c for c in voice_candidates() if not (uk and c[0].startswith(("cb_", "ru-")))]      # эти по-украински не говорят
+    cands = [c for c in voice_candidates() if not (uk and c[0].startswith(("cb_", "ru-", "qw_")))]      # эти по-украински не говорят
     st = {"busy": True, "done": 0, "total": len(cands), "err": ""}
     wj(d / "state.json", st)
     for v, _ in cands:
@@ -2052,7 +2099,8 @@ def voices_prompt(w: dict) -> str:
 Отдельные реплики — готовые команды, меняй только файлы и --emotion:
 {lines}
 Студийные (st_) и мультики понимают --emotion именем: angry, happy, scared, sad, laugh, surprised, love, shy… Chatterbox (--engine chatterbox) — играет эмоции, --emotion 0.4 спокойно …
-0.9 крик/истерика: подбирай под эмоцию реплики. ElevenLabs, Gemini и OpenAI играют эмоцию сами — передавай её тем же --emotion.
+0.9 крик/истерика: подбирай под эмоцию реплики. Живые голоса (qw_) пишутся на видеокарте 10–25 минут на мультик: команда ответила «ЕЩЁ НЕ ГОТОВО» — это не ошибка, повтори её же
+с таймаутом 600000 мс, она продолжит; голос не меняй, --tone и запятые вместо «!» им не нужны, дубль не понравился — добавь реплике "take": 2 в movie.json. ElevenLabs, Gemini и OpenAI играют эмоцию сами — передавай её тем же --emotion.
 Если команда голоса упала (нет ключа, лимит, нет видеокарты) — озвучь эту реплику голосом st_6/st_1 или {'uk-UA-OstapNeural/PolinaNeural' if lang_code(w) == 'uk' else 'ru-RU-DmitryNeural/SvetlanaNeural'}
 и напиши в отчёте, что случилось. Все команды сами чистят звук и выравнивают громкость. Мультяшный тембр — только --tone −4…+4 (или chars.<имя>.tone);
 эхо и свои фильтры не добавляй — от этого голос звучит роботом. Эмоцию передавай текстом: восклицания, многоточия, короткие фразы.
@@ -2215,7 +2263,7 @@ def think(w: dict, prompt: str, tools: list[str], cwd: Path, timeout: int) -> st
     import ai_engines as AI
     a = ai_of(w)
     if a["engine"] and AI.exe_of(a["engine"]):
-        return AI.run_agent(prompt, tools, cwd, timeout, model=a["model"], eid=a["engine"], effort=a["effort"] or AI.effort_default())
+        return AI.run_agent(prompt, tools, cwd, timeout, model=a["model"] or AI.strong_model(a["engine"]), eid=a["engine"], effort=a["effort"] or AI.effort_default())
     return O["_claude"](prompt, tools, cwd, timeout, light=False)
 
 
@@ -2241,7 +2289,7 @@ def stage_cmd(tools: list[str], add_dirs: list[Path], cwd: Path, out_file: Path,
         except Exception:
             pass
     if not model:
-        model = AI.engine_model(eid)
+        model = AI.engine_model(eid) if kind == "voice" else AI.strong_model(eid)
     eff = pick["effort"] or AI.effort_default()
     if kind == "voice" and eff == "high":
         eff = "medium"                            # озвучка — запуск готовых команд, глубоко думать не о чем
@@ -2292,7 +2340,7 @@ _FAIL_RX = [(k, re.compile(rx, re.I)) for k, rx in (
     ("access", r"не получил доступ к папке|PermissionError|permission denied|отказано в доступе"),
     ("mem", r"MemoryError|out of memory|не хватает памяти|мало памяти|No space left"),
     ("tool", r"(ffmpeg|ffprobe|blender|chrome|playwright|node)\b.{0,60}(not found|не найден|не установлен|No such file)|ModuleNotFoundError"),
-    ("quality", r"^(Проверка сценария|Проверка качества|Видео не в том формате)|нашла брак"),
+    ("quality", r"^(Проверка сценария|Проверка героя|Проверка качества|Видео не в том формате|Ролик сделан не по настройкам)|нашла брак"),
     ("nofile", r"final\.mp4"),
     ("gone", r"процесс этапа пропал"),
     ("hung", r"завис(?!и[мт])|timed? ?out|timeout|таймаут"),
@@ -2565,7 +2613,96 @@ think love tired disgust shy dead — у соседних реплик одно�
     return f"\n# КАК СДЕЛАТЬ ЭТОТ ЭТАП ХОРОШО (важнее задачи этапа ниже, если они противоречат)\n{t.strip()}\n" if t else ""
 
 
-def build_prompt(w: dict, it: dict, si: int) -> str:
+def bible_text(wid: str, head: int = 3000, tail: int = 4000) -> str:
+    """Библия для задания. Она растёт с каждым роликом; раньше брали только конец, и правила, заданные владельцем в начале, пропадали."""
+    t = bible(wid)
+    if len(t) <= head + tail:
+        return t
+    return f"{t[:head]}\n\n[… середина пропущена, целиком: {ws_dir(wid) / 'bible.md'} …]\n\n{t[-tail:]}"
+
+
+def hero_toon(w: dict) -> tuple[str, dict]:
+    """Готовый герой для рисованного движка (hero/hero_toon.json: {"name", "spec"}): одна и та же запись для chars во всех роликах.
+    Без неё каждый ролик собирал героя заново, и ChatGPT рисовал его в другой кепке и с другими наушниками."""
+    x = rj(ws_dir(w["id"]) / "hero" / "hero_toon.json", None)
+    h = w.get("hero") or {}
+    if not isinstance(x, dict) or not isinstance(x.get("spec"), dict) or not h.get("on") or w.get("sample") or not is_toon(w) or hero_look(w):
+        return "", {}
+    return str(x.get("name") or h.get("name") or ""), x["spec"]
+
+
+def hero_off(w: dict, it: dict) -> str:
+    """Герой в movie.json не тот, что утвердил владелец"""
+    name, spec = hero_toon(w)
+    m = rj(item_dir(w["id"], it["id"]) / "movie.json", None)
+    if not name or not isinstance(m, dict):
+        return ""
+    c = (m.get("chars") or {}).get(name)
+    if not isinstance(c, dict):                    # героя назвали иначе или забыли; в ролике по сценарию без него это не ошибка
+        try:
+            said = name.lower() in (item_dir(w["id"], it["id"]) / "script.md").read_text(encoding="utf-8", errors="ignore").lower()
+        except OSError:
+            said = False
+        return f"героя «{name}» нет в movie.json, хотя он есть в сценарии: добавь chars[\"{name}\"] один в один из задания" if said else ""
+    low = lambda v: str(v or "").lower()
+    bad = [k for k in ("kind", "build", "skin", "hair", "hair_color", "top", "bottom", "pattern") if k in spec and low(c.get(k)) != low(spec[k])]
+    bad += [a for a in spec.get("acc") or [] if a not in (c.get("acc") or [])]
+    return f"герой «{name}» в movie.json не такой, как утвердил владелец ({', '.join(bad[:8])}): возьми его запись из задания один в один" if bad else ""
+
+
+def secs_of(text) -> tuple[float, float] | None:
+    """Длительность из настроек цеха в секундах: «30–60 секунд», «до 1 минуты», «1,5-2 мин». Не поняли — None."""
+    t = re.sub(r"\([^)]*\)", " ", str(text or "").lower()).replace(",", ".")
+    m = re.search(r"(?:(до|не более|максимум|от|не менее|минимум)\s*)?(\d+(?:\.\d+)?)\s*(сек\w*|с\b|мин\w*|м\b)?\s*(?:(?:[-–—]|до)\s*(\d+(?:\.\d+)?)\s*)?(сек\w*|с\b|мин\w*|м\b)", t)
+    if not m or len(re.findall(r"\d+(?:\.\d+)?", t)) > (2 if m[4] else 1):
+        return None
+    k = lambda u: 60.0 if u.startswith("м") else 1.0
+    a = float(m[2]) * k(m[3] or m[5])
+    if m[4]:
+        b = float(m[4]) * k(m[5])
+        return (a, b) if a <= b else None
+    return (0.0, a) if m[1] in ("до", "не более", "максимум") else (a, 1e9) if m[1] else (a * .7, a * 1.3)
+
+
+def film_engine(w: dict) -> tuple[str, str]:
+    """Каким движком цех обязан снимать мультик и какой "style" должен стоять в movie.json. ('', '') — движок свободный."""
+    if w.get("sample") or not (_cartoon_strict(w) and _is_cartoon(w)):
+        return "", ""
+    if is_live(w):
+        return "live.py", ""
+    if is_toon(w) or is_real(w):
+        p = style_preset_of(w)
+        return "film3d.py" if is_real(w) and blender_exe() else "toon.py", p.get("film") or p.get("toon", "classic")
+    return "", ""
+
+
+def asked(w: dict, it: dict) -> str:
+    """Настройки владельца одним списком в самом конце задания. Claude держит их в уме и так, а ChatGPT и другие ИИ
+    к концу длинного задания теряли стиль, голоса и длительность, особенно на переделке."""
+    eng, look = film_engine(w)
+    L = [f"Кадр: {fmt(w)}, {FORMATS[fmt(w)][0]}×{FORMATS[fmt(w)][1]}."]
+    if str(w.get("duration") or "").strip():
+        L.append(f"Длительность ролика: {w['duration']}.")
+    if eng:
+        L.append(f"Стиль «{style_preset_of(w)['name']}»: картинку делает только {eng}" + (f', в movie.json "style": "{look}".' if look else "."))
+    if name := hero_toon(w)[0]:
+        L.append(f"Герой «{name}»: запись chars[\"{name}\"] один в один из раздела «Главный персонаж цеха».")
+    if w.get("voices"):
+        L.append("Голоса: " + ", ".join(f"{k} — {v['voice']}" for k, v in w["voices"].items()) + ".")
+    L.append(f"Язык ролика: {lang_code(w)}.")
+    if str(it.get("brief") or "").strip():
+        L.append(f"Задание владельца: {cut_text(it['brief'], 600)}")
+    redo = any(c.get("state") in ("new", "taken") for c in it.get("comments", []))
+    return f"""
+# ГЛАВНОЕ: что задал владелец. Сверь с этим списком результат, прежде чем закончить
+{chr(10).join('- ' + x for x in L)}
+Не подходит хотя бы один пункт — исправь сейчас, а не пиши об этом в отчёте.
+""" + ("""Это переделка: открой готовые файлы ролика (script.md, voice.json, movie.json и другие) и измени в них только то, о чём просит замечание. Сюжет, герои, стиль, голоса и длительность остаются прежними, если замечание не говорит о них прямо.
+До правки открой прежнюю раскадровку, после — новую, и сравни их: замечание исправлено, только если разница видна на картинке. Не видна — правь дальше.
+""" if redo else "")
+
+
+def build_prompt(w: dict, it: dict, si: int, eng: str = "") -> str:
     import adbanner as banners
     import cuts
     import learn
@@ -2594,14 +2731,14 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 Формат: {fmt(w)}, длительность: {w.get('duration') or 'на твоё усмотрение'}, язык роликов: {lang_code(w)}
 {lang_prompt(w)}
 # Библия цеха (персонажи, стиль, постоянные правила)
-{bible(w['id'])[-5000:] or 'пока пусто — если ты создаёшь что-то постоянное (персонажей, стиль), опиши это в bible_update.md'}
+{bible_text(w['id']) or 'пока пусто — если ты создаёшь что-то постоянное (персонажей, стиль), опиши это в bible_update.md'}
 
 # Кадр
 {fmt_prompt(w)}
 
 {style_preset_prompt(w)}{hero_prompt(w)}{voices_prompt(w)}{style_prompt(w)}
 # Уроки цеха (выводы прошлых роликов и замечания владельца — соблюдай; если вывод или прошлый отказ противоречит «Стилю и правилам» или задаче этапа, владелец правило поменял — действует правило)
-{lessons(w['id'])[-3000:] or 'пока нет'}
+{lessons_text(w['id']) or 'пока нет'}
 
 {learn.prompt(w, si, it)}# Ролик
 Задание владельца: {it.get('brief') or 'нет — придумай сам в рамках цели цеха'}{chr(10) + 'Идею выбрал владелец — НЕ придумывай другую: разверни именно её (название и сюжет сохрани).' if it.get('source') in ('idea', 'owner') and it.get('brief') else ''}
@@ -2628,6 +2765,7 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 # Правила
 - Работай ТОЛЬКО в папке ролика: {d} (входные файлы владельца — input/). Чужие папки, офис и агентов не трогай.{many}
 - Ключи, пароли, токены, .env, settings.txt — не читай и не выводи.
+- Если в задаче этапа названа своя программа для озвучки, музыки, звуков или съёмки — работай ею, а две строки ниже не для тебя.
 - Озвучка — только через {TOOLS / 'tts.py'} (он сам чистит звук и выравнивает громкость); эхо и фильтры на голос не накладывай.
   Музыку и звуки делай через {TOOLS / 'sound.py'} (если есть на складе): это живые инструменты, авторских прав ни у кого нет. Голоса из блока «Голоса цеха» (если есть) — обязательны.
 - Используй только материалы, которые можно публиковать (свои, сток с лицензией, файлы владельца).
@@ -2636,7 +2774,7 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 - Если узнал название ролика — запиши его одной строкой в title.txt.
 - Не ставь программы в систему; пакеты Python — только в Python студии.
 - В конце ответа: 3–6 строк {i18n.answer()} — что сделал и какие файлы. Последней строкой «УРОК: …» — один вывод на будущее.
-"""
+""" + (asked(w, it) if eng and eng != "claude" else "")
 
 
 def start_stage(w: dict, it: dict):
@@ -2652,7 +2790,6 @@ def start_stage(w: dict, it: dict):
     d = item_dir(w["id"], it["id"])
     job = d / ".job" / f"s{si}_{int(time.time())}"
     job.mkdir(parents=True, exist_ok=True)
-    (job / "prompt.txt").write_text(build_prompt(w, it, si), encoding="utf-8")
     tools = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite"]
     import learn
     adds = tool_dirs() + learn.dirs(it)
@@ -2663,6 +2800,7 @@ def start_stage(w: dict, it: dict):
     else:
         paint = {}
     cmd_, parse_, envx_ = stage_cmd(tools, adds, d, job / "last_message.txt", w, it, stage_kind(w["stages"][si]))
+    (job / "prompt.txt").write_text(build_prompt(w, it, si, envx_.get("AIO_AI", "")), encoding="utf-8")
     wj(job / "job.json", {"cmd": cmd_, "parse": parse_, "cwd": str(d), "timeout": stage_timeout(w)})
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PIXABAY_KEY=_pixabay(), HF_HOME=str(BASE / "tts" / "hf"),
                VIDEO_W=str(FORMATS[fmt(w)][0]), VIDEO_H=str(FORMATS[fmt(w)][1]), **paint, **envx_)
@@ -2742,6 +2880,34 @@ def wrong_format(f: Path, want: str) -> str:
     W, H = FORMATS[want][:2]
     ok = a > b * 1.2 if want == "16:9" else b > a * 1.2 if want == "9:16" else max(a, b) < min(a, b) * 1.2
     return "" if ok else f"{f.name}: размер кадра {a}×{b}, а нужно {FORMATS[want][3]} видео {W}×{H}"
+
+
+def off_settings(w: dict, it: dict) -> list[str]:
+    """Чем готовый ролик расходится с настройками владельца: длительность, движок и стиль картинки."""
+    d, bad = item_dir(w["id"], it["id"]), []
+    want, files = secs_of(w.get("duration")), finals(w["id"], it["id"])
+    if want and len(files) == 1:                          # несколько роликов с одной записи: длительность у каждого своя
+        n = video_secs(files[0])
+        if n and not want[0] * .85 - 1 <= n <= want[1] * 1.15 + 1:
+            bad.append(f"ролик идёт {n:.0f} с, а владелец задал: {w['duration']}")
+    eng, look = film_engine(w)
+    if eng:
+        m = rj(d / "movie.json", None)
+        if not isinstance(m, dict):
+            bad.append(f"мультик снят не движком цеха: нет movie.json. Сними его через {eng}, как сказано в задании")
+        elif look and style_preset_of(w).get("engine") != "live" and str(m.get("style") or "classic") != look:
+            bad.append(f"в movie.json стиль «{m.get('style') or 'classic'}», а владелец выбрал «{style_preset_of(w)['name']}» (\"style\": \"{look}\")")
+    if x := hero_off(w, it):
+        bad.append(x)
+    return bad
+
+
+def video_secs(f: Path) -> float:
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(f)], capture_output=True, text=True, timeout=60, creationflags=NOWIN)
+        return float(r.stdout.strip())
+    except Exception:
+        return 0.0
 
 
 def qc_video(f: Path) -> list[str]:
@@ -2859,11 +3025,26 @@ def check_stage_result(w: dict, it: dict, res: dict) -> dict:
         if bad:
             it["fmt_redo"] = True                 # одна попытка исправить; упрямый ролик покажем владельцу как есть
             return dict(res, ok=False, text="Видео не в том формате: " + "; ".join(bad) + ". Пересобери кадр под нужный размер (не растягивай картинку).")
+    if stage_needs_video(w, si) and it.get("eng") not in ("", None, "claude"):
+        bad = off_settings(ws_for(w, it), it)
+        if bad and not it.get("set_redo"):
+            it["set_redo"] = True                 # тоже одна попытка: дальше решает владелец, но расхождение он увидит
+            if _cartoon_strict(w) and not it.get("qc_redo"):      # брак картинки говорим сразу же: второй отказ подряд остановил бы ролик
+                it["qc_redo"] = True
+                f = item_dir(w["id"], it["id"]) / "final.mp4"
+                bad += [x for x in (*qc_video(f), same_shots(f)) if x]
+            return dict(res, ok=False, text="Ролик сделан не по настройкам владельца: " + "; ".join(bad) + ". Исправь и собери заново.")
+        if bad:
+            text += "\n\n⚠️ Не по настройкам: " + "; ".join(bad)
+            res = dict(res, text=text)
     if stage_kind(w["stages"][si]) == "script" and _cartoon_strict(w) and not it.get("script_redo"):
         bad = script_lint(w, item_dir(w["id"], it["id"]))
         if bad:
             it["script_redo"] = True              # одна переделка: дальше решает владелец
             return dict(res, ok=False, text="Проверка сценария нашла слабые места: " + "; ".join(bad) + ". Перепиши script.md и voice.json, сильные шутки сохрани.")
+    if stage_kind(w["stages"][si]) == "art" and it.get("eng") not in ("", None, "claude") and not it.get("hero_redo") and (x := hero_off(ws_for(w, it), it)):
+        it["hero_redo"] = True                    # ловим сразу, пока не озвучено и не снято
+        return dict(res, ok=False, text="Проверка героя: " + x + ". Исправь movie.json и обнови раскадровку.")
     if stage_needs_video(w, si) and _cartoon_strict(w):
         f = item_dir(w["id"], it["id"]) / "final.mp4"
         bad = [x for x in (*qc_video(f), same_shots(f)) if x]
@@ -2943,6 +3124,8 @@ def finish_stage(w: dict, it: dict, res: dict):
         if stage_needs_video(w, si):
             it.pop("qc_redo", None)
             it.pop("script_redo", None)
+            it.pop("set_redo", None)
+            it.pop("hero_redo", None)
     pic = None if res.get("ok") or it.get("eng") == "codex" and _LIMIT_HARD_RX.search(text) else pictures_wait(d, float(res.get("started") or it.get("started") or 0))
     lim = None if res.get("ok") else pic or _limit_reset(text)
     if res.get("ok"):
@@ -3100,10 +3283,16 @@ def _notify(text: str):
 
 # ======================================================================= публикация
 
-def next_slot(w: dict) -> dt.datetime:
-    times = (w.get("publish") or {}).get("times") or ["12:00", "19:00"]
+def next_slot(w: dict, it: dict | None = None) -> dt.datetime:
+    """Ближайшее свободное время цеха. У горизонтальных своё время — тогда форматы не занимают время друг у друга."""
+    full, me = w, it
+    w = ws_for(w, it)
+    p = w.get("publish") or {}
+    times, own = p.get("times") or ["12:00", "19:00"], bool(me and full.get("both") and p.get("times_wide") and not p.get("window"))
     taken = set()
     for it in items(w["id"]):
+        if own and (fmt(full, it) == "16:9") != (fmt(full, me) == "16:9"):
+            continue
         for v in (it.get("pub") or {}).values():
             if isinstance(v, dict) and v.get("slot"):
                 taken.add(v["slot"][:16])
@@ -3685,7 +3874,7 @@ def _publish_one(w: dict, it: dict, n: int, f: Path, plat: str, when: dt.datetim
                 r = {"ok": False, "msg": str(e)[:200]}
     rec = {"ok": bool(r.get("ok")), "msg": str(r.get("msg", ""))[:300], "at": now()}
     if plat == "youtube":
-        rec["url"] = r.get("url", "")
+        rec["url"] = r.get("url") or (f"https://youtu.be/{r['video_id']}" if r.get("video_id") else "")
     if when:
         rec.update({k: r[k] for k in ("late", "limit", "pk") if r.get(k)})
         if r.get("scheduled"):
@@ -3904,7 +4093,7 @@ def tick():
                         it["status"] = "ready"         # площадки не выбраны — лежит готовым, владелец скачает сам
                         item_save(w["id"], it)
                     else:
-                        it["status"], it["pub_at"] = "pub_wait", next_slot(w).isoformat(timespec="minutes")
+                        it["status"], it["pub_at"] = "pub_wait", next_slot(w, it).isoformat(timespec="minutes")
                         item_save(w["id"], it)
                         if not it.get("desc_owner"):     # SMM-агент дописывает описание
                             threading.Thread(target=desc_auto, args=(w["id"], it["id"]), daemon=True).start()
@@ -4383,7 +4572,8 @@ def nets_said(text: str) -> dict:
 
 _FORMAT_DOC = """"format" — "9:16" вертикальные видео | "16:9" горизонтальные | "1:1" квадратные | "both" цех делает отдельно вертикальные и отдельно горизонтальные. Владелец о формате не сказал — "9:16".
 При "both": "auto_per_day" — сколько вертикальных в день, "auto_wide" — сколько горизонтальных, "duration_wide" — длительность горизонтальных, если названа отдельно;
-"publish.only" — {"youtube":"wide","tiktok":"tall"}, если соцсеть нужна только для одного формата. В "do" этапов размер кадра не пиши: его подставляет офис для каждого ролика."""
+"publish.only" — {"youtube":"wide","tiktok":"tall"}, если соцсеть нужна только для одного формата; соцсеть, куда идут оба формата («вертикальные в TikTok и YouTube, горизонтальные только в YouTube» — это YouTube), сюда не пиши. "publish.times_wide" — ["HH:MM"], если время выхода горизонтальных названо отдельно («вертикальные в 18:00, горизонтальные в 19:00» — это "times":["18:00"], "times_wide":["19:00"]); иначе не указывай.
+В "do" этапов размер кадра не пиши: его подставляет офис для каждого ролика."""
 _BANNER_DOC = """"banners" — баннеры и рекламные вставки, если владелец о них говорит (не говорит — пустой список). Вставляет их сам офис после монтажа, ЭТАП ДЛЯ ЭТОГО НЕ НУЖЕН и
 в "do" о них не пиши. Правило: {"name":"коротко","kind":"insert"|"overlay","on":true, …}.
  insert — картинка или клип на весь экран МЕЖДУ фрагментами основного видео: "at":"middle" (в середине; "count": сколько раз, равномерно) | "every" ("every": каждые N секунд) |
@@ -4413,7 +4603,7 @@ def _strict(text: str, data: dict, cur: dict | None = None) -> dict:
     import streams
     said, p = nets_said(text), data.get("publish") if isinstance(data.get("publish"), dict) else {}
     old = (cur or {}).get("publish") or {}
-    want, p = p, {k: v for k, v in p.items() if k in ("times", "window", "hashtags", "only", "must") and v}
+    want, p = p, {k: v for k, v in p.items() if k in ("times", "times_wide", "window", "hashtags", "only", "must") and v}
     if cur is None and p.get("must") and not all(x in text.lower() for x in re.findall(r"[\w@.]{4,}", str(p["must"]).lower())):      # строку владелец не диктовал
         p.pop("must")
     for k in NET_RX:                               # площадку не назвали — она не появится и не пропадёт
@@ -4682,7 +4872,7 @@ def _design(jid: str, text: str, base: str, ex: str = ""):
 
 Перед ответом перечитай описание и проверь: всё ли из него есть в цехе и нет ли в цехе того, о чём владелец не говорил. Лишнее убери.
 Ответь ТОЛЬКО JSON: {{"name","emoji","goal","style","format","duration","duration_wide","lang","auto_per_day","auto_wide","inputs","ideas_mode","hero","stages":[…],
-"style_preset","bible","banners":[…],"missing":[{{"name","why"}}],"publish":{{"tiktok":bool,"youtube":bool,"instagram":bool,"only":{{}},"times":["HH:MM"],"window":{{"from","to"}},"hashtags","must"}},
+"style_preset","bible","banners":[…],"missing":[{{"name","why"}}],"publish":{{"tiktok":bool,"youtube":bool,"instagram":bool,"only":{{}},"times":["HH:MM"],"times_wide":["HH:MM"],"window":{{"from","to"}},"hashtags","must"}},
 "sources":[…],"payout":{{…}}|null,"cuts":{{"n"}}|null,"live":bool|null,"tools":["id"],
 "does":["что цех будет делать — короткими строками, словами владельца"],"skips":["чего в цехе нет, потому что об этом не просили, или что осталось уточнить — до 4 строк"]}}"""
     try:

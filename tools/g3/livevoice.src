@@ -1,0 +1,139 @@
+"""Живые голоса (Qwen3-TTS, Apache 2.0) на видеокарте этого ПК. Запускает tts.py, сам по себе не нужен.
+  python livevoice.py say job.json      job: {"items":[{"id":"01","text":"…","voice":"paren","take":0}],"takes":3,"lang":"ru","refs":"папка с <голос>.wav и <голос>.txt","out":"папка"}
+  python livevoice.py design job.json   job: {"voices":{"имя":{"about":"описание по-английски","text":"фраза-образец"}},"takes":2,"lang":"ru","out":"папка"}
+  python livevoice.py like job.json     job: {"files":{"имя":["проба.wav"]},"refs":"папка","out":"папка"} → like.json: насколько голос пробы похож на образец имя.wav (1 — тот же человек)
+Записанное не пишется второй раз: оборвалось — тот же запуск продолжит. Видеокарту делят через gpu.lock: пока голос пишет другой цех, ждём.
+"""
+import dataclasses
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+H = Path(os.environ.get("AIO_LIVE_VOICE") or ".").resolve()
+NEED = 3700                                                       # МБ свободной видеопамяти
+LANG = {"ru": "Russian", "en": "English", "de": "German", "es": "Spanish", "fr": "French", "it": "Italian", "pt": "Portuguese", "zh": "Chinese", "ja": "Japanese", "ko": "Korean"}
+
+
+def alive(pid):
+    """Жив ли процесс, который занял видеокарту"""
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0); return True
+        except OSError:
+            return False
+    import ctypes
+    k = ctypes.windll.kernel32; h = k.OpenProcess(0x1000, False, pid); code = ctypes.c_ulong()
+    if not h:
+        return False
+    k.GetExitCodeProcess(h, ctypes.byref(code)); k.CloseHandle(h)
+    return code.value == 259
+
+
+def lock(f):
+    said = False
+    while True:
+        try:
+            q = os.open(f, os.O_CREAT | os.O_EXCL | os.O_WRONLY); os.write(q, str(os.getpid()).encode()); os.close(q); return
+        except (FileExistsError, PermissionError):
+            try:
+                pid = int((f.read_text(encoding="utf-8").split() or ["0"])[0])
+            except (OSError, ValueError):
+                pid = 0
+            if pid and not alive(pid) or not pid and f.exists() and time.time() - f.stat().st_mtime > 60:      # прошлый запуск оборвали — замок ничей
+                f.unlink(missing_ok=True); continue
+            if not said:
+                print("видеокарта занята записью другого цеха — жду", flush=True); said = True
+            time.sleep(5)
+
+
+def room(most):
+    """Ждать, пока на видеокарте хватит памяти: рядом с игрой запись идёт в десятки раз медленнее и мешает играть. Не дождались — False"""
+    t, said = time.time(), False
+    while time.time() - t < most:
+        try:
+            q = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=30, creationflags=0x08000000 if os.name == "nt" else 0)
+            if int(q.stdout.split()[0]) >= NEED:
+                return True
+        except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+            return True
+        if not said:
+            print("видеокарта занята игрой или рендером — жду, пока освободится", flush=True); said = True
+        time.sleep(20)
+    return False
+
+
+def unlock(f):
+    try:
+        if f.read_text(encoding="utf-8").split()[0] == str(os.getpid()):
+            f.unlink()
+    except (OSError, IndexError):
+        pass
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    os.environ.update(HF_HOME=str(H / "hf"), HF_HUB_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1", HF_HUB_DISABLE_SYMLINKS_WARNING="1")
+    how, j = sys.argv[1], json.loads(Path(sys.argv[2]).read_text(encoding="utf-8")); out = Path(j["out"]); out.mkdir(parents=True, exist_ok=True); takes = int(j.get("takes", 3)); lang = LANG.get(j.get("lang", "ru"), "Auto")
+    gl = H / "gpu.lock"
+    if not room(float(j.get("wait", 2700))):
+        print("НЕТ ВИДЕОПАМЯТИ: видеокарта так и не освободилась", flush=True); sys.exit(3)
+    lock(gl)
+    try:
+        import soundfile as sf
+        import torch
+        from qwen_tts import Qwen3TTSModel
+        cuda = torch.cuda.is_available(); t = time.time()
+        name = "Qwen3-TTS-12Hz-1.7B-" + ("VoiceDesign" if how == "design" else "Base"); here = sorted((H / "hf" / "hub" / f"models--Qwen--{name}" / "snapshots").glob("*/config.json"))
+        m = Qwen3TTSModel.from_pretrained(str(here[-1].parent) if here else "Qwen/" + name, device_map="cuda:0" if cuda else "cpu", dtype=torch.bfloat16 if cuda else torch.float32, attn_implementation="sdpa")
+        print(f"модель загружена за {time.time() - t:.0f} с", flush=True)
+
+        def save(f, x, sr):
+            g = f.with_suffix(".tmp"); sf.write(g, x, sr, format="WAV"); g.replace(f)
+        if how == "design":
+            for n, v in j["voices"].items():
+                for k in range(takes):
+                    f = out / f"{n}_{k}.wav"
+                    if f.exists():
+                        continue
+                    torch.manual_seed(100 + k); t = time.time(); w, sr = m.generate_voice_design(text=v["text"], language=lang, instruct=v["about"], max_new_tokens=60 + int(len(v["text"]) * 1.6)); save(f, w[0], sr)
+                    print(f"{n} проба {k}: {len(w[0]) / sr:.1f} с за {time.time() - t:.0f} с", flush=True)
+        elif how == "like":
+            refs = Path(j["refs"]); who = lambda f: m.create_voice_clone_prompt(ref_audio=str(f), x_vector_only_mode=True)[0].ref_spk_embedding.float().flatten(); got = {}
+            for n, files in j["files"].items():
+                a = who(refs / f"{n}.wav"); got.update({f: round(float(torch.nn.functional.cosine_similarity(a, who(f), dim=0)), 3) for f in files})
+            (out / "like.json").write_text(json.dumps(got, ensure_ascii=False, indent=1), encoding="utf-8")
+        else:
+            refs, prompts = Path(j["refs"]), {}
+            for x in sorted(j["items"], key=lambda q: q["voice"]):
+                todo = [k for k in range(takes) if not (out / f"{x['id']}_{k}.wav").exists()]
+                if not todo:
+                    continue
+                v = x["voice"]
+                if v not in prompts:
+                    prompts[v] = m.create_voice_clone_prompt(ref_audio=str(refs / f"{v}.wav"), ref_text=(refs / f"{v}.txt").read_text(encoding="utf-8").strip(), x_vector_only_mode=False)
+                    if "." in v:                                  # образец чувства: манера — из него, сам человек — из основного образца, чтобы голос героя не менялся от реплики к реплике
+                        one = m.create_voice_clone_prompt(ref_audio=str(refs / f"{v.split('.')[0]}.wav"), x_vector_only_mode=True)[0]; prompts[v] = [dataclasses.replace(prompts[v][0], ref_spk_embedding=one.ref_spk_embedding)]
+                cap = 40 + int(len(x["text"]) * 1.6); t = time.time(); step = len(todo) if cuda and len(x["text"]) < 90 else 1       # короткую реплику пишем всеми пробами сразу: это втрое быстрее
+                while todo:
+                    now = todo[:step]; torch.manual_seed(1000 * int(x.get("take", 0)) + now[0])
+                    try:
+                        w, sr = m.generate_voice_clone(text=[x["text"]] * len(now), language=[lang] * len(now), voice_clone_prompt=prompts[v] * len(now), max_new_tokens=cap)
+                    except torch.cuda.OutOfMemoryError:
+                        torch.cuda.empty_cache()
+                        if step == 1:
+                            raise
+                        step = 1; continue
+                    for k, a in zip(now, w):
+                        save(out / f"{x['id']}_{k}.wav", a, sr)
+                    todo = todo[len(now):]
+                print(f"{x['id']} {v}: проб {takes} за {time.time() - t:.0f} с", flush=True)
+        print("ГОЛОС ГОТОВ", flush=True)
+    finally:
+        unlock(gl)
+
+
+if __name__ == "__main__":
+    main()

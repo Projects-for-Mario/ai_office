@@ -1,0 +1,111 @@
+"""Герои, одежда, планы и очередь съёмки. exec после lib.py и set.py"""
+AL = unreal.AnimationLibrary; FT = unreal.RawCurveTrackTypes.RCT_FLOAT; GA = "/MetaHumanCharacter/Optional/Grooms/GroomAssets/"
+GR = {x.rsplit("/", 1)[1]: x for x in ls(GA) if x.count("/") == 7}; ARCH = "/MetaHumanCharacter/Optional/Grooms/GroomMesh/MH_Groom_Head"
+HAIR = {"Elsa": {"col": {"hairMelanin": .03, "hairRedness": .1, "WhiteAmount": .75, "HairRoughness": .45}, "Hair": None}, "Max": {"col": {"hairMelanin": .62, "hairRedness": .3, "WhiteAmount": 0., "HairRoughness": .4}, "Hair": None}}
+FACES = {}
+def comps(a, t): return {c.get_name(): c for c in a.get_components_by_class(t)}
+def inst(name, parent, vec, num):
+    p = f"{D}/Mat/{name}"; m = unreal.load_asset(p) if EAL.does_asset_exist(p) else EAL.duplicate_asset(parent, p)
+    for k, v in vec.items(): MEL.set_material_instance_vector_parameter_value(m, k, C(*v, 1))
+    for k, v in num.items(): MEL.set_material_instance_scalar_parameter_value(m, k, v)
+    MEL.update_material_instance(m); EAL.save_loaded_asset(m); return m
+def hero(who, loc=(0, 0, 0), yaw=0):
+    a = ACT.spawn_actor_from_class(EAL.load_blueprint_class(f"/Game/MetaHumans/{who}/BP_{who}"), V(*loc), R3(yaw=yaw)); a.set_actor_label(who); put(comps(a, unreal.LODSyncComponent)["LODSync"], forced_lod=0, custom_lod_mapping={}); SK = unreal.SkeletalMeshComponent
+    for n in list(comps(a, SK)): put(comps(a, SK)[n], visibility_based_anim_tick_option=unreal.VisibilityBasedAnimTickOption.ALWAYS_TICK_POSE_AND_REFRESH_BONES)
+    h = HAIR.get(who, {"col": {}}); hm = inst(f"MI_Hair_{who}", "/MetaHumanCharacter/Materials/MI_Hair", {"hairDye": (1, 1, 1)}, {"Ombre": 0., "Highlights": 0., "Region": 0., **h["col"]}); face = comps(a, SK)["Face"].get_editor_property("skeletal_mesh_asset")
+    for n in list(comps(a, unreal.GroomComponent)):
+        c = comps(a, unreal.GroomComponent)[n]
+        if c.get_editor_property("groom_asset"): [c.set_material(i, hm) for i in range(c.get_num_materials())]
+    return a
+def cloth(who, name, m, loc=(0, 0, 0), yaw=0):
+    a = spawn(unreal.SkeletalMeshActor, f"{who}_{name}", loc, R3(yaw=yaw)); c = a.get_component_by_class(unreal.SkeletalMeshComponent); c.set_skinned_asset_and_update(unreal.load_asset(f"{D}/Wear/{who}_{'jacket' if 'jacket' in name else name}")); put(c, visibility_based_anim_tick_option=unreal.VisibilityBasedAnimTickOption.ALWAYS_TICK_POSE_AND_REFRESH_BONES)
+    for i in range(max(1, c.get_num_materials())): c.set_material(i, m)
+    return a
+def bw(i, w): x = unreal.GeometryScriptBoneWeight(); x.set_editor_property("bone_index", i); x.set_editor_property("weight", w); return x
+def wear(only=None):
+    W = json.load(open(os.path.join(F, "wear.json"))); BW = unreal.GeometryScript_BoneWeights; AU = unreal.GeometryScript_AssetUtils; out = []
+    for key, g in W.items():
+        who, name = key.split("_", 1)
+        if only and key not in only: continue
+        sk = unreal.load_asset(f"/Game/MetaHumans/{who}/Body/SKM_{who}_BodyMesh"); s = unreal.DynamicMesh(); AU.copy_mesh_from_skeletal_mesh(sk, s, unreal.GeometryScriptCopyMeshFromAssetOptions(), unreal.GeometryScriptMeshReadLOD())
+        m = unreal.DynamicMesh(); b = unreal.GeometryScriptSimpleMeshBuffers(); b.vertices = [V(*p) for p in g["v"]]; b.uv0 = [unreal.Vector2D(*u) for u in g["u"]]; b.normals = [V(*u) for u in g["n"]]; b.triangles = [unreal.IntVector(*t) for t in g["t"]]; unreal.GeometryScript_MeshEdits.append_buffers_to_mesh(m, b, 0)
+        BW.copy_bones_from_mesh(s, m); BW.mesh_create_bone_weights(m); r = BW.get_all_bones_info(m); L = next(x for x in (r if isinstance(r, tuple) else (r,)) if not isinstance(x, unreal.DynamicMesh)); ix = {str(q.get_editor_property("name")): q.get_editor_property("index") for q in L}; bi = [ix.get(x, 0) for x in g["b"]]; [BW.set_vertex_bone_weights(m, i, [bw(bi[w[k]], w[k + 1]) for k in range(0, len(w), 2)]) for i, w in enumerate(g["w"])]; p = f"{D}/Wear/{key}"
+        if EAL.does_asset_exist(p): EAL.delete_asset(p)
+        o = unreal.GeometryScriptCreateNewSkeletalMeshAssetOptions(); print([x for x in dir(o) if not x.startswith("_")][:40]) if not out else None; put(o, use_mesh_bone_proportions=True); r = unreal.GeometryScript_NewAssetUtils.create_new_skeletal_mesh_asset_from_mesh(m, sk.get_editor_property("skeleton"), p, o); w = next((x for x in (r if isinstance(r, tuple) else (r,)) if isinstance(x, unreal.SkeletalMesh)), None); EAL.save_loaded_asset(w); out.append((key, len(g["v"]))); mo = unreal.SkeletonModifier(); mo.set_skeletal_mesh(w); print(key, "локоть", mo.get_bone_transform("lowerarm_l", False).translation, "плечо", mo.get_bone_transform("upperarm_l", False).translation); W[key] = None; g = b = m = s = None; import gc; gc.collect(); unreal.SystemLibrary.collect_garbage()
+    return out
+def anims(only=None):
+    out = []
+    for who in WEARS:
+        if only and who not in only: continue
+        J = json.load(open(os.path.join(F, f"anim_{who}.json"))); p = f"{D}/Anim/A_{who}"
+        if EAL.does_asset_exist(p): EAL.delete_asset(p)
+        a = EAL.duplicate_asset(J["src"], p); n = J["n"]; ct = a.get_editor_property("controller"); ct.open_bracket("film", False)
+        try:
+            AL.remove_all_curve_data(a); ct.remove_all_bone_tracks(False); ct.set_frame_rate(unreal.FrameRate(30, 1), False); ct.set_number_of_frames(unreal.FrameNumber(n - 1), False); one = [V(1, 1, 1)] * n
+            for b, d in J["bones"].items(): ct.add_bone_curve(b, False); ct.set_bone_track_keys(b, [V(*x) for x in d["t"]] if len(d["t"]) == n else [V(*d["t"][0])] * n, [unreal.Quat(*x) for x in d["q"]] if len(d["q"]) == n else [unreal.Quat(*d["q"][0])] * n, one, False)
+            ts = [i / 30 for i in range(n)]
+            for k, v in J["curves"].items(): AL.add_curve(a, k, FT, False); AL.add_float_curve_keys(a, k, ts, v)
+        finally: ct.close_bracket(False)
+        put(a, rate_scale=.8); EAL.save_loaded_asset(a); out.append((who, a.get_play_length(), len(J["bones"]), len(J["curves"])))
+    return out
+FAR = (0, 0, -3000)
+WEARS = {"Elsa": ("top", "pants", "feet"), "Max": ("top", "pants", "feet", "jacketY", "jacketO", "jacketV")}
+def cast(level):
+    T = {"Elsa_top": material("El", "cloth_pink", rough=.95, spec=.1), "Elsa_pants": material("El", "cloth_pink"), "Max_top": material("MaxTop", "cloth_green", rough=.95, spec=.1), "Max_pants": material("MaxPants", "cloth_dark", rough=.95, spec=.1), "Elsa_feet": material("Slip", color=(.25, .08, .3), rough=.95, spec=.1), "Max_feet": material("Socks", color=(.6, .58, .54), rough=.95, spec=.1), "Max_jacketY": material("JackY", color=(.62, .33, .02), rough=.6), "Max_jacketO": material("JackO", color=(.62, .13, .01), rough=.6), "Max_jacketV": material("JackV", color=(.13, .03, .33), rough=.6)}
+    openl(f"{D}/L_{level}"); names = {f"{w}_{c}" for w in WEARS for c in WEARS[w]} | set(WEARS) | {"Cam"} | {p for p in PROPS}; ACT.destroy_actors([a for a in ACT.get_all_level_actors() if a.get_actor_label() in names])
+    for i, who in enumerate(WEARS):
+        a = hero(who, (-60 + 120 * i, -30, 0))
+        for n, c in list(comps(a, unreal.SkeletalMeshComponent).items()):
+            if n not in ("Body", "Face"): comps(a, unreal.SkeletalMeshComponent)[n].set_visibility(False)
+        for n in WEARS[who]: cloth(who, n, T[f"{who}_{n}"], (-60 + 120 * i, -30, 0) if n in ("top", "pants", "feet") else FAR)
+    M_ = mats(); [obj(m, n, FAR, M_.get(k) or material(k), None, s) for n, (m, k, s) in PROPS.items()]; LES.save_current_level()
+PROPS = {"P_mug": ("mug", "red", 1), "P_coffee": ("coffee", "pot", 1), "P_capM": ("cap", "black", 1), "P_glasses": ("glasses", "pinkp", 1), "P_memoH": ("quad", "memo", (15, 1, 21)), "P_fanB": ("fan_blades", "fan", 1), "P_fanC": ("fan_cage", "metal", 1), "P_fanS": ("fan_stand", "white", 1), "P_mopS": ("mop_stick", "wood", 1), "P_mopH": ("mop_head", "mop", 1), "P_curl0": ("curler", "curlA", 1), "P_curl1": ("curler", "curlB", 1), "P_curl2": ("curler", "curlC", 1), "P_drop": ("ball", "icem", (.5, .5, .8)), "P_thaw": ("spot", "thaw", 1), "P_bucket": ("bucket", "bucket", 1), "P_capsnow": ("ball", "snow", (8, 9, 3))}
+def key(ch, f, v, lin=False): ch.add_key(unreal.FrameNumber(int(f)), float(v), 0.0, unreal.MovieSceneTimeUnit.DISPLAY_RATE, unreal.MovieSceneKeyInterpolation.LINEAR if lin else unreal.MovieSceneKeyInterpolation.AUTO)
+def xform(q, actor, keys, lin=False):      # keys: [(кадр, x, y, z, roll, pitch, yaw, sx, sy, sz)]
+    b = q.add_possessable(actor); s = b.add_track(unreal.MovieScene3DTransformTrack).add_section(); s.set_start_frame_bounded(False); s.set_end_frame_bounded(False); ch = s.get_all_channels(); k0 = keys[0]; old = actor.get_actor_scale3d()
+    for i in range(9):
+        vals = [k[1 + i] if len(k) > 1 + i else (old.x, old.y, old.z)[i - 6] for k in keys]
+        if len(set(vals)) == 1: ch[i].set_default(vals[0]); continue
+        for k, v in zip(keys, vals): key(ch[i], k[0], v, lin)
+    return b
+def play(q, comp, anim, f0, n):
+    t = q.add_possessable(comp).add_track(unreal.MovieSceneSkeletalAnimationTrack); x = t.add_section(); x.set_range(0, n); p = x.get_editor_property("params"); p.set_editor_property("animation", anim); p.set_editor_property("start_frame_offset", unreal.FrameNumber(int(f0 * 800))); x.set_editor_property("params", p)
+UID = str(int(time.time()) % 1000000)
+def shot(s):
+    n = s["n"]; p = f"{D}/Shots/S{s['id']}_{UID}"; q = TOOLS.create_asset(p.rsplit("/", 1)[1], D + "/Shots", unreal.LevelSequence, unreal.LevelSequenceFactoryNew()); q.set_display_rate(unreal.FrameRate(24, 1)); q.set_playback_start(0); q.set_playback_end(n); A = {a.get_actor_label(): a for a in ACT.get_all_level_actors()}
+    for who, h in s["heroes"].items():
+        an = unreal.load_asset(f"{D}/Anim/A_{who}"); on = {who, f"{who}_top", f"{who}_pants", f"{who}_feet"} | {f"{who}_{x}" for x in h.get("wear", [])}
+        for nm in [who] + [f"{who}_{x}" for x in WEARS[who]]:
+            xform(q, A[nm], [(0, *((h["loc"]) if nm in on and h.get("loc") else FAR), 0, 0, h.get("yaw", 0), 1, 1, 1)])
+            if nm in on and h.get("loc"): cc = comps(A[nm], unreal.SkeletalMeshComponent); play(q, cc["Body"] if nm == who else list(cc.values())[0], an, s["f0"], n)
+    for nm, ks in s.get("move", {}).items():
+        if nm in A: xform(q, A[nm], ks, True)
+        else: print("нет", nm)
+    cam = A.get("Cam") or spawn(unreal.CineCameraActor, "Cam", (0, 0, 0)); c = cam.get_cine_camera_component(); fb = c.get_editor_property("filmback"); put(fb, sensor_width=20.25, sensor_height=36.0); put(c, filmback=fb, current_focal_length=s["lens"], current_aperture=s["fstop"]); fs = c.get_editor_property("focus_settings"); put(fs, focus_method=unreal.CameraFocusMethod.MANUAL, manual_focus_distance=s["focus"]); put(c, focus_settings=fs)
+    qc = q.add_possessable(c)
+    for pn, path, v in (("CurrentFocalLength", "CurrentFocalLength", s["lens"]), ("CurrentAperture", "CurrentAperture", s["fstop"]), ("ManualFocusDistance", "FocusSettings.ManualFocusDistance", s["focus"])): t = qc.add_track(unreal.MovieSceneFloatTrack); t.set_property_name_and_path(pn, path); x = t.add_section(); x.set_range(0, n); x.get_all_channels()[0].set_default(v)
+    ks = []
+    for k in s["cam"]: r = look(k[1:4], k[4:7]); ks.append((k[0], *k[1:4], r.roll, r.pitch, r.yaw))
+    b = xform(q, cam, ks); t = q.add_track(unreal.MovieSceneCameraCutTrack); x = t.add_section(); x.set_range(0, n); x.set_camera_binding_id(q.make_binding_id(b, unreal.MovieSceneObjectBindingSpace.LOCAL) if not hasattr(q, "get_binding_id") else q.get_binding_id(b)); EAL.save_loaded_asset(q); return p
+import itertools; CN = itertools.count()
+def config(out, w=1080, h=1920, samples=4, rng=None, warm=40):
+    c = TOOLS.create_asset(f"Cfg{UID}_{next(CN)}", D + "/Shots", unreal.MoviePipelinePrimaryConfig, None); g = c.find_or_add_setting_by_class; g(unreal.MoviePipelineDeferredPassBase); g(unreal.MoviePipelineImageSequenceOutput_PNG); o = g(unreal.MoviePipelineOutputSetting); p = unreal.DirectoryPath(); put(p, path=out.replace("\\", "/")); put(o, output_directory=p, file_name_format="{job_name}/{frame_number}", output_resolution=unreal.IntPoint(w, h), zero_pad_frame_numbers=4, override_existing_output=True)
+    if rng is not None: put(o, use_custom_playback_range=True, custom_start_frame=rng[0], custom_end_frame=rng[1])
+    a = g(unreal.MoviePipelineAntiAliasingSetting); put(a, spatial_sample_count=1, temporal_sample_count=samples, override_anti_aliasing=True, anti_aliasing_method=unreal.AntiAliasingMethod.AAM_TSR, engine_warm_up_count=warm, render_warm_up_count=warm, use_camera_cut_for_warm_up=False); v = g(unreal.MoviePipelineConsoleVariableSetting)
+    for k, x in {"r.DepthOfFieldQuality": 4, "r.Streaming.PoolSize": 1500, "r.HairStrands.Enable": 1, "r.SSS.HalfRes": 0, "r.SkeletalMeshLODBias": 0}.items(): v.add_or_update_console_variable(k, float(x))
+    return c
+def shoot(ids=None, out="shots", mid=False, w=1080, h=1920, samples=7):
+    S = [s for s in json.load(open(os.path.join(F, "shots.json"))) if not ids or s["id"] in ids]; done = {}; t0 = time.time()
+    for lv in dict.fromkeys(s["lvl"] for s in S):
+        openl(f"{D}/L_{lv}")
+        for s in S:
+            if s["lvl"] == lv: done[s["id"]] = go("план " + s["id"], lambda: shot(s))
+        LES.save_current_level()
+    qs = unreal.get_editor_subsystem(unreal.MoviePipelineQueueSubsystem); q = qs.get_queue(); [q.delete_job(j) for j in list(q.get_jobs())]; full = None
+    for s in S:
+        p = done.get(s["id"])
+        if not p: continue
+        j = q.allocate_new_job(unreal.MoviePipelineExecutorJob); put(j, job_name=s["id"], map=unreal.SoftObjectPath(f"{D}/L_{s['lvl']}.L_{s['lvl']}"), sequence=unreal.SoftObjectPath(f"{p}.{p.rsplit('/', 1)[1]}"))
+        m = s.get("peek", s["n"] // 2); j.set_configuration(config(os.path.join(F, out), w, h, samples, (m, m + 1)) if mid else (full := full or config(os.path.join(F, out), w, h, samples)))
+    if os.path.exists(F + "/render.txt"): os.remove(F + "/render.txt")
+    global EX; EX = qs.render_queue_with_executor(unreal.MoviePipelinePIEExecutor); EX.on_executor_finished_delegate.add_callable_unique(lambda ex, ok: open(F + "/render.txt", "w").write(f"{ok} {time.time() - t0:.0f}")); return len(q.get_jobs())

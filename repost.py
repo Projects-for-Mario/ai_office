@@ -2,9 +2,11 @@
 
 У ролика в item.json появляется "more": {"tiktok": {"at": "2026-12-23T18:00", "state": "wait", …}}.
 Статус самого ролика («готов», «опубликован») при этом не меняется: очередь новых роликов живёт своей жизнью.
+"again" у YouTube — переопубликовать: сначала удалить прежний ролик, потом загрузить заново. Пока он стоит, прежний ролик ещё на канале.
 Состояния: wait — ждёт времени · busy — выкладывается · login — нужен вход · check — непонятно, вышел ли · failed — не вышел."""
 import datetime as dt
 import re
+import subprocess
 import threading
 
 import studio_ws as W
@@ -106,7 +108,8 @@ def peers(w: dict, plat: str) -> list[dict]:
 def pause(w: dict, plat: str) -> int:
     """Пауза в минутах. Владелец сам поставил времена чаще — слушаемся его."""
     out = [PAUSE]
-    for times in ((w.get("publish") or {}).get("times") or [], conf(w, plat)["times"]):
+    p = w.get("publish") or {}
+    for times in ((p.get("times") or []) + ((p.get("times_wide") or []) if w.get("both") else []), conf(w, plat)["times"]):
         try:
             m = sorted(x.hour * 60 + x.minute for x in map(dt.time.fromisoformat, times))
         except ValueError:
@@ -192,7 +195,7 @@ def view(wid: str) -> dict:
             m, fs = (it.get("more") or {}).get(plat), W.finals(wid, it["id"])
             if not fs or not m and not fits(w, it, plat) and missing(w, it, plat):
                 continue
-            if not missing(w, it, plat):
+            if not missing(w, it, plat) and not (m or {}).get("again"):
                 v = next((x for k, x in (it.get("pub") or {}).items() if k.startswith(plat + ":") and ahead.future(x)), None)
                 if not v:
                     have += 1
@@ -261,7 +264,11 @@ def act(wid: str, iid: str, plat: str, what: str, text: str = "") -> str:
         return "Ролик прямо сейчас выкладывается — подожди пару минут"
     if what == "cancel":
         edit(wid, iid, _drop(plat))
-        return f"В {NETS[plat]} этот ролик не пойдёт"
+        return "Отменил: прежний ролик остаётся на YouTube" if cur.get("again") else f"В {NETS[plat]} этот ролик не пойдёт"
+    if what == "again":
+        return _again(w, it, plat, cur)
+    if cur.get("again") and what != "have":
+        return "Уже в очереди: удалю прежний ролик и загружу заново"
     if what == "have":                              # владелец сам выложил этот ролик раньше
         def fn(x):
             for n in range(len(W.finals(wid, iid))):
@@ -291,6 +298,105 @@ def act(wid: str, iid: str, plat: str, what: str, text: str = "") -> str:
         return "?"
     edit(wid, iid, _put(plat, at=s.isoformat(timespec="minutes"), state="wait", tries=0, msg="", now=False))
     return f"Выйдет в {NETS[plat]} {s:%d.%m в %H:%M}"
+
+
+def _again(w: dict, it: dict, plat: str, cur: dict) -> str:
+    """Переопубликовать на YouTube: прежний ролик удаляется вместе с просмотрами, новый загружается на его место."""
+    import ahead
+    fs, pub = W.finals(w["id"], it["id"]), it.get("pub") or {}
+    if plat != "youtube":
+        return "Переопубликовать можно только на YouTube"
+    if cur:
+        return "Этот ролик уже в очереди на YouTube"
+    if not can(it):
+        return "Сначала ролик должен быть готов"
+    if not any((pub.get(f"{plat}:{n}") or {}).get("ok") for n in range(len(fs))):
+        return "Переопубликовывать нечего: на YouTube этого ролика нет" if fs else "Видео этого ролика на ПК нет — загрузить заново будет нечего"
+    if not ready(w, plat):
+        return "Сначала войди в YouTube: «Настройки цеха → Публикация»"
+    s = ahead.state(w["id"]).get(plat) or {}
+    if "лимит" in str(s.get("msg") or "") and str(s.get("pause") or "") > W.now()[:16]:      # удалить получится, а загрузить — нет
+        return "Сегодня YouTube больше не принимает загрузки: дневной лимит канала. Прежний ролик не трогаю, попробуй завтра"
+    edit(w["id"], it["id"], _put(plat, at=W.now()[:16], state="wait", tries=0, msg="", now=True, again=True))
+    return "Удалю ролик с YouTube и загружу заново. Это займёт несколько минут"
+
+
+def _doubt(n: int, msg: str):
+    """Удалился ли прежний ролик, непонятно: второй раз не загружаем, спрашиваем владельца."""
+    def fn(x):
+        v = (x.get("pub") or {}).get(f"youtube:{n}")
+        if v:
+            v["ok"] = False
+            for k in ("sched", "check"):
+                v.pop(k, None)
+        _put("youtube", state="check", msg=msg)(x)
+        for k in ("again", "cur"):
+            x["more"]["youtube"].pop(k, None)
+    return fn
+
+
+ASK = "Посмотри в YouTube Studio: ролика нет — нажми «Сейчас», он на месте — «Уже там»"
+
+
+def yt_delete(w: dict, it: dict, n: int) -> dict:
+    """Удалить с YouTube вышедший ролик, чтобы выложить его заново. maybe — кнопку нажали, а удалился ли он, не видно."""
+    v, jd = (it.get("pub") or {}).get(f"youtube:{n}") or {}, W.item_dir(w["id"], it["id"]) / ".job"
+    jd.mkdir(exist_ok=True)
+    m = re.search(r"(?:youtu\.be/|[?&]v=|/shorts/|/video/)([\w-]{11})", str(v.get("url") or ""))
+    titles = [(W.rj(jd / f"yt_meta_{n}.json", {}) or {}).get("title"), W.publish_meta(w, it, n)["title"]]      # название могли поменять уже после выхода
+    own = str(v.get("msg") or "").startswith("уже там")                                # выкладывал сам владелец: когда, не знаем
+    jf = jd / f"yt_delete_{n}.json"
+    W.wj(jf, {"vid": m.group(1) if m else "", "titles": [t for t in titles if t], "at": "" if own else str(v.get("slot") or v.get("at") or "")[:16]})
+    with W.O["TT_LOCK"]:
+        try:
+            return W.O["yt_run"](["delete", w["id"], str(jf)], 1200)
+        except Exception as e:
+            return {"ok": False, "msg": "YouTube Studio не ответила вовремя" if isinstance(e, subprocess.TimeoutExpired) else str(e)[:200], "maybe": isinstance(e, subprocess.TimeoutExpired)}
+
+
+def _wipe(w: dict, iid: str) -> bool:
+    """Удаляет прежний ролик с YouTube. True — можно загружать заново прямо сейчас."""
+    import ahead
+    wid, it = w["id"], W.item_get(w["id"], iid) or {}
+    title, slot, gone, bad = it.get("title") or "ролик", "", 0, None
+    for n in range(len(W.finals(wid, iid))):
+        v = (it.get("pub") or {}).get(f"youtube:{n}") or {}
+        if not v.get("ok"):
+            continue
+        edit(wid, iid, _put("youtube", cur=n, msg="удаляю прежний ролик…"))
+        r = yt_delete(w, it, n)
+        if r.get("maybe"):
+            edit(wid, iid, _doubt(n, f"не понял, удалился ли прежний ролик. {ASK}"))
+            W.log(f"{w['name']}: «{title}» — удаление с YouTube не подтвердилось: {str(r.get('msg'))[:150]}")
+            W._notify(f"❓ {w['name']}: «{title}» — не понял, удалился ли прежний ролик с YouTube. {ASK}.")
+            return False
+        if not r.get("ok"):
+            bad = str(r.get("msg") or "не получилось")[:200]
+            break
+        slot, gone = slot or (str(v["slot"])[:16] if ahead.future(v) else ""), gone + 1
+
+        def off(x, n=n, vid=str(r.get("video_id") or "")):
+            (x.get("pub") or {}).pop(f"youtube:{n}", None)
+            (x.get("more") or {}).get("youtube", {}).pop("cur", None)
+            if vid:
+                x["yt_gone"] = [*(x.get("yt_gone") or []), vid][-20:]      # по ним статистика не примет прежний ролик за новый
+        edit(wid, iid, off)
+        W.log(f"{w['name']}: «{title}» удалён с YouTube, загружу заново")
+    if bad:
+        W.log(f"{w['name']}: «{title}» не удалён с YouTube — {bad}")
+        W._notify(f"⚠️ {w['name']}: «{title}» не получилось удалить с YouTube: {bad}. " + ("Остальное загружу заново." if gone else "Прежний ролик на месте, второй раз не загружаю."))
+    if not gone:
+        edit(wid, iid, _drop("youtube"))
+        return False
+
+    def fresh(x):
+        m = x.setdefault("more", {}).setdefault("youtube", {})
+        for k in ("again", "cur"):
+            m.pop(k, None)
+        if slot:                                        # ролик ещё не вышел, а ждал в расписании — новый выйдет в то же время
+            m.update(at=slot, state="wait", now=False, msg="")
+    edit(wid, iid, fresh)
+    return not slot
 
 
 def login_ok(wid: str, plat: str):
@@ -345,7 +451,9 @@ def tick(ws: list[dict]):
                 if not m:
                     continue
                 key = f"{w['id']}/{it['id']}"
-                if m.get("state") == "busy" and key not in W.STATE["publishing"]:       # офис закрыли посреди загрузки
+                if m.get("again") and m.get("state") == "busy" and key not in W.STATE["publishing"]:       # офис закрыли посреди удаления
+                    edit(w["id"], it["id"], _drop(plat) if m.get("cur") is None else _doubt(m["cur"], f"офис закрылся, пока удалял прежний ролик. {ASK}"))
+                elif m.get("state") == "busy" and key not in W.STATE["publishing"]:       # офис закрыли посреди загрузки
                     edit(w["id"], it["id"], _put(plat, state="check", msg="офис закрылся во время загрузки — посмотри в соцсети, вышел ли ролик"))
                 elif m.get("state") == "wait" and str(m.get("at", "")) <= t.isoformat(timespec="minutes") and key not in W.STATE["publishing"] and key not in adbanner.BUSY:
                     old = dt.datetime.fromisoformat(m["at"]) < t - dt.timedelta(minutes=LATE)
@@ -377,12 +485,19 @@ def _run(wid: str, iid: str, plat: str, lane: str):
         W.STATE["publishing"].discard(lane)
         return
     W.STATE["publishing"].add(key)
+    hold, wiped = (wid, iid, plat, "again"), False
     try:
         w, it = W.ws_get(wid), W.item_get(wid, iid)
         if not w or not it or plat not in (it.get("more") or {}):
             return
         edit(wid, iid, _put(plat, state="busy", msg="выкладываю…"))
         W.desc_auto(wid, iid, plat)
+        if it["more"][plat].get("again"):
+            W.UPLOADS.add(hold)                                     # между удалением и загрузкой офис не перезапускается
+            wiped = True
+            if not _wipe(w, iid):
+                return
+            edit(wid, iid, _put(plat, msg="выкладываю…"))
         it = W.item_get(wid, iid) or it
         fs, bad = W.finals(wid, iid), None
         for n in missing(w, it, plat):
@@ -406,8 +521,8 @@ def _run(wid: str, iid: str, plat: str, lane: str):
             edit(wid, iid, done)
             left = view(wid)
             wait = next(x["wait"] for x in left["nets"] if x["id"] == plat)
-            W.log(f"{w['name']}: «{title}» теперь и в {nm}")
-            W._notify(f"📤 {w['name']}: «{title}» теперь и в {nm}." + (f" Осталось в очереди: {wait}." if wait else ""))
+            W.log(f"{w['name']}: «{title}» " + ("переопубликован на YouTube" if wiped else f"теперь и в {nm}"))
+            W._notify((f"🔁 {w['name']}: «{title}» переопубликован на YouTube." if wiped else f"📤 {w['name']}: «{title}» теперь и в {nm}.") + (f" Осталось в очереди: {wait}." if wait else ""))
             return
         msg = str(bad.get("msg") or "не вышел")[:300]
         m = ((W.item_get(wid, iid) or {}).get("more") or {}).get(plat) or {}
@@ -418,12 +533,18 @@ def _run(wid: str, iid: str, plat: str, lane: str):
             edit(wid, iid, _put(plat, state="login", msg=msg))
             W._notify(f"🔑 {w['name']}: чтобы выложить «{title}» в {nm}, нужен вход — «Настройки цеха → Публикация».")
         elif tries < 3:
-            at = (dt.datetime.now() + dt.timedelta(minutes=40)).isoformat(timespec="minutes")
+            at = (dt.datetime.now() + dt.timedelta(minutes=1445 if "дневной лимит" in msg else 40)).isoformat(timespec="minutes")
             edit(wid, iid, _put(plat, state="wait", at=at, tries=tries, msg=msg))
         else:
             edit(wid, iid, _put(plat, state="failed", tries=tries, msg=msg))
             W._notify(f"⚠️ {w['name']}: «{title}» не вышел в {nm}: {msg[:120]}")
         W.log(f"{w['name']}: «{title}» в {nm} не вышел — {msg[:150]}")
     finally:
+        W.UPLOADS.discard(hold)
         W.STATE["publishing"].discard(key)
         W.STATE["publishing"].discard(lane)
+        if wiped:
+            try:                                                    # просмотры прежнего ролика с карточки убираем
+                W.O["chan_stats"].clips(W.ws_get(wid))
+            except Exception as e:
+                W.log(f"просмотры после переопубликации: {str(e)[:120]}")

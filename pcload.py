@@ -9,6 +9,8 @@
     не превышало лимит; 0 % — видеокарта не используется совсем;
   • программы, которые ИИ запускает сам (Blender, ffmpeg…), остаются в группе, даже если их запустили «в фоне» и они пережили
     того, кто их запустил. Кто всё же оказался вне группы (работал до перезапуска офиса) — добираем по списку и по папке офиса;
+  • Unreal Engine, запущенный офисом или его сотрудником, в группе с самого начала. Запущенный для офиса из консоли узнаём по ключу
+    -AIOffice в командной строке. Unreal, который человек открыл сам, не считаем и не трогаем;
   • скачивание: скорость передаётся загрузчикам (yt-dlp и свои загрузки).
 Сервер, окно офиса, значок у часов и связь с телефоном в группу не входят — офис остаётся отзывчивым.
 На Linux (проверки) вместо группы — приоритет и паузы."""
@@ -109,9 +111,11 @@ if IS_WIN:
                        ("GetSystemTimes", wt.BOOL, [UP, UP, UP]), ("K32GetProcessMemoryInfo", wt.BOOL, [wt.HANDLE, UP, wt.DWORD]),
                        ("K32EmptyWorkingSet", wt.BOOL, [wt.HANDLE]), ("TerminateProcess", wt.BOOL, [wt.HANDLE, wt.UINT]),
                        ("DuplicateHandle", wt.BOOL, [wt.HANDLE, wt.HANDLE, wt.HANDLE, UP, wt.DWORD, wt.BOOL, wt.DWORD]), ("GetCurrentProcess", wt.HANDLE, []),
-                       ("QueryFullProcessImageNameW", wt.BOOL, [wt.HANDLE, wt.DWORD, wt.LPWSTR, UP]), ("GlobalMemoryStatusEx", wt.BOOL, [UP]), ("GetSystemPowerStatus", wt.BOOL, [UP])):
+                       ("QueryFullProcessImageNameW", wt.BOOL, [wt.HANDLE, wt.DWORD, wt.LPWSTR, UP]), ("GlobalMemoryStatusEx", wt.BOOL, [UP]), ("GetSystemPowerStatus", wt.BOOL, [UP]),
+                       ("SetProcessAffinityMask", wt.BOOL, [wt.HANDLE, SZ])):
         getattr(K, _f).restype, getattr(K, _f).argtypes = _r, _a
     NT = ctypes.WinDLL("ntdll")
+    NT.NtQueryInformationProcess.argtypes = [wt.HANDLE, ctypes.c_int, UP, wt.ULONG, UP]
     NT.NtSuspendProcess.argtypes = NT.NtResumeProcess.argtypes = [wt.HANDLE]
 
 
@@ -361,7 +365,7 @@ def label(pid: int, text: str):
     _remember(pid, text)
 
 
-NAMES = (("yt_dlp", "Скачивание видео"), ("yt-dlp", "Скачивание видео"), ("stream.py", "Нарезка трансляции"), ("ffmpeg", "Обработка видео"), ("blender", "3D-рендер"),
+NAMES = (("yt_dlp", "Скачивание видео"), ("yt-dlp", "Скачивание видео"), ("stream.py", "Нарезка трансляции"), ("ffmpeg", "Обработка видео"), ("blender", "3D-рендер"), ("unreal", "Unreal Engine"),
          ("whisper", "Расшифровка речи"), ("claude", "ИИ: Claude"), ("codex", "ИИ: ChatGPT"), ("gemini", "ИИ: Gemini"), ("qwen", "ИИ: Qwen"), ("tts", "Озвучка"),
          ("pip", "Установка со склада"), ("npm", "Установка со склада"), ("chrome", "Браузер для публикации"), ("playwright", "Браузер для публикации"), ("runner.py", "Сотрудник цеха"),
          ("youtube", "Публикация в YouTube"), ("tiktok", "Публикация в TikTok"), ("insta", "Публикация в Instagram"), ("node", "Рендер"))
@@ -552,6 +556,53 @@ def _path(pid: int, x: dict) -> str:
     return c[k]
 
 
+def _is_unreal(exe: str) -> bool:
+    return exe.lower().startswith(("unrealeditor", "ue4editor"))
+
+
+def _cmd(pid: int) -> str:
+    """Командная строка чужого процесса ('' — не дали прочитать)."""
+    h = _open(pid, 0x1000)
+    if not h:
+        return ""
+    try:
+        b, n = ctypes.create_string_buffer(70000), wt.ULONG(0)
+        if NT.NtQueryInformationProcess(h, 60, b, len(b), ctypes.byref(n)):
+            return ""
+        size = ctypes.c_ushort.from_buffer(b).value              # UNICODE_STRING: длина в байтах, указатель, дальше сам текст
+        at = UP.from_buffer(b, ctypes.sizeof(UP)).value
+        return ctypes.string_at(at, size).decode("utf-16-le", "replace") if at and size else ""
+    finally:
+        K.CloseHandle(h)
+
+
+def _for_office(pid: int, x: dict) -> bool:
+    """Unreal с ключом -AIOffice работает на офис. Строка не меняется — читаем один раз."""
+    c, k = S.setdefault("cmds", {}), (pid, x["pp"], x["exe"], usage(pid)[2])
+    if k not in c:
+        if len(c) > 200:
+            c.clear()
+        c[k] = bool(re.search(r"(^|\s)-AIOffice(\s|$)", _cmd(pid), re.I))
+    return c[k]
+
+
+def _soft(lost: set):
+    """Кого Windows не пустила в группу (сидит в чужой), тем лимит процессора — числом ядер."""
+    c, done = eff()["cpu"], S.setdefault("soft", {})
+    n = max(1, round(NCPU * c / 100))
+    for p in set(done) - lost:
+        del done[p]
+    if not IS_WIN or NCPU > 64:
+        return
+    for p in lost:
+        if done.get(p) != n:
+            h = _open(p, 0x0200 | 0x1000)
+            if h:
+                K.SetProcessAffinityMask(h, (1 << n) - 1)
+                K.CloseHandle(h)
+            done[p] = n
+
+
 def _strays(ps: dict, skip: set) -> set:
     """Свои процессы вне группы: потомки того, что запустил офис, и программы из папки офиса (Blender со склада и другие).
     Python из папки офиса сам по себе не признак: на нём работают и окно, и значок у часов, и переезд офиса."""
@@ -563,7 +614,9 @@ def _strays(ps: dict, skip: set) -> set:
         base = str(BASE).lower().rstrip("\\") + "\\"
         for p, x in ps.items():
             e = x["exe"].lower()
-            if p not in skip and not e.startswith(("python", "cloudflared")) and e not in OURS and e.split(".")[0] not in TINY \
+            if p not in skip and _is_unreal(e) and _for_office(p, x):
+                st.append((p, usage(p)[2]))
+            elif p not in skip and not e.startswith(("python", "cloudflared")) and e not in OURS and e.split(".")[0] not in TINY \
                     and (w := _path(p, x)).lower().startswith(base) and not re.search(r"setup|unins", w[len(base):], re.I):      # установщик запускает новый офис: ему в группу нельзя
                 st.append((p, usage(p)[2]))
     while st:
@@ -602,6 +655,7 @@ def sample(force: bool = False) -> dict:
                 adopt(p)
         for p in set(tried) - set(ps):
             del tried[p]
+        _soft(lost - job_pids() if lost else lost)
         jp = jp | lost
         mine = jp | {me} | win | out
         prev, cur, per = S["prev"], {}, {}
@@ -931,6 +985,8 @@ def _is_game() -> bool:
     u.GetForegroundWindow.restype = wt.HWND
     pid = wt.DWORD(0)
     u.GetWindowThreadProcessId(wt.HWND(u.GetForegroundWindow()), ctypes.byref(pid))
+    if pid.value in (S.get("jobp") or ()):                      # своё окно на весь экран (Unreal, Blender) — не игра
+        return False
     return not PLAYERS.search(S.get("ps", {}).get(pid.value, {}).get("exe", "explorer browser")) and S["now"].get("gpu_pc", 0) - S["now"].get("gpu", 0) > 30
 
 
@@ -1000,6 +1056,9 @@ def who() -> list[dict]:
             while q and q in ps and q not in seen and q != os.getpid():          # имя даёт самый верхний известный предок: «Цех · Монтаж», а не «ffmpeg»
                 seen.add(q)
                 name = names.get(q) or name
+                if _is_unreal(ps[q]["exe"]):                                     # Unreal со своими помощниками — отдельной строкой
+                    name = "Unreal Engine"
+                    break
                 q = ps[q]["pp"]
             add(name or guess(ps.get(p, {}).get("exe", "")), p)
         else:

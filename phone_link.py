@@ -31,6 +31,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import admin_panel
 import i18n
 
 BASE = Path(__file__).resolve().parent
@@ -278,7 +279,7 @@ def media_ok(t: str) -> bool:
 WS_OPS = {"action", "ideas_gen", "idea_add", "idea_set", "pub_text", "pub_text_set", "pub_text_gen", "pub_titles", "pub_title_set", "cover_upload", "cover_gen",
           "cover_reset", "hero_set", "hero_sketch", "hero_approve", "hero_redraw", "hero_look_del", "idea_style", "idea_format", "hero_off", "hero_upload", "hero_pin", "voice_test", "voice_state",
           "watch_add", "watch_del", "new_item", "more", "more_plan", "more_act", "banners", "banners_set", "banner_del", "banner_item", "design", "create", "update", "style_presets",
-          "watch_last", "watch_air", "payout", "cuts", "ex_drop"}
+          "watch_last", "watch_air", "payout", "cuts", "ex_drop", "niche"}
 ACTS = {"first", "first_off", "pause", "resume", "new", "approve", "redo", "back", "restart", "retry", "skip", "pub_time", "publish_now", "ahead_now", "start", "stop",
         "delete", "ai", "brief", "format"}
 SLOW = {"pub_text_gen", "pub_titles", "cover_gen", "watch_add", "watch_last"}             # до пары минут — туннель столько не ждёт, доделываем в фоне
@@ -498,6 +499,116 @@ def view_ai() -> dict:
             "engines": [{k: e.get(k) for k in ("id", "name", "emoji", "installed", "logged", "models", "model", "msg")} for e in s["engines"]]}
 
 
+# ---------- админ-панель на телефоне: только в офисе владельца программы и только у входа, где ввели код из его Telegram
+ADM: dict = {}                                 # вход → {"h": хэш кода, "till", "n": ошибок}
+ADM_SENT = {"at": 0.0, "day": "", "n": 0}
+ADM_MIN = 600
+
+
+def _adm_on() -> bool:
+    try:
+        return bool(admin_panel.can())
+    except Exception:
+        return False
+
+
+def _adm_ok(d: dict) -> bool:
+    """Разрешение хранится на ПК у самого входа. По модели телефона его не раздаём: у чужого такого же iPhone приметы те же."""
+    return _adm_on() and any(x["id"] == d["id"] and x.get("adm") for x in conf()["devices"])
+
+
+def adm_view(d: dict) -> dict:
+    ok = _adm_ok(d)
+    return {"on": _adm_on(), "ok": ok, "n": admin_panel.badge() if ok else 0}
+
+
+def adm_code(d: dict) -> dict:
+    """Код уходит только в Telegram, подключённый к этому офису. Не чаще раза в минуту и не больше 10 в сутки."""
+    if not _adm_on():
+        return {"msg": "Только у владельца офиса"}
+    with LOCK:
+        t, day = time.time(), now()[:10]
+        if ADM_SENT["day"] != day:
+            ADM_SENT.update(day=day, n=0)
+        if t - ADM_SENT["at"] < 60:
+            return {"msg": "Код уже отправлен — посмотри в Telegram. Новый можно попросить через минуту", "sent": d["id"] in ADM}
+        if ADM_SENT["n"] >= 10:
+            return {"msg": "Сегодня кодов было слишком много — попробуй завтра"}
+        ADM_SENT.update(at=t, n=ADM_SENT["n"] + 1)
+        code = "".join(secrets.choice(ALPH) for _ in range(6))
+        ADM[d["id"]] = {"h": _h(code), "till": t + ADM_MIN, "n": 0}
+    r = O["notify_call"]("/api/notify/send", {"text": f"🛡 <b>Админ-панель на телефоне</b>\n\nКод: <code>{code}</code>\n\nВведи его на телефоне в течение 10 минут. Не просил код? Никому его не говори, без него панель не откроется."})
+    if r.get("ok"):
+        return {"msg": "Код отправлен в Telegram", "sent": True}
+    with LOCK:
+        ADM.pop(d["id"], None)
+        ADM_SENT["at"] = 0.0
+    return {"msg": "Не получилось: Telegram не подключён к офису или нет связи с сервером"}
+
+
+def adm_open(d: dict, code: str) -> dict:
+    with LOCK:
+        x = ADM.get(d["id"])
+        if not _adm_on() or not x or x["till"] < time.time():
+            ADM.pop(d["id"], None)
+            return {"msg": "Код устарел — запроси новый", "old": True}
+        if not hmac.compare_digest(x["h"], _h(re.sub(r"\D", "", str(code or ""))[:12])):
+            x["n"] += 1
+            if x["n"] >= 5:
+                ADM.pop(d["id"], None)
+                return {"msg": "Слишком много ошибок — запроси новый код", "old": True}
+            return {"msg": "Код не совпал — сверь цифры"}
+        ADM.pop(d["id"], None)
+        c = conf()
+        for y in c["devices"]:
+            if y["id"] == d["id"]:
+                y["adm"] = now()
+        save(c)
+    log(f"открыл админ-панель на телефоне «{d['name']}»")
+    return {"ok": True, "msg": "Готово, админ-панель открыта"}
+
+
+def adm_list() -> list[dict]:
+    return [{"id": d["id"], "name": d["name"], "at": d["adm"], "last": d.get("last") or ""} for d in conf()["devices"] if d.get("adm")]
+
+
+def adm_close(did: str) -> dict:
+    with LOCK:
+        c = conf()
+        for d in c["devices"]:
+            if d["id"] == did:
+                d.pop("adm", None)
+        save(c)
+    return {"ok": True, "msg": "Доступ закрыт"}
+
+
+def adm_call(d: dict, b: dict) -> dict:
+    """Действие из админ-панели. Разрешение проверяем на каждый запрос, а права самого ПК ещё раз проверяет сервер."""
+    if not _adm_ok(d):
+        return {"ok": False, "need": "code", "msg": "Этому телефону админ-панель не открыта"}
+    box: dict = {}
+    x = b.get("b") if isinstance(b.get("b"), dict) else {}
+    th = threading.Thread(target=lambda: box.update(admin_panel.call(str(b.get("op", "")), x)), daemon=True)
+    th.start()
+    th.join(80)                                  # дольше туннель не ждёт — действие доделается само
+    return dict(box) if box else {"ok": True, "msg": "Ещё делаю — появится само через минуту"}
+
+
+def adm_page() -> bytes:
+    """Та же страница, что на ПК, только внутри страницы телефона: запросы она передаёт ей, поэтому вход и права — как у телефона."""
+    page = (BASE / "admin.html").read_text(encoding="utf-8")
+    for a, b in (('<script src="/i18n.js"></script>', ADM_LANG.replace("__LANG__", i18n.ui_lang()).replace("__I18N__", i18n.stamp())), ('<script src="/ui.js"></script>', ADM_UI)):
+        if a not in page:
+            raise ValueError("admin.html: нет " + a)
+        page = page.replace(a, b, 1)
+    return page.encode()
+
+
+ADM_LANG = """<script>var PL="__LANG__";try{PL=localStorage.getItem("lang")||PL}catch(e){}if(PL==="uk")document.write('<script src="/i18n.js?l=uk&v=__I18N__"><\\/script>');</script>"""
+ADM_UI = """<script>document.documentElement.className="ph";document.documentElement.setAttribute("data-theme",(parent!==window&&parent.document.documentElement.dataset.theme)||"");
+window.UI={side(){},nav(){},poll(){},nums(d){parent.admNum(d.adm)},post:(op,b)=>parent.admPost(op,b)};</script>"""
+
+
 def call(op: str, b: dict) -> dict:
     """Все запросы телефона. Неизвестное — отказ: список разрешённого короткий и задан выше."""
     if op == "home":
@@ -527,6 +638,9 @@ def call(op: str, b: dict) -> dict:
     if op == "learn_do":
         import learn
         return learn.act(b)
+    if op == "niche_view":
+        import niche
+        return niche.view()
     if op == "design_status":
         return O["studio_ws"].design_status(str(b.get("job", "")))
     if op not in WS_OPS or (op == "action" and b.get("action") not in ACTS):
@@ -630,6 +744,13 @@ class H(BaseHTTPRequestHandler):
             if "gzip" in (self.headers.get("Accept-Encoding") or ""):
                 js, ex["Content-Encoding"] = gzip.compress(js, 6), "gzip"
             return self._head_body(js, "text/javascript; charset=utf-8", ex)
+        if u.path == "/admin" and not GUARD and _adm_on():      # сама страница без данных: данные — только через /api/adm
+            return self._head_body(adm_page(), "text/html; charset=utf-8", {
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                f"object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' {_server()}"})
+        if u.path == "/ui.css":
+            return self._file(BASE / "ui.css", "text/css; charset=utf-8", 3600)
         if u.path == "/icon.png":
             return self._file(BASE / "phone_icon.png", "image/png", 3600)
         if u.path == "/manifest.json":
@@ -701,7 +822,9 @@ class H(BaseHTTPRequestHandler):
             code = new_code("app", d["id"])
             return self._json({"code": code, "link": f"{ST['stable'] or 'https://' + self._host()}/#{code}"})
         try:
-            r = call(op, b)
+            r = {"adm_code": lambda: adm_code(d), "adm_open": lambda: adm_open(d, b.get("code")), "adm": lambda: adm_call(d, b)}.get(op, lambda: call(op, b))()
+            if op == "home":
+                r["adm"] = adm_view(d)
         except Exception as e:
             log(f"ошибка запроса {op}: {type(e).__name__}: {str(e)[:150]}")
             r = {"msg": "Не получилось — попробуй ещё раз", "again": True}      # страница телефона повторит сама

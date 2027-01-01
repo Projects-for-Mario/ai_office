@@ -1,0 +1,17 @@
+"""Живой редактор: выполняет новые файлы cmd\\*.py по очереди, вывод рядом в .txt. Файл cmd\\quit.py закрывает редактор."""
+import contextlib, io, os, traceback
+import unreal
+H = os.path.dirname(os.path.abspath(__file__)); D = os.path.join(H, "cmd"); os.makedirs(D, exist_ok=True); ST = {"busy": False}; NS = {"__name__": "live", "unreal": unreal, "H": H}
+def tick(dt):
+    if ST["busy"]: return
+    ST["busy"] = True
+    try:
+        for f in sorted(x for x in os.listdir(D) if x.endswith(".py")):
+            p = os.path.join(D, f); out = io.StringIO(); src = open(p, encoding="utf-8").read(); os.replace(p, p + ".run")
+            if f == "quit.py": unreal.SystemLibrary.quit_editor(); return
+            with contextlib.redirect_stdout(out):
+                try: exec(compile(src, p, "exec"), NS)
+                except BaseException: print(traceback.format_exc())
+            open(p[:-3] + ".txt", "w", encoding="utf-8").write(out.getvalue() + "\n=== END")
+    finally: ST["busy"] = False
+unreal.register_slate_post_tick_callback(tick); open(os.path.join(D, "ready.txt"), "w").write("ok")

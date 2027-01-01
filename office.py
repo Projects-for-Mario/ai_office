@@ -1740,6 +1740,9 @@ def login_status(platform: str, aid: str) -> tuple[bool, str]:
     if platform == "tiktok":
         ok, mem = tt_logged(aid), TT_STATE["login"].get(aid, "")
         f = TT_DIR / aid / "cookies.txt"
+    elif platform == "facebook":
+        f = TT_DIR / f"fb_{aid}" / "login.json"
+        ok, mem = bool(fb_logged(aid)), FB_LOGIN.get(aid, "")
     else:
         yl = yt_logged(aid)
         ok, mem = bool(yl), YT_STATE["login"].get(aid, "")
@@ -1754,7 +1757,7 @@ def login_status(platform: str, aid: str) -> tuple[bool, str]:
         when = ""
     if platform == "tiktok":
         return True, f"✅ вход сохранён{' · ' + when if when else ''}"
-    yl = yt_logged(aid)
+    yl = fb_logged(aid) if platform == "facebook" else yt_logged(aid)
     who = yl.get("name") or yl.get("channel") or ""
     return True, f"✅ вход сохранён{': ' + who if who else ''}{' · ' + when if when else ''}"
 
@@ -1935,7 +1938,7 @@ def soc_prepare(w: dict):
         bg(tiktok_install)
 
 
-SOC_NAMES = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram"}
+SOC_NAMES = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram", "facebook": "Facebook"}
 SOC_BUSY: set[str] = set()                      # «платформа:id», для которых вход идёт прямо сейчас
 
 
@@ -1954,7 +1957,7 @@ def soc_msg(platform: str, aid: str, msg: str):
     if platform == "instagram":
         IG_LOGIN_MSG[("ws:" + aid) if studio_ws.ws_get(aid) else aid] = msg
     else:
-        (TT_STATE if platform == "tiktok" else YT_STATE)["login"][aid] = msg
+        (FB_LOGIN if platform == "facebook" else (TT_STATE if platform == "tiktok" else YT_STATE)["login"])[aid] = msg
 
 
 def soc_human(msg: str) -> str:
@@ -2012,6 +2015,8 @@ def social_state(aid: str) -> dict:
             ok, msg = login_status(p, aid)
         if busy and TT_STATE["installing"]:
             msg = TT_STATE["msg"]
+        elif busy and p == "facebook" and msg == "⏳ Открываю окно браузера…" and (TT_DIR / f"fb_{aid}" / "stage.txt").exists():
+            msg = "🔑 Окно Facebook открыто: 1) войди в аккаунт, 2) переключись на страницу цеха (нажми «Переключиться» рядом с ней). Окно закроется само"
         elif busy and p != "youtube" and msg == "⏳ Открываю окно браузера…" and (TT_DIR / (aid if p == "tiktok" else f"ig_ws_{aid}") / "stage.txt").exists():
             msg = f"🔑 Окно {name} открыто — войди в аккаунт, оно закроется само (до 15 минут). Не видно окна — оно за окном офиса"
         elif busy and p == "youtube":
@@ -2139,6 +2144,36 @@ def tiktok_login(aid: str):
     TT_STATE["fails"][aid] = 0
     TT_STATE["pause_until"][aid] = 0
     log(f"TikTok вход ({aid}): {res['msg']}")
+
+
+FB_LOGIN: dict[str, str] = {}
+
+
+def fb_logged(wid: str) -> dict:
+    return studio_ws.rj(TT_DIR / f"fb_{wid}" / "login.json", {}) or {}
+
+
+def fb_run(args: list[str], timeout: int) -> dict:
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", FB_WINDOW=read_settings(SETTINGS).get("FB_WINDOW", "hidden"))
+    return run_worker([str(tt_python()), str(BASE / "facebook_worker.py")] + args, timeout, env)
+
+
+def facebook_login(wid: str):
+    """Окно браузера: владелец сам входит в Facebook и переключается на страницу цеха. Офис запоминает только номер и название страницы."""
+    was = bool(fb_logged(wid))
+    if TT_LOCK.locked():
+        FB_LOGIN[wid] = "⏳ браузер сейчас занят загрузкой или другим входом — открою окно сразу после…"
+    with TT_LOCK:
+        (TT_DIR / f"fb_{wid}" / "stage.txt").unlink(missing_ok=True)
+        FB_LOGIN[wid] = "⏳ Открываю окно браузера…"
+        try:
+            res = fb_run(["login", wid], 1700)
+        except Exception as e:
+            res = {"ok": False, "msg": str(e)[:200]}
+    FB_LOGIN[wid] = ("✅ " if res["ok"] else "⚠️ ") + soc_human(res["msg"])
+    chan_stats.CONN.pop(wid, None)
+    soc_first_login("facebook", wid, was, bool(res["ok"]))
+    log(f"Facebook вход ({wid}): {res['msg']}")
 
 
 def ws_ig_login(wid: str):
@@ -9604,7 +9639,7 @@ def ws_post(path: str, b: dict) -> dict:
             wid = b.get("ws", "")
             if not W.ws_get(wid):
                 return {"msg": "Нет такого цеха"}
-            fn = {"tiktok": tiktok_login, "youtube": youtube_login, "instagram": ws_ig_login}.get(str(b.get("platform")))
+            fn = {"tiktok": tiktok_login, "youtube": youtube_login, "instagram": ws_ig_login, "facebook": facebook_login}.get(str(b.get("platform")))
             return {"msg": social_login(b["platform"], wid, fn)} if fn else {"msg": "Неизвестная соцсеть"}
         return {"msg": "?"}
     except Exception as e:

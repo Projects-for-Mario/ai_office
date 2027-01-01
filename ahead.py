@@ -2,6 +2,7 @@
 
 TikTok и YouTube умеют это всегда. В Instagram офис выкладывает сам в назначенное время: на пробах он принимал ролик в расписание,
 отвечал «готово» и не публиковал (28.12.2026). Планируем там, только если раньше это уже подтвердилось (can = "yes").
+В Facebook офис тоже выкладывает сам в назначенное время.
 Что бы ни случилось, ролик не теряется: не встал в расписание — офис сам выложит его в назначенное время.
 
 Запись о таком ролике: it["pub"]["tiktok:0"] = {"ok": True, "sched": True, "slot": "2026-12-23T18:00", …}; "check" — непонятно, встал ли."""
@@ -11,10 +12,10 @@ import threading
 import repost as R
 import studio_ws as W
 
-HORIZON = {"tiktok": 9, "youtube": 14, "instagram": 14}        # дней вперёд (у TikTok предел — 10)
+HORIZON = {"tiktok": 9, "youtube": 14, "instagram": 14, "facebook": 14}        # дней вперёд (у TikTok предел — 10)
 SOON = 50                   # минут: ближе — в расписание соцсети уже не успеть, офис выложит сам
 QUIET = 3                   # минут без правок: дать дописать название и описание
-MAX_DAY = {"tiktok": 15, "youtube": 10, "instagram": 8}         # роликов в сутки в расписание одной соцсети (только загруженные: сорванная попытка места не занимает)
+MAX_DAY = {"tiktok": 15, "youtube": 10, "instagram": 8, "facebook": 8}         # роликов в сутки в расписание одной соцсети (только загруженные: сорванная попытка места не занимает)
 TRIES = 3                   # после стольких неудач подряд говорим владельцу, но пробуем дальше — до самого срока
 AGAIN = (10, 30, 60, 120, 180)          # через сколько минут пробуем этот ролик снова после неудачи
 REST = (3, 3, 3, 15, 40, 90)            # пауза соцсети: сколько неудач подряд — столько и отдыхаем (минут)
@@ -67,6 +68,11 @@ def note(it: dict) -> str:
             "время там меняется и отменяется только в приложении самой соцсети")
 
 
+def solo(plat: str, s: dict) -> bool:
+    """Сюда офис выкладывает сам в назначенное время, расписанием соцсети не пользуется."""
+    return plat == "facebook" or plat == "instagram" and s.get("can") != "yes"
+
+
 def info(w: dict) -> dict:
     """Для настроек цеха: что умеет каждая соцсеть и что мешает."""
     st, out = state(w["id"]), {}
@@ -74,13 +80,13 @@ def info(w: dict) -> dict:
         s = st.get(p) or {}
         if not on(w):
             out[p] = "выкладывает офис в назначенное время — ПК должен быть включён"
-        elif p != "instagram" or s.get("can") == "yes":
+        elif not solo(p, s):
             out[p] = "ролики встают в расписание соцсети заранее и выходят, даже если ПК выключен"
-        elif s.get("can") == "wait":
+        elif p == "instagram" and s.get("can") == "wait":
             out[p] = "проверяю, выйдет ли запланированный ролик сам"
         else:
             out[p] = "выкладывает офис в назначенное время — ПК должен быть включён"
-        if on(w) and p != "instagram" and s.get("err"):
+        if on(w) and p not in ("instagram", "facebook") and s.get("err"):
             out[p] = f"{s['err_at'][8:10]}.{s['err_at'][5:7]} в {s['err_at'][11:16]} в расписание не встал: {s['err']}"
     return out
 
@@ -119,8 +125,8 @@ def wait_why(w: dict, it: dict, k: str, at: str, s: dict) -> dict:
         x.update(st="self", msg="планирование заранее выключено в настройках цеха")
     elif left < SOON:
         x.update(st="self", msg=str(a.get("msg") or ""))
-    elif k == "instagram" and s.get("can") != "yes":
-        x.update(st="self", msg="в Instagram офис выкладывает сам — ПК должен быть включён")
+    elif solo(k, s):
+        x.update(st="self", msg=f"в {R.NETS[k]} офис выкладывает сам — ПК должен быть включён")
     elif left > HORIZON[k] * 1440:
         x.update(st="later", at=_iso(out - dt.timedelta(days=HORIZON[k])))
     elif str(a.get("next") or "") > _iso(t) or pause > _iso(t + dt.timedelta(minutes=10)):
@@ -163,7 +169,7 @@ def plan(w: dict, it: dict, st: dict | None = None) -> list[dict]:
 def push(wid: str, iid: str) -> str:
     """Кнопка «Поставить в расписание сейчас»: без пауз и счёта прежних попыток."""
     w, it = W.ws_get(wid), W.item_get(wid, iid)
-    todo = [x for x in plan(w, it) if x["net"] != "instagram" and x["st"] in ("soon", "retry", "self", "login", "later")] if w and it else []
+    todo = [x for x in plan(w, it) if x["net"] not in ("instagram", "facebook") and x["st"] in ("soon", "retry", "self", "login", "later")] if w and it else []
     if not todo:
         return "Ставить нечего: где можно, ролик уже в расписании"
     if not on(w):
@@ -190,8 +196,8 @@ def push_more(wid: str, plat: str, iid: str = "") -> str:
     w, nm = W.ws_get(wid), R.NETS[plat]
     if not on(w):
         return "Включи в настройках цеха «Ставить ролики в расписание соцсети заранее»"
-    if plat == "instagram" and (state(wid).get(plat) or {}).get("can") != "yes":
-        return "Instagram пока не даёт планировать — выложу сам в назначенное время"
+    if solo(plat, state(wid).get(plat) or {}):
+        return f"{nm} пока не даёт планировать — выложу сам в назначенное время"
     if not R.ready(w, plat):
         return f"Сначала войди: {nm} — «Настройки цеха → Публикация»"
     t = _now()
@@ -228,13 +234,13 @@ def _may(w: dict, st: dict, at: str, plat: str, it: dict, src: str, quiet: bool 
     except ValueError:
         return False
     a = _tried(it, plat)
+    if solo(plat, s):
+        return False
     if _paused(s) or str(a.get("next") or "") > _iso(t) or not R.ready(w, plat):
         return False
     if a.get("now") and plat != "instagram":
         return SOON <= left <= HORIZON[plat] * 1440
     if _full(s, plat):
-        return False
-    if plat == "instagram" and s.get("can") != "yes":
         return False
     if quiet and src == "new" and str(it.get("updated") or "") > _iso(t - dt.timedelta(minutes=QUIET)):
         return False

@@ -1274,12 +1274,12 @@ def ws_update(wid: str, patch: dict) -> str:
         w["inputs"] = {k: bool(patch["inputs"].get(k)) for k in ("links", "watch")}
     if "publish" in patch and isinstance(patch["publish"], dict):
         p = w.setdefault("publish", {})
-        for k in ("tiktok", "youtube", "instagram", "auto", "ahead"):
+        for k in ("tiktok", "youtube", "instagram", "facebook", "auto", "ahead"):
             if k in patch["publish"]:
                 p[k] = bool(patch["publish"][k])
         if isinstance(patch["publish"].get("only"), dict):     # соцсеть только для вертикальных или только для горизонтальных
             for k, v in patch["publish"]["only"].items():
-                if k in ("tiktok", "youtube", "instagram"):
+                if k in NET_NAME:
                     p.setdefault("only", {})[k] = v if v in ("tall", "wide") else ""
         if "instagram_agent" in patch["publish"]:
             p["instagram_agent"] = re.sub(r"[^\w\-]", "", str(patch["publish"]["instagram_agent"]))[:40]   # "self" — свой аккаунт цеха
@@ -2333,7 +2333,7 @@ def stage_kind(s: dict) -> str:
 
 # вид ошибки для автора программы: только слово из этого списка, сам текст ошибки офис не передаёт. Порядок важен: сверху — точные признаки
 _FAIL_RX = [(k, re.compile(rx, re.I)) for k, rx in (
-    ("pub", r"^(tiktok|youtube|instagram):\d"),
+    ("pub", r"^(tiktok|youtube|instagram|facebook):\d"),
     ("noai", r"ИИ не подключ|Подключение ИИ»|\bclaude\b.{0,40}not found|\bcodex\b.{0,40}not found"),
     ("login", r"not logged in|please run /login|unauthori[sz]ed|invalid api key|authentication|\b401\b|token.{0,20}expired"),
     ("limit", r"лимит|usage limit|hit your .{0,20}limit|limit reached|rate.?limit|quota|out of credits"),
@@ -2834,7 +2834,8 @@ _NO_ACCESS_RX = re.compile(r"approval request failed|approval.{0,20}(denied|reje
 
 def nets_of(w: dict) -> list[str]:
     p = w.get("publish") or {}
-    return [n for k, n in (("tiktok", "TikTok"), ("youtube", "YouTube Shorts" if fmt(w) != "16:9" else "YouTube"), ("instagram", "Instagram Reels" if fmt(w) != "16:9" else "Instagram")) if p.get(k)]
+    return [n for k, n in (("tiktok", "TikTok"), ("youtube", "YouTube Shorts" if fmt(w) != "16:9" else "YouTube"), ("instagram", "Instagram Reels" if fmt(w) != "16:9" else "Instagram"),
+                              ("facebook", "Facebook Reels" if fmt(w) != "16:9" else "Facebook")) if p.get(k)]
 
 
 def nets_text(w: dict) -> str:
@@ -3503,13 +3504,15 @@ def titles_generate(wid: str, iid: str, hint: str = "") -> dict:
 DESC_LOCK = threading.Lock()
 
 
-NET_NAME = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram"}
+NET_NAME = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram", "facebook": "Facebook"}
 NET_RULES = {
     "tiktok": "TikTok — text: 1–2 коротких предложения, 60–150 знаков, живо, как пишут сами авторы: реакция на ситуацию или вопрос, на который хочется ответить. Поля «название» там нет, "
               "подпись должна быть понятна сама по себе. Ровно 3–5 хэштегов: сначала по теме ролика, потом по жанру.",
     "youtube": "YouTube — text (описание): первая строка с ключевыми словами, по которым ролик будут искать, затем 1–3 строки о чём ролик без спойлера концовки, вопрос зрителям и призыв подписаться на канал. "
                "Название берётся из title. 3–6 хэштегов: первые три YouTube покажет над названием, поэтому они самые точные.",
     "instagram": "Instagram — text: первая строка до 125 знаков — крючок (дальше текст спрячется под «ещё»), затем 1–3 короткие строки и вопрос, на который хочется ответить в комментариях. Ровно 3–5 хэштегов по теме.",
+    "facebook": "Facebook — text: 2–4 короткие живые строки, как рассказал бы знакомым: что случилось и чем это близко зрителю, в конце простой вопрос или повод отправить ролик другу. "
+                "Первая строка до 80 знаков должна быть понятна сама по себе. Хэштегов мало: 1–3 по теме.",
 }
 
 
@@ -3617,12 +3620,15 @@ def clean_tags(*src: str, limit: int = 30) -> list[str]:
 
 
 _YT, _TT, _IG = r"shorts|шортс|you\s?tube|ютуб|ютюб", r"tik\s?tok|тик[\s-]?ток|тікток", r"\breels?\b|рилс|instagram|инстаграм|інстаграм"
-FOREIGN_NET = {"tiktok": rf"{_YT}|{_IG}|колокольч|дзвіноч|на канал|шапк[еу] профил|описани[ие] под видео", "youtube": rf"{_TT}|{_IG}|шапк[еу] профил|подпис\w+ на (?:аккаунт|профиль)",
-               "instagram": rf"{_YT}|{_TT}|колокольч|дзвіноч|на канал|описани[ие] под видео"}
+_FB = r"facebook|фейсбук"
+FOREIGN_NET = {"tiktok": rf"{_YT}|{_IG}|{_FB}|колокольч|дзвіноч|на канал|шапк[еу] профил|описани[ие] под видео", "youtube": rf"{_TT}|{_IG}|{_FB}|шапк[еу] профил|подпис\w+ на (?:аккаунт|профиль)",
+               "instagram": rf"{_YT}|{_TT}|{_FB}|колокольч|дзвіноч|на канал|описани[ие] под видео",
+               "facebook": rf"{_YT}|{_TT}|instagram|инстаграм|інстаграм|колокольч|дзвіноч|на канал|шапк[еу] профил|описани[ие] под видео"}
 FOREIGN_TAG = {"tiktok": r"shorts?|youtube\w*|ютуб\w*|шортс|reels?\w*|рилс\w*|insta\w*|инста\w*", "youtube": r"tiktok\w*|тикток\w*|fyp\w*|foryou\w*|рек|reels?\w*|рилс\w*|insta\w*|инста\w*",
-               "instagram": r"shorts?|youtube\w*|ютуб\w*|шортс|tiktok\w*|тикток\w*|fyp\w*|foryou\w*"}
-NET_TAGS = {"tiktok": 5, "instagram": 5, "youtube": 8}          # TikTok и Instagram больше пяти не принимают
-NET_LEN = {"tiktok": 1900, "instagram": 2000, "youtube": 4500}
+               "instagram": r"shorts?|youtube\w*|ютуб\w*|шортс|tiktok\w*|тикток\w*|fyp\w*|foryou\w*",
+               "facebook": r"shorts?|youtube\w*|ютуб\w*|шортс|tiktok\w*|тикток\w*|fyp\w*|foryou\w*|insta\w*|инста\w*"}
+NET_TAGS = {"tiktok": 5, "instagram": 5, "youtube": 8, "facebook": 3}          # TikTok и Instagram больше пяти не принимают
+NET_LEN = {"tiktok": 1900, "instagram": 2000, "youtube": 4500, "facebook": 2000}
 
 
 def net_text(plat: str, pj: dict, title: str, own_tags: str = "", wide: bool = False, must: str = "") -> tuple[str, str]:
@@ -3672,7 +3678,7 @@ def publish_meta(w: dict, it: dict, n: int) -> dict:
     nets = {k: net_text(k, pj, title, own, fmt(w, it) == "16:9", (w.get("publish") or {}).get("must") or "") for k in NET_NAME}
     both = {k: f"{t}\n\n{h}".strip() for k, (t, h) in nets.items()}
     return {"title": title, "description": both["youtube"], "tags": [t.lstrip("#") for t in nets["youtube"][1].split()],
-            "caption": both["instagram"], "tiktok": both["tiktok"], "nets": nets,
+            "caption": both["instagram"], "tiktok": both["tiktok"], "facebook": both["facebook"], "nets": nets,
             "thumb": str(d / "cover.jpg") if (d / "cover.jpg").exists() else ""}
 
 
@@ -3848,6 +3854,14 @@ def _publish_one(w: dict, it: dict, n: int, f: Path, plat: str, when: dt.datetim
                 r = late_r if late() else O["yt_run"](["upload", w["id"], str(f), str(mf), (when or dt.datetime.now()).isoformat(timespec="minutes")], 2400)
             except Exception as e:
                 r = {"ok": False, "msg": str(e)[:200], "maybe_posted": isinstance(e, subprocess.TimeoutExpired)}
+    elif plat == "facebook":
+        cf = jd / f"fb_caption_{n}.txt"
+        cf.write_text(meta["facebook"], encoding="utf-8")
+        with lock:
+            try:
+                r = O["fb_run"](["upload", w["id"], str(f), str(cf)], 3000)
+            except Exception as e:
+                r = {"ok": False, "msg": str(e)[:200], "maybe_posted": isinstance(e, subprocess.TimeoutExpired)}
     else:
         py, sess, sid, err = ig_auth(w)
         if err:
@@ -3875,6 +3889,8 @@ def _publish_one(w: dict, it: dict, n: int, f: Path, plat: str, when: dt.datetim
     rec = {"ok": bool(r.get("ok")), "msg": str(r.get("msg", ""))[:300], "at": now()}
     if plat == "youtube":
         rec["url"] = r.get("url") or (f"https://youtu.be/{r['video_id']}" if r.get("video_id") else "")
+    elif plat == "facebook":
+        rec["url"] = r.get("url") or ""
     if when:
         rec.update({k: r[k] for k in ("late", "limit", "pk") if r.get(k)})
         if r.get("scheduled"):
@@ -3944,13 +3960,13 @@ def publish_item(w: dict, it: dict):
             fresh = item_get(w["id"], it["id"]) or {}
             it.update({k: fresh[k] for k in ("title", "title_owner", "desc_ai", "desc_owner") if k in fresh})
         _staff(w, it["stage"], f"публикую «{it.get('title') or ''}»…", 1800)
-        if not any(p.get(k) for k in ("tiktok", "youtube", "instagram")):   # для этого формата площадок не выбрано
+        if not any(p.get(k) for k in NET_NAME):   # для этого формата площадок не выбрано
             it["status"], it["error"] = "ready", ""
             item_save(w["id"], it)
             return
         ok_all = True
         for n, f in enumerate(fs):
-            for plat in ("tiktok", "youtube", "instagram"):
+            for plat in NET_NAME:
                 if p.get(plat) and not (pub.get(f"{plat}:{n}") or {}).get("ok"):
                     if ((it.get("more") or {}).get(plat) or {}).get("state") == "check":      # уже спросили владельца, вышел ли он
                         continue
@@ -3974,7 +3990,7 @@ def publish_item(w: dict, it: dict):
         elif good and bad_login:
             # где-то опубликовалось, остальное блокирует только сломанный вход — считаем ролик опубликованным,
             # но предупреждаем, что нужно войти. Больше не переносим по кругу.
-            plat = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram"}
+            plat = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram", "facebook": "Facebook"}
             okn = ", ".join(sorted({plat.get(k.split(":")[0], k.split(":")[0]) for k in good}))
             needn = ", ".join(sorted({plat.get(k.split(":")[0], k.split(":")[0]) for k in bad}))
             it["status"], it["done_at"] = "done", now()
@@ -4089,7 +4105,7 @@ def tick():
                 if it.get("retry_at") and it["retry_at"] > dt.datetime.now().isoformat(timespec="minutes"):
                     continue                           # ждём сброса лимита ИИ
                 if w["stages"][it["stage"]].get("type") == "publish":
-                    if not any((ws_for(w, it).get("publish") or {}).get(k) for k in ("tiktok", "youtube", "instagram")):
+                    if not any((ws_for(w, it).get("publish") or {}).get(k) for k in NET_NAME):
                         it["status"] = "ready"         # площадки не выбраны — лежит готовым, владелец скачает сам
                         item_save(w["id"], it)
                     else:
@@ -4545,7 +4561,7 @@ def design(text: str, base: str = "", ws: str = "", ex: str = "") -> str:
 
 
 NET_RX = {"tiktok": r"тик[\s-]?ток|тікток|tik[\s-]?tok|\bтт\b|\btt\b", "youtube": r"ютуб|ютюб|youtube|\byt\b|shorts|шортс|\bют\b",
-          "instagram": r"инст[аеуы]|інст[аеуи]|insta|reels|рилс|рілс|\biг\b|\big\b"}
+          "instagram": r"инст[аеуы]|інст[аеуи]|insta|reels|рилс|рілс|\biг\b|\big\b", "facebook": r"фейсбу[кц]|facebook|\bфб\b|\bfb\b"}
 ALL_NETS_RX = r"(?:везде|всюду|усюди|(?:все|всех|всем|всі|всіх|усі|усіх)\s+(?:\w+\s+)?(?:площадк|соц|сет|мереж|платформ)|кажд\w+ (?:площадк|соц|платформ))"
 NOT_RX = r"(?:\bне\b|\bбез\b|кроме|окрім|крім|убери|прибери|отключи|вимкни|удали|перестань|хватит)[^.,;\n]{0,25}$"
 
@@ -4872,7 +4888,7 @@ def _design(jid: str, text: str, base: str, ex: str = ""):
 
 Перед ответом перечитай описание и проверь: всё ли из него есть в цехе и нет ли в цехе того, о чём владелец не говорил. Лишнее убери.
 Ответь ТОЛЬКО JSON: {{"name","emoji","goal","style","format","duration","duration_wide","lang","auto_per_day","auto_wide","inputs","ideas_mode","hero","stages":[…],
-"style_preset","bible","banners":[…],"missing":[{{"name","why"}}],"publish":{{"tiktok":bool,"youtube":bool,"instagram":bool,"only":{{}},"times":["HH:MM"],"times_wide":["HH:MM"],"window":{{"from","to"}},"hashtags","must"}},
+"style_preset","bible","banners":[…],"missing":[{{"name","why"}}],"publish":{{"tiktok":bool,"youtube":bool,"instagram":bool,"facebook":bool,"only":{{}},"times":["HH:MM"],"times_wide":["HH:MM"],"window":{{"from","to"}},"hashtags","must"}},
 "sources":[…],"payout":{{…}}|null,"cuts":{{"n"}}|null,"live":bool|null,"tools":["id"],
 "does":["что цех будет делать — короткими строками, словами владельца"],"skips":["чего в цехе нет, потому что об этом не просили, или что осталось уточнить — до 4 строк"]}}"""
     try:

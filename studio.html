@@ -547,13 +547,13 @@ function nowLine(w){
 }
 function firstSteps(w, done, going){
   const id = w.id, L = (w.lack || []).filter(x => x.auto), run = L.filter(x => ['queue', 'work'].includes(x.state)), bad = L.filter(x => x.state === 'bad'), now = run.find(x => x.state === 'work');
-  const p = w.publish || {}, on = ((w.chan || {}).nets || []).map(n => n.net), need = ['tiktok', 'youtube', 'instagram'].filter(k => p[k] && !on.includes(k) && !(k === 'instagram' && p.instagram_agent && p.instagram_agent !== 'self'));
+  const p = w.publish || {}, on = ((w.chan || {}).nets || []).map(n => n.net), need = ['tiktok', 'youtube', 'instagram', 'facebook'].filter(k => p[k] && !on.includes(k) && !(k === 'instagram' && p.instagram_agent && p.instagram_agent !== 'self'));
   const pack = run.length ? `<span>${now ? esc(now.name) : esc(run[0].name)}</span>: <span>${esc((now || run[0]).msg || 'в очереди')}</span>${run.length > 1 ? ` <span>· ещё ${run.length - 1}</span>` : ''}` : '';
   const fix = bad.map(x => `<div class="soc bad" style="margin:0 0 12px"><span class="em">📦</span><div class="t"><b>«${esc(x.name)}» не поставился</b><span>${esc(x.msg || '')}</span></div><button class="btn go" onclick="toolAct('tool_install','${esc(x.id)}').then(() => viewWs('${id}'))">Починить</button></div>`).join('');
   if (done || localStorage.getItem('aio_steps_' + id)) return fix + (run.length ? `<div class="soc busy" style="margin:0 0 12px"><span class="em">📦</span><div class="t"><b>Ставлю со склада то, что нужно цеху</b><span>${pack}</span></div></div>` : '');
   const st = [[true, 'Цех создан', '', '']];
   st.push([!run.length, run.length ? 'Ставлю инструменты со склада' : 'Инструменты на месте', pack, '', run.length]);
-  if (['tiktok', 'youtube', 'instagram'].some(k => p[k])) st.push([!need.length, need.length ? `Войди в соцсети: ${need.map(k => NETN[k]).join(', ')}` : 'Соцсети подключены', need.length ? 'Без входа готовые ролики будут ждать. Пароль офис не видит.' : '', need.length ? `<button class="btn" onclick="go('ws/${id}/settings/pub')">Подключить</button>` : '']);
+  if (['tiktok', 'youtube', 'instagram', 'facebook'].some(k => p[k])) st.push([!need.length, need.length ? `Войди в соцсети: ${need.map(k => NETN[k]).join(', ')}` : 'Соцсети подключены', need.length ? 'Без входа готовые ролики будут ждать. Пароль офис не видит.' : '', need.length ? `<button class="btn" onclick="go('ws/${id}/settings/pub')">Подключить</button>` : '']);
   if (hasVoice(w)) st.push([Object.keys(w.voices || {}).length > 0, 'Выбери голоса на слух', 'Не выберешь — цех возьмёт подходящие сам.', `<button class="btn" onclick="go('ws/${id}/voices')">🎧 Голоса</button>`]);
   st.push([going > 0, going ? 'Первый ролик в работе' : 'Запусти первый ролик', going ? 'Его этапы видно ниже. Когда понадобится твоё решение, он появится в «Нужно твоё внимание».' : (w.watch || []).length ? 'Нарежь последнюю запись канала или дождись новой — цех возьмёт её сам.' : inputsOf(w).links ? 'Вставь ссылку на запись или видео — цех сделает остальное.' : w.ideas_mode === 'off' ? 'Загрузи свои видео или фото и напиши, что из них сделать.' : 'Напиши идею в двух словах или оставь поле пустым — цех придумает сам.',
     going ? '' : (w.watch || []).length ? `<button class="btn go" onclick="wsWatchLast('${id}','${encodeURIComponent(w.watch[0].url)}',this)">✂ Нарезать последнюю</button>` : `<button class="btn go" onclick="newItem('${id}')">➕ Новый ролик</button>`]);
@@ -616,7 +616,7 @@ const exId = () => EX.fr.length ? EX.id : '';
 
 function wsFilter(id, i){ WS_FILTER[id] = WS_FILTER[id] === i ? null : i; clearInterval(timer); viewWs(id); }
 // ---------- допубликация: готовые ролики — в соцсети, где их ещё нет
-const NETN = { tiktok: 'TikTok', youtube: 'YouTube', instagram: 'Instagram' }, MOREHINT = {}, MOREAT = {};
+const NETN = { tiktok: 'TikTok', youtube: 'YouTube', instagram: 'Instagram', facebook: 'Facebook' }, MOREHINT = {}, MOREAT = {};
 const MST = { wait: ['🕒', 'выйдет'], sched: ['🗓', 'в расписании соцсети, выйдет'], busy: ['⬆️', 'выкладывается сейчас'], login: ['🔑', 'нужен вход'], check: ['❓', 'проверь сам'], failed: ['⚠️', 'не вышел'] };
 const dm = t => String(t || '').slice(5, 16).replace('T', ', ').replace(/^(\d\d)-(\d\d)/, '$2.$1');
 const dmv = t => dm(t).replace(', ', ' в ');
@@ -624,12 +624,12 @@ const dmv = t => dm(t).replace(', ', ' в ');
 const AHS = { sched: ['🗓', n => n.at ? 'в расписании на ' + dmv(n.at) : 'в расписании'], out: ['✅', () => 'вышел'], check: ['❓', () => 'проверь, встал ли в расписание'], up: ['⬆️', () => 'загружаю сейчас'], queue: ['⏳', () => 'жду, пока освободится браузер'],
   soon: ['⏳', () => 'скоро поставлю в расписание'], retry: ['🔁', n => 'не встал, повторю ' + dmv(n.at)], later: ['🕒', n => 'встанет в расписание ' + dmv(n.at)], self: ['💻', () => 'выложу сам в это время'], login: ['🔑', () => 'нужен вход'] };
 const NCL = { sched: 'ok', out: 'ok', check: 'wt', retry: 'wt', login: 'wt' };
-const canAh = (n, r) => n.id !== 'instagram' && r.state === 'wait' && ['soon', 'retry', 'later'].includes((r.ah || {}).st);
+const canAh = (n, r) => !['instagram', 'facebook'].includes(n.id) && r.state === 'wait' && ['soon', 'retry', 'later'].includes((r.ah || {}).st);
 const ahLine = r => { const a = r.ah || {}; return !AHS[a.st] ? '' : `<div class="muted" style="margin-top:3px;font-size:12.5px"><span>${AHS[a.st][0]}</span> <span${a.st === 'retry' ? ' style="color:var(--warn)"' : ''}>${AHS[a.st][1](a)}</span>${a.msg && a.msg !== r.msg ? ` · <span>${esc(a.msg)}</span>` : ''}</div>`; };
 const netChips = x => (x.nets || []).length ? `<div class="nch">${x.nets.map(n => `<span class="${NCL[n.st] || ''}"${n.msg ? ` title="${esc(n.msg)}"` : ''}><i>${SOC_IC[n.net]}</i> <b>${n.name}</b> <em>${AHS[n.st][1](n)}</em></span>`).join('')}</div>` : '';
 function aheadBox(ws, it){
   const l = it.nets || []; if (!l.length) return '';
-  const can = l.some(n => n.net !== 'instagram' && ['soon', 'retry', 'self'].includes(n.st));
+  const can = l.some(n => !['instagram', 'facebook'].includes(n.net) && ['soon', 'retry', 'self'].includes(n.st));
   return `<div class="card" style="margin-top:14px"><b style="font-size:16px">🗓 Выйдет ${dmv(it.pub_at)}</b>${l.map(n => `<div class="soc ${NCL[n.st] === 'ok' ? 'ok' : NCL[n.st] ? 'bad' : ''}"><span class="em">${SOC_IC[n.net]}</span><div class="t"><b>${n.name}</b><span>${AHS[n.st][0]} ${AHS[n.st][1](n)}</span>${n.msg ? `<span>${esc(n.msg)}</span>` : ''}</div></div>`).join('')}
     ${can ? `<button class="btn go" style="margin-top:10px" onclick="wsAct('${ws}','ahead_now','${it.id}')">🗓 Поставить в расписание сейчас</button>` : ''}
     <div class="muted" style="margin-top:8px">Что уже в расписании соцсети, выйдет, даже если ПК выключен. Остальное офис выложит сам — ПК должен быть включён.</div></div>`;
@@ -1181,7 +1181,7 @@ async function pubLoad(ws, id){
   if (!$('#pubTitle')) return;
   $('#pubTitle').value = d.title || ''; $('#pubTitle').placeholder = 'Название ролика'; ttShow(ws, id, d.titles);
   if (!$('#pubNets')) return;
-  const N = d.net_texts || [], ic = { tiktok: '🎵', youtube: '▶️', instagram: '📷' };
+  const N = d.net_texts || [], ic = { tiktok: '🎵', youtube: '▶️', instagram: '📷', facebook: '📘' };
   $('#pubNets').className = ''; $('#pubNets').innerHTML = N.length ? `<div class="muted">У каждой соцсети свой текст. Здесь ровно то, что в неё уйдёт.</div>` + N.map(n => `<div class="pubnet" data-n="${n.id}" style="margin-top:10px;padding:12px;border-radius:12px;background:var(--panel2)"><b>${ic[n.id]} ${n.name}</b>
       <label style="margin-top:8px">${n.id === 'youtube' ? 'Описание под видео' : 'Подпись к видео'}</label><textarea class="nt" style="min-height:124px">${esc(n.text)}</textarea>
       <label>Хэштеги — до ${n.max}</label><input type="text" class="nh" value="${esc(n.hashtags)}"></div>`).join('')
@@ -1632,19 +1632,20 @@ function wsParts(w, bible){
     <div class="muted" style="margin-top:4px">Одобренные идеи цех снимает подряд: ролик готов — начинает следующий, даже если прошлые ещё ждут твоего просмотра.</div>`,
     nets: `<div class="row netsw"><label style="margin:0"><input type="checkbox" id="f_tt"${p.tiktok ? ' checked' : ''}> TikTok</label>
       <label style="margin:0"><input type="checkbox" id="f_yt"${p.youtube ? ' checked' : ''}> YouTube</label>
-      <label style="margin:0"><input type="checkbox" id="f_ig"${p.instagram ? ' checked' : ''}> Instagram Reels</label></div>`,
+      <label style="margin:0"><input type="checkbox" id="f_ig"${p.instagram ? ' checked' : ''}> Instagram Reels</label>
+      <label style="margin:0"><input type="checkbox" id="f_fb"${p.facebook ? ' checked' : ''}> Facebook Reels</label></div>`,
     when: `<div><label>Когда публиковать</label><select id="f_tmode" onchange="tmodeForm()"><option value="exact">🕐 В точное время</option><option value="win"${p.window ? ' selected' : ''}>✨ В промежутке — офис сам выберет лучшее время</option></select>
       <div id="tmExact"${p.window ? ' style="display:none"' : ''}><label>Время публикаций (через запятую)</label><input type="text" id="f_times" value="${esc((p.times || ['12:00', '19:00']).join(', '))}"></div>
       <div id="tmWin" class="two"${p.window ? '' : ' style="display:none"'}><div><label>С какого времени</label><input type="time" id="f_wfrom" value="${esc((p.window || {}).from || '10:00')}"></div><div><label>До какого времени</label><input type="time" id="f_wto" value="${esc((p.window || {}).to || '22:00')}"></div></div>
       <div id="tmInfo" class="muted" style="margin-top:6px${p.window ? '' : ';display:none'}">${bestLine(BEST)}</div></div>`,
-    pub: `<div class="row" style="gap:14px;margin-top:8px">${[['tt', 'tiktok', 'TikTok'], ['yt', 'youtube', 'YouTube'], ['ig', 'instagram', 'Instagram']].map(([k, n, t]) => `<div><label>${t}: какие видео</label><select id="f_only_${k}">${[['', 'Все видео'], ['tall', '📱 Только вертикальные'], ['wide', '🖥 Только горизонтальные']].map(([v, s]) => `<option value="${v}"${((p.only || {})[n] || '') === v ? ' selected' : ''}>${s}</option>`).join('')}</select></div>`).join('')}</div>
+    pub: `<div class="row" style="gap:14px;margin-top:8px">${[['tt', 'tiktok', 'TikTok'], ['yt', 'youtube', 'YouTube'], ['ig', 'instagram', 'Instagram'], ['fb', 'facebook', 'Facebook']].map(([k, n, t]) => `<div><label>${t}: какие видео</label><select id="f_only_${k}">${[['', 'Все видео'], ['tall', '📱 Только вертикальные'], ['wide', '🖥 Только горизонтальные']].map(([v, s]) => `<option value="${v}"${((p.only || {})[n] || '') === v ? ' selected' : ''}>${s}</option>`).join('')}</select></div>`).join('')}</div>
     <div class="two"><div><label>Аккаунт Instagram</label>
       <select id="f_ig_agent"><option value="">— не выбран —</option><option value="self"${p.instagram_agent === 'self' ? ' selected' : ''}>📸 Свой аккаунт цеха (вход в настройках цеха)</option>${((S && S.agents) || []).filter(a => a.instagram).map(a => `<option value="${esc(a.id)}"${p.instagram_agent === a.id ? ' selected' : ''}>${esc(a.name)} · @${esc(a.instagram)}</option>`).join('')}</select></div>
       <div class="muted" style="align-self:end">«Свой аккаунт цеха» подключается на вкладке «Публикация». Или выбери аккаунт канала, где вход уже выполнен.</div></div>
     <div><label>Хэштеги всегда</label><input type="text" id="f_tags" value="${esc(p.hashtags || '')}"></div>
     <label>Обязательная строка в описании каждого ролика (необязательно)</label><input type="text" id="f_must" maxlength="200" value="${esc(p.must || '')}" placeholder="Например: Twitch: имя">
     <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" id="f_ahead"${p.ahead === false ? '' : ' checked'}> 🗓 Ставить ролики в расписание соцсети заранее</label>
-    <div class="muted">TikTok и YouTube — всегда: ролик выйдет, даже если ПК выключен. В Instagram офис выкладывает сам в назначенное время — ПК должен быть включён.</div>`,
+    <div class="muted">TikTok и YouTube — всегда: ролик выйдет, даже если ПК выключен. В Instagram и Facebook офис выкладывает сам в назначенное время — ПК должен быть включён.</div>`,
     look: `${isCartoon(w) ? styleForm(w) : ''}${heroForm(w)}`,
     ai: `<h3>🧠 ИИ цеха</h3>
     <div class="muted">«Как в офисе» — работу делят ИИ, подключённые в «Настройки → Подключение ИИ». Выберешь один — все этапы этого цеха сделает он. Для отдельного ролика тоже можно выбрать свой.</div>
@@ -1664,7 +1665,7 @@ function fmtForm(){ $('#fmtWide').style.display = $('#f_format').value === 'both
 function readForm(){
   return { name: $('#f_name').value, emoji: $('#f_emoji').value, format: $('#f_format').value, goal: $('#f_goal').value, style: $('#f_style').value,
     duration: $('#f_duration').value, lang: $('#f_lang').value, auto_wide: +$('#f_auto_wide').value || 0, duration_wide: $('#f_duration_wide').value, auto_per_day: +$('#f_auto').value || 0, backlog: +$('#f_backlog').value || 2,
-    publish: { tiktok: $('#f_tt').checked, youtube: $('#f_yt').checked, instagram: $('#f_ig').checked, instagram_agent: $('#f_ig_agent').value, times: $('#f_times').value, times_wide: $('#f_times_wide').value, window: $('#f_tmode').value === 'win' ? { from: $('#f_wfrom').value, to: $('#f_wto').value } : null, hashtags: $('#f_tags').value, must: $('#f_must').value, ahead: $('#f_ahead').checked, only: { tiktok: $('#f_only_tt').value, youtube: $('#f_only_yt').value, instagram: $('#f_only_ig').value } },
+    publish: { tiktok: $('#f_tt').checked, youtube: $('#f_yt').checked, instagram: $('#f_ig').checked, facebook: $('#f_fb').checked, instagram_agent: $('#f_ig_agent').value, times: $('#f_times').value, times_wide: $('#f_times_wide').value, window: $('#f_tmode').value === 'win' ? { from: $('#f_wfrom').value, to: $('#f_wto').value } : null, hashtags: $('#f_tags').value, must: $('#f_must').value, ahead: $('#f_ahead').checked, only: { tiktok: $('#f_only_tt').value, youtube: $('#f_only_yt').value, instagram: $('#f_only_ig').value, facebook: $('#f_only_fb').value } },
     inputs: { links: $('#f_in_links').checked, watch: $('#f_in_watch').checked },
     style_preset: ($('#f_style_preset') || {}).value || undefined,
     ideas_mode: (document.querySelector('input[name=f_imode]:checked') || {}).value || undefined,
@@ -1686,7 +1687,7 @@ async function socWarn(w){
   SOCW[w.id] = { t: Date.now(), h }; put(h);
 }
 // ── Соцсети цеха: что подключено, что происходит сейчас, что делать ──
-const SOC_IC = { tiktok:'🎵', youtube:'▶️', instagram:'📸' };
+const SOC_IC = { tiktok:'🎵', youtube:'▶️', instagram:'📸', facebook:'📘' };
 let SOC_T = null;
 function socBox(id){ setTimeout(() => socLoad(id), 0); return `<div id="socBox" data-id="${esc(id)}"><p class="muted">Проверяю подключения…</p></div>`; }
 async function socLoad(id){

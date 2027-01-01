@@ -29,7 +29,7 @@ NOWIN = 0x08000000 if os.name == "nt" else 0
 
 # код офиса (только эти файлы приходят обновлением)
 CODE = ["office.py", "studio_ws.py", "sklad.py", "office_dist.py", "home.html", "studio.html", "admin.html", "admin_panel.py", "index.html", "tiktok_worker.py",
-        "youtube_worker.py", "longvid.py", "tts_setup.py", "ig_login.py", "ig_probe.py", "ig_fetch.py", "ig_publish.py", "banner_dl.py",
+        "youtube_worker.py", "longvid.py", "tts_setup.py", "ig_login.py", "ig_probe.py", "ig_fetch.py", "ig_publish.py", "facebook_worker.py", "banner_dl.py",
         "bleep.py", "budget_check.py", "ext_prep.py", "start_office.bat", "stop_office_force.bat", "office_license.py",
         "activate.html", "license_public.txt", "contacts.json", "revoked.json", "migrate_helper.py", "launcher.pyw",
         "AI-Office.exe", "office.ico", "logo.ico", "office_icon.png", "phone_icon.png", "winicon.py", "setup.ico", "wizard_small.bmp", "changelog.json", "ai_engines.py", "secure.py", "license_server.txt", "pack_loader.py", "pack_key.py", "jarvis.py", "jarvis.js",

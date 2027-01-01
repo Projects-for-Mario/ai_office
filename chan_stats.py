@@ -18,10 +18,10 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 O: dict = {}
-EVERY = {"youtube": 4, "yt_studio": 8, "tiktok": 6, "instagram": 8}          # часов между обновлениями
+EVERY = {"youtube": 4, "yt_studio": 8, "tiktok": 6, "instagram": 8, "facebook": 12}          # часов между обновлениями
 PAID = 4                                                       # цеху платят за просмотры — смотрим все площадки чаще
 AGAIN = 2                                                      # через сколько часов повторить, если не получилось
-NAMES = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram"}
+NAMES = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram", "facebook": "Facebook"}
 BUSY: set[str] = set()
 CACHE: dict = {}
 SAVE = threading.Lock()
@@ -480,7 +480,21 @@ def _instagram(xid: str) -> dict:
     return {"followers": js.get("followers"), "name": js.get("username") or "", "videos": vids[:12], "all": vids, "deep": 1}
 
 
-FETCH = {"youtube": _youtube, "yt_studio": _yt_studio, "tiktok": _tiktok, "instagram": _instagram}
+def _facebook(xid: str) -> dict:
+    """Страница цеха в Facebook: браузер общий с публикациями, поэтому ждём очереди, а занят — попробуем на следующем круге."""
+    if not O["TT_LOCK"].acquire(timeout=1800):
+        raise Busy
+    try:
+        r = O["fb_run"](["stats", xid], 400)
+    finally:
+        O["TT_LOCK"].release()
+    if not r.get("ok"):
+        raise RuntimeError(str(r.get("msg"))[:160])
+    vids = [{"title": "", "views": num(x.get("views")), "at": str(x.get("at") or "")[:16], "url": f"https://www.facebook.com/reel/{x['id']}"} for x in r.get("items") or []]
+    return {"followers": num(r.get("followers")), "name": r.get("name") or "", "videos": sorted(vids, key=lambda v: v["at"], reverse=True)[:12], "all": vids}
+
+
+FETCH = {"youtube": _youtube, "yt_studio": _yt_studio, "tiktok": _tiktok, "instagram": _instagram, "facebook": _facebook}
 
 
 CONN: dict = {}
@@ -498,6 +512,8 @@ def connected(w: dict) -> list[str]:
         out.append("youtube")
     if O["ws_ig_sessionid"](wid):
         out.append("instagram")
+    if O["fb_logged"](wid):
+        out.append("facebook")
     CONN[wid] = (time.time(), out)
     return out
 
@@ -521,7 +537,7 @@ def refresh(xid: str, net: str, kind: str = "ws"):
         BUSY.discard(key)
 
 
-PLACE = {"tiktok": "tiktok", "instagram": "caption"}             # каким текстом ролик подписан в соцсети; у YouTube — названием
+PLACE = {"tiktok": "tiktok", "instagram": "caption", "facebook": "facebook"}             # каким текстом ролик подписан в соцсети; у YouTube — названием
 
 
 def _txt(t: str) -> str:
@@ -778,5 +794,5 @@ def _ag_youtube(aid: str):
 
 def start(g: dict):
     O.update(g)
-    for lane in (("youtube", "instagram"), ("tiktok", "yt_studio")):
+    for lane in (("youtube", "instagram"), ("tiktok", "yt_studio", "facebook")):
         threading.Thread(target=loop, args=(lane,), daemon=True).start()

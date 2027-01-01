@@ -31,10 +31,10 @@ ST_DIR = HERE / "voices" / "supertonic3"
 NOWIN = 0x08000000 if os.name == "nt" else 0
 ST = [("Алиса", "ж", "звонкая, бойкая"), ("Вика", "ж", "высокая, юная"), ("Соня", "ж", "мягкая, тёплая"), ("Лара", "ж", "яркая, уверенная"), ("Марта", "ж", "низкая, спокойная"),
       ("Лёва", "м", "лёгкий, молодой"), ("Борис", "м", "низкий, уверенный"), ("Глеб", "м", "ровный, дикторский"), ("Тимур", "м", "живой, разговорный"), ("Захар", "м", "бас, солидный")]
-LIVE = HERE / "voices" / "live"                                  # образцы живых голосов: <имя>.wav и <имя>.txt (что в нём сказано), <имя>.<эмоция>.wav — тот же голос в этой эмоции
+LIVE = Path(os.environ.get("AIO_LIVE_SAMPLES") or HERE / "voices" / "live")                                  # образцы живых голосов: <имя>.wav и <имя>.txt (что в нём сказано), <имя>.<эмоция>.wav — тот же голос в этой эмоции
 LV = {"paren": ("м", "парень лет двадцати пяти, тёплый, с улыбкой"), "klerk": ("м", "мужчина, сухой и усталый"), "dyadya": ("м", "большой добродушный дядя, низкий"), "ded": ("м", "ворчливый дед"), "malchik": ("м", "мальчик, звонкий"),
       "devushka": ("ж", "девушка, мягкая, как в сказке"), "mama": ("ж", "женщина лет сорока, бойкая и заботливая"), "babushka": ("ж", "пожилая, строгая, с хитрецой")}
-LV_EMO = {"furious": "angry", "disgust": "angry", "cry": "sad", "tired": "sad", "dead": "sad", "shy": "sad", "laugh": "happy", "love": "happy", "surprised": "scared", "shock": "scared"}
+LV_EMO = {"furious": "angry", "disgust": "angry", "laugh": "happy", "love": "happy", "shock": "surprised", "confused": "surprised", "cry": "sad", "dead": "tired", "shy": "think"}      # своего образца у чувства нет — берём ближайшее
 EDGE_M, EDGE_F = "ru-RU-DmitryNeural", "ru-RU-SvetlanaNeural"
 UK_EDGE = {"м": "uk-UA-OstapNeural", "ж": "uk-UA-PolinaNeural"}
 
@@ -516,7 +516,11 @@ def live_names():
 def live_id(text, voice, emotion="neutral", take=0):
     """Реплика живого голоса: образец под эмоцию, если он записан, и имя, по которому её пробы узнаются при повторе"""
     v = voice[3:]; e = next((q for q in (emotion, LV_EMO.get(emotion, "")) if q and (LIVE / f"{v}.{q}.wav").exists()), ""); v = f"{v}.{e}" if e else v
-    return {"id": hashlib.sha1(json.dumps([text, v, take], ensure_ascii=False).encode()).hexdigest()[:12], "text": text, "voice": v, "take": take}
+    key = [text, v, take, *([(LIVE / f"{v}.wav").stat().st_size] if e else [])]      # образец чувства перезаписали — реплика пишется заново
+    return {"id": hashlib.sha1(json.dumps(key, ensure_ascii=False).encode()).hexdigest()[:12], "text": text, "voice": v, "take": take}
+
+
+CALM = ("sad", "tired", "think", "whisper")                # здесь ровный тон и медленный темп — это и есть игра: не подгоняем
 
 
 class Wait(Exception):
@@ -565,7 +569,7 @@ def live_score(f, text, voice, lang):
     if pr:
         wide, hz = pr.stats(x, sr); base = pr.stats(_pcm(LIVE / f"{voice}.wav"), sr)[1]
         if hz and base:
-            off += max(0, abs(12 * np.log2(hz / base)) - 3) * .15 + max(0, .5 - wide / 24)
+            off += max(0, abs(12 * np.log2(hz / base)) - 3) * .15 + (0 if voice.split(".")[-1] in CALM else max(0, 1 - wide / 15) * .6)      # из чистых проб берём самую живую: ровный голос проигрывает
     return off, lost
 
 
@@ -609,7 +613,7 @@ def say_live(text, voice, tmp, lang="ru", rate="+0%", name="", d=None, take=0):
     except RuntimeError as z:
         _OFF["live"] = str(z); raise
     a = _pcm(f); dur = max(.2, len(a) / 24000); cps = len(re.sub(r"\W|_", "", text)) / dur; r = int(re.sub(r"[^\d+-]", "", rate) or 0) / 100 + 1
-    k = max(.8, min(1.3, r * (min(1.15, 11.5 / cps) if len(text) > 12 and cps < 11.5 else 1))); out = tmp.with_suffix(".wav")
+    k = max(.8, min(1.3, r * (min(1.15, 11.5 / cps) if len(text) > 12 and cps < 11.5 and x["voice"].split(".")[-1] not in CALM else 1))); out = tmp.with_suffix(".wav")
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(f), "-af", f"atempo={k:.3f}", str(out)], check=True, creationflags=NOWIN)
     return out
 

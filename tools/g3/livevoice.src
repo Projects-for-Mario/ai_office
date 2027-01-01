@@ -1,8 +1,10 @@
 """Живые голоса (Qwen3-TTS, Apache 2.0) на видеокарте этого ПК. Запускает tts.py, сам по себе не нужен.
   python livevoice.py say job.json      job: {"items":[{"id":"01","text":"…","voice":"paren","take":0}],"takes":3,"lang":"ru","refs":"папка с <голос>.wav и <голос>.txt","out":"папка"}
   python livevoice.py design job.json   job: {"voices":{"имя":{"about":"описание по-английски","text":"фраза-образец"}},"takes":2,"lang":"ru","out":"папка"}
+  python livevoice.py like job.json     job: {"files":{"имя":["проба.wav"]},"refs":"папка","out":"папка"} → like.json: насколько голос пробы похож на образец имя.wav (1 — тот же человек)
 Записанное не пишется второй раз: оборвалось — тот же запуск продолжит. Видеокарту делят через gpu.lock: пока голос пишет другой цех, ждём.
 """
+import dataclasses
 import json
 import os
 import subprocess
@@ -98,6 +100,11 @@ def main():
                         continue
                     torch.manual_seed(100 + k); t = time.time(); w, sr = m.generate_voice_design(text=v["text"], language=lang, instruct=v["about"], max_new_tokens=60 + int(len(v["text"]) * 1.6)); save(f, w[0], sr)
                     print(f"{n} проба {k}: {len(w[0]) / sr:.1f} с за {time.time() - t:.0f} с", flush=True)
+        elif how == "like":
+            refs = Path(j["refs"]); who = lambda f: m.create_voice_clone_prompt(ref_audio=str(f), x_vector_only_mode=True)[0].ref_spk_embedding.float().flatten(); got = {}
+            for n, files in j["files"].items():
+                a = who(refs / f"{n}.wav"); got.update({f: round(float(torch.nn.functional.cosine_similarity(a, who(f), dim=0)), 3) for f in files})
+            (out / "like.json").write_text(json.dumps(got, ensure_ascii=False, indent=1), encoding="utf-8")
         else:
             refs, prompts = Path(j["refs"]), {}
             for x in sorted(j["items"], key=lambda q: q["voice"]):
@@ -107,6 +114,8 @@ def main():
                 v = x["voice"]
                 if v not in prompts:
                     prompts[v] = m.create_voice_clone_prompt(ref_audio=str(refs / f"{v}.wav"), ref_text=(refs / f"{v}.txt").read_text(encoding="utf-8").strip(), x_vector_only_mode=False)
+                    if "." in v:                                  # образец чувства: манера — из него, сам человек — из основного образца, чтобы голос героя не менялся от реплики к реплике
+                        one = m.create_voice_clone_prompt(ref_audio=str(refs / f"{v.split('.')[0]}.wav"), x_vector_only_mode=True)[0]; prompts[v] = [dataclasses.replace(prompts[v][0], ref_spk_embedding=one.ref_spk_embedding)]
                 cap = 40 + int(len(x["text"]) * 1.6); t = time.time(); step = len(todo) if cuda and len(x["text"]) < 90 else 1       # короткую реплику пишем всеми пробами сразу: это втрое быстрее
                 while todo:
                     now = todo[:step]; torch.manual_seed(1000 * int(x.get("take", 0)) + now[0])

@@ -4,13 +4,13 @@
 import { pc } from "./learn.js";
 
 const DAY = 86400000, IP_TRIAL = 5, IP_RENEW = 10, ALL_TRIAL = 100;      // в сутки; общий предел бережёт номера ключей (их 65 тысяч)
-export const TERMS = [[30, "1 месяц"], [90, "3 месяца"], [365, "1 год"], [0, "навсегда"]];
+export const TERMS = [[30, "1 месяц"], [90, "3 месяца"], [365, "1 год"]];      // «навсегда» владелец решил не предлагать (01.01.2027)
 const DEF = { on: true, days: 3, price: {}, pay: "" };      // цены владелец ставит в админ-панели; пока их нет, форма предлагает сроки без цен
 const line = (s, n) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 const esc = s => String(s ?? "").replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
 const today = () => new Date().toISOString().slice(0, 10);
 const dmy = s => String(s || "").split("-").reverse().join(".");
-export const termName = d => (TERMS.find(t => t[0] === Number(d)) || [0, `${Number(d)} дн.`])[1];
+export const termName = d => (TERMS.find(t => t[0] === Number(d)) || [0, Number(d) ? `${Number(d)} дн.` : "без срока"])[1];
 
 let READY = false;
 export async function trialTables(env) {

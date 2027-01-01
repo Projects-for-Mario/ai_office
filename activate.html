@@ -79,7 +79,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const post = async (u, b) => { try { return await (await fetch('/api/license/' + u, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(b || {})})).json(); } catch (e) { return {}; } };
 const say = (sel, text, cls = '') => { $(sel).className = 'msg ' + cls; $(sel).textContent = text; };
 const dmy = s => String(s || '').split('-').reverse().join('.');
-const NAMES = {30: '1 месяц', 90: '3 месяца', 365: '1 год', 0: 'Навсегда'};
+const NAMES = {30: '1 месяц', 90: '3 месяца', 365: '1 год'};
 let S = {}, timer = 0, starting = false;
 function lng(l){ fetch('/api/ui_lang', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({lang:l})}).then(() => location.reload()); return false; }
 function enter(){ clearTimeout(timer); starting = true; setTimeout(() => location.href = '/', 6000); }       // офис за это время перезапускается полностью
@@ -118,7 +118,7 @@ async function trial(){
 }
 async function form(){
   if (!S.online) { $('#other').open = true; return; }
-  const p = await post('plans'), T = p.ok ? p.terms : [30, 90, 365, 0].map(days => ({days, price: ''}));
+  const p = await post('plans'), T = p.ok ? p.terms : [30, 90, 365].map(days => ({days, price: ''}));
   $('#terms').innerHTML = T.map((t, i) => `<label class="term"><input type="radio" name="days" value="${+t.days}" ${i ? '' : 'checked'}><span>${NAMES[t.days] || +t.days}${t.price ? `<small data-raw>${esc(t.price)}</small>` : ''}</span></label>`).join('');
   $('#pay').textContent = p.pay || ''; show('#pay', !!p.pay); show('#form');
 }

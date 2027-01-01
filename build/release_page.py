@@ -2,6 +2,7 @@
 
   python build/release_page.py create 1.1.34 установщик.exe [--draft]   — новый выпуск (--draft: сборка для владельца)
   python build/release_page.py sync                      — открыть всем черновик той версии, которую владелец выпустил кнопкой
+  python build/release_page.py tidy                      — один раз переписать прежние выпуски в том же виде
 
 Сборка для владельца лежит в Releases черновиком: посторонние её не видят. Кнопка «Выпустить обновление» в админ-панели
 отдаёт офисам готовый файл и про GitHub не знает, поэтому черновик открывает sync (workflow «Страница скачивания», раз в час).
@@ -124,11 +125,54 @@ def sync():
     print(f"::notice::{display}: страница скачивания открыта всем")
 
 
+# прежние заголовки, которые обычному человеку ничего не говорят
+PLAIN = {"1.1.18": "Сервер офиса переехал", "1.0.95": "Окно офиса больше не закрывается само", "1.0.80": "Стабильнее сохранение данных",
+         "1.0.75": "Меньше ошибок при сохранении", "1.0.72": "Исправлен главный экран", "1.0.67": "Защита программы"}
+
+
+def patch(path: str, data: dict):
+    r = subprocess.run(["gh", "api", "-X", "PATCH", f"repos/{REPO}/releases/{path}", "--input", "-", "--silent"], input=json.dumps(data),
+                       capture_output=True, text=True, encoding="utf-8")
+    if r.returncode:
+        raise SystemExit(f"{path}: {r.stderr.strip()[:300]}")
+
+
+def tidy():
+    """Понятные названия и описания у всех вышедших версий. Пробные сборки владельца (prerelease) — в черновики. Ничего не удаляет."""
+    rel, n = [], 1
+    while True:
+        part = json.loads(run("gh", "api", f"repos/{REPO}/releases?per_page=100&page={n}"))
+        rel += part
+        if len(part) < 100:
+            break
+        n += 1
+    top, was = latest(), []
+    for r in sorted((x for x in rel if not x["draft"]), key=lambda x: [int(i) for i in x["tag_name"][1:].split(".")]):
+        if r["prerelease"]:
+            patch(str(r["id"]), {"draft": True})
+            print(r["tag_name"], "→ черновик")
+            continue
+        display, cl = r["tag_name"][1:], changelog_at(r["tag_name"])
+        if not cl:
+            print(f"::warning::{display}: нет changelog.json, не трогаю")
+            continue
+        title, body = page(display, fresh(cl, was))
+        was = cl
+        if r["tag_name"] == top:             # ссылка «Скачать» ищет файл под постоянным именем
+            for a in r["assets"]:
+                if a["name"].startswith("AIOffice-Setup-") and len(r["assets"]) == 1:
+                    patch(f"assets/{a['id']}", {"name": FILE})
+        patch(str(r["id"]), {"name": f"ИИ-офис {display}: {PLAIN[display]}" if display in PLAIN else title, "body": body})
+        print(r["tag_name"], "готово")
+
+
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     if sys.argv[1:2] == ["create"] and len(sys.argv) in (4, 5):
         create(sys.argv[2], str(Path(sys.argv[3]).resolve()), "--draft" if sys.argv[4:] == ["--draft"] else "--latest")
     elif sys.argv[1:] == ["sync"]:
         sync()
+    elif sys.argv[1:] == ["tidy"]:
+        tidy()
     else:
         raise SystemExit(__doc__)

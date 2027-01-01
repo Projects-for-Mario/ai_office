@@ -209,25 +209,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # сборка владельца — черновой релиз (prerelease): пока не выпущена, новым людям её не предлагаем
-          $pre = @(if ($env:OWNER -eq 'true') { '--prerelease' })      # именно @( … ): одиночную строку PowerShell разложил бы на буквы
-          gh release create "v${{ steps.res.outputs.display }}" "${{ steps.res.outputs.installer }}" --title "ИИ-офис ${{ steps.res.outputs.display }}" --notes-file dist_notes.txt @pre
-
-      # Прошлую сборку владелец мог уже выпустить кнопкой — тогда её релиз становится обычным
-      - name: Релиз выпущенной версии
-        if: env.OWNER == 'true'
-        continue-on-error: true
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_NEW_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_NEW_ACCOUNT_ID }}
-        run: |
-          $kv = (Select-String -Path license_server/wrangler.toml -Pattern '^id = "([0-9a-f]+)"').Matches[0].Groups[1].Value
-          Push-Location license_server
-          $n = [int]((npx --yes wrangler@3 kv key get --namespace-id $kv latest.json | Out-String | ConvertFrom-Json).version)
-          Pop-Location
-          gh release edit "v1.$([math]::Floor($n / 100)).$($n % 100)" --prerelease=false --latest
+          # Сборка владельца — черновик: посторонние его не видят. Открывает его build/release_page.py sync, когда версия выпущена всем.
+          # Имя файла всегда одно, без номера: на нём держится ссылка «Скачать» (…/releases/latest/download/AIOffice-Setup.exe)
+          python -X utf8 build/release_page.py create "${{ steps.res.outputs.display }}" "${{ steps.res.outputs.installer }}" ${{ env.OWNER == 'true' && '--draft' || '' }}
+          if ($LASTEXITCODE) { throw "не создал выпуск на GitHub" }
 
       # Журнал и установщик — в служебную ветку ci-status: их можно забрать обычным git (без доступа к API)
       - name: Статус сборки → ветка ci-status

@@ -4,6 +4,7 @@
 Общая база: уроки (только сами приёмы, без ролика, ссылки и имён) уходят на сервер, автор программы их проверяет, и они приходят во все офисы.
 Чужой урок — это текст, который прочитает агент с доступом к ПК, поэтому он проходит строгую чистку и на сервере, и здесь."""
 import datetime as dt
+import functools
 import json
 import os
 import re
@@ -296,6 +297,7 @@ def like(w: dict, si: int, it: dict) -> str:
 {('Как снимали: ' + chr(10) + chr(10).join(f'{i + 1}. {x}' for i, x in enumerate(s['plan']))) if look else ''}
 {f"Лучшая проба ({best['score']} из 100): {d / ('try_%s.mp4' % best['n'])}. Чего ей не хватило — сделай лучше: {'; '.join(best['bad'])}" if best and look else ''}
 {f'Её рабочие файлы: {rc}. Скопируй нужное в папку ролика и начни с них, а не с нуля; в самой папке образца ничего не меняй.' if rc and look else ''}
+{f"Людей снимай в Unreal, как в пробе: скопируй {rc / 'ue'} в папку ролика, порядок работы — в README.md там же, в ue.json поставь game: /Game/Learn/{it['id']}." if rc and look and (rc / 'ue').is_dir() and _people(t) else ''}
 
 """
 
@@ -326,10 +328,10 @@ def _ff(*a, timeout=300) -> subprocess.CompletedProcess:
 
 
 def _sculptor(t: dict) -> str:
-    """Героев объёмных проб лепит только Claude: у остальных ИИ они выходят заметно проще. Не подключён или владелец сам закрепил другой ИИ — '' (работает любой)."""
+    """Мультфильмы в пробах делает только Claude: у остальных ИИ герои выходят чужие и заметно проще, и объёмные, и рисованные. Не подключён или владелец сам закрепил другой ИИ — '' (работает любой)."""
     import ai_engines as AI
     import ai_team
-    if t.get("kind") not in ("toon3d", "real") or W.cfg().get("WS_ENGINE") in AI.ENGINES or ai_team.mode() == "main" or W.cfg().get("AI_ROLE_anim") in AI.ENGINES:
+    if t.get("kind") not in TOON or W.cfg().get("WS_ENGINE") in AI.ENGINES or ai_team.mode() == "main" or W.cfg().get("AI_ROLE_anim") in AI.ENGINES:
         return ""
     return "claude" if "claude" in ai_team.team() else ""
 
@@ -616,6 +618,8 @@ def _study(t: dict):
  "theme": "что происходит в первых {part['dur']:g} секундах образца: место, герои, их вид и действия — это проба повторит",
  "board": ["раскадровка первых {part['dur']:g} секунд образца, каждый план по порядку: время · крупность (% высоты) · кто и где · действие с замахом и реакцией · звук"], "hard": ["что нашими средствами пока не повторить и чем заменить; нечего — пустой список"], "need": ["id со склада, если без него никак"],
  "look": "как сделана картинка, одно из: 2d — рисованная; 3d — объёмная графика или 3D-мультфильм, даже если это реклама; live — снято камерой; mix — титры, схемы, фото и стоковые кадры",
+ "people": "yes — главные герои люди, которые выглядят живыми или почти живыми (съёмка, нейросеть, графика как в дорогой игре); no — мультяшные или игрушечные люди, звери, предметы",
+ "staged": "yes — это разыгранная сцена или рассказ одного человека, снятые ради ролика; no — запись стрима, игры, события, показ своего товара, нарезка",
  "lang": "на каком языке в образце говорят или написаны титры: двухбуквенный код (ru, uk, en…). Нет ни речи, ни титров — пусто",
  "footage": "какая съёмка владельца нужна, чтобы повторить такой монтаж, одна фраза ему: что именно дать (запись стрима, игра, интервью, показ товара) и примерно сколько минут. Ролик рисованный, объёмный или собирается из графики, фото, стоковых видео и диктора — пустая строка \"\", без пояснений"}}
 {COPY}
@@ -631,6 +635,11 @@ def _study(t: dict):
     look = str(s.get("look") or "").strip().lower()[:2]
     if t["kind"] not in TOON and look in ("2d", "3d"):           # реклама или история, но нарисованная: повторяем и сверяем её как мультфильм, с героями
         t["kind"] = "toon" + look
+    yes = lambda k: str(s.get(k) or "").strip().lower().startswith(("yes", "да", "так"))      # noqa: E731
+    t["people"] = yes("people")
+    t.pop("play", None)
+    if t["kind"] not in TOON and look == "li" and t["people"] and yes("staged"):
+        t["play"] = True                                         # сцену с актёрами можно разыграть в Unreal, если владелец не даст своей съёмки
     t["style"] = str(s.get("style") or "").strip().split(" ")[0]
     if not style_of(t) or t["style"] not in W.STYLE_IDS:
         t["style"] = ""
@@ -694,6 +703,8 @@ def _src(t: dict):
         if not s.get("err"):
             _ping(f"🎞 <b>{_t('Нужны твои исходники' if need else 'На каком языке снять ролик?')}</b>\n{W.O['_h'](t['title'])}\n{W.O['_h'](_t(s['ask'] if need else 'Образец на другом языке.'))}\n{_t('Ответь в офисе, «Обучение ИИ».')}")
         return
+    if t.get("play") and not mine(t) and unreal():               # своей съёмки нет: играем сцену сами и сверяем как графику, с героями
+        t["said"], t["kind"] = lang(t), "real"                   # язык — тот, что выбран для ролика, а не язык образца
     s["files"] = []
     for f in mine(t):
         t["msg"] = "Слушаю твои исходники…"; save(t)
@@ -734,6 +745,12 @@ def _kit(t: dict):
             if t["id"] in STOP:
                 raise Halt
             time.sleep(3)
+    if _people(t) and not all(any((W.TOOLS / "venv").rglob(x + "/__init__.py")) for x in UE_PIP.values()):
+        t["msg"] = "Готовлю съёмку людей в Unreal…"; save(t)
+        with open(folder(t["id"]) / "kit.log", "w", encoding="utf-8") as fh:
+            rc = W._pip_studio(list(UE_PIP), fh)
+        if rc:                                                   # без них скрипты съёмки падают: шаг повторится, а не начнёт пробу впустую
+            raise RuntimeError("не скачались пакеты для съёмки людей в Unreal")
     t["step"] = "try"
 
 
@@ -765,6 +782,62 @@ HEROES = """0. Образец объёмный — делай настоящее
 """
 
 
+HEROES2 = """0. Образец рисованный — повтори его героев, а не похожих: готовый человечек движка вместо героя образца не засчитывается.
+Каждого героя нарисуй отдельно по крупному кадру образца: возраст, силуэт, пропорции головы и тела, причёска, усы, форма глаз и бровей, одежда с её полосами и цветами, предметы в руках. Положи рядом с образцом и правь не меньше трёх кругов, пока он не узнаётся сразу. Не выходит из деталей движка — нарисуй свою векторную фигуру (skia-python): контур той же толщины, два тона с жёсткой тенью, отдельные брови, веки, рты, кисти и ноги, чтобы ими можно было играть.
+Потом место с теми же предметами и события образца по порядку: у каждого действия замах, удар и реакция.
+"""
+
+
+UE_PIP = {"scipy": "scipy", "scikit-image": "skimage", "trimesh": "trimesh"}      # сетки одежды и вещей: пакет → папка
+
+
+def unreal() -> dict | None:
+    """Чем снимать людей как живых: Unreal с проектом, где уже собраны герои MetaHuman. Нет его или ПК слабый — None, и всё идёт по-старому.
+    Где искать — data/unreal.json {"exe", "project"}; офис сам ничего не ставит."""
+    c = W.rj(W.BASE / "data" / "unreal.json", {}) or {}
+    exe, prj = Path(str(c.get("exe") or "-")), Path(str(c.get("project") or "-"))
+    if os.name != "nt" or not exe.is_file() or not prj.is_file():
+        return None
+    people = sorted(d.name for d in (prj.parent / "Content" / "MetaHumans").glob("*") if (d / f"BP_{d.name}.uasset").is_file())
+    return {"exe": str(exe), "project": str(prj), "heroes": people} if people and _strong() else None
+
+
+@functools.lru_cache(maxsize=1)
+def _strong() -> bool:
+    """Unreal с людьми берёт почти 6 ГБ видеопамяти и 6,5 ГБ обычной"""
+    try:
+        gb = int(subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=20, creationflags=W.NOWIN).stdout.split()[0]) / 1024
+        return gb >= 5.8 and pcload.memory()[0] >= 15 * 2 ** 30
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        return False
+
+
+def _people(t: dict) -> dict | None:
+    """Этой пробе нужен Unreal: в образце люди как живые. Мультяшные герои, звери и вещи остаются в Blender."""
+    return unreal() if t.get("people") and t.get("kind") in ("real", "toon3d") else None
+
+
+def _ue_kit(t: dict, cwd: Path, u: dict):
+    """Готовые скрипты съёмки — в папку пробы. Что агент уже правил, не затираем"""
+    d = cwd / "ue"
+    d.mkdir(exist_ok=True)
+    for f in (W.BASE / "tools" / "g3" / "unreal").glob("*.src"):
+        to = d / (f.stem + (".md" if f.stem == "README" else ".py"))
+        if not to.exists():
+            to.write_text(f.read_text(encoding="utf-8"), encoding="utf-8")
+    shutil.rmtree(d / "cmd", ignore_errors=True)                 # команды редактору из прошлой пробы
+    (d / "run.pid").unlink(missing_ok=True)
+    old = W.rj(d / "ue.json", {}) or {}
+    W.wj(d / "ue.json", {**u, "heroes": [h for h in old.get("heroes") or [] if h in u["heroes"]] or u["heroes"], "game": "/Game/Learn/" + t["id"]})
+
+
+def _ue_text(cwd: Path, u: dict) -> str:
+    return f"""0. В образце люди как живые — снимай их в Unreal Engine: он на этом ПК есть, Blender таких людей не сделает. Сначала прочитай {cwd / 'ue' / 'README.md'}: там готовые скрипты, порядок и ограничения. Уже собраны герои: {', '.join(u['heroes'])}.
+Подбери или собери героев, похожих на образец полом, возрастом, причёской и одеждой, и повтори его место, свет и планы. Планы без людей и вещи крупно можно снять там же. Ходьбу и касания, которых скрипты не умеют, замени крупностью и склейкой, а не выбрасывай событие.
+Unreal не открылся и после второй попытки — причина в ue/editor.log; сними пробу в Blender и напиши об этом в ответе.
+"""
+
+
 def _example(t: dict) -> str:
     """Лучшая работа офиса того же вида: код героев, материалов и света оттуда экономит часы и держит планку"""
     if t["kind"] not in TOON:
@@ -792,6 +865,9 @@ def _try(t: dict):
     t["msg"] = f"Повторяю ролик целиком, проба {n}…" if t.get("full") else f"Снимаю пробу {n}…"; save(t)
     last = (_old(t) or [None])[-1]
     toon = t["kind"] in TOON
+    ue = _people(t)
+    if ue:
+        _ue_kit(t, cwd, ue)
     known = tips_for([x for x in base()["mine"] + (base()["shared"] if base()["cfg"]["use"] else []) if x.get("on", True) and x["kind"] == t["kind"] and x.get("tid") != t["id"]], ["art", "anim", "sound", "voice"], 12)
     again = f"""
 # Прошлая попытка ({last['score']} из 100) — что исправить в первую очередь
@@ -838,7 +914,7 @@ def _try(t: dict):
 {W.tools_text('anim' if toon else 'cut')}
 
 # Порядок работы
-{HEROES if t["kind"] in ("toon3d", "real") else ""}1. Кадры прежде рендера: собери по одному кадру на каждый план (у движков мультиков это команда sheet) и положи рядом с образцом. Крупность, свет и детализация не дотягивают — правь сцену сейчас: после полного рендера это стоит в десять раз дороже.
+{_ue_text(cwd, ue) if ue else HEROES if t["kind"] in ("toon3d", "real") else HEROES2 if t["kind"] == "toon2d" else ""}1. Кадры прежде рендера: собери по одному кадру на каждый план (у движков мультиков это команда sheet) и положи рядом с образцом. Крупность, свет и детализация не дотягивают — правь сцену сейчас: после полного рендера это стоит в десять раз дороже.
 2. Собери ролик целиком со звуком.
 3. Сравни с образцом: "{W.studio_py() if W.studio_py().exists() else sys.executable}" "{W.TOOLS / 'look.py'}" {out.name} --ref "{d / (_pf(t) + '.mp4')}" --out look — программа назовёт отличия по замерам и сделает картинки, где сверху образец, снизу твой ролик. Открой все три.
 4. Исправь каждое названное отличие и три самых заметных глазу, пересобери и сравни ещё раз. Не меньше двух таких кругов; сдавай, когда рядом с образцом за ролик не стыдно.
@@ -849,7 +925,7 @@ def _try(t: dict):
 - Озвучка — {W.TOOLS / 'tts.py'}, музыка и звуки — {W.TOOLS / 'sound.py'} (если есть). Только материалы, которые можно публиковать.
 - Готовое видео — {out}. Перед сдачей проверь последним сравнением именно его: звук на месте, надписи не закрывают лица, слова не обрезаны, никто не срезан краем кадра.
 В конце ответа 3–5 строк {i18n.answer()}: какими приёмами и инструментами добился сходства."""
-        rep = _ai(t, f"try_{n}", text, ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite"], (7 * 3600 if t.get("full") else 4 * 3600) if t["kind"] in ("toon3d", "real") else 9000 if t.get("full") else 5400, cwd, out, "anim", fm, _sculptor(t))
+        rep = _ai(t, f"try_{n}", text, ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite"], (7 * 3600 if t.get("full") else 4 * 3600) if t["kind"] in ("toon3d", "real") else (4 * 3600 if t.get("full") else 9000) if toon else 9000 if t.get("full") else 5400, cwd, out, "anim", fm, _sculptor(t))
         p = probe(out)
         if not p["w"] or p["dur"] < 3:
             raise _bad(t, f"try_{n}", out, "видео не открывается или короче трёх секунд")
@@ -1315,7 +1391,8 @@ def act(b: dict) -> dict:
         if t["n"] - t.get("from", 0) >= MAX_TRIES:
             return {"msg": f"Больше {MAX_TRIES} проб на один ролик не снимаю — начни новое обучение"}
         note = re.sub(r"\s+", " ", str(b.get("text") or "")).strip()[:500]
-        again = not t.get("part")                                    # учились в старой версии на своей теме: разбираем заново и повторяем сам образец
+        # учились в старой версии: на своей теме или приняли рисованную рекламу за обычный ролик (вид картинки ещё не спрашивали) — разбираем заново
+        again = not t.get("part") or t["kind"] not in TOON and "people" not in t
         if again:
             t["from"] = t["n"]
             t.pop("full", None)

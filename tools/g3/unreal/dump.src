@@ -1,0 +1,75 @@
+"""Выполняется в живом редакторе. Достаёт в папку in всё, что нужно для расчёта движений: стойку, кости и тела героев, гримасы, движение губ по голосам voice/NN.wav (настроения — voice/mood.json: {\"1\": \"ANGER\"})"""
+import json, os, glob, time as _t, traceback, unreal
+EAL = unreal.EditorAssetLibrary; AL = unreal.AnimationLibrary; FT = unreal.RawCurveTrackTypes.RCT_FLOAT; TOOLS = unreal.AssetToolsHelpers.get_asset_tools(); CFG = json.load(open(os.path.join(H, "ue.json"), encoding="utf-8")); F = H; D = CFG["game"]; os.makedirs(F + "/in", exist_ok=True); T0 = _t.time(); B0 = "/MetaHumanCharacter/Optional/Animation/TemplateAnimations/"
+def tr(x): return [round(v, 5) for v in (x.translation.x, x.translation.y, x.translation.z, x.rotation.x, x.rotation.y, x.rotation.z, x.rotation.w)]
+def save(n, o): json.dump(o, open(os.path.join(F, "in", n), "w", encoding="utf-8"), ensure_ascii=False); print(n, "ок", round(_t.time() - T0), "с")
+def idle():
+    a = next(str(x).split(".")[0] for x in EAL.list_assets(B0, recursive=True) if "mh001_fmn_b_idle" in str(x)); s = unreal.load_asset(a); o = unreal.AnimPoseEvaluationOptions(); E = unreal.AnimPoseExtensions; SP = unreal.AnimPoseSpaces.LOCAL; n = int(min(s.get_play_length(), 20) * 24); out = {"path": a, "len": s.get_play_length(), "bones": {}, "parents": {}}
+    p = E.get_anim_pose_at_time(s, 0, o); names = [str(x) for x in E.get_bone_names(p)]; keep = [b for b in names if not any(w in b for w in ("twist", "correct", "Correct", "FACIAL", "_out", "_in_", "_bck", "_fwd", "bulge", "Bulge", "slide", "half"))]; out["all"] = names; out["bones"] = {b: [] for b in keep}
+    for i in range(n):
+        p = E.get_anim_pose_at_time(s, i / 24, o)
+        for b in keep: out["bones"][b].append(tr(E.get_bone_pose(p, b, SP)))
+    save("idle.json", out)
+def meshes():
+    out = {}; E = unreal.AnimPoseExtensions
+    for who in CFG["heroes"]:
+        for part, path in (("body", f"/Game/MetaHumans/{who}/Body/SKM_{who}_BodyMesh"),):
+            m = unreal.load_asset(path); mod = unreal.SkeletonModifier(); mod.set_skeletal_mesh(m); names = [str(x) for x in mod.get_all_bone_names()]; out[who] = {b: [str(mod.get_parent_name(b)), tr(mod.get_bone_transform(b, False))] for b in names if "FACIAL" not in b}
+    save("mesh.json", out)
+def loops():
+    out = {}
+    for p in sorted(str(x).split(".")[0] for x in EAL.list_assets(B0 + "Expression_Loops", recursive=True)):
+        n = p.rsplit("/", 1)[1]
+        if "_fmn_f_" not in n: continue
+        a = unreal.load_asset(p)
+        if not isinstance(a, unreal.AnimSequence): continue
+        c = {}
+        for k in AL.get_animation_curve_names(a, FT):
+            if not str(k).lower().startswith("ctrl_expressions"): continue
+            t, v = AL.get_float_keys(a, k); t, v = list(t), list(v); st = max(1, round(len(v) / (a.get_play_length() * 24)))
+            if max(map(abs, v)) > .003: c[str(k)] = [round(x, 3) for x in v[::st]]
+        out[p.split("/")[-2]] = {"len": a.get_play_length(), "curves": c}
+    save("loops.json", out)
+def voices():
+    M = unreal.AudioDrivenAnimationMood; out = {}; MOOD = json.load(open(F + "/voice/mood.json", encoding="utf-8")) if os.path.exists(F + "/voice/mood.json") else {}
+    for i in sorted(int(x[:-4]) for x in os.listdir(F + "/voice") if x.endswith(".wav")) if os.path.isdir(F + "/voice") else []:
+        try:
+            t = unreal.AssetImportTask(); t.filename = os.path.join(F, "voice", f"{i:02d}.wav"); t.destination_path = f"{D}/Voice"; t.destination_name = f"V{i:02d}"; t.automated = True; t.replace_existing = True; t.save = True; TOOLS.import_asset_tasks([t]); snd = unreal.load_asset(f"{D}/Voice/V{i:02d}"); P = f"{D}/Voice/P{i:02d}"
+            if EAL.does_asset_exist(P): EAL.delete_asset(P)
+            p = TOOLS.create_asset(f"P{i:02d}", f"{D}/Voice", unreal.MetaHumanPerformance, unreal.MetaHumanPerformanceFactoryNew()); p.set_editor_property("input_type", unreal.DataInputType.AUDIO); p.set_editor_property("audio", snd); o = unreal.AudioDrivenAnimationSolveOverrides(); o.mood = getattr(M, MOOD.get(str(i), "NEUTRAL")); o.mood_intensity = .8; p.set_editor_property("audio_driven_animation_solve_overrides", o)
+            p.set_editor_property("audio_driven_animation_output_controls", unreal.AudioDrivenAnimationOutputControls.FULL_FACE); p.set_blocking_processing(True); p.start_pipeline()
+            e = unreal.MetaHumanPerformanceExportAnimationSettings(); e.show_export_dialog = False; e.package_path = f"{D}/Voice"; e.asset_name = f"S{i:02d}"; e.enable_head_movement = False; e.export_range = unreal.PerformanceExportRange.PROCESSING_RANGE; e.target_skeleton_or_skeletal_mesh = unreal.load_asset("/Game/MetaHumans/Common/Face/Face_Archetype_Skeleton")
+            if EAL.does_asset_exist(f"{D}/Voice/S{i:02d}"): EAL.delete_asset(f"{D}/Voice/S{i:02d}")
+            a = unreal.MetaHumanPerformanceExportUtils.export_animation_sequence(p, e); c = {}
+            for k in AL.get_animation_curve_names(a, FT):
+                if str(k).lower().startswith("ctrl_expressions"): kt, kv = AL.get_float_keys(a, k); c[str(k)] = [[round(x, 3) for x in kt], [round(x, 3) for x in kv]]
+            out[i] = {"len": a.get_play_length(), "curves": c}
+        except Exception: print(i, traceback.format_exc()[-400:])
+    save("voices.json", out)
+def arrays(m, tris=True):
+    q = unreal.GeometryScript_MeshQueries; r = q.get_all_vertex_positions(m, False); v = next(x for x in (r if isinstance(r, tuple) else (r,)) if hasattr(x, "convert_vector_list_to_array") or type(x).__name__.endswith("VectorList")); P = [[round(p.x, 2), round(p.y, 2), round(p.z, 2)] for p in unreal.GeometryScript_List.convert_vector_list_to_array(v)]
+    if not tris: return {"v": P}
+    r = q.get_all_triangle_indices(m, False); t = next(x for x in (r if isinstance(r, tuple) else (r,)) if type(x).__name__.endswith("TriangleList")); return {"v": P, "t": [[a.x, a.y, a.z] for a in unreal.GeometryScript_List.convert_triangle_list_to_array(t)]}
+def bodies():
+    out = {}
+    for who in CFG["heroes"]:
+        out[who] = {}
+        for p in [str(x).split(".")[0] for x in EAL.list_assets(f"/Game/MetaHumans/{who}", recursive=True)]:
+            m = unreal.load_asset(p)
+            if not isinstance(m, unreal.SkeletalMesh): continue
+            d = unreal.DynamicMesh(); r = unreal.GeometryScript_AssetUtils.copy_mesh_from_skeletal_mesh(m, d, unreal.GeometryScriptCopyMeshFromAssetOptions(), unreal.GeometryScriptMeshReadLOD()); n = p.rsplit("/", 1)[1]; out[who][n] = arrays(d, "Face" not in n); print(who, n, len(out[who][n]["v"]), str(r)[-60:])
+    save("bodies.json", out); G0 = "/MetaHumanCharacter/Optional/Grooms/GroomAssets/"; print(sorted({x[len(G0):].split("/")[1] for x in map(str, EAL.list_assets(G0, recursive=True)) if x.count("/") > 6}))
+    print([str(x).split(".")[0] for x in EAL.list_assets("/Game/MetaHumans", recursive=True) if "/Common/" not in str(x) and "/Her/" not in str(x)])
+def skin():
+    BW = unreal.GeometryScript_BoneWeights; out = {}
+    for who in CFG["heroes"]:
+        out[who] = {}
+        for part, p in [q for q in (("body", f"/Game/MetaHumans/{who}/Body/SKM_{who}_BodyMesh"), ("fit", f"/Game/MetaHumans/{who}/Clothing/{who}_Outfits")) if EAL.does_asset_exist(q[1])]:
+            d = unreal.DynamicMesh(); unreal.GeometryScript_AssetUtils.copy_mesh_from_skeletal_mesh(unreal.load_asset(p), d, unreal.GeometryScriptCopyMeshFromAssetOptions(), unreal.GeometryScriptMeshReadLOD()); r = BW.get_all_bones_info(d); L = next(x for x in (r if isinstance(r, tuple) else (r,)) if not isinstance(x, unreal.DynamicMesh)); names = {b.get_editor_property("index"): str(b.get_editor_property("name")) for b in L}; n = unreal.GeometryScript_MeshQueries.get_vertex_count(d); ws = []
+            for i in range(n):
+                r = BW.get_vertex_bone_weights(d, i); a = next(x for x in (r if isinstance(r, tuple) else (r,)) if isinstance(x, (unreal.Array, list))); ws.append([[names[w.get_editor_property("bone_index")], round(w.get_editor_property("weight"), 3)] for w in a if w.get_editor_property("weight") > .01])
+            out[who][part] = ws; print(who, part, n, ws[100], round(_t.time() - T0))
+    save("skin.json", out)
+for f in (idle, meshes, bodies, skin, loops, voices):
+    try: f()
+    except Exception: print(f.__name__, traceback.format_exc()[-900:])

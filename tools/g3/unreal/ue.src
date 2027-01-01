@@ -1,0 +1,67 @@
+"""Шаги в живом редакторе Unreal.
+    python ue.py do <файл.py> [минут]   выполнить файл в редакторе и показать вывод (редактор откроется сам, это ~2 минуты)
+    python ue.py quit                   закрыть редактор: он съедает память, закрывай сразу после работы
+Внутри файла доступны unreal и H (эта папка). Общие руки: for f in ("lib", "set", "film"): exec(open(H + f"/{f}.py", encoding="utf-8").read())"""
+import json, os, subprocess, sys, time
+from pathlib import Path
+H = Path(__file__).resolve().parent
+C, PF = H / "cmd", H / "run.pid"
+NW = 0x08000000
+
+
+def alive():
+    try:
+        pid = int(PF.read_text())
+    except (OSError, ValueError):
+        return False
+    return f'"{pid}"' in subprocess.run(["tasklist", "/FO", "CSV", "/NH", "/FI", f"PID eq {pid}"], capture_output=True, text=True, errors="replace", creationflags=NW).stdout
+
+
+def start():
+    C.mkdir(exist_ok=True)
+    for f in C.iterdir():
+        f.unlink()
+    p = subprocess.Popen([sys.executable, str(H / "run.py"), "40"], cwd=H, stdout=open(H / "run_live.log", "w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=NW)
+    PF.write_text(str(p.pid))
+    while not (C / "ready.txt").exists():
+        if p.poll() is not None:
+            sys.exit("редактор не открылся: " + (H / "run_live.log").read_text(errors="replace")[-500:] + "\nподробности в editor.log")
+        time.sleep(2)
+
+
+def do(src, minutes):
+    if not (alive() and (C / "ready.txt").exists()):
+        start()
+    n = f"n{time.time_ns()}"
+    tmp, out = C / (n + ".tmp"), C / (n + ".txt")
+    tmp.write_text(Path(src).read_text(encoding="utf-8"), encoding="utf-8")
+    os.replace(tmp, C / (n + ".py"))
+    t = time.time()
+    while not (out.exists() and "=== END" in out.read_text(encoding="utf-8", errors="replace")):
+        if not alive():
+            sys.exit("редактор закрылся, не закончив: " + (H / "run_live.log").read_text(errors="replace")[-500:] + "\nподробности в editor.log")
+        if time.time() - t > minutes * 60:
+            sys.exit("не успел за отведённое время, шаг ещё идёт")
+        time.sleep(1)
+    print(out.read_text(encoding="utf-8", errors="replace"))
+
+
+def quit_():
+    if not alive():
+        return
+    C.joinpath("quit.py").write_text("1")
+    for _ in range(90):
+        time.sleep(1)
+        if not alive():
+            return
+    subprocess.run(["taskkill", "/PID", PF.read_text(), "/T", "/F"], capture_output=True, creationflags=NW)
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if a[:1] == ["do"] and len(a) > 1:
+        do(a[1], float(a[2]) if len(a) > 2 else 25)
+    elif a[:1] == ["quit"]:
+        quit_()
+    else:
+        print(__doc__)

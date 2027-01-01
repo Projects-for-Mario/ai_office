@@ -1,0 +1,18 @@
+import json, sys, numpy as np; from PIL import Image
+W = json.load(open("wear.json")); B = json.load(open("in/bodies.json")); S = ""
+def ras(ms, ang, w=420, h=760, c=(0, 0, 95), sc=3.6):
+    im = np.ones((h, w, 3)) * .15; zb = np.full((h, w), -1e9); a = np.radians(ang)
+    for v, t, col in ms:
+        v = np.array(v) - c; x = v[:, 0] * np.cos(a) - v[:, 1] * np.sin(a); y = v[:, 0] * np.sin(a) + v[:, 1] * np.cos(a); q = np.stack([x * sc + w / 2, h / 2 - v[:, 2] * sc, y], 1); t = np.array(t); p = q[t]; n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]); n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-9; sh = .3 + .7 * np.abs(n @ np.array([.35, -.4, .85]))
+        for tr, s in zip(p, sh):
+            x0, x1 = int(max(0, tr[:, 0].min())), int(min(w - 1, tr[:, 0].max() + 1)); y0, y1 = int(max(0, tr[:, 1].min())), int(min(h - 1, tr[:, 1].max() + 1))
+            if x0 >= x1 or y0 >= y1: continue
+            X, Y = np.meshgrid(np.arange(x0, x1 + 1), np.arange(y0, y1 + 1)); (ax, ay, az), (bx, by, bz), (cx, cy, cz) = tr; de = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+            if abs(de) < 1e-9: continue
+            l1 = ((by - cy) * (X - cx) + (cx - bx) * (Y - cy)) / de; l2 = ((cy - ay) * (X - cx) + (ax - cx) * (Y - cy)) / de; l3 = 1 - l1 - l2; k = (l1 >= -.01) & (l2 >= -.01) & (l3 >= -.01); z = l1 * az + l2 * bz + l3 * cz; k &= z > zb[Y, X]; zb[Y[k], X[k]] = z[k]; im[Y[k], X[k]] = np.array(col) * s
+    return im
+if __name__ == "__main__":
+    r = []
+    for who, cs in (("Elsa", {"top": (.9, .4, .6), "pants": (.8, .3, .5), "feet": (.5, .2, .6)}), ("Max", {"top": (.1, .6, .4), "pants": (.3, .3, .4), "feet": (.8, .8, .8)}), ("Max", {"top": (.1, .6, .4), "pants": (.3, .3, .4), "feet": (.8, .8, .8), "jacket": (.9, .6, .1)})):
+        b = B[who][f"SKM_{who}_BodyMesh"]; ms = [(b["v"], b["t"], (.9, .7, .6))] + [(W[f"{who}_{k}"]["v"], W[f"{who}_{k}"]["t"], c) for k, c in cs.items()]; r += [ras(ms, 25)] + ([ras(ms, 180)] if who == "Max" else [])
+    Image.fromarray((np.concatenate(r, 1).clip(0, 1)*255).astype("uint8")).save(S + "wear.png")

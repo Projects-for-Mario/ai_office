@@ -3685,7 +3685,7 @@ def _publish_one(w: dict, it: dict, n: int, f: Path, plat: str, when: dt.datetim
                 r = {"ok": False, "msg": str(e)[:200]}
     rec = {"ok": bool(r.get("ok")), "msg": str(r.get("msg", ""))[:300], "at": now()}
     if plat == "youtube":
-        rec["url"] = r.get("url", "")
+        rec["url"] = r.get("url") or (f"https://youtu.be/{r['video_id']}" if r.get("video_id") else "")
     if when:
         rec.update({k: r[k] for k in ("late", "limit", "pk") if r.get(k)})
         if r.get("scheduled"):
@@ -3693,6 +3693,22 @@ def _publish_one(w: dict, it: dict, n: int, f: Path, plat: str, when: dt.datetim
     if not rec["ok"] and r.get("maybe_posted"):
         rec["maybe"] = True
     return rec
+
+
+def yt_delete(w: dict, it: dict, n: int) -> dict:
+    """Удалить с YouTube вышедший ролик, чтобы выложить его заново. maybe — кнопку нажали, а удалился ли он, не видно."""
+    v, jd = (it.get("pub") or {}).get(f"youtube:{n}") or {}, item_dir(w["id"], it["id"]) / ".job"
+    jd.mkdir(exist_ok=True)
+    m = re.search(r"(?:youtu\.be/|[?&]v=|/shorts/|/video/)([\w-]{11})", str(v.get("url") or ""))
+    titles = [(rj(jd / f"yt_meta_{n}.json", {}) or {}).get("title"), publish_meta(w, it, n)["title"]]      # название могли поменять уже после выхода
+    own = str(v.get("msg") or "").startswith("уже там")                                # выкладывал сам владелец: когда, не знаем
+    jf = jd / f"yt_delete_{n}.json"
+    wj(jf, {"vid": m.group(1) if m else "", "titles": [t for t in titles if t], "at": "" if own else str(v.get("slot") or v.get("at") or "")[:16]})
+    with O["TT_LOCK"]:
+        try:
+            return O["yt_run"](["delete", w["id"], str(jf)], 1200)
+        except Exception as e:
+            return {"ok": False, "msg": "YouTube Studio не ответила вовремя" if isinstance(e, subprocess.TimeoutExpired) else str(e)[:200], "maybe": isinstance(e, subprocess.TimeoutExpired)}
 
 
 def pub_move(w: dict, it: dict) -> bool:

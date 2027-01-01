@@ -563,7 +563,7 @@ def clips(w: dict | None) -> dict:
     W, s, out = O["studio_ws"], load("ws", w["id"]), {}
     box = {net: seen(s, net) for net in NAMES}
     for it in W.items(w["id"]):
-        taken: dict = {}
+        taken: dict = dict.fromkeys(it.get("yt_gone") or [], 1)      # удалённые с YouTube при переопубликации
         for k, p in (it.get("pub") or {}).items():
             net, _, n = k.partition(":")
             if not p.get("ok") or not box.get(net):

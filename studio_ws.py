@@ -2292,7 +2292,7 @@ _FAIL_RX = [(k, re.compile(rx, re.I)) for k, rx in (
     ("access", r"не получил доступ к папке|PermissionError|permission denied|отказано в доступе"),
     ("mem", r"MemoryError|out of memory|не хватает памяти|мало памяти|No space left"),
     ("tool", r"(ffmpeg|ffprobe|blender|chrome|playwright|node)\b.{0,60}(not found|не найден|не установлен|No such file)|ModuleNotFoundError"),
-    ("quality", r"^(Проверка сценария|Проверка качества|Видео не в том формате)|нашла брак"),
+    ("quality", r"^(Проверка сценария|Проверка качества|Видео не в том формате|Ролик сделан не по настройкам)|нашла брак"),
     ("nofile", r"final\.mp4"),
     ("gone", r"процесс этапа пропал"),
     ("hung", r"завис(?!и[мт])|timed? ?out|timeout|таймаут"),
@@ -2565,7 +2565,64 @@ think love tired disgust shy dead — у соседних реплик одно�
     return f"\n# КАК СДЕЛАТЬ ЭТОТ ЭТАП ХОРОШО (важнее задачи этапа ниже, если они противоречат)\n{t.strip()}\n" if t else ""
 
 
-def build_prompt(w: dict, it: dict, si: int) -> str:
+def bible_text(wid: str, head: int = 3000, tail: int = 4000) -> str:
+    """Библия для задания. Она растёт с каждым роликом; раньше брали только конец, и правила, заданные владельцем в начале, пропадали."""
+    t = bible(wid)
+    if len(t) <= head + tail:
+        return t
+    return f"{t[:head]}\n\n[… середина пропущена, целиком: {ws_dir(wid) / 'bible.md'} …]\n\n{t[-tail:]}"
+
+
+def secs_of(text) -> tuple[float, float] | None:
+    """Длительность из настроек цеха в секундах: «30–60 секунд», «до 1 минуты», «1,5-2 мин». Не поняли — None."""
+    t = re.sub(r"\([^)]*\)", " ", str(text or "").lower()).replace(",", ".")
+    m = re.search(r"(?:(до|не более|максимум|от|не менее|минимум)\s*)?(\d+(?:\.\d+)?)\s*(сек\w*|с\b|мин\w*|м\b)?\s*(?:(?:[-–—]|до)\s*(\d+(?:\.\d+)?)\s*)?(сек\w*|с\b|мин\w*|м\b)", t)
+    if not m or len(re.findall(r"\d+(?:\.\d+)?", t)) > (2 if m[4] else 1):
+        return None
+    k = lambda u: 60.0 if u.startswith("м") else 1.0
+    a = float(m[2]) * k(m[3] or m[5])
+    if m[4]:
+        b = float(m[4]) * k(m[5])
+        return (a, b) if a <= b else None
+    return (0.0, a) if m[1] in ("до", "не более", "максимум") else (a, 1e9) if m[1] else (a * .7, a * 1.3)
+
+
+def film_engine(w: dict) -> tuple[str, str]:
+    """Каким движком цех обязан снимать мультик и какой "style" должен стоять в movie.json. ('', '') — движок свободный."""
+    if w.get("sample") or not (_cartoon_strict(w) and _is_cartoon(w)):
+        return "", ""
+    if is_live(w):
+        return "live.py", ""
+    if is_toon(w) or is_real(w):
+        p = style_preset_of(w)
+        return "film3d.py" if is_real(w) and blender_exe() else "toon.py", p.get("film") or p.get("toon", "classic")
+    return "", ""
+
+
+def asked(w: dict, it: dict) -> str:
+    """Настройки владельца одним списком в самом конце задания. Claude держит их в уме и так, а ChatGPT и другие ИИ
+    к концу длинного задания теряли стиль, голоса и длительность, особенно на переделке."""
+    eng, look = film_engine(w)
+    L = [f"Кадр: {fmt(w)}, {FORMATS[fmt(w)][0]}×{FORMATS[fmt(w)][1]}."]
+    if str(w.get("duration") or "").strip():
+        L.append(f"Длительность ролика: {w['duration']}.")
+    if eng:
+        L.append(f"Стиль «{style_preset_of(w)['name']}»: картинку делает только {eng}" + (f', в movie.json "style": "{look}".' if look else "."))
+    if w.get("voices"):
+        L.append("Голоса: " + ", ".join(f"{k} — {v['voice']}" for k, v in w["voices"].items()) + ".")
+    L.append(f"Язык ролика: {lang_code(w)}.")
+    if str(it.get("brief") or "").strip():
+        L.append(f"Задание владельца: {cut_text(it['brief'], 600)}")
+    redo = any(c.get("state") in ("new", "taken") for c in it.get("comments", []))
+    return f"""
+# ГЛАВНОЕ: что задал владелец. Сверь с этим списком результат, прежде чем закончить
+{chr(10).join('- ' + x for x in L)}
+Не подходит хотя бы один пункт — исправь сейчас, а не пиши об этом в отчёте.
+""" + ("""Это переделка: открой готовые файлы ролика (script.md, voice.json, movie.json и другие) и измени в них только то, о чём просит замечание. Сюжет, герои, стиль, голоса и длительность остаются прежними, если замечание не говорит о них прямо.
+""" if redo else "")
+
+
+def build_prompt(w: dict, it: dict, si: int, eng: str = "") -> str:
     import adbanner as banners
     import cuts
     import learn
@@ -2594,7 +2651,7 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 Формат: {fmt(w)}, длительность: {w.get('duration') or 'на твоё усмотрение'}, язык роликов: {lang_code(w)}
 {lang_prompt(w)}
 # Библия цеха (персонажи, стиль, постоянные правила)
-{bible(w['id'])[-5000:] or 'пока пусто — если ты создаёшь что-то постоянное (персонажей, стиль), опиши это в bible_update.md'}
+{bible_text(w['id']) or 'пока пусто — если ты создаёшь что-то постоянное (персонажей, стиль), опиши это в bible_update.md'}
 
 # Кадр
 {fmt_prompt(w)}
@@ -2628,6 +2685,7 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 # Правила
 - Работай ТОЛЬКО в папке ролика: {d} (входные файлы владельца — input/). Чужие папки, офис и агентов не трогай.{many}
 - Ключи, пароли, токены, .env, settings.txt — не читай и не выводи.
+- Если в задаче этапа названа своя программа для озвучки, музыки, звуков или съёмки — работай ею, а две строки ниже не для тебя.
 - Озвучка — только через {TOOLS / 'tts.py'} (он сам чистит звук и выравнивает громкость); эхо и фильтры на голос не накладывай.
   Музыку и звуки делай через {TOOLS / 'sound.py'} (если есть на складе): это живые инструменты, авторских прав ни у кого нет. Голоса из блока «Голоса цеха» (если есть) — обязательны.
 - Используй только материалы, которые можно публиковать (свои, сток с лицензией, файлы владельца).
@@ -2636,7 +2694,7 @@ def build_prompt(w: dict, it: dict, si: int) -> str:
 - Если узнал название ролика — запиши его одной строкой в title.txt.
 - Не ставь программы в систему; пакеты Python — только в Python студии.
 - В конце ответа: 3–6 строк {i18n.answer()} — что сделал и какие файлы. Последней строкой «УРОК: …» — один вывод на будущее.
-"""
+""" + (asked(w, it) if eng and eng != "claude" else "")
 
 
 def start_stage(w: dict, it: dict):
@@ -2652,7 +2710,6 @@ def start_stage(w: dict, it: dict):
     d = item_dir(w["id"], it["id"])
     job = d / ".job" / f"s{si}_{int(time.time())}"
     job.mkdir(parents=True, exist_ok=True)
-    (job / "prompt.txt").write_text(build_prompt(w, it, si), encoding="utf-8")
     tools = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite"]
     import learn
     adds = tool_dirs() + learn.dirs(it)
@@ -2663,6 +2720,7 @@ def start_stage(w: dict, it: dict):
     else:
         paint = {}
     cmd_, parse_, envx_ = stage_cmd(tools, adds, d, job / "last_message.txt", w, it, stage_kind(w["stages"][si]))
+    (job / "prompt.txt").write_text(build_prompt(w, it, si, envx_.get("AIO_AI", "")), encoding="utf-8")
     wj(job / "job.json", {"cmd": cmd_, "parse": parse_, "cwd": str(d), "timeout": stage_timeout(w)})
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PIXABAY_KEY=_pixabay(), HF_HOME=str(BASE / "tts" / "hf"),
                VIDEO_W=str(FORMATS[fmt(w)][0]), VIDEO_H=str(FORMATS[fmt(w)][1]), **paint, **envx_)
@@ -2742,6 +2800,32 @@ def wrong_format(f: Path, want: str) -> str:
     W, H = FORMATS[want][:2]
     ok = a > b * 1.2 if want == "16:9" else b > a * 1.2 if want == "9:16" else max(a, b) < min(a, b) * 1.2
     return "" if ok else f"{f.name}: размер кадра {a}×{b}, а нужно {FORMATS[want][3]} видео {W}×{H}"
+
+
+def off_settings(w: dict, it: dict) -> list[str]:
+    """Чем готовый ролик расходится с настройками владельца: длительность, движок и стиль картинки."""
+    d, bad = item_dir(w["id"], it["id"]), []
+    want, files = secs_of(w.get("duration")), finals(w["id"], it["id"])
+    if want and len(files) == 1:                          # несколько роликов с одной записи: длительность у каждого своя
+        n = video_secs(files[0])
+        if n and not want[0] * .85 - 1 <= n <= want[1] * 1.15 + 1:
+            bad.append(f"ролик идёт {n:.0f} с, а владелец задал: {w['duration']}")
+    eng, look = film_engine(w)
+    if eng:
+        m = rj(d / "movie.json", None)
+        if not isinstance(m, dict):
+            bad.append(f"мультик снят не движком цеха: нет movie.json. Сними его через {eng}, как сказано в задании")
+        elif look and style_preset_of(w).get("engine") != "live" and str(m.get("style") or "classic") != look:
+            bad.append(f"в movie.json стиль «{m.get('style') or 'classic'}», а владелец выбрал «{style_preset_of(w)['name']}» (\"style\": \"{look}\")")
+    return bad
+
+
+def video_secs(f: Path) -> float:
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(f)], capture_output=True, text=True, timeout=60, creationflags=NOWIN)
+        return float(r.stdout.strip())
+    except Exception:
+        return 0.0
 
 
 def qc_video(f: Path) -> list[str]:
@@ -2859,6 +2943,18 @@ def check_stage_result(w: dict, it: dict, res: dict) -> dict:
         if bad:
             it["fmt_redo"] = True                 # одна попытка исправить; упрямый ролик покажем владельцу как есть
             return dict(res, ok=False, text="Видео не в том формате: " + "; ".join(bad) + ". Пересобери кадр под нужный размер (не растягивай картинку).")
+    if stage_needs_video(w, si) and it.get("eng") not in ("", None, "claude"):
+        bad = off_settings(ws_for(w, it), it)
+        if bad and not it.get("set_redo"):
+            it["set_redo"] = True                 # тоже одна попытка: дальше решает владелец, но расхождение он увидит
+            if _cartoon_strict(w) and not it.get("qc_redo"):      # брак картинки говорим сразу же: второй отказ подряд остановил бы ролик
+                it["qc_redo"] = True
+                f = item_dir(w["id"], it["id"]) / "final.mp4"
+                bad += [x for x in (*qc_video(f), same_shots(f)) if x]
+            return dict(res, ok=False, text="Ролик сделан не по настройкам владельца: " + "; ".join(bad) + ". Исправь и собери заново.")
+        if bad:
+            text += "\n\n⚠️ Не по настройкам: " + "; ".join(bad)
+            res = dict(res, text=text)
     if stage_kind(w["stages"][si]) == "script" and _cartoon_strict(w) and not it.get("script_redo"):
         bad = script_lint(w, item_dir(w["id"], it["id"]))
         if bad:
@@ -2943,6 +3039,7 @@ def finish_stage(w: dict, it: dict, res: dict):
         if stage_needs_video(w, si):
             it.pop("qc_redo", None)
             it.pop("script_redo", None)
+            it.pop("set_redo", None)
     pic = None if res.get("ok") or it.get("eng") == "codex" and _LIMIT_HARD_RX.search(text) else pictures_wait(d, float(res.get("started") or it.get("started") or 0))
     lim = None if res.get("ok") else pic or _limit_reset(text)
     if res.get("ok"):

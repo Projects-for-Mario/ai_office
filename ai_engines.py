@@ -374,6 +374,20 @@ def logged_hint(eid: str) -> bool | None:
 
 # ----------------------------------------------------------------------------- запуск агента
 
+def codex_rules(edit: bool) -> str:
+    """Правила именно для Codex. Одной строкой, без кавычек, процентов и знаков < > | & ^: текст проходит через codex.cmd.
+    Codex на Windows работает через PowerShell 5: тот читает UTF-8 без метки как ANSI, и русские инструкции, библия цеха и сценарий
+    превращались в набор знаков. А вывод одной команды длиннее 10 тысяч токенов Codex вырезает посередине."""
+    t = f"Отвечай {i18n.answer()}, если в задании не указан другой язык."
+    return t if not edit else t + (
+        " Настройки, правила и порядок шагов в задании заданы владельцем: выполняй их буквально, не заменяй названные программы, стиль, голоса и длительность своими и не сокращай шаги проверки."
+        " Все текстовые файлы здесь в UTF-8. В PowerShell читай их так: Get-Content -Raw -Encoding UTF8 -LiteralPath путь. Вместо русских букв видны непонятные знаки - прочитай файл заново этим способом."
+        " Записывай текст только через apply_patch или Python с encoding=utf-8, а не через Set-Content, Out-File или перенаправление вывода."
+        " Инструкции читай целиком, по одному файлу за команду: длинный вывод обрезается посередине. Увидел truncated - дочитай пропущенное частями."
+        " Где велено открыть или посмотреть картинку - открой её инструментом view_image и исправь то, что увидел."
+        " Долгую команду дождись до конца, не запускай её второй раз.")
+
+
 def agent_cmd(eid: str, tools: list[str] | None, cwd: Path, edit: bool, model: str = "", add_dirs: list[Path] | None = None,
               out_file: Path | None = None, effort: str = "") -> tuple[list[str], str, dict]:
     """Команда для одного задания (текст задания — через stdin). Возвращает (cmd, parse, env_extra).
@@ -410,7 +424,8 @@ def agent_cmd(eid: str, tools: list[str] | None, cwd: Path, edit: bool, model: s
             args += ["-m", model]
         if effort in EFFORTS:
             args += ["-c", f"model_reasoning_effort={'xhigh' if effort == 'max' else effort}"]
-        args += [f"Выполни задание из входных данных (stdin). Отвечай {i18n.answer()}, если в задании не указан другой язык."]
+        # Само задание идёт через stdin целиком («-»), а не приложением к короткой фразе: для Codex это прямые слова владельца.
+        args += ["-c", "developer_instructions=" + codex_rules(edit), "-"]
         return _wrap(exe) + args, f"file:{of}", env
     if eid in ("gemini", "qwen"):
         args = ["-p", f"Выполни задание из входных данных выше. Отвечай {i18n.answer()}, если в задании не указан другой язык.", "--output-format", "json"]

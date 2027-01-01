@@ -278,7 +278,7 @@ def media_ok(t: str) -> bool:
 WS_OPS = {"action", "ideas_gen", "idea_add", "idea_set", "pub_text", "pub_text_set", "pub_text_gen", "pub_titles", "pub_title_set", "cover_upload", "cover_gen",
           "cover_reset", "hero_set", "hero_sketch", "hero_approve", "hero_redraw", "hero_look_del", "idea_style", "idea_format", "hero_off", "hero_upload", "hero_pin", "voice_test", "voice_state",
           "watch_add", "watch_del", "new_item", "more", "more_plan", "more_act", "banners", "banners_set", "banner_del", "banner_item", "design", "create", "update", "style_presets",
-          "watch_last", "watch_air", "payout", "cuts", "ex_drop"}
+          "watch_last", "watch_air", "payout", "cuts", "ex_drop", "niche"}
 ACTS = {"first", "first_off", "pause", "resume", "new", "approve", "redo", "back", "restart", "retry", "skip", "pub_time", "publish_now", "ahead_now", "start", "stop",
         "delete", "ai", "brief", "format"}
 SLOW = {"pub_text_gen", "pub_titles", "cover_gen", "watch_add", "watch_last"}             # до пары минут — туннель столько не ждёт, доделываем в фоне
@@ -527,6 +527,9 @@ def call(op: str, b: dict) -> dict:
     if op == "learn_do":
         import learn
         return learn.act(b)
+    if op == "niche_view":
+        import niche
+        return niche.view()
     if op == "design_status":
         return O["studio_ws"].design_status(str(b.get("job", "")))
     if op not in WS_OPS or (op == "action" and b.get("action") not in ACTS):

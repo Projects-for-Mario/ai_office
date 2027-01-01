@@ -8865,6 +8865,7 @@ import examples  # noqa: E402
 import learn  # noqa: E402
 import besttime  # noqa: E402
 import cuts  # noqa: E402
+import niche  # noqa: E402
 import payouts  # noqa: E402
 import sklad  # noqa: E402
 import streams  # noqa: E402
@@ -9518,6 +9519,8 @@ def ws_post(path: str, b: dict) -> dict:
             it["draft"] = True
             W.item_save(wid_, it)
             return {"id": it["id"]}
+        if path in ("niche", "design") and (r := niche.post(path, b)) is not None:      # подбор ниши; «найди популярную нишу» — сначала цифры, потом цех
+            return r
         if path == "design":
             return {"job": W.design(b.get("text", ""), b.get("base", ""), b.get("ws", ""), str(b.get("ex") or ""))}
         if path == "learn":             # обучение ИИ: всё, что делают кнопки страницы

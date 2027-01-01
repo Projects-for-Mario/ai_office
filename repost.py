@@ -106,7 +106,8 @@ def peers(w: dict, plat: str) -> list[dict]:
 def pause(w: dict, plat: str) -> int:
     """Пауза в минутах. Владелец сам поставил времена чаще — слушаемся его."""
     out = [PAUSE]
-    for times in ((w.get("publish") or {}).get("times") or [], conf(w, plat)["times"]):
+    p = w.get("publish") or {}
+    for times in ((p.get("times") or []) + ((p.get("times_wide") or []) if w.get("both") else []), conf(w, plat)["times"]):
         try:
             m = sorted(x.hour * 60 + x.minute for x in map(dt.time.fromisoformat, times))
         except ValueError:

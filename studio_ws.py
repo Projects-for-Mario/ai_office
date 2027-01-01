@@ -3874,7 +3874,7 @@ def _publish_one(w: dict, it: dict, n: int, f: Path, plat: str, when: dt.datetim
                 r = {"ok": False, "msg": str(e)[:200]}
     rec = {"ok": bool(r.get("ok")), "msg": str(r.get("msg", ""))[:300], "at": now()}
     if plat == "youtube":
-        rec["url"] = r.get("url", "")
+        rec["url"] = r.get("url") or (f"https://youtu.be/{r['video_id']}" if r.get("video_id") else "")
     if when:
         rec.update({k: r[k] for k in ("late", "limit", "pk") if r.get(k)})
         if r.get("scheduled"):

@@ -58,10 +58,13 @@ def update(w: dict) -> dict:
         for k, v in pub.items():
             net, _, n = k.partition(":")
             m = W.publish_meta(w, it, int(n or 0))
-            hit = chan_stats.find(box.get(net) or [], v, m[chan_stats.PLACE.get(net, "title")])
+            gone = it.get("yt_gone") or [] if net == "youtube" else []      # переопубликован: просмотры удалённого ролика не в счёт
+            hit = chan_stats.find([x for x in box.get(net) or [] if x["id"] not in gone], v, m[chan_stats.PLACE.get(net, "title")])
             row = db.setdefault(f"{it['id']}:{n or 0}", {"nets": {}})
             row["title"] = m["title"]
             old = row["nets"].get(net) or {}
+            if any(g in str(old.get("url") or "") for g in gone):
+                old = {}
             sched = str(v.get("slot") or "") if v.get("sched") else ""
             row["nets"][net] = {"views": max(int((hit or {}).get("views") or 0), old.get("views") or 0) if hit or old.get("views") else None,
                                 "at": str(next((x for x in ((hit or {}).get("at"), old.get("at")) if "T" in str(x or "")), "") or sched or v.get("at"))[:16], "url": (hit or {}).get("url") or v.get("url") or old.get("url") or ""}

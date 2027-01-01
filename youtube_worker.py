@@ -5,6 +5,7 @@ YouTube Shorts для ИИ-офиса: вход (ты сам входишь в G
     python youtube_worker.py login  <канал>
     python youtube_worker.py check  <канал>
     python youtube_worker.py stats  <канал>          (подписчики и просмотры роликов — из YouTube Studio)
+    python youtube_worker.py delete <канал> <job.json> [dry]      (удалить ролик навсегда; dry — только открыть окно удаления)
     python youtube_worker.py upload <канал> <видео.mp4> <meta.json> <когда: местное время ISO или now>
 
 meta.json: {"title": "...", "description": "..."}.  Последняя строка вывода — JSON {"ok": ..., "msg": ...}.
@@ -745,6 +746,61 @@ def _related_after(page, ch: str, vid: str, title: str) -> bool:
         return False
 
 
+def _finish(page, done, what: str, limit: int = 150) -> tuple[bool, str]:
+    """Последняя кнопка загрузки и подтверждение Студии: (вышло ли, ссылка). Пока кнопка на экране, ролик остаётся черновиком, что бы ни было
+    написано рядом: «Обработка видео…» висит на обложке в самом окне загрузки, и раньше офис принимал её за подтверждение."""
+    _press(page, done, what)
+    t0, gone = time.time(), 0.0
+    again = t0
+    while time.time() - t0 < limit:
+        # бывает окно-предупреждение («опубликовать всё равно?») — подтверждаем
+        for sel in ("ytcp-prechecks-warning-dialog #primary-action-button",
+                    "ytcp-dialog[opened] #primary-action-button"):
+            try:
+                b = page.locator(sel).first
+                if b.is_visible():
+                    b.click(timeout=5000)
+                    again = time.time()
+            except Exception:
+                pass
+        try:
+            if done.is_visible():
+                if time.time() - again > 40 and done.get_attribute("aria-disabled") != "true":      # нажатие не дошло: это тот же ролик, второго не будет
+                    _press(page, done, what)
+                    again = time.time()
+                gone = 0.0
+                time.sleep(1)
+                continue
+            # окно «Публикация видео запланирована» / «Видео опубликовано» (текст в shadow DOM — ищем локатором)
+            conf = page.get_by_text(re.compile(r"Публикация видео запланирована|Видео опубликовано|Обработка видео|"
+                                               r"мы установим для|Video scheduled|Video published|Публікацію відео заплановано|Відео (опубліковано|заплановано)|Обробка відео|Video (geplant|veröffentlicht)|"
+                                               r"Video processing|we.ll set", re.I))
+            if any(x.is_visible() for x in conf.all()[:40]):      # первыми в странице лежат скрытые заготовки окон
+                try:
+                    lk = page.get_by_text(re.compile(r"youtube\.com/shorts/[\w-]{11}|youtu\.be/[\w-]{11}")).first.inner_text(timeout=5000)
+                    m = re.search(r"(?:shorts/|youtu\.be/)([\w-]{11})", lk)
+                    return True, "https://youtu.be/" + m.group(1) if m else ""
+                except Exception:
+                    return True, ""
+        except Exception:
+            pass
+        gone = gone or time.time()
+        if time.time() - gone > 20:                      # окно загрузки закрылось, а знакомых слов нет — проверит _is_out
+            break
+        time.sleep(1)
+    return False, ""
+
+
+def _is_out(page, cid: str, vid: str, sched: bool) -> bool:
+    """Вышел ли ролик (или встал в расписание) по данным самой Студии: черновик в списке закрытый и без времени выхода."""
+    try:
+        v = next((x for x in _content(page, cid) if x["videoId"] == vid), {})
+        return bool(_when(v)) and (sched or str(v.get("privacy") or "").upper().endswith("PUBLIC"))
+    except Exception as e:
+        print("проверка по списку роликов:", str(e)[:200], flush=True)
+        return False
+
+
 def cmd_upload(ch: str, video: str, meta_file: str, when: str):
     meta = json.loads(Path(meta_file).read_text(encoding="utf-8"))
     sched = None
@@ -867,36 +923,12 @@ def cmd_upload(ch: str, video: str, meta_file: str, when: str):
             if done.get_attribute("aria-disabled") != "true":
                 break
             time.sleep(1)
-        _press(page, done, "Запланировать" if sched else "Опубликовать")
-        ok = False
-        for _ in range(120):
-            # бывает окно-предупреждение («опубликовать всё равно?») — подтверждаем
-            for sel in ("ytcp-prechecks-warning-dialog #primary-action-button",
-                        "ytcp-dialog[opened] #primary-action-button"):
-                try:
-                    b = page.locator(sel).first
-                    if b.is_visible():
-                        b.click(timeout=5000)
-                except Exception:
-                    pass
-            try:      # окно «Публикация видео запланирована» / «Видео опубликовано» (текст в shadow DOM — ищем локатором)
-                conf = page.get_by_text(re.compile(r"Публикация видео запланирована|Видео опубликовано|Обработка видео|"
-                                                   r"мы установим для|Video scheduled|Video published|Публікацію відео заплановано|Відео (опубліковано|заплановано)|Обробка відео|Video (geplant|veröffentlicht)|"
-                                                   r"Video processing|we.ll set", re.I))
-                if conf.count() and any(x.is_visible() for x in conf.all()[:3]):
-                    ok = True
-                    try:
-                        lk = page.get_by_text(re.compile(r"youtube\.com/shorts/[\w-]{11}|youtu\.be/[\w-]{11}")).first.inner_text(timeout=5000)
-                        m2 = re.search(r"(?:shorts/|youtu\.be/)([\w-]{11})", lk)
-                        if m2:
-                            link = "https://youtu.be/" + m2.group(1)
-                    except Exception:
-                        pass
-                    break
-            except Exception:
-                pass
-            time.sleep(1)
+        ok, got = _finish(page, done, "Запланировать" if sched else "Опубликовать")
+        link = got or link
         _snap(page, ch, "4_after_done")
+        m = re.search(r"(?:shorts/|youtu\.be/|v=)([\w-]{11})", link or "")
+        if not ok and m:
+            ok = _is_out(page, cid, m.group(1), bool(sched))
         if not ok:          # повтор загрузил бы ролик второй раз — решает владелец
             out(False, "после «Запланировать» YouTube не показал подтверждение — проверь в YouTube Studio, не остался ли ролик черновиком", maybe_posted=True)
         time.sleep(3)          # даём Студии сохранить, прежде чем закрыть браузер
@@ -921,6 +953,225 @@ def cmd_upload(ch: str, video: str, meta_file: str, when: str):
         if type(e).__name__ == "TimeoutError":          # текст браузера владельцу ни о чём не говорит — он остаётся в last_error.txt
             out(False, "YouTube Studio не ответила вовремя — повторю сам")
         out(False, f"YouTube не принял ролик: {type(e).__name__}: {str(e).split('Call log')[0].strip()[:220]}")
+    finally:
+        close_ctx(pw, ctx)
+
+
+DEL_RE = re.compile(r"^\s*(Удалить навсегда|Удалить( видео)?|Delete forever|Delete( video)?|Видалити назавжди|Видалити( відео)?|Endgültig löschen|(Video )?löschen)\s*$", re.I)
+MENU_RE = re.compile(r"^\s*(Параметры|Ещё|Еще|Другие действия|Действия|Меню|Options|More( actions| options)?|Параметри|Інші дії|Більше|Optionen|Weitere (Aktionen|Optionen)|Mehr)\s*$", re.I)
+
+
+def _when(v: dict) -> list[float]:
+    """Время выхода ролика из списка «Контент»: настоящее или назначенное."""
+    out_ = []
+
+    def walk(x):
+        for y in x.values() if isinstance(x, dict) else x if isinstance(x, list) else []:
+            if isinstance(y, (dict, list)):
+                walk(y)
+            elif str(y).isdigit() and 1e9 < int(y) < 1e10:
+                out_.append(float(y))
+    walk(v.get("scheduledPublishingDetails") or {})
+    t = str(v.get("timePublishedSeconds") or "")
+    return out_ or ([float(t)] if t.isdigit() and int(t) > 0 else [])
+
+
+def _pick(vids: list[dict], titles: list[str], at: str) -> tuple[str, str]:
+    """Какой ролик канала — тот самый: (id, что помешало). Удаление не вернуть, поэтому при любом сомнении не выбираем ничего."""
+    key = lambda s: re.sub(r"\W+", "", str(s or "")).lower()      # noqa: E731
+    want = {key(t) for t in titles if key(t)}
+    same = [v for v in vids if key(v.get("title")) in want]
+    near = []
+    if at:
+        t0 = dt.datetime.fromisoformat(at).timestamp()
+        near = [v for v in vids if any(abs(x - t0) <= 20 * 60 for x in _when(v))]
+    both = [v for v in same if v in near]
+    for g in (both, same, near):
+        if len(g) == 1:
+            return g[0]["videoId"], ""
+        if g:
+            return "", "на канале несколько похожих роликов, не понял, какой удалять"
+    return "", "не нашёл этот ролик на канале"
+
+
+def _content(page, cid: str) -> list[dict]:
+    """Все ролики списка «Контент» (видео и Shorts) — теми данными, которыми Студия рисует страницу."""
+    got, n = {}, [0]
+
+    def on_resp(r):
+        if "/youtubei/" not in r.url or "video" not in r.url:
+            return
+        try:
+            d = r.json()
+        except Exception:
+            return
+        if isinstance(d, dict) and isinstance(d.get("videos"), list):
+            got.update({v["videoId"]: v for v in d["videos"] if isinstance(v, dict) and v.get("videoId")})
+            n[0] += 1
+    page.on("response", on_resp)
+    try:
+        for tab in ("/videos/upload", "/videos/short"):
+            seen = n[0]
+            page.goto(f"https://studio.youtube.com/channel/{cid}{tab}", wait_until="domcontentloaded", timeout=90000)
+            for _ in range(25):
+                page.wait_for_timeout(1000)
+                if n[0] > seen:
+                    break
+            for _ in range(8 if n[0] > seen else 0):
+                seen, nxt = n[0], page.locator("#navigate-after").first
+                try:
+                    if not nxt.is_visible() or not nxt.is_enabled() or nxt.get_attribute("aria-disabled") == "true":
+                        break
+                    nxt.click(timeout=5000)
+                except Exception:
+                    break
+                for _ in range(15):
+                    page.wait_for_timeout(700)
+                    if n[0] > seen:
+                        break
+                else:
+                    break
+    finally:
+        page.remove_listener("response", on_resp)
+    if not n[0]:
+        raise RuntimeError("YouTube Studio не показала список роликов")
+    return list(got.values())
+
+
+def _open_video(page, vid: str) -> bool:
+    """Страница «Сведения» ролика открылась — ролик на канале есть."""
+    page.goto(f"https://studio.youtube.com/video/{vid}/edit", wait_until="domcontentloaded", timeout=90000)
+    try:
+        page.locator("#title-textarea #textbox").first.wait_for(state="visible", timeout=40000)
+        return True
+    except Exception:
+        return False
+
+
+def _delete_dialog(page, cid: str, vid: str):
+    """Открывает окно «Удалить навсегда?»: меню «⋮» на странице ролика, а не нашлось — меню в строке списка «Контент»."""
+    dlg = page.locator("ytcp-dialog, tp-yt-paper-dialog, ytcp-confirmation-dialog, [role=dialog], [role=alertdialog]")
+
+    def shown():
+        for d in dlg.all():
+            try:
+                if d.is_visible() and d.get_by_role("button", name=DEL_RE).count():
+                    return d
+            except Exception:
+                pass
+        return None
+
+    def item() -> bool:
+        for loc in (page.get_by_role("menuitem", name=DEL_RE), page.get_by_role("option", name=DEL_RE), page.locator("tp-yt-paper-item, ytcp-text-menu a").filter(has_text=DEL_RE)):
+            for x in loc.all():
+                if x.is_visible():
+                    _press(page, x, "Удалить навсегда")
+                    return True
+        return False
+
+    def menus(box) -> list:
+        return [x for loc in (box.locator("#overflow-menu-button, .open-menu-button"), box.get_by_role("button", name=MENU_RE)) for x in loc.all() if x.is_visible()]
+
+    def walk(box):
+        for b in menus(box)[:6]:
+            try:
+                b.click(timeout=8000)
+                time.sleep(1.2)
+                if item():
+                    for _ in range(15):
+                        if d := shown():
+                            return d
+                        time.sleep(1)
+                page.keyboard.press("Escape")
+                time.sleep(.5)
+            except Exception as e:
+                print("меню ролика:", str(e)[:200], flush=True)
+        return None
+    time.sleep(2)
+    _calm(page)
+    if d := walk(page):
+        return d
+    for tab in ("/videos/upload", "/videos/short"):
+        page.goto(f"https://studio.youtube.com/channel/{cid}{tab}", wait_until="domcontentloaded", timeout=90000)
+        row = page.locator("ytcp-video-row").filter(has=page.locator(f"a[href*='/video/{vid}/']")).first
+        try:
+            row.wait_for(state="visible", timeout=25000)
+            row.hover(timeout=8000)
+        except Exception:
+            continue
+        if d := walk(row):
+            return d
+    raise RuntimeError("не нашёл в YouTube Studio кнопку «Удалить навсегда»")
+
+
+def cmd_delete(ch: str, job_file: str, dry: bool = False):
+    """Удалить ролик с канала навсегда. job: {"vid": "" | id, "titles": [...], "at": местное время выхода | ""}.
+    maybe — кнопку нажали, а удалился ли ролик, не видно. dry — дойти до окна подтверждения и закрыть его, ничего не удаляя."""
+    job = json.loads(Path(job_file).read_text(encoding="utf-8"))
+    vid, hit = str(job.get("vid") or ""), False
+    pw, ctx, page = open_ctx(ch)
+    try:
+        cid = studio_channel(page)
+        if not cid:
+            out(False, "вход в YouTube устарел — нужно «Войти в YouTube» заново")
+        if not vid or not _open_video(page, vid):
+            vids = _content(page, cid)
+            if vid and any(v["videoId"] == vid for v in vids):
+                raise RuntimeError("страница ролика в YouTube Studio не открылась")
+            if vid:                                      # удалили руками: в списке канала его уже нет
+                out(True, "этого ролика на канале уже нет", video_id=vid, gone=True)
+            vid, why = _pick(vids, job.get("titles") or [], str(job.get("at") or ""))
+            if not vid:
+                raise RuntimeError(why)
+            if not _open_video(page, vid):
+                raise RuntimeError("страница ролика в YouTube Studio не открылась")
+        d = _delete_dialog(page, cid, vid)
+        _snap(page, ch, "d1_dialog")
+        box = d.get_by_role("checkbox").first
+        try:
+            box.wait_for(state="visible", timeout=5000)
+        except Exception:
+            box = None                                   # галочки «понимаю, что навсегда» может и не быть
+        if box and box.get_attribute("aria-checked") != "true":
+            _press(page, box, "Понимаю, что ролик удалится навсегда", radio=True)
+        btn = d.get_by_role("button", name=DEL_RE).last
+        for _ in range(20):
+            if btn.get_attribute("aria-disabled") != "true" and btn.is_enabled():
+                break
+            time.sleep(.5)
+        else:
+            raise RuntimeError("кнопка «Удалить навсегда» не включилась")
+        if dry:
+            _snap(page, ch, "d1_ready")
+            page.keyboard.press("Escape")
+            out(True, "окно удаления готово, ничего не удалил", video_id=vid, dry=True, checkbox=bool(box), button=btn.inner_text())
+        hit = True                                       # с этого места «не удалил» сказать уже нельзя
+        btn.click(timeout=12000)
+        for _ in range(60):
+            time.sleep(1)
+            try:
+                if not btn.is_visible():
+                    break
+            except Exception:
+                break
+        time.sleep(4)
+        _snap(page, ch, "d2_after")
+        for _ in range(3):                               # проверяем по самому каналу, а не по закрывшемуся окну
+            if all(v["videoId"] != vid for v in _content(page, cid)) and not _open_video(page, vid):
+                out(True, "удалён", video_id=vid)
+            time.sleep(8)
+        out(False, "YouTube не подтвердил, что ролик удалён", video_id=vid, maybe=True)
+    except SystemExit:
+        raise
+    except Exception as e:
+        try:
+            _snap(page, ch, "d_err")
+            (chan_dir(ch) / "last_error.txt").write_text(f"{page.url}\n\n{type(e).__name__}: {str(e)[:3000]}\n\n" + page.evaluate(DEEP_TEXT)[:5000], encoding="utf-8")
+        except Exception:
+            pass
+        msg = str(e)[:250] if isinstance(e, RuntimeError) else "YouTube Studio не ответила вовремя" if type(e).__name__ == "TimeoutError" else \
+            "YouTube Studio не открылась — проверь интернет" if re.search(r"net::|has been closed", str(e)) else f"{type(e).__name__}: {str(e).split('Call log')[0].strip()[:200]}"
+        out(False, msg, maybe=hit, video_id=vid)
     finally:
         close_ctx(pw, ctx)
 
@@ -992,6 +1243,8 @@ if __name__ == "__main__":
             cmd_cookies(ch, sys.argv[3])
         elif c == "edit" and len(sys.argv) >= 4:
             cmd_edit(ch, sys.argv[3])
+        elif c == "delete" and len(sys.argv) >= 4:
+            cmd_delete(ch, sys.argv[3], "dry" in sys.argv[4:])
         elif c == "upload" and len(sys.argv) >= 6:
             cmd_upload(ch, sys.argv[3], sys.argv[4], sys.argv[5])
         else:

@@ -326,6 +326,170 @@ def _asks_save(page):
     return [x for x in page.get_by_role("button", name=_re.compile(ALLOW, _re.I)).all() if x.is_visible()]
 
 
+def _val(cb) -> str:
+    return cb.locator(".Picker__value").inner_text().strip()
+
+
+def _till(fn, sec: float) -> bool:
+    """Ждёт, пока условие выполнится: на занятом ПК TikTok отвечает на нажатие не за секунду, а за несколько."""
+    t0 = time.time()
+    while True:
+        try:
+            if fn():
+                return True
+        except Exception:
+            pass
+        if time.time() - t0 > sec:
+            return False
+        time.sleep(0.2)
+
+
+PICK_TRIES = 4
+
+
+def _pop_open(page, cb, inside: str) -> bool:
+    """Открывает список даты или времени, если он закрыт; inside — что в нём должно быть видно"""
+    def ready():
+        return any(x.is_visible() for x in page.locator(inside).all()[:3])
+    if ready():
+        return True
+    cb.click(timeout=8000)
+    return _till(ready, 8)
+
+
+def _pop_close(page, cb):
+    """Закрывает список, если он открыт: открытый календарь перекрывает поле времени"""
+    if cb.get_attribute("aria-expanded") == "true":
+        page.keyboard.press("Escape")
+        _till(lambda: cb.get_attribute("aria-expanded") != "true", 4)
+
+
+def _shown_days(page, day: int) -> list:
+    """Дни календаря с этим числом. Хвосты соседних месяцев и дни, которые TikTok не даёт выбрать, не берём."""
+    return [d for d in page.locator("button.DatePicker__day[data-outside='false']:not([disabled])").all()
+            if d.is_visible() and d.inner_text().strip() == str(day)]
+
+
+def _set_date(page, date_cb, t):
+    for n in range(PICK_TRIES):
+        if _is_date(_val(date_cb), t):
+            break
+        try:
+            if not _pop_open(page, date_cb, ".DatePicker__day"):
+                break                                    # календарь другого вида — ниже прежний способ
+            head = page.locator(".DatePicker__header").first
+            for _ in range(2):                           # нужный месяц: листаем вперёд, если надо
+                if t.month in _months(head.inner_text()):
+                    break
+                was = head.inner_text()
+                head.locator("button").last.click(timeout=5000)
+                _till(lambda: head.inner_text() != was, 5)
+            if not _till(lambda: _shown_days(page, t.day), 5):
+                raise RuntimeError(f"в календаре нет дня {t.day}")
+            _shown_days(page, t.day)[0].click(timeout=5000)
+            _till(lambda: _is_date(_val(date_cb), t), 6)
+        except Exception as e:
+            print(f"дата, попытка {n + 1}: {str(e)[:200]}")
+            time.sleep(1)
+    if not _is_date(_val(date_cb), t):
+        _old_date(page, date_cb, t)
+    if not _is_date(_val(date_cb), t):
+        STATE["dom"] = page.content()
+        raise RuntimeError(f"дата не выставилась: «{_val(date_cb)}» вместо «{t:%b} {t.day}, {t.year}»")
+    _pop_close(page, date_cb)
+
+
+def _old_date(page, date_cb, t):
+    """Календарь без разметки DatePicker__day: ищем день по числу"""
+    if date_cb.get_attribute("aria-expanded") != "true":
+        date_cb.click(timeout=8000)
+        time.sleep(1)
+    for _ in range(2):
+        pop = page.locator("[role='dialog'], [class*='Picker__content'], [class*='calendar'], [class*='Calendar']")
+        if not pop.count() or t.month in _months(pop.first.inner_text()):
+            break
+        nxt = [a for a in page.locator("[aria-label*='ext'], [aria-label*='ледующ'], [aria-label*='аступн'], [class*='next'], [class*='Next'], [data-icon='ChevronRight'], [data-icon='ArrowRight']").all() if a.is_visible()]
+        if not nxt:
+            break
+        nxt[-1].click()
+        time.sleep(0.7)
+    days = [d for d in page.get_by_text(str(t.day), exact=True).all() if d.is_visible()]
+    if not days:
+        raise RuntimeError(f"в календаре нет дня {t.day}")
+    for i in range(len(days)):          # «30» бывает и хвостом прошлого месяца — жмём, пока дата не станет нужной
+        try:
+            if i and not days[i].is_visible():
+                date_cb.click(timeout=3000)
+                time.sleep(1)
+                days = [d for d in page.get_by_text(str(t.day), exact=True).all() if d.is_visible()] or days
+            days[min(i, len(days) - 1)].click(timeout=3000)
+        except Exception:
+            continue
+        if _till(lambda: _is_date(_val(date_cb), t), 5):
+            break
+
+
+def _wheel(page, col: int, num: int):
+    """Время в TikTok Studio — барабан: выбранным становится то, что стоит посередине. Прокрутка «до видимости» ставила нужный час
+    нижней строкой, и на занятом ПК TikTok записывал час из середины — ровно на 3 меньше. Поэтому нажимаем без прокрутки:
+    барабан сам подводит нажатую строку к середине."""
+    o = page.locator(".TimePicker__column").nth(col).locator(f".TimePicker__item:text-is('{num:02d}')").first
+    o.evaluate("e => e.click()")
+    _till(lambda: o.get_attribute("aria-selected") == "true", 5)
+
+
+def _set_time(page, time_cb, t):
+    want = f"{t.hour:02d}:{t.minute:02d}"
+
+    def steady() -> bool:
+        """Время нужное и не меняется: барабан ещё может докрутиться и переписать его"""
+        for _ in range(5):
+            if _val(time_cb) != want:
+                return False
+            time.sleep(0.3)
+        return True
+    for n in range(PICK_TRIES):
+        if steady():
+            break
+        try:
+            if not _pop_open(page, time_cb, ".TimePicker__column"):
+                break                                    # выбор времени другого вида — ниже прежний способ
+            time.sleep(0.5 + n)                          # барабан при открытии сам встаёт на текущее время
+            _wheel(page, 0, t.hour)
+            _wheel(page, 1, t.minute)
+            _till(lambda: _val(time_cb) == want, 4)
+        except Exception as e:
+            print(f"время, попытка {n + 1}: {str(e)[:200]}")
+            time.sleep(1)
+    if _val(time_cb) != want and not page.locator(".TimePicker__column").count():
+        _old_time(page, time_cb, t, want)
+    if _val(time_cb) != want:
+        STATE["dom"] = page.content()                    # снимок с открытым списком — для разбора
+    _pop_close(page, time_cb)
+    if not steady():
+        raise RuntimeError(f"время не выставилось: «{_val(time_cb)}» вместо «{want}»")
+
+
+def _old_time(page, time_cb, t, want: str):
+    """Список времени без барабана: часы и минуты отдельно или строки вида «18:00», «18:15»…"""
+    if time_cb.get_attribute("aria-expanded") != "true":
+        time_cb.click(timeout=8000)
+        time.sleep(1)
+    hrs = [h for h in page.get_by_text(f"{t.hour:02d}", exact=True).all() if h.is_visible()]
+    if hrs:
+        hrs[0].click()
+        time.sleep(0.6)
+        mins = [m for m in page.get_by_text(f"{t.minute:02d}", exact=True).all() if m.is_visible()]
+        if mins:
+            mins[-1].click()
+    else:
+        opts = [o for o in page.get_by_text(want, exact=True).all() if o.is_visible()]
+        if not opts:
+            raise RuntimeError(f"в выборе времени нет «{want}»")
+        opts[-1].click()
+    _till(lambda: _val(time_cb) == want, 4)
+
+
 def my_schedule(page, schedule):
     """Отложенная публикация в новом TikTok Studio: «When to post» → «Schedule» → дата → время.
     Если что-то не так — сохраняем разметку страницы для разбора и сообщаем офису (он опубликует в нужное время сам)."""
@@ -376,64 +540,10 @@ def my_schedule(page, schedule):
                 raise RuntimeError("не нашёл поля даты и времени") from None
             date_cb, time_cb = dd[0], tm[0]
         date_cb.wait_for(state="visible", timeout=10000)
-        val = lambda cb: cb.locator(".Picker__value").inner_text().strip()
-        want_d = f"{t:%b} {t.day}, {t.year}"           # как показывает TikTok: «Nov 2, 2026»
-        want_t = f"{t.hour:02d}:{t.minute:02d}"
-        if not _is_date(val(date_cb), t):
-            date_cb.click()
-            time.sleep(1)
-            for _ in range(2):                           # нужный месяц: листаем вперёд, если надо
-                pop = page.locator("[role='dialog'], [class*='Picker__content'], [class*='calendar'], [class*='Calendar']")
-                if not pop.count() or t.month in _months(pop.first.inner_text()):
-                    break
-                nxt = [a for a in page.locator("[aria-label*='ext'], [aria-label*='ледующ'], [aria-label*='аступн'], [class*='next'], [class*='Next'], [data-icon='ChevronRight'], [data-icon='ArrowRight']").all() if a.is_visible()]
-                if not nxt:
-                    break
-                nxt[-1].click()
-                time.sleep(0.7)
-            days = [d for d in page.get_by_text(str(t.day), exact=True).all() if d.is_visible()]
-            if not days:
-                raise RuntimeError(f"в календаре нет дня {t.day}")
-            for i in range(len(days)):          # «30» бывает и хвостом прошлого месяца — жмём, пока дата не станет нужной
-                try:
-                    if i and not days[i].is_visible():
-                        date_cb.click(timeout=3000)
-                        time.sleep(1)
-                        days = [d for d in page.get_by_text(str(t.day), exact=True).all() if d.is_visible()] or days
-                    days[min(i, len(days) - 1)].click(timeout=3000)
-                    time.sleep(1)
-                except Exception:
-                    continue
-                if _is_date(val(date_cb), t):
-                    break
-        if not _is_date(val(date_cb), t):
-            raise RuntimeError(f"дата не выставилась: «{val(date_cb)}» вместо «{want_d}»")
-        if val(time_cb) != want_t:
-            time_cb.click()
-            time.sleep(1)
-            hrs = [h for h in page.get_by_text(f"{t.hour:02d}", exact=True).all() if h.is_visible()]
-            if hrs:
-                hrs[0].scroll_into_view_if_needed()
-                hrs[0].click()
-                time.sleep(0.6)
-                mins = [m for m in page.get_by_text(f"{t.minute:02d}", exact=True).all() if m.is_visible()]
-                if mins:
-                    mins[-1].scroll_into_view_if_needed()
-                    mins[-1].click()
-                    time.sleep(0.6)
-            else:                                        # список вида «18:00», «18:15»…
-                opts = [o for o in page.get_by_text(want_t, exact=True).all() if o.is_visible()]
-                if not opts:
-                    raise RuntimeError(f"в выборе времени нет «{want_t}»")
-                opts[-1].scroll_into_view_if_needed()
-                opts[-1].click()
-                time.sleep(0.6)
-            if val(time_cb) != want_t:
-                STATE["dom"] = page.content()            # снимок с открытым списком — для разбора
-            page.keyboard.press("Escape")
-            time.sleep(0.5)
-        if val(time_cb) != want_t:
-            raise RuntimeError(f"время не выставилось: «{val(time_cb)}» вместо «{want_t}»")
+        _set_date(page, date_cb, t)
+        _set_time(page, time_cb, t)
+        if not _is_date(_val(date_cb), t):               # время могло сдвинуть дату — сверяем оба поля перед публикацией
+            raise RuntimeError(f"дата не выставилась: «{_val(date_cb)}» вместо «{t:%b} {t.day}, {t.year}»")
     except Exception as e:
         STATE["sched_fail"] = True
         try:

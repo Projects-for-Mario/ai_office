@@ -4382,7 +4382,7 @@ def yt_slots(a: dict) -> list[dt.datetime]:
     times = sorted(cfg.get(f"YT_TIMES_{a['id'].upper()}", "09:00,13:00,17:00,21:00").replace(" ", "").split(","))
     with olock:
         taken = {r[0][:16] for r in odb.execute("SELECT slot FROM yt_posts WHERE agent=? AND slot IS NOT NULL "
-                                                "AND status IN ('scheduled','done')", (a["id"],))}
+                                                "AND status IN ('scheduled','done','check')", (a["id"],))}
     soon, out = dt.datetime.now() + dt.timedelta(minutes=30), []
     for d in range(ahead + 1):
         for t in times:
@@ -4401,7 +4401,7 @@ def yt_candidates(a: dict) -> list[dict]:
     since = (dt.datetime.now() - dt.timedelta(days=fresh)).isoformat(timespec="seconds")
     with olock:
         done = {r[0] for r in odb.execute("SELECT clip_id FROM yt_posts WHERE agent=? AND status IN "
-                                          "('scheduled','done','skipped','draft')", (a["id"],))}
+                                          "('scheduled','done','skipped','draft','check')", (a["id"],))}
     rows = db_query(a, "SELECT * FROM prepared WHERE status IN ('ready','published','yt_only','ext') AND file IS NOT NULL "
                        "AND created_at>=? ORDER BY id", (since,))
     rows = [dict(r) for r in rows if r["kind"] in ("round", "regular", "clip")
@@ -4774,8 +4774,8 @@ def youtube_auto_plan(a: dict, force: bool = False, limit: int = 0) -> str:
             with olock:
                 odb.execute("INSERT INTO yt_posts(agent, clip_id, status, sent_at, slot, title, video_id, note) "
                             "VALUES(?,?,?,?,?,?,?,?)",
-                            (aid, c["id"], ("scheduled" if res.get("scheduled") else "done") if res["ok"] else "failed",
-                             now, slot.isoformat(timespec="minutes"), meta["title"], res.get("video_id", ""),
+                            (aid, c["id"], ("scheduled" if res.get("scheduled") else "done") if res["ok"]
+                             else "check" if res.get("maybe_posted") else "failed", now, slot.isoformat(timespec="minutes"), meta["title"], res.get("video_id", ""),
                              str(res.get("msg"))[:300]))
                 odb.commit()
             if not res["ok"] and res.get("limit"):
@@ -4785,6 +4785,9 @@ def youtube_auto_plan(a: dict, force: bool = False, limit: int = 0) -> str:
                     odb.execute("DELETE FROM yt_posts WHERE agent=? AND clip_id=? AND status='failed' AND sent_at=?",
                                 (aid, c["id"], now))
                     odb.commit()
+                break
+            if res.get("maybe_posted"):          # ролик уже на канале: вторая загрузка дала бы дубль
+                log(f"{a['name']}: YouTube — ролик [{c['id']}] загружен, но без подтверждения; повторять не буду, проверь его в YouTube Studio")
                 break
             if not res["ok"]:
                 log(f"{a['name']}: YouTube не загрузил ролик [{c['id']}] — {str(res.get('msg'))[:160]} (повторю позже)")
@@ -5116,7 +5119,7 @@ def long_publish(a: dict, bid: str, when: str = "") -> str:
         long_update(aid, bid, status="built", msg=f"⏳ дневной лимит загрузок YouTube — нажми «Опубликовать» после {until:%d.%m %H:%M}")
         return "лимит"
     if not res.get("ok"):
-        long_update(aid, bid, status="built", msg="⚠️ " + str(res.get("msg"))[:200] + " — можно нажать ещё раз")
+        long_update(aid, bid, status="built", msg="⚠️ " + str(res.get("msg"))[:200] + ("" if res.get("maybe_posted") else " — можно нажать ещё раз"))
         bot = CHANNEL_BOTS.get(aid)
         if bot and bot.owner:
             bot.say("⚠️ Длинный ролик не загрузился: " + str(res.get("msg"))[:300], buttons=_long_pub_button(bid)["inline_keyboard"])

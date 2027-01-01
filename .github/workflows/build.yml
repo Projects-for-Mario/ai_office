@@ -214,7 +214,7 @@ jobs:
           python -X utf8 build/release_page.py create "${{ steps.res.outputs.display }}" "${{ steps.res.outputs.installer }}" ${{ env.OWNER == 'true' && '--draft' || '' }}
           if ($LASTEXITCODE) { throw "не создал выпуск на GitHub" }
 
-      # Журнал и установщик — в служебную ветку ci-status: их можно забрать обычным git (без доступа к API)
+      # Журнал сборки — в служебную ветку ci-status. Установщика там нет: репозиторий открыт, а сборку владельца посторонним видеть рано
       - name: Статус сборки → ветка ci-status
         if: always()
         shell: pwsh
@@ -223,7 +223,6 @@ jobs:
           if (Test-Path dist/build.log) { Copy-Item dist/build.log ci/ }
           Get-ChildItem dist -Include "smoke*.log", "smoke*.png" -Recurse -Depth 1 -ErrorAction SilentlyContinue | Copy-Item -Destination ci/
           if (Test-Path dist/build_result.json) { Copy-Item dist/build_result.json ci/ }
-          Get-ChildItem dist -Filter "AIOffice-Setup-*.exe" -ErrorAction SilentlyContinue | Copy-Item -Destination ci/
           @{ status = "${{ job.status }}"; sha = "${{ github.sha }}"; run = "${{ github.run_number }}"; publish = "$env:PUBLISH"; owner = "$env:OWNER" } | ConvertTo-Json | Out-File ci/status.json -Encoding utf8
           git config user.name "Projects-for-Mario"
           git config user.email "221316090+Projects-for-Mario@users.noreply.github.com"

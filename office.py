@@ -4090,7 +4090,8 @@ TT_MAX_FAILS = 6        # столько неудач по вине самого
 def tt_drop_stuck(a: dict, cands: list[dict]) -> list[dict]:
     """Убирает из очереди TikTok ролики, которые её держат:
     • подпись или текст на японском, а канал уже на русском (японский текст вшит в само видео);
-    • ролик раз за разом не принимает TikTok. Сбои браузера (не открылся, файл занят) — не вина ролика, их не считаем."""
+    • ролик раз за разом не принимает TikTok. Сбои браузера (не открылся, файл занят) и даты или времени,
+      которые офис не смог выставить, — не вина ролика, их не считаем."""
     if not cands:
         return cands
     aid, lang = a["id"], cap_lang(a["id"])
@@ -4099,7 +4100,8 @@ def tt_drop_stuck(a: dict, cands: list[dict]) -> list[dict]:
         fails = dict(odb.execute(
             "SELECT clip_id, count(*) FROM tiktok_posts WHERE agent=? AND status='failed' AND sent_at>=? "
             "AND note NOT LIKE '%TargetClosed%' AND note NOT LIKE '%WinError 32%' AND note NOT LIKE '%launch_persistent%' "
-            "AND note NOT LIKE '%Войти заново%' GROUP BY clip_id", (aid, since)).fetchall())
+            "AND note NOT LIKE '%Войти заново%' AND note NOT LIKE '%выставляю время%' AND note NOT LIKE '%TikTok не открылся%' "
+            "GROUP BY clip_id", (aid, since)).fetchall())
     keep, now = [], dt.datetime.now().isoformat(timespec="minutes")
     for c in cands:
         why = ""

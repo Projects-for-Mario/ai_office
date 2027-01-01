@@ -2614,9 +2614,15 @@ def hero_off(w: dict, it: dict) -> str:
     """Герой в movie.json не тот, что утвердил владелец"""
     name, spec = hero_toon(w)
     m = rj(item_dir(w["id"], it["id"]) / "movie.json", None)
-    c = (m.get("chars") or {}).get(name) if name and isinstance(m, dict) else None
-    if not isinstance(c, dict):
+    if not name or not isinstance(m, dict):
         return ""
+    c = (m.get("chars") or {}).get(name)
+    if not isinstance(c, dict):                    # героя назвали иначе или забыли; в ролике по сценарию без него это не ошибка
+        try:
+            said = name.lower() in (item_dir(w["id"], it["id"]) / "script.md").read_text(encoding="utf-8", errors="ignore").lower()
+        except OSError:
+            said = False
+        return f"героя «{name}» нет в movie.json, хотя он есть в сценарии: добавь chars[\"{name}\"] один в один из задания" if said else ""
     low = lambda v: str(v or "").lower()
     bad = [k for k in ("kind", "build", "skin", "hair", "hair_color", "top", "bottom", "pattern") if k in spec and low(c.get(k)) != low(spec[k])]
     bad += [a for a in spec.get("acc") or [] if a not in (c.get("acc") or [])]

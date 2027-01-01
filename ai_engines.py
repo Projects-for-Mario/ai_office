@@ -87,7 +87,7 @@ MODELS = {
     ],
     "codex": [
         {"id": "", "name": "Авто (выбор Codex)", "cost": "—", "rec": True,
-         "for": "офис не навязывает модель — Codex берёт выбранную в своём /model"},
+         "for": "Codex берёт выбранную в своём /model, но ролики самой дешёвой моделью офис не делает — берёт Sol"},
         {"id": "gpt-6.3-astra", "name": "GPT-6.3 Astra — новая", "cost": "$$$$",
          "for": "самая сильная модель OpenAI: сценарии и сложная работа — токенов уходит больше всего"},
         {"id": "gpt-6.2-sol", "name": "GPT-6.2 Sol", "cost": "$$",
@@ -250,6 +250,21 @@ def codex_live_models() -> list[dict]:
         return out
     except Exception:
         return []
+
+
+def strong_model(eid: str) -> str:
+    """Модель для роликов, когда владелец оставил «Авто». Codex тогда берёт модель из своих настроек, а там бывает самая дешёвая
+    (Luna, «простые задачи»), и мультики выходили слабыми. Дешёвую заменяем на Sol; сильную, выбранную в Codex, не трогаем."""
+    if eid != "codex" or engine_model(eid):
+        return engine_model(eid)
+    try:
+        t = re.split(r"(?m)^\s*\[", (Path(os.environ.get("CODEX_HOME") or HOME / ".codex") / "config.toml").read_text(encoding="utf-8-sig", errors="replace"))[0]
+        m = re.search(r"(?m)^\s*model\s*=\s*[\"']([^\"']+)", t)
+    except OSError:
+        m = None
+    if m and re.search(r"astra|sol", m[1], re.I):
+        return ""
+    return next((x["id"] for x in codex_live_models() if re.search(r"-sol$", x["id"])), "")
 
 
 def models_of(eid: str) -> list[dict]:
@@ -422,7 +437,7 @@ def agent_cmd(eid: str, tools: list[str] | None, cwd: Path, edit: bool, model: s
             args += ["--add-dir", str(d)]
         if model:
             args += ["-m", model]
-        if effort in EFFORTS:
+        if effort in EFFORTS or effort == "medium":       # без этой настройки новые модели OpenAI берут «low»: так шла вся озвучка
             args += ["-c", f"model_reasoning_effort={'xhigh' if effort == 'max' else effort}"]
         # Само задание идёт через stdin целиком («-»), а не приложением к короткой фразе: для Codex это прямые слова владельца.
         args += ["-c", "developer_instructions=" + codex_rules(edit), "-"]

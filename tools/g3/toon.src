@@ -304,7 +304,7 @@ POSES = {
 HAIR = ("short", "spiky", "curly", "long", "bob", "bun", "ponytail", "mohawk", "slick", "messy", "bald", "grandpa", "afro")
 KINDS = ("human", "cat", "dog", "bear", "bunny", "fox", "robot", "blob", "stickman")
 ACCS = ("glasses", "sunglasses", "cap", "beanie", "crown", "beard", "mustache", "headphones", "tie", "scarf", "apron", "cape",
-        "bow", "freckles", "earrings", "helmet", "backpack")
+        "bow", "freckles", "earrings", "helmet", "backpack", "capback", "neckphones", "hoodtri")
 BUILD = {"adult": (1, 1, 1), "kid": (.80, .66, .96), "tall": (.94, 1.22, .92), "round": (1.36, .94, 1.03), "strong": (1.34, 1.06, .92),
          "slim": (.80, 1.06, .96), "granny": (1.1, .78, 1)}
 BGS = ("room", "kitchen", "bedroom", "office", "school", "shop", "street", "night_city", "park", "forest", "beach", "space", "winter",
@@ -933,6 +933,7 @@ def draw_head(c, b, spec, st, e, E, kind, skin, hairc, accs, look, talk, t, seed
         for s in (-1, 1):
             b.shape(smooth([(70, -150), (70 + s * 66, -198), (70 + s * 74, -112)], k=.7), cc)
         b.shape(oval(70, -152, 18, 20), cc)
+    b.spec = spec
     for a in accs:
         if "acc_" + a in EXT:
             c.save(); EXT["acc_" + a](c, b, t); c.restore()
@@ -2223,6 +2224,38 @@ def mix_audio(film, movie, root, out):
 
 
 # ─────────────────────────────────────────────────────────── рендер
+# аксессуары, которые раньше каждый ролик дорисовывал себе сам в ext.py (своя функция в ext.py по-прежнему важнее)
+def acc_capback(c, b, t):
+    """Графитовая кепка козырьком назад: купол, околыш с салатовой кнопкой, козырёк торчит сзади."""
+    cc = getattr(b, "spec", {}).get("cap", "#2B2D42")
+    for s in (-1, 1):
+        b.shape(poly([(s * 156, -98), (s * 104, -98), (s * 148, -48)]), "#6B3E26", line=.7, off=(3, 3))
+    b.shape(poly([(-22, -98), (22, -98), (0, -58)]), "#6B3E26", line=.7, off=(3, 3))
+    b.shape(smooth([(-150, -96), (-226, -80), (-232, -60), (-146, -70)], k=.5), shadow_of(cc, .1), off=(4, 6))
+    b.shape(smooth([(-168, -92), (-150, -170), (-70, -222), (0, -230), (70, -222), (150, -170), (168, -92), (0, -104)], k=.6), cc, off=(18, 14))
+    b.shape(rrect(-170, -126, 340, 34, 14), "#3A3D57", line=.8, off=(0, 6))
+    b.shape(rrect(-22, -122, 44, 24, 6), "#C6FF3D", line=.6, off=(2, 3))
+
+
+def acc_neckphones(c, b, t):
+    """Белые наушники на шее."""
+    q = skia.Path(); q.moveTo(-112, 176); q.quadTo(0, 262, 112, 176)
+    c.drawPath(q, pen("#1E1E2E", 30)); c.drawPath(q, pen("#F4F4F6", 18))
+    for s in (-1, 1):
+        b.shape(rrect(s * 112 - 30, 150, 60, 66, 20), "#FFFFFF", off=(5, 6))
+        c.drawPath(rrect(s * 112 - 16, 166, 32, 34, 10), fill("#D9DCE4"))
+
+
+def acc_hoodtri(c, b, t):
+    """Белый треугольник на груди худи и белые шнурки."""
+    for s in (-1, 1):
+        c.drawLine(s * 24, 214, s * 28, 262, pen("#1E1E2E", 11)); c.drawLine(s * 24, 214, s * 28, 262, pen("#FFFFFF", 6))
+    b.shape(poly([(-48, 286), (48, 286), (0, 368)]), "#FFFFFF", line=.8, off=(3, 4))
+
+
+EXT.update(acc_capback=acc_capback, acc_neckphones=acc_neckphones, acc_hoodtri=acc_hoodtri)
+
+
 def load(path):
     global ROOT
     p = Path(path).resolve()
@@ -2488,6 +2521,7 @@ DOCS = f"""# movie.json — весь мультик в одном файле (в
      "top": "#hex", "bottom": "#hex", "shoes": "#hex", "sleeves": "long|short", "pattern": "stripes|dots|hoodie|suit|heart|star", "pattern_color": "#hex",
      "voice": "st_6", "tone": 0, "sex": "м|ж",   ← голос (список: tts.py list), тембр −4…+4 (+3 малыш, −3 великан)
      "acc": [{', '.join(ACCS)}],  "cap|scarf|cape|bow|tie|glasses|beanie": "#hex — цвет вещи" }} }},
+     (cap — кепка козырьком вперёд, capback — козырьком назад, headphones — наушники на ушах, neckphones — белые наушники на шее, hoodtri — белый треугольник и шнурки на худи)
  "scenes": [ {{
      "bg": "{' | '.join(BGS)} | картинка.png",  "time": "day | morning | evening | night",
      "actors": [ {{ "who": "Имя", "x": 310, "face": 1, "scale": 1, "emotion": "neutral", "pose": "idle", "hold": "phone|cup|money|book|box|sword|flower|gift|pizza|ball|картинка.png",

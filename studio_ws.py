@@ -339,7 +339,7 @@ STYLE_PRESETS = [
      "prompt": "Современная плоская графика: 3–4 цвета в кадре, чистая композиция, лаконичный юмор."},
     {"id": "comic", "emoji": "💥", "name": "Комикс", "engine": "toon", "toon": "comic",
      "desc": "Страница комикса: жирные контуры, точки-растр, надписи-взрывы «БАМ!».",
-     "prompt": "Комикс / поп-арт: яркие насыщенные цвета, частые крупные планы, fx boom со словами-взрывами, speedlines на ударах."},
+     "prompt": "Комикс / поп-арт: яркие насыщенные цвета, крупные планы — только на сильных эмоциях, в остальных герой виден по пояс или целиком вместе с местом действия, fx boom со словами-взрывами, speedlines на ударах."},
     {"id": "pixel", "emoji": "👾", "name": "Пиксель-арт", "engine": "toon", "toon": "pixel",
      "desc": "Ретро-игра: крупные пиксели и ограниченная палитра.",
      "prompt": "Ретро-игра 8–16 бит: простые силуэты, контрастные цвета, отсылки к играм (жизни, уровни, боссы) — без чужих персонажей."},
@@ -1396,7 +1396,25 @@ def add_lesson(wid: str, text: str):
     f = ws_dir(wid) / "lessons.md"
     lines = [l for l in (lessons(wid).splitlines()) if l.strip()]
     lines.append(f"- {dt.datetime.now():%d.%m} {text.strip()[:300]}")
-    f.write_text("\n".join(lines[-40:]) + "\n", encoding="utf-8")
+    drop = [i for i, l in enumerate(lines) if "Владелец (" not in l][:max(0, len(lines) - 40)]      # слова владельца выводами сотрудников не вытесняем
+    f.write_text("\n".join([l for i, l in enumerate(lines) if i not in drop][-60:]) + "\n", encoding="utf-8")
+
+
+def lessons_text(wid: str) -> str:
+    """Уроки для задания: сначала все замечания владельца, потом свежие выводы сотрудников без повторов.
+    Раньше брали последние 3000 знаков, и десятки одинаковых выводов вытесняли слова владельца."""
+    lines = [l for l in lessons(wid).splitlines() if l.strip()]
+    own = [l for l in lines if "Владелец (" in l][-12:]
+    got, seen = [], []
+    for l in reversed([l for l in lines if "Владелец (" not in l]):
+        ws = {x[:5] for x in re.findall(r"[а-яёa-zіїєґ]{4,}", re.sub(r"^- [\d.]+ (\[[^\]]*\])?", "", l).lower())}
+        if any(len(ws & x) > .5 * min(len(ws), len(x) or 1) for x in seen):
+            continue
+        seen.append(ws)
+        got.append(l)
+        if len(got) >= 12:
+            break
+    return ("Замечания владельца (главное):\n" + "\n".join(own) + "\n" if own else "") + ("Выводы сотрудников:\n" + "\n".join(reversed(got)) if got else "")
 
 
 # ======================================================================= карточки (ролики)
@@ -1712,6 +1730,15 @@ def hero_approve(wid: str, sid: str = "") -> str:
 
 
 def hero_prompt(w: dict) -> str:
+    name, spec = hero_toon(w)
+    return _hero_prompt(w) + (f"""
+Для движка toon.py герой уже собран. В movie.json поставь chars["{name}"] один в один так (меняются только voice и tone):
+{json.dumps(spec, ensure_ascii=False)}
+Сам кепку, наушники, причёску и одежду героя не подбирай и не рисуй в ext.py. Нужен он же в другой одежде — заведи второго персонажа с другим именем и той же основой.
+""" if name else "")
+
+
+def _hero_prompt(w: dict) -> str:
     h = hero_of(w)
     if not h["on"]:
         return ""
@@ -2215,7 +2242,7 @@ def think(w: dict, prompt: str, tools: list[str], cwd: Path, timeout: int) -> st
     import ai_engines as AI
     a = ai_of(w)
     if a["engine"] and AI.exe_of(a["engine"]):
-        return AI.run_agent(prompt, tools, cwd, timeout, model=a["model"], eid=a["engine"], effort=a["effort"] or AI.effort_default())
+        return AI.run_agent(prompt, tools, cwd, timeout, model=a["model"] or AI.strong_model(a["engine"]), eid=a["engine"], effort=a["effort"] or AI.effort_default())
     return O["_claude"](prompt, tools, cwd, timeout, light=False)
 
 
@@ -2241,7 +2268,7 @@ def stage_cmd(tools: list[str], add_dirs: list[Path], cwd: Path, out_file: Path,
         except Exception:
             pass
     if not model:
-        model = AI.engine_model(eid)
+        model = AI.engine_model(eid) if kind == "voice" else AI.strong_model(eid)
     eff = pick["effort"] or AI.effort_default()
     if kind == "voice" and eff == "high":
         eff = "medium"                            # озвучка — запуск готовых команд, глубоко думать не о чем
@@ -2292,7 +2319,7 @@ _FAIL_RX = [(k, re.compile(rx, re.I)) for k, rx in (
     ("access", r"не получил доступ к папке|PermissionError|permission denied|отказано в доступе"),
     ("mem", r"MemoryError|out of memory|не хватает памяти|мало памяти|No space left"),
     ("tool", r"(ffmpeg|ffprobe|blender|chrome|playwright|node)\b.{0,60}(not found|не найден|не установлен|No such file)|ModuleNotFoundError"),
-    ("quality", r"^(Проверка сценария|Проверка качества|Видео не в том формате|Ролик сделан не по настройкам)|нашла брак"),
+    ("quality", r"^(Проверка сценария|Проверка героя|Проверка качества|Видео не в том формате|Ролик сделан не по настройкам)|нашла брак"),
     ("nofile", r"final\.mp4"),
     ("gone", r"процесс этапа пропал"),
     ("hung", r"завис(?!и[мт])|timed? ?out|timeout|таймаут"),
@@ -2573,6 +2600,29 @@ def bible_text(wid: str, head: int = 3000, tail: int = 4000) -> str:
     return f"{t[:head]}\n\n[… середина пропущена, целиком: {ws_dir(wid) / 'bible.md'} …]\n\n{t[-tail:]}"
 
 
+def hero_toon(w: dict) -> tuple[str, dict]:
+    """Готовый герой для рисованного движка (hero/hero_toon.json: {"name", "spec"}): одна и та же запись для chars во всех роликах.
+    Без неё каждый ролик собирал героя заново, и ChatGPT рисовал его в другой кепке и с другими наушниками."""
+    x = rj(ws_dir(w["id"]) / "hero" / "hero_toon.json", None)
+    h = w.get("hero") or {}
+    if not isinstance(x, dict) or not isinstance(x.get("spec"), dict) or not h.get("on") or w.get("sample") or not is_toon(w) or hero_look(w):
+        return "", {}
+    return str(x.get("name") or h.get("name") or ""), x["spec"]
+
+
+def hero_off(w: dict, it: dict) -> str:
+    """Герой в movie.json не тот, что утвердил владелец"""
+    name, spec = hero_toon(w)
+    m = rj(item_dir(w["id"], it["id"]) / "movie.json", None)
+    c = (m.get("chars") or {}).get(name) if name and isinstance(m, dict) else None
+    if not isinstance(c, dict):
+        return ""
+    low = lambda v: str(v or "").lower()
+    bad = [k for k in ("kind", "build", "skin", "hair", "hair_color", "top", "bottom", "pattern") if k in spec and low(c.get(k)) != low(spec[k])]
+    bad += [a for a in spec.get("acc") or [] if a not in (c.get("acc") or [])]
+    return f"герой «{name}» в movie.json не такой, как утвердил владелец ({', '.join(bad[:8])}): возьми его запись из задания один в один" if bad else ""
+
+
 def secs_of(text) -> tuple[float, float] | None:
     """Длительность из настроек цеха в секундах: «30–60 секунд», «до 1 минуты», «1,5-2 мин». Не поняли — None."""
     t = re.sub(r"\([^)]*\)", " ", str(text or "").lower()).replace(",", ".")
@@ -2608,6 +2658,8 @@ def asked(w: dict, it: dict) -> str:
         L.append(f"Длительность ролика: {w['duration']}.")
     if eng:
         L.append(f"Стиль «{style_preset_of(w)['name']}»: картинку делает только {eng}" + (f', в movie.json "style": "{look}".' if look else "."))
+    if name := hero_toon(w)[0]:
+        L.append(f"Герой «{name}»: запись chars[\"{name}\"] один в один из раздела «Главный персонаж цеха».")
     if w.get("voices"):
         L.append("Голоса: " + ", ".join(f"{k} — {v['voice']}" for k, v in w["voices"].items()) + ".")
     L.append(f"Язык ролика: {lang_code(w)}.")
@@ -2619,6 +2671,7 @@ def asked(w: dict, it: dict) -> str:
 {chr(10).join('- ' + x for x in L)}
 Не подходит хотя бы один пункт — исправь сейчас, а не пиши об этом в отчёте.
 """ + ("""Это переделка: открой готовые файлы ролика (script.md, voice.json, movie.json и другие) и измени в них только то, о чём просит замечание. Сюжет, герои, стиль, голоса и длительность остаются прежними, если замечание не говорит о них прямо.
+До правки открой прежнюю раскадровку, после — новую, и сравни их: замечание исправлено, только если разница видна на картинке. Не видна — правь дальше.
 """ if redo else "")
 
 
@@ -2658,7 +2711,7 @@ def build_prompt(w: dict, it: dict, si: int, eng: str = "") -> str:
 
 {style_preset_prompt(w)}{hero_prompt(w)}{voices_prompt(w)}{style_prompt(w)}
 # Уроки цеха (выводы прошлых роликов и замечания владельца — соблюдай; если вывод или прошлый отказ противоречит «Стилю и правилам» или задаче этапа, владелец правило поменял — действует правило)
-{lessons(w['id'])[-3000:] or 'пока нет'}
+{lessons_text(w['id']) or 'пока нет'}
 
 {learn.prompt(w, si, it)}# Ролик
 Задание владельца: {it.get('brief') or 'нет — придумай сам в рамках цели цеха'}{chr(10) + 'Идею выбрал владелец — НЕ придумывай другую: разверни именно её (название и сюжет сохрани).' if it.get('source') in ('idea', 'owner') and it.get('brief') else ''}
@@ -2817,6 +2870,8 @@ def off_settings(w: dict, it: dict) -> list[str]:
             bad.append(f"мультик снят не движком цеха: нет movie.json. Сними его через {eng}, как сказано в задании")
         elif look and style_preset_of(w).get("engine") != "live" and str(m.get("style") or "classic") != look:
             bad.append(f"в movie.json стиль «{m.get('style') or 'classic'}», а владелец выбрал «{style_preset_of(w)['name']}» (\"style\": \"{look}\")")
+    if x := hero_off(w, it):
+        bad.append(x)
     return bad
 
 
@@ -2960,6 +3015,9 @@ def check_stage_result(w: dict, it: dict, res: dict) -> dict:
         if bad:
             it["script_redo"] = True              # одна переделка: дальше решает владелец
             return dict(res, ok=False, text="Проверка сценария нашла слабые места: " + "; ".join(bad) + ". Перепиши script.md и voice.json, сильные шутки сохрани.")
+    if stage_kind(w["stages"][si]) == "art" and it.get("eng") not in ("", None, "claude") and not it.get("hero_redo") and (x := hero_off(ws_for(w, it), it)):
+        it["hero_redo"] = True                    # ловим сразу, пока не озвучено и не снято
+        return dict(res, ok=False, text="Проверка героя: " + x + ". Исправь movie.json и обнови раскадровку.")
     if stage_needs_video(w, si) and _cartoon_strict(w):
         f = item_dir(w["id"], it["id"]) / "final.mp4"
         bad = [x for x in (*qc_video(f), same_shots(f)) if x]
@@ -3040,6 +3098,7 @@ def finish_stage(w: dict, it: dict, res: dict):
             it.pop("qc_redo", None)
             it.pop("script_redo", None)
             it.pop("set_redo", None)
+            it.pop("hero_redo", None)
     pic = None if res.get("ok") or it.get("eng") == "codex" and _LIMIT_HARD_RX.search(text) else pictures_wait(d, float(res.get("started") or it.get("started") or 0))
     lim = None if res.get("ok") else pic or _limit_reset(text)
     if res.get("ok"):

@@ -748,7 +748,9 @@ def _kit(t: dict):
     if _people(t) and not all(any((W.TOOLS / "venv").rglob(x + "/__init__.py")) for x in UE_PIP.values()):
         t["msg"] = "Готовлю съёмку людей в Unreal…"; save(t)
         with open(folder(t["id"]) / "kit.log", "w", encoding="utf-8") as fh:
-            W._pip_studio(list(UE_PIP), fh)
+            rc = W._pip_studio(list(UE_PIP), fh)
+        if rc:                                                   # без них скрипты съёмки падают: шаг повторится, а не начнёт пробу впустую
+            raise RuntimeError("не скачались пакеты для съёмки людей в Unreal")
     t["step"] = "try"
 
 

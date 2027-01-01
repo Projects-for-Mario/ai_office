@@ -17,7 +17,7 @@ BASE = Path(__file__).resolve().parent
 FILE = BASE / "data" / "admin.json"
 O: dict = {}
 STATE = {"wait": 0, "at": 0.0, "busy": False}
-OPS = {"link", "state", "publish", "pause", "req", "issue", "news", "news_del", "notify", "admin_del", "note", "tester", "dm", "dm_del", "force", "revoke", "restore", "extend"}
+OPS = {"link", "state", "publish", "pause", "req", "issue", "news", "news_del", "notify", "admin_del", "note", "tester", "dm", "dm_del", "force", "revoke", "restore", "extend", "phone_del"}
 _LOCK = threading.Lock()
 
 
@@ -49,6 +49,9 @@ def can() -> bool:
 def call(op: str, body: dict | None = None) -> dict:
     if op not in OPS or not can():
         return {"ok": False, "msg": "Только у владельца офиса"}
+    if op == "phone_del":                        # телефоны знает сам офис, серверу о них не сообщаем
+        import phone_link
+        return phone_link.adm_close(str((body or {}).get("id", "")))
     D = O["office_dist"]
     b = {k: v for k, v in (body or {}).items() if k not in ("key", "machine", "admin")}
     b.update(D._creds(), admin=_make() if op == "link" else _token())
@@ -62,6 +65,8 @@ def call(op: str, body: dict | None = None) -> dict:
         return {"ok": False, "msg": f"Сервер недоступен: {str(e)[:120]}"}
     if op == "state" and r.get("ok"):
         STATE.update(wait=len(r.get("pending") or []) + (1 if (r.get("release") or {}).get("beta") else 0), at=time.time())
+        import phone_link
+        r["phones"] = phone_link.adm_list()
     return r
 
 

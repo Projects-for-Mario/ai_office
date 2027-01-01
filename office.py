@@ -441,7 +441,7 @@ def day_key(t: dt.datetime | None = None) -> str:
     return ((t or dt.datetime.now()) - dt.timedelta(hours=5)).date().isoformat()
 
 
-def db_query(a: dict, sql: str, args=()) -> list:
+def db_query(a: dict, sql: str, args=(), strict: bool = False) -> list:
     p = apath(a, a.get("db", r"data\state.db"))
     if not p.exists():
         return []
@@ -456,6 +456,8 @@ def db_query(a: dict, sql: str, args=()) -> list:
         con.close()
         return rows
     except Exception:
+        if strict:                                       # «не прочитал» нельзя принять за «пусто»
+            raise
         return []
 
 
@@ -5857,7 +5859,7 @@ def camp_sync_rehab(a: dict) -> int:
             "SELECT k.*, p.slot AS p_slot FROM camp_clips k JOIN campaigns c ON c.id=k.campaign "
             "JOIN tiktok_posts p ON p.clip_id=-k.id AND p.agent=c.agent "
             "WHERE c.agent=? AND p.status IN ('scheduled','done') ORDER BY k.id", (a["id"],))]
-    have = {r["note"] for r in db_query(a, "SELECT note FROM prepared WHERE note LIKE 'campclip:%'")}
+    have = {r["note"] for r in db_query(a, "SELECT note FROM prepared WHERE note LIKE 'campclip:%'", strict=True)}
     n = 0
     for r in rows:
         key = f"campclip:{r['id']}"
@@ -5896,13 +5898,17 @@ def camp_sync_instagram(a: dict) -> int:
         totals = {}
         for r in odb.execute("SELECT campaign, series, MAX(part) FROM camp_clips WHERE series IS NOT NULL GROUP BY 1, 2"):
             totals[(r[0], r[1])] = r[2]
-    have = {r["note"]: r for r in db_query(a, "SELECT id, note, tt_views FROM clips WHERE note LIKE 'campclip:%'")}
+    old = db_query(a, "SELECT id, note, tt_views, file, tt_posted_at FROM clips", strict=True)
+    have = {r["note"]: r for r in old if str(r["note"] or "").startswith("campclip:")}
+    seen = {(r["file"], r["tt_posted_at"]) for r in old}      # метку агент мог затереть ошибкой: второй раз такой ролик не отдаём
     n = 0
     for r in rows:
         if (r["p_slot"] or "9") > now or not Path(r["file"]).exists() and f"campclip:{r['id']}" not in have:
             continue                  # ещё не вышел в TikTok
         key = f"campclip:{r['id']}"
         if key not in have:
+            if (r["file"], r["p_slot"]) in seen:
+                continue
             yt = f"camp{r['campaign']}" + (f":{r['series']}" if r.get("series") else "")
             part = f"{r['part']}/{totals.get((r['campaign'], r['series']), r['part'])}" if r.get("part") else ""
             db_write(a, "INSERT INTO clips(yt_id, part, file, thumb, caption, comment, tiktok_caption, dur, score, status, "

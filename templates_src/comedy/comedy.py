@@ -1074,18 +1074,28 @@ def check_deleted(ig: Insta) -> int:
     if not mine:
         return 0
     try:
-        live = {str(m.pk) for m in ig.cl.user_medias_v1(ig.cl.user_id, amount=max(30, len(mine) + 10))}
+        medias = ig.cl.user_medias_v1(ig.cl.user_id, amount=max(30, len(mine) + 10))
+        live = {str(m.pk) for m in medias}
     except Exception as e:
         log.info(f"   проверка удалённых не удалась ({str(e)[:80]})")
         return 0
     if not live:  # пустой ответ — скорее сбой, чем «удалил всё»
         return 0
     gone = 0
+    free = [m for m in medias if str(m.pk) not in {str(c["ig_pk"]) for c in mine}]
     for c in mine:
         if str(c["ig_pk"]) in live:
             continue
+        # вышедший по расписанию ролик получает в Instagram новый номер: ищем его по подписи и времени, иначе он вышел бы ещё раз
+        key, at = _norm(c["caption"] or "")[:60], dt.datetime.fromisoformat(c["published_at"])
+        hit = next((m for m in free if key and _norm(getattr(m, "caption_text", "") or "")[:60] == key
+                    and abs((m.taken_at.astimezone().replace(tzinfo=None) - at).total_seconds()) <= 5400), None)
+        if hit is not None:
+            free.remove(hit)
+            db.execute("UPDATE clips SET ig_pk=?, ig_code=? WHERE id=?", (str(hit.pk), hit.code, c["id"])); db.commit()
+            continue
         gone += 1
-        db.execute("UPDATE clips SET status='deleted', note='удалён вручную' WHERE id=?", (c["id"],))
+        db.execute("UPDATE clips SET status='deleted', note=CASE WHEN note LIKE 'campclip:%' THEN note ELSE 'удалён вручную' END WHERE id=?", (c["id"],))
         log.info(f"🗑  ролик instagram.com/p/{c['ig_code']} удалён с канала — выложу вместо него новый")
         db.commit()
         _note_dislike(c["yt_id"])
@@ -1098,7 +1108,7 @@ async def publish(ig: Insta, clip, tg=None) -> bool:
     f = Path(clip["file"])
     if not f.exists():
         log.warning(f"   файл ролика [{clip['id']}] пропал ({f.name}) — убираю из очереди")
-        db.execute("UPDATE clips SET status='failed', note='файл пропал' WHERE id=?", (clip["id"],)); db.commit()
+        db.execute("UPDATE clips SET status='failed', note=CASE WHEN note LIKE 'campclip:%' THEN note ELSE 'файл пропал' END WHERE id=?", (clip["id"],)); db.commit()
         return False
     thumb = Path(clip["thumb"] or (WORK / (f.stem + ".jpg")))
     if not thumb.exists():   # обложку могли удалить при чистке папки work — делаем заново из самого ролика
@@ -1128,7 +1138,7 @@ async def publish(ig: Insta, clip, tg=None) -> bool:
     except LoginRequired:
         await asyncio.to_thread(ig.login); return False
     except Exception as e:
-        db.execute("UPDATE clips SET note=? WHERE id=?", (str(e)[:300], clip["id"])); db.commit()
+        db.execute("UPDATE clips SET note=CASE WHEN note LIKE 'campclip:%' THEN note ELSE ? END WHERE id=?", (str(e)[:300], clip["id"])); db.commit()
         # Instagram часто ПРИНИМАЕТ ролик, но отвечает ошибкой — повтор дал бы дубль. Сначала смотрим профиль.
         media = await asyncio.to_thread(_find_just_posted, ig, clip["caption"])
         if media is None:

@@ -3,6 +3,7 @@
 // (на сервере лежит только его отпечаток). Ключ активации сам по себе права не даёт.
 // О работе офисов хранятся одни числа: ни названий, ни текстов, ни файлов.
 import { pc } from "./learn.js";
+import { plans, savePlans, trialTables } from "./trial.js";
 
 const ONLINE = 15 * 60000;                    // офис отмечается раз в 10 минут
 const LINK_MS = 15 * 60000;
@@ -56,6 +57,12 @@ export async function touch(env, body, lid) {
     await env.DB.prepare("INSERT INTO act_day(day, pc, secs, done) VALUES(?1,?2,?3,?4) ON CONFLICT(day, pc) DO UPDATE SET secs=secs+?3, done=MAX(done, ?4)")
       .bind(day(t), id, secs, stat.day || 0).run();
   } catch (e) {}                               // статистика не должна мешать обновлениям
+}
+
+// офис с этим кодом ПК уже выходил в сеть (например, с ключом, выданным вручную): для пробного периода он не новый
+export async function seenPc(env, id) {
+  await tables(env);
+  return !!(await env.DB.prepare("SELECT 1 AS x FROM seen WHERE pc=?").bind(id).first());
 }
 
 // ---------------------------------------------------------------- какая версия кому положена
@@ -156,12 +163,13 @@ const log = (env, text) => env.DB.prepare("INSERT INTO adm_log(at, text) VALUES(
 
 // ---------------------------------------------------------------- всё для страницы
 async function state(env) {
+  await trialTables(env);
   const all = async (q, ...a) => (await env.DB.prepare(q).bind(...a).all()).results, t = Date.now(), from = day(t - 13 * 86400000), week = day(t - 6 * 86400000);
   const [lic, seen, ppl, acts, reqs, pend, news, logs, adm, dms] = await Promise.all([
     all("SELECT l.id, l.machine, l.until, l.revoked, l.created, l.last_check, u.email, u.name FROM licenses l LEFT JOIN users u ON u.id=l.user_id ORDER BY l.id"),
     all("SELECT pc, machine, at, first, stat FROM seen"), all("SELECT * FROM people"), all("SELECT * FROM act_day WHERE day>=?", from),
     all("SELECT machine, pc, contact FROM reqs WHERE status<>'new' ORDER BY created DESC LIMIT 2000"),
-    all("SELECT r.id, r.machine, r.pc, r.contact, r.created, u.email, u.name FROM reqs r LEFT JOIN users u ON u.id=r.user_id WHERE r.status='pending' ORDER BY r.created DESC LIMIT 100"),
+    all("SELECT r.id, r.machine, r.pc, r.contact, r.created, r.kind, r.plan, r.note, u.email, u.name FROM reqs r LEFT JOIN users u ON u.id=r.user_id WHERE r.status='pending' ORDER BY r.created DESC LIMIT 100"),
     all("SELECT id, at, text FROM news ORDER BY id DESC LIMIT 15"), all("SELECT at, text FROM adm_log ORDER BY id DESC LIMIT 60"),
     all("SELECT k, v FROM opts WHERE k LIKE 'admin:%'"), all("SELECT id, pc, at, text, got, seen, chat, tg, tgr FROM dm ORDER BY id DESC LIMIT 200")]);
   const P = new Map(), of = (id, machine) => P.get(id) || P.set(id, { pc: id, machine, secs7: 0, done7: 0, today: 0 }).get(id);
@@ -170,6 +178,7 @@ async function state(env) {
     if (p.lid && !p.revoked && l.revoked) continue;
     Object.assign(p, { lid: l.id, until: l.until || "", revoked: !!l.revoked, created: l.created, check: l.last_check || "", email: l.email || p.email || "", name: l.name || p.name || "" });
   }
+  for (const x of await all("SELECT pc, lid FROM trials WHERE lid IS NOT NULL")) { const p = P.get(x.pc); if (p && p.lid === x.lid) p.trial = true; }
   for (const s of seen) Object.assign(of(s.pc, s.machine), { at: s.at, first: s.first, online: t - s.at < ONLINE, stat: parse(s.stat, {}) });
   for (const x of ppl) if (P.has(x.pc)) Object.assign(P.get(x.pc), { note: x.note || "", tester: !!x.tester });
   for (const r of reqs) { const p = P.get(pc(r.machine)); if (p) { p.host ||= r.pc || ""; p.contact ||= (r.contact || "").split(" | ")[1] || ""; p.name ||= (r.contact || "").split(" | ")[0]; } }
@@ -187,7 +196,7 @@ async function state(env) {
   for (const p of P.values()) p.tg = !!chatOf(env, p.pc, p.admin, p.email, links);
   const [B, L] = [await rel(env, "beta.json"), await rel(env, "latest.json")], pub = await get(env, "rel_pub", null);
   const latest = pub && pub.version > Number(L.version || 0) ? pub : L;      // хранилище обновляет ответ до минуты, а запись о выпуске видна сразу
-  return { ok: true, now: t, people: [...P.values()], pending: pend, days, news, log: logs, admins: adm.map(a => ({ pc: a.k.slice(6), at: parse(a.v, {}).at })),
+  return { ok: true, now: t, people: [...P.values()], pending: pend, days, news, log: logs, plans: await plans(env), admins: adm.map(a => ({ pc: a.k.slice(6), at: parse(a.v, {}).at })),
     release: { latest: { version: latest.version || 0, date: latest.date || "", notes: latest.notes || "" }, paused: !!(await get(env, "rel_paused", false)),
       beta: B.file && Number(B.version) > Number(latest.version || 0) ? { version: B.version, date: B.date, notes: B.notes || "" } : null },
     notify: (await env.DB.prepare("SELECT v FROM opts WHERE k='notify'").first())?.v !== "off" };
@@ -257,6 +266,11 @@ export async function adminApi(env, path, body, D) {
     if (line(body.name, 80)) await env.DB.prepare("INSERT INTO people(pc, note) VALUES(?1,?2) ON CONFLICT(pc) DO UPDATE SET note=?2").bind(pc(m), line(body.name, 80)).run();
     await log(env, `Выдан ключ #${k.lid} для ПК ${code} ${k.until ? "до " + k.until : "навсегда"}`);
     return say("Ключ готов. Программа на том компьютере включится сама", true, { key: k.key });
+  }
+  if (op === "plans") {
+    const r = await savePlans(env, body);
+    if (r.ok) await log(env, `Пробный период и цены изменены: ${body.on === false ? "выключен" : `${Number(body.days)} дн.`}`);
+    return D.json(r);
   }
   if (op === "news") {
     const text = line(body.text, 3000);

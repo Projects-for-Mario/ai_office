@@ -46,7 +46,7 @@ window.UI = (() => {
       ${NAV.map(btn).join("")}<span id="navAdm" style="display:contents">${ST.admin ? btn(ADM) : ""}</span><div class="gap"></div>
       <div class="usage"><h4>Сейчас в офисе</h4>${[["wait", "Ждут тебя", "--warn"], ["work", "В работе", "--accent2"], ["queue", "В очереди", "--muted"], ["done", "Готово", "--ok"], ["ch", "Каналов работает", "--accent"]].map(([k, n, c]) =>
         `<div class="urow" data-u="${k}"><span><span class="dot" style="background:var(${c})"></span>${n}</span><b>${(ST.n || {})[k] || 0}</b></div>`).join("")}</div>
-      <span id="setupMsg"></span><hr>${FOOT.map(btn).join("")}<button class="nv" title="Выключить офис" onclick="UI.off()">${icon("off")}<span class="t">Выключить</span></button>`;
+      <span id="licBox" style="display:contents"></span><span id="setupMsg"></span><hr>${FOOT.map(btn).join("")}<button class="nv" title="Выключить офис" onclick="UI.off()">${icon("off")}<span class="t">Выключить</span></button>`;
     nums(ST);
   }
   const nav = k => document.querySelectorAll("#side [data-nav]").forEach(b => b.classList.toggle("on", b.dataset.nav === k));
@@ -60,6 +60,8 @@ window.UI = (() => {
     const a = document.getElementById("navAdm"); if (a && !!ST.admin !== !!a.firstChild) { a.innerHTML = ST.admin ? btn(ADM) : ""; if (location.pathname === "/admin") nav("admin"); }
     const l = document.querySelector("#side [data-load]"); if (l) l.textContent = ST.cpu == null ? "" : ST.cpu + "%";
     if (d.lite !== undefined && d.lite !== lite()) lite(d.lite);
+    const q = document.getElementById("licBox"), L = ST.lic;
+    if (q) q.innerHTML = !L ? "" : `<button class="nv" data-nav="lic" onclick="location.href='/license'" style="height:auto;white-space:normal;text-align:left;border:1px solid var(--accent)">${icon("keys")}<span class="t"><b style="display:block">${L.trial ? "Пробный период" : "Срок доступа"}</b><small>${L.left ? `осталось дней: ${L.left}` : "сегодня последний день"}</small></span></button>`;
   }
   /* личное сообщение от автора программы: видно на любой странице, пока не нажмут «Прочитано» */
   let dmId = 0;

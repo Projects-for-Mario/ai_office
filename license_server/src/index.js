@@ -1,12 +1,13 @@
 import { PHONE_ICON } from "./icon.js";
 import { learnApi, learnButton, learnMenu } from "./learn.js";
-import { adminApi, adminButton, firstPc, forceFor, personalNews, readButton, releaseFor, touch } from "./admin.js";
+import { leftDays, termName, trialApi, trialOver, trialTables } from "./trial.js";
+import { adminApi, adminButton, firstPc, forceFor, personalNews, readButton, releaseFor, seenPc, touch } from "./admin.js";
 // Сервер лицензий ИИ-офиса (Cloudflare Worker + D1).
 // Регистрация: код на почту или вход через Google → заявка владельцу в Telegram → он жмёт «выдать» →
 // сервер подписывает ключ (Ed25519, тот же формат, что office_license.py) → программа забирает ключ сама.
 // Один аккаунт = один компьютер; программа раз в сутки сверяется (/api/check), отзыв действует сразу.
 
-const SRV = 10;                                    // номер версии сервера, виден в /api/info: так понятно, что на сервере уже развёрнут новый код
+const SRV = 11;                                    // номер версии сервера, виден в /api/info: так понятно, что на сервере уже развёрнут новый код
 const EPOCH = Date.UTC(2026, 0, 1);
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
@@ -90,14 +91,15 @@ async function decide(env, reqId, days) {
   const req = await env.DB.prepare("SELECT * FROM reqs WHERE id=?").bind(reqId).first();
   if (!req) return "Заявка не найдена";
   if (req.status !== "pending") return `Уже обработана: ${req.status}`;
-  const u = await env.DB.prepare("SELECT email FROM users WHERE id=?").bind(req.user_id).first();
+  const u = await env.DB.prepare("SELECT email FROM users WHERE id=?").bind(req.user_id || null).first();
   const chat = u && String(u.email).startsWith("tg:") ? u.email.slice(3) : "";
   if (days === null) {
     await env.DB.prepare("UPDATE reqs SET status='rejected', msg='Владелец отклонил заявку' WHERE id=?").bind(reqId).run();
     if (chat) await tg(env, "sendMessage", { chat_id: chat, text: "Автор пока не выдал доступ. Если есть вопрос — напиши сюда." });
     return "❌ Отклонено";
   }
-  const k = await issueLicense(env, req.user_id, req.machine, days);
+  if (Number(days) > 0) days = Number(days) + await leftDays(env, req);
+  const k = await issueLicense(env, req.user_id || null, req.machine, days);
   await env.DB.prepare("UPDATE reqs SET status='approved', key=?, license_id=? WHERE id=?").bind(k.key, k.lid, reqId).run();
   if (chat) await tg(env, "sendMessage", { chat_id: chat,
     text: `✅ Доступ к ИИ-офису выдан ${k.until ? "до " + k.until : "без срока"}. Программа активируется сама в течение минуты.\n\nЕсли не активировалась — вставь этот ключ в поле на экране активации:\n\n${k.key}` });
@@ -335,7 +337,7 @@ export default {
       // программа ждёт ключ по коду своего ПК (человек отправил код боту)
       if (path.startsWith("/api/bymachine/")) {
         const m = decodeURIComponent(path.slice(15)).toUpperCase();
-        const r = await env.DB.prepare("SELECT status, key, msg FROM reqs WHERE machine=? ORDER BY created DESC LIMIT 1").bind(m).first();
+        const r = await env.DB.prepare("SELECT status, key, msg FROM reqs WHERE machine=? ORDER BY created DESC, rowid DESC LIMIT 1").bind(m).first();
         if (r && r.status === "approved" && !(await keyAlive(env, r))) return json({ ok: true, status: "none" });
         return json(r ? { ok: true, status: r.status, key: r.status === "approved" ? r.key : "", msg: r.msg || "" } : { ok: true, status: "none" });
       }
@@ -353,8 +355,12 @@ export default {
         if (lic.machine !== String(body.machine || "").toUpperCase()) return json({ ok: false, known: true, msg: "ключ привязан к другому компьютеру" });
         await env.DB.prepare("UPDATE licenses SET last_check=? WHERE id=?").bind(now(), lic.id).run();
         const fresh = await env.DB.prepare("SELECT key FROM licenses WHERE machine=? AND revoked=0 AND id>? ORDER BY id DESC").bind(lic.machine, lic.id).first();
+        if (!fresh && (await trialOver(env, lic))) return json({ ok: false, known: true, msg: "пробный период закончился" });
         return json({ ok: true, known: true, until: lic.until, ...(fresh ? { key: fresh.key } : {}) });      // владелец сменил срок: офис сам возьмёт новый ключ
       }
+      // пробный период для новых компьютеров, сроки с ценами и форма продления: ключа у человека ещё или уже нет
+      if (path === "/api/plans" || ((path === "/api/trial" || path === "/api/renew") && request.method === "POST"))
+        return await trialApi(env, path, request, body, { tg, json, now, rid, issueLicense, known: seenPc, quiet: async () => (await opt(env, "notify")) === "off" });
       // обновления и новости — только для действующих ключей
       // уведомления цехов: привязка офиса к Telegram, отправка, нажатые кнопки, живая сводка
       if (path === "/api/phone/register" && request.method === "POST") {
@@ -649,9 +655,10 @@ export default {
           LEFT JOIN users u ON u.id=l.user_id ${onlyActive ? "WHERE l.revoked=0" : ""} ORDER BY l.id DESC LIMIT 20`).all()).results;
         // кнопки меню
         if (t === "📥 Заявки" || t.startsWith("/pending")) {
-          const { results } = await env.DB.prepare("SELECT r.id, r.machine, r.contact, r.created, u.email FROM reqs r LEFT JOIN users u ON u.id=r.user_id WHERE r.status='pending' ORDER BY r.created DESC LIMIT 10").all();
+          await trialTables(env);
+          const { results } = await env.DB.prepare("SELECT r.id, r.machine, r.contact, r.created, r.kind, r.plan, u.email FROM reqs r LEFT JOIN users u ON u.id=r.user_id WHERE r.status='pending' ORDER BY r.created DESC LIMIT 10").all();
           if (!results.length) await say("Заявок нет 👌", { reply_markup: await menu() });
-          for (const r of results) await say(`🔑 ${r.email || "—"} · ${(r.contact || "").replace(" | ", " · ")}\n💻 ПК ${r.machine} · ${r.created}`, { reply_markup: KB(r.id) });
+          for (const r of results) await say(`${r.kind === "renew" ? `💳 Продление: ${termName(r.plan)}` : `🔑 ${r.email || "—"}`} · ${(r.contact || "").replace(" | ", " · ")}\n💻 ПК ${r.machine} · ${r.created}`, { reply_markup: KB(r.id) });
           return json({ ok: true });
         }
         if (t === "🎓 Уроки") { await learnMenu(env, tg, async text => say(text, { reply_markup: await menu() })); return json({ ok: true }); }

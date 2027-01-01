@@ -56,9 +56,9 @@ def points(e: dict) -> list[str]:
     return out + (["\n".join(items)] if items else [])
 
 
-def page(display: str, entries: list[dict], file: str = FILE) -> tuple[str, str]:
+def page(display: str, entries: list[dict]) -> tuple[str, str]:
     """Название и описание выпуска."""
-    body = [f"## [⬇️ Скачать ИИ-офис для Windows](https://github.com/{REPO}/releases/download/v{display}/{file})",
+    body = [f"## [⬇️ Скачать ИИ-офис для Windows](https://github.com/{REPO}/releases/latest/download/{FILE})",      # и со старого выпуска человек должен скачать последнюю версию
             "Нужен только этот файл: скачай и запусти. Если офис уже стоит, скачивать ничего не надо, он обновится сам.",
             "---"]
     for e in entries:

@@ -304,7 +304,8 @@ def check(a: dict, c: dict) -> str:
 def waiting(a: dict) -> list[dict]:
     """Всё, что ещё может выйти: сначала готовое для Instagram, затем файлы для TikTok и YouTube, затем нарезки."""
     rows = [dict(r) for r in g("db_query")(a, "SELECT * FROM prepared WHERE status IN ('ready','hold','ext','phone','yt_only','published') "
-                                              "AND file IS NOT NULL ORDER BY status='published', score DESC, id DESC LIMIT 300")]
+                                              "AND file IS NOT NULL ORDER BY status='published', CASE WHEN status='published' THEN 0 ELSE score END DESC, "
+                                              "id DESC LIMIT 400")]
     with g("olock"):
         out = {}
         for t in ("tiktok_posts", "yt_posts"):

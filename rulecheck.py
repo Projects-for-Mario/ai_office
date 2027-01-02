@@ -61,9 +61,26 @@ def g(k: str):
     return G["o"][k]
 
 
+_AGENT: dict = {}
+
+
+def _agent_waits(a: dict) -> bool:
+    """Агент на этом ПК умеет ждать решения (в его growth.py есть rules_ok)? В других офисах фильтр сам не включается."""
+    f = Path(a.get("folder") or "") / "growth.py"
+    try:
+        m = f.stat().st_mtime
+        if _AGENT.get("key") != (str(f), m):
+            _AGENT.update(key=(str(f), m), yes="def rules_ok(" in f.read_text(encoding="utf-8", errors="replace"))
+        return _AGENT["yes"]
+    except OSError:
+        return False
+
+
 def on(a: dict | None) -> bool:
-    return bool(a) and a.get("type") == "rehab" and \
-        g("read_settings")(g("SETTINGS")).get(f"RULES_CHECK_{a['id'].upper()}", "1") == "1"
+    if not a or a.get("type") != "rehab":
+        return False
+    v = g("read_settings")(g("SETTINGS")).get(f"RULES_CHECK_{a['id'].upper()}", "")
+    return v == "1" or v != "0" and _agent_waits(a)
 
 
 def _row(a: dict, cid: int) -> dict | None:

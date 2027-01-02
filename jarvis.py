@@ -437,7 +437,7 @@ def _ws_set(w: dict, patch: dict) -> str:
     if "style_preset" in patch and patch["style_preset"] not in studio_ws.STYLE_IDS:
         return "Такого стиля нет"
     if isinstance(patch.get("publish"), dict):
-        bad = [n for k, n in (("tiktok", "TikTok"), ("youtube", "YouTube"), ("instagram", "Instagram")) if patch["publish"].get(k)
+        bad = [n for k, n in (("tiktok", "TikTok"), ("youtube", "YouTube"), ("instagram", "Instagram"), ("facebook", "Facebook")) if patch["publish"].get(k)
                and k not in O["chan_stats"].connected(w) and not (k == "instagram" and (w.get("publish") or {}).get("instagram_agent"))]
         if patch["publish"].get("instagram") and not (w.get("publish") or {}).get("instagram_agent"):
             patch["publish"]["instagram_agent"] = "self"
@@ -455,7 +455,7 @@ def _ws_set(w: dict, patch: dict) -> str:
             f = studio_ws.fmt_clean(v)
             return "вертикальные и горизонтальные" if f == "both" else f"{studio_ws.FORMATS[f][3]} {f}"
         if k == "publish":
-            n = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram", "auto": "автопубликация", "ahead": "планирование заранее"}
+            n = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram", "facebook": "Facebook", "auto": "автопубликация", "ahead": "планирование заранее"}
             return ", ".join([f"{n[x]} {'вкл' if y else 'выкл'}" for x, y in v.items() if x in n] + (["время " + ", ".join(map(str, v["times"]))] if isinstance(v.get("times"), list) else [])
                              + (["время горизонтальных " + (", ".join(map(str, v["times_wide"])) or "общее")] if isinstance(v.get("times_wide"), list) else [])
                              + [f"{n[x]} — {({'tall': 'только вертикальные', 'wide': 'только горизонтальные'}).get(y, 'все видео')}" for x, y in (v.get("only") if isinstance(v.get("only"), dict) else {}).items() if x in n])
@@ -505,7 +505,7 @@ def _design_job(text: str, w: dict | None, lang: str) -> str:
                 say, show, go = (f"Цех «{w['name']}» доработав." if lang == "uk" else f"Доработал цех «{w['name']}»."), ch, f"/studio#ws/{w['id']}"
             else:
                 pub = data.setdefault("publish", {})
-                want = [k for k in ("tiktok", "youtube", "instagram") if pub.get(k)]
+                want = [k for k in ("tiktok", "youtube", "instagram", "facebook") if pub.get(k)]
                 n = studio_ws.ws_create(data)
                 say = f"Цех «{n['name']}» готовий." if lang == "uk" else f"Цех «{n['name']}» готов."
                 if want:
@@ -572,7 +572,7 @@ def act(a: dict, lang: str = "ru") -> tuple[str, str]:
         import repost
         w, net = _ws(target), str(a.get("net") or "").lower()
         if not w or net not in repost.NETS:
-            return "Скажи, какой цех и куда: TikTok, YouTube или Instagram", ""
+            return "Скажи, какой цех и куда: TikTok, YouTube, Instagram или Facebook", ""
         pd = max(1, min(6, int(a["n"]))) if str(a.get("n") or "").isdigit() else 0
         r = repost.plan(w["id"], net, None, pd or repost.conf(w, net)["per_day"])
         n = next(x for x in repost.view(w["id"])["nets"] if x["id"] == net)
@@ -735,7 +735,7 @@ def _ws_details(w: dict) -> str:
     p = w.get("publish") or {}
     c = O["chan_of"](w) or {}
     soc = ", ".join(f"{n}: публикация {'вкл' if p.get(k) else 'выкл'}, вход {'есть' if k in O['chan_stats'].connected(w) else 'не выполнен'}"
-                    for k, n in (("tiktok", "TikTok"), ("youtube", "YouTube"), ("instagram", "Instagram")))
+                    for k, n in (("tiktok", "TikTok"), ("youtube", "YouTube"), ("instagram", "Instagram"), ("facebook", "Facebook")))
     d = {k: w.get(k) for k in ("goal", "style", "duration", "duration_wide", "lang", "auto_per_day", "auto_wide", "backlog", "ideas_mode", "tg_notify")}
     d["format"] = "both" if w.get("both") else studio_ws.fmt(w)
     out = [f"НАСТРОЙКИ ЦЕХА id={w['id']} «{w['name']}»: {json.dumps(d, ensure_ascii=False)[:1200]}",
@@ -814,10 +814,10 @@ def think(text: str, history: list, page: str) -> dict:
   act first — сделать этот ролик вне очереди («срочно», «в первую очередь», «поставь первым»), first_off — вернуть в общую очередь
 {{"do":"ws_set","target":"…","patch":{{…}}}} — настройки цеха, в patch только то, что просят: name, goal, style (правила стиля), format ("9:16" вертикальные|"16:9" горизонтальные|"1:1"|"both" цех делает и те, и другие), duration, duration_wide (для горизонтальных), lang,
   auto_per_day (0–20 роликов в день сам; при format "both" — вертикальных), auto_wide (горизонтальных в день при "both"), ideas_mode ("auto" сам придумывает|"approve" предлагает владельцу|"mine" только идеи владельца), tg_notify, active, style_preset,
-  hero {{"on":bool,"name","desc"}}, publish {{"tiktok":bool,"youtube":bool,"instagram":bool,"auto":bool,"ahead":bool (ставить ролики в расписание самой соцсети заранее — выйдут и при выключенном ПК),"times":["HH:MM"] (точное время), "times_wide":["HH:MM"] (своё время для горизонтальных при "both"; [] — как у вертикальных) или "window":{{"from":"HH:MM","to":"HH:MM"}} (промежуток, лучшее время офис выбирает сам), "hashtags":"…","only":{{"youtube":"wide"|"tall"|""}} (соцсеть только для горизонтальных|вертикальных|для всех)}}, approve {{"key этапа":bool}} (проверка владельцем после этапа)
+  hero {{"on":bool,"name","desc"}}, publish {{"tiktok":bool,"youtube":bool,"instagram":bool,"facebook":bool,"auto":bool,"ahead":bool (ставить ролики в расписание самой соцсети заранее — выйдут и при выключенном ПК),"times":["HH:MM"] (точное время), "times_wide":["HH:MM"] (своё время для горизонтальных при "both"; [] — как у вертикальных) или "window":{{"from":"HH:MM","to":"HH:MM"}} (промежуток, лучшее время офис выбирает сам), "hashtags":"…","only":{{"youtube":"wide"|"tall"|""}} (соцсеть только для горизонтальных|вертикальных|для всех)}}, approve {{"key этапа":bool}} (проверка владельцем после этапа)
 {{"do":"ws_create","text":"полное описание нового цеха"}} — собрать новый цех; {{"do":"ws_change","target":"…","text":"что изменить в этапах и сотрудниках"}} — сложная переделка
 {{"do":"ws_pause"|"ws_resume"|"ws_delete","target":"…"}}  {{"do":"agent_start"|"agent_stop","target":"id канала"}}
-{{"do":"repost","target":"…","net":"tiktok|youtube|instagram","n":сколько в день, если сказано}} — готовые ролики цеха, которых ещё нет в этой соцсети, поставить туда в расписание
+{{"do":"repost","target":"…","net":"tiktok|youtube|instagram|facebook","n":сколько в день, если сказано}} — готовые ролики цеха, которых ещё нет в этой соцсети, поставить туда в расписание
   Баннеры, рекламные вставки в видео — это ws_change со словами владельца
 {{"do":"idea_add","target":"…","title":"название","text":"сюжет","format":"9:16|16:9, если назван"}}  {{"do":"ideas_gen","target":"…","n":5,"text":"пожелание"}}
 {{"do":"option","key":"ключ НАСТРОЙКИ ОФИСА","value":true|false|число}}  {{"do":"phone","value":bool}} — доступ с телефона  {{"do":"clean"}} — почистить кэш опубликованных

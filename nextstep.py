@@ -3,7 +3,7 @@
 Новичку не нужно читать очередь и статусы: офис сам говорит, что происходит и что нажать."""
 import datetime as dt
 
-NET = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram"}
+NET = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram", "facebook": "Facebook"}
 _DAYS = ("в понедельник", "во вторник", "в среду", "в четверг", "в пятницу", "в субботу", "в воскресенье")
 
 

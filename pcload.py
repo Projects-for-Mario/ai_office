@@ -368,7 +368,7 @@ def label(pid: int, text: str):
 NAMES = (("yt_dlp", "Скачивание видео"), ("yt-dlp", "Скачивание видео"), ("stream.py", "Нарезка трансляции"), ("ffmpeg", "Обработка видео"), ("blender", "3D-рендер"), ("unreal", "Unreal Engine"),
          ("whisper", "Расшифровка речи"), ("claude", "ИИ: Claude"), ("codex", "ИИ: ChatGPT"), ("gemini", "ИИ: Gemini"), ("qwen", "ИИ: Qwen"), ("tts", "Озвучка"),
          ("pip", "Установка со склада"), ("npm", "Установка со склада"), ("chrome", "Браузер для публикации"), ("playwright", "Браузер для публикации"), ("runner.py", "Сотрудник цеха"),
-         ("youtube", "Публикация в YouTube"), ("tiktok", "Публикация в TikTok"), ("insta", "Публикация в Instagram"), ("node", "Рендер"))
+         ("youtube", "Публикация в YouTube"), ("tiktok", "Публикация в TikTok"), ("insta", "Публикация в Instagram"), ("facebook", "Публикация в Facebook"), ("node", "Рендер"))
 
 
 def guess(cmd: str) -> str:

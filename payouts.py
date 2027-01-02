@@ -116,6 +116,7 @@ def tick():
     if time.time() < TICK["at"]:
         return
     TICK["at"] = time.time() + 600
+    import chan_stats
     for w in W.ws_list():
         if not on(w):
             continue
@@ -125,7 +126,7 @@ def tick():
             x = db[r["k"]]
             if r["state"] != "ready":
                 continue
-            net = {"tiktok": "TikTok", "youtube": "YouTube", "instagram": "Instagram"}[r["net"]]
+            net = chan_stats.NAMES[r["net"]]
             if x.get("told", 0) < r["tier"]:
                 x["told"], said = r["tier"], True
                 more = f" До {r['next']['pay']} не хватает {spaced(r['next']['views'] - r['views'])} просмотров" + (f", осталось дней: {max(0, int(r['left']))}" if p["days"] else "") + "." if r["next"] else ""

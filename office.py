@@ -650,6 +650,8 @@ def caption_save(a: dict, name: str, caption: str) -> str:
     txt = (Path(a["folder"]) / "data" / "prepared" / name).with_suffix(".txt")
     if txt.exists() or a.get("type") == "comedy":
         txt.write_text(caption, encoding="utf-8")
+    if a.get("type") == "rehab":
+        ometa(f"igcap:{a['id']}:{row['id']}", "1")          # подпись владельца ИИ больше не меняет
     log(f"{a['name']}: подпись изменена ({name})")
     return "Подпись сохранена"
 
@@ -4527,6 +4529,9 @@ def yt_transcript(a: dict, f: Path) -> str:
 
 def yt_ai_meta(a: dict, c: dict) -> dict:
     """Название и хэштеги для Shorts по тому, что реально говорят в ролике (кэш на диске)."""
+    t = rulecheck.texts(a, c)
+    if t:
+        return {"title": t["title"], "hashtags": t["tags"], "hook": t["cover"].upper()[:30], "about": t["about"], "question": t["question"]}
     cache = YT_DIR / a["id"] / "meta_cache"
     cache.mkdir(parents=True, exist_ok=True)
     cf = cache / f"{c['id']}.json"
@@ -4585,6 +4590,8 @@ def yt_meta(a: dict, c: dict) -> dict:
     # название в описании не повторяем
     body = "\n".join(l for l in body.splitlines()
                      if l.strip() != title.strip() and not (first and l.strip() == first and title.startswith(first))).strip()
+    if ai.get("about") and not str(c.get("note") or "").startswith("campclip:"):
+        body = "\n\n".join(x for x in (ai["about"], ai.get("question", "")) if x)
     # без #зависимость/#трезвость/#реабилитация: это тема «здоровье», а наш контент — развлекательный (реалити)
     drop = {"#зависимость", "#трезвость", "#реабилитация", "#реабилитационныйцентр"}
     hashtags = " ".join(h for h in dict.fromkeys(tags.split() + ["#лайфрехаб", "#liferehab"] + ai.get("hashtags", []))
@@ -5670,8 +5677,15 @@ def tiktok_smart_captions(a: dict, clips: list[dict]) -> dict:
         have = {r[0]: r[1] for r in odb.execute("SELECT clip_id, caption FROM tiktok_caps WHERE agent=?", (a["id"],))}
     todo = [c for c in clips if c["id"] not in have]
     if todo:
-        items = []
+        items, ready = [], []
         for c in todo:
+            t = rulecheck.texts(a, c)          # Рехаб: тексты по кадрам и речи
+            if t:
+                wide = [x for x in read_settings(SETTINGS).get(f"TIKTOK_TAGS_{a['id'].upper()}", TT_TAGS.get(a.get("type"), "")).split()
+                        if x.startswith("#")][:2]
+                ready.append({"id": c["id"], "speech": t.get("about", ""), "caption": "\n".join(
+                    x for x in (t["tiktok"] or t["hook"], t["question"], " ".join(dict.fromkeys(t["tags"] + wide))) if x)})
+                continue
             sp = clip_speech(Path(c["file"]))
             items.append({"id": c["id"], "sec": round(c["dur"] or 0), "speech": sp or "(речи нет — только видео/музыка)",
                           "old_caption": re.sub(r"(?:^|\s)[#@][\w.]+", "", c["caption"] or "").strip()[:200]})
@@ -5697,10 +5711,16 @@ def tiktok_smart_captions(a: dict, clips: list[dict]) -> dict:
 
 Ответ — ТОЛЬКО JSON: {{"captions":[{{"id":<id>,"caption":"строка1\nстрока2\nхэштеги"}}]}}"""
         try:
-            res = _json_from(brain_ask(prompt, timeout=300, light=True))
+            try:
+                res = _json_from(brain_ask(prompt, timeout=300, light=True)) if items else {"captions": []}
+            except Exception:
+                if not ready:
+                    raise
+                res = {"captions": []}
+            res = {"captions": ready + list(res.get("captions", []))}
             credits = {c["id"]: _credit(c["caption"]) for c in todo}
             now = dt.datetime.now().isoformat(timespec="minutes")
-            sp_by = {i["id"]: i["speech"] for i in items}
+            sp_by = {i["id"]: i["speech"] for i in items + ready}
             for x in res.get("captions", []):
                 cid, cap = int(x.get("id", 0)), str(x.get("caption", "")).strip()
                 cap = "\n".join(re.sub(r"\s*@[\w.]{3,}", "", l).rstrip() for l in cap.split("\n")).strip()
@@ -5728,6 +5748,24 @@ def tiktok_smart_captions(a: dict, clips: list[dict]) -> dict:
     return {c["id"]: have[c["id"]] for c in clips if c["id"] in have}
 
 
+def ig_put(a: dict, c: dict, t: dict) -> bool:
+    """Рехаб: подпись Instagram по содержанию. Часть серии, отметку @ и автора сохраняем; свою подпись владельца и нарезки
+    кампаний (там текст задан условиями) не трогаем."""
+    if not t or c["id"] < 0 or str(c.get("note") or "").startswith("campclip:") or ometa(f"igcap:{a['id']}:{c['id']}") \
+            or read_settings(SETTINGS).get("IG_SMART_CAPTIONS", "1") != "1":
+        return False
+    st = Path(a["folder"]) / "settings.txt"
+    mention = read_settings(st).get("CAPTION_MENTION", "@centr_life") if st.exists() else "@centr_life"
+    pm = re.search(r"[Чч]асть\s*\d+\s*/\s*\d+", c["caption"] or "")
+    tags = " ".join(dict.fromkeys(["#rehablive", "#лайфрехаб", "#рехаб"] + t["tags"][:3]))
+    parts = [t["hook"] + (f" · {pm.group(0)}" if pm else ""), t.get("about", ""), t.get("question", ""),
+             f"👉 {mention}" if mention else "", _credit(c["caption"]), tags]
+    if db_write(a, "UPDATE prepared SET caption=? WHERE id=? AND status='ready'", ("\n\n".join(p for p in parts if p)[:2000], c["id"])) != 1:
+        return False
+    ometa(f"igcap:{a['id']}:{c['id']}", "1")
+    return True
+
+
 def ig_smart_captions(a: dict, limit: int = 8, ids: list | None = None) -> str:
     """Рехаб: подписи Instagram у готовых (ещё не вышедших) роликов — по содержанию, цепляющие, с вопросом.
     Часть серии, отметку @ и автора ролика сохраняем."""
@@ -5737,7 +5775,17 @@ def ig_smart_captions(a: dict, limit: int = 8, ids: list | None = None) -> str:
                                          "ORDER BY score DESC, id LIMIT 40")]
     if ids:
         rows = [r for r in rows if r["id"] in ids]
-    rows = [r for r in rows if not ometa(f"igcap:{a['id']}:{r['id']}") and Path(r["file"]).exists()][:limit]
+    rows = [r for r in rows if not ometa(f"igcap:{a['id']}:{r['id']}") and Path(r["file"]).exists()]
+    if rulecheck.on(a):                 # непроверенным подпись напишет сама проверка
+        rows = rulecheck.passed(a, rows)
+    left = []
+    for r in rows[:limit]:
+        t = rulecheck.texts(a, r)
+        if t:
+            ig_put(a, r, t)
+        else:
+            left.append(r)
+    rows = left
     if not rows:
         return "нечего"
     items = []

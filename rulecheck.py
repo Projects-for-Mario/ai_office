@@ -54,6 +54,10 @@ def bind(ns: dict):
         ns["odb"].execute("CREATE TABLE IF NOT EXISTS rule_checks(agent TEXT, clip_id INTEGER, sig TEXT, verdict TEXT, "
                           "category TEXT, reason TEXT, note TEXT, tries INTEGER DEFAULT 0, next REAL DEFAULT 0, at TEXT, "
                           "title TEXT, was TEXT, PRIMARY KEY(agent, clip_id))")
+        have = {r[1] for r in ns["odb"].execute("PRAGMA table_info(rule_checks)")}
+        for col in ("texts", "texts_sig"):
+            if col not in have:
+                ns["odb"].execute(f"ALTER TABLE rule_checks ADD COLUMN {col} TEXT")
         ns["odb"].commit()
 
 
@@ -212,6 +216,23 @@ def speech(f: Path) -> str:
     return json.loads(line[2:]).strip()
 
 
+# Раньше подписи писались только по речи. Кружки без разборчивой речи получали общие фразы («Момент, который каждый поймёт
+# по-своему»). Здесь ИИ уже видит кадры и читает всю речь, поэтому тексты пишет он же, без второго запроса.
+TEXTS = """{"hook": "первая строка подписи, до 80 символов", "about": "1–2 коротких предложения: кто что делает и о чём речь",
+"question": "короткий вопрос зрителю по этой же ситуации", "tiktok": "первая строка для TikTok, другими словами, до 70 символов",
+"title": "название для YouTube Shorts, до 70 символов, со словом «рехаб»", "cover": "2–4 слова для надписи на видео, до 26 символов",
+"tags": ["3 хэштега о сюжете"]}
+Тексты пиши всегда, и при block тоже. Пиши живым русским языком, как популярный фан-канал, но только о том, что ДЕЙСТВИТЕЛЬНО
+видно или слышно в этом ролике. По тексту человек, не видевший ролик, должен понять, что в нём происходит: назови само действие,
+предмет, место, повод или тему разговора.
+- Проверь себя: если строка подошла бы к любому другому ролику, перепиши. Нельзя писать общие фразы: «напряжение растёт», «одна
+  фраза всё меняет», «момент, который каждый поймёт», «тишина громче слов», «разговор накаляется», «кто здесь прав?» без предмета спора.
+- Ничего не выдумывай. Имя — только если оно ясно звучит; плохо расслышанные слова («(?)») не используй. Кто кому кем приходится,
+  чем всё кончилось и что чувствует человек — только если это прямо сказано или видно. Не понял сюжет — просто опиши, что в кадре.
+- Не называй возраст, диагнозы, фамилии, лечение и зависимость. Без мата, оскорблений, насмешек над внешностью, ссылок и @.
+- В hook, question, tiktok и title не больше одного эмодзи, в about и cover — без эмодзи. Хэштеги — обычные слова без ошибок."""
+
+
 def _prompt(c: dict, said: str, files: list[Path], step: float) -> str:
     return f"""Ты — модератор. Реши, можно ли выложить короткий ролик в TikTok и Instagram, чтобы канал не получил предупреждение.
 Канал: нарезки реалити-шоу о жизни в реабилитационном центре. Тема сама по себе разрешена.
@@ -228,7 +249,8 @@ def _prompt(c: dict, said: str, files: list[Path], step: float) -> str:
 Суди по тому, что действительно видно и слышно, а не по теме канала. Если нарушение вероятно, но не точно — block.
 Ответ — ТОЛЬКО JSON: {{"sheets_seen": <сколько листов рассмотрел>, "verdict": "ok" или "block",
 "category": "одно из: {', '.join(BLOCK)}; пусто при ok", "reason": "одна простая фраза для владельца: что именно и где в ролике",
-"note": "риск, который не мешает публикации, или пусто"}}"""
+"note": "риск, который не мешает публикации, или пусто",
+"texts": {TEXTS}}}"""
 
 
 def judge(a: dict, c: dict) -> dict:
@@ -248,9 +270,53 @@ def judge(a: dict, c: dict) -> dict:
             raise RuntimeError("ИИ ответил не по форме")
         if d["verdict"] == "ok" and int(d.get("sheets_seen") or 0) < len(files):
             raise RuntimeError("ИИ не рассмотрел кадры")
+        d["texts"] = clean_texts(d.get("texts"))
         return d
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- тексты под роликом
+def clean_texts(t) -> dict:
+    """Тексты ИИ → только нужные поля, без ссылок, @, хэштегов в строках и опасных слов. Нет главных строк — пусто."""
+    if not isinstance(t, dict):
+        return {}
+    out = {}
+    for k, n in (("hook", 110), ("about", 300), ("question", 120), ("tiktok", 100), ("title", 90), ("cover", 30)):
+        s = re.sub(r"https?://\S+|[#@][\w.]+|[<>{}\\]", "", str(t.get(k) or ""))
+        s = re.sub(r"\s+", " ", s).strip()
+        if len(s) > n:
+            s = s[:n].rsplit(" ", 1)[0].rstrip(" ,;:—-") + "…"
+        out[k] = "" if RISKY.search(s) else s
+    tags = t.get("tags") if isinstance(t.get("tags"), list) else []
+    tags = ["#" + re.sub(r"[^\w]", "", str(x)) for x in tags]
+    out["tags"] = [x for x in dict.fromkeys(tags) if 3 < len(x) < 32 and not RISKY.search(x) and not re.search(r"зависим|трезв|реабилит", x, re.I)][:3]
+    return out if out["hook"] and out["title"] else {}
+
+
+def texts(a: dict, c: dict, make: bool = True) -> dict:
+    """Тексты по содержанию ролика. Их пишет проверка; если она прошла раньше, чем появились тексты, смотрим ролик ещё раз."""
+    if a.get("type") != "rehab" or not c.get("file"):
+        return {}
+    s, r = sig(c), _row(a, c["id"]) or {}
+    if s and r.get("texts") and r.get("texts_sig") == s:
+        return json.loads(r["texts"])
+    if not make or not s or not g("ai_ok")():
+        return {}
+    try:
+        with RUN:
+            t = judge(a, c)["texts"]
+    except Exception as e:
+        g("log")(f"{a['name']}: ролик [{c['id']}] — тексты по содержанию не получились: {str(e)[:140]}")
+        return {}
+    if t:
+        _save_texts(a, c["id"], s, t)
+    return t
+
+
+def _save_texts(a: dict, cid: int, s: str, t: dict):
+    r = _row(a, cid) or {}
+    _save(a, cid, texts=json.dumps(t, ensure_ascii=False), texts_sig=s, at=r.get("at") or dt.datetime.now().isoformat(timespec="minutes"))
 
 
 # ---------------------------------------------------------------- решения
@@ -294,15 +360,20 @@ def check(a: dict, c: dict) -> str:
             return v
         try:
             d = judge(a, c)
+            if d["verdict"] == "ok" and not d["texts"]:
+                raise RuntimeError("ИИ не написал тексты к ролику")
         except Exception as e:
             n = (r.get("tries") or 0) + 1 if r.get("sig") == s else 1
             _save(a, c["id"], sig=s, verdict="", tries=n, next=time.time() + min(6 * 3600, 600 * 2 ** (n - 1)),
                   reason=str(e)[:200])
             g("log")(f"{a['name']}: ролик [{c['id']}] не проверен по правилам, пока не публикую — {str(e)[:140]}")
             return ""
+        if d["texts"]:
+            _save_texts(a, c["id"], s, d["texts"])
         if d["verdict"] == "block":
             block(a, c, d)
         else:
+            g("ig_put")(a, c, d["texts"])                  # до решения «можно»: после него агент публикует сразу
             _save(a, c["id"], sig=s, verdict="ok", category="", reason="", note=str(d.get("note") or "")[:300])
         return d["verdict"]
 

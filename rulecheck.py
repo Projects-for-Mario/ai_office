@@ -289,22 +289,18 @@ def waiting(a: dict) -> list[dict]:
     rows = [dict(r) for r in g("db_query")(a, "SELECT * FROM prepared WHERE status IN ('ready','hold','ext','phone','yt_only','published') "
                                               "AND file IS NOT NULL ORDER BY status='published', score DESC, id DESC LIMIT 300")]
     with g("olock"):
-        camp = [dict(r) for r in g("odb").execute(
-            "SELECT k.id, k.file, k.caption, k.status FROM camp_clips k JOIN campaigns c ON c.id=k.campaign "
-            "WHERE c.agent=? AND k.status='ready' ORDER BY k.id", (a["id"],))]
         out = {}
         for t in ("tiktok_posts", "yt_posts"):
             out[t] = {r[0] for r in g("odb").execute(
                 f"SELECT clip_id FROM {t} WHERE agent=? AND status IN ('scheduled','done','check','skipped')", (a["id"],))}
     rows = [r for r in rows if r["status"] != "published" or r["id"] not in out["tiktok_posts"] or r["id"] not in out["yt_posts"]]
-    ids = {r["id"]: r for r in camp}
     for r in rows:                                 # нарезка, переданная в Instagram: решение уже есть у самой нарезки
         m = re.match(r"campclip:(\d+)", str(r.get("note") or ""))
         if m and not _row(a, r["id"]):
             own = _row(a, -int(m.group(1)))
             if own and own["sig"] == sig(r) and own["verdict"] in ("ok", "allow"):
                 _save(a, r["id"], sig=own["sig"], verdict=own["verdict"], note=own["note"])
-    camp = [dict(r, id=-i) for i, r in ids.items() if i and -i not in out["tiktok_posts"]]
+    camp = g("camp_candidates")(a, out["tiktok_posts"])           # в том порядке, в котором они пойдут в TikTok
     return [r for r in rows + camp if Path(str(r["file"])).exists() and not verdict(a, r)]
 
 

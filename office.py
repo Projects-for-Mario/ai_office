@@ -1379,8 +1379,9 @@ class ChannelBot:
             with olock:
                 rest = {r[0] for r in odb.execute("SELECT clip_id FROM phone_posts WHERE agent=? AND status='skipped' "
                                                   "AND done_at>=?", (self.aid, since))}
-            clips = [c for c in phone_ready_clips(a) if c["id"] not in rest and c["file"] and Path(c["file"]).exists()
+            clips = [dict(c) for c in phone_ready_clips(a) if c["id"] not in rest and c["file"] and Path(c["file"]).exists()
                      and Path(c["file"]).stat().st_size < 49 * 1048576]
+            clips = [dict(c, caption=rulecheck.caption(a, c["caption"] or "")) for c in rulecheck.passed(a, clips)]
             if not slots:
                 if manual:
                     self.say("На ближайшие сутки все времена уже заняты ✅. Новые ролики пришлю, когда освободится время.")
@@ -5979,7 +5980,7 @@ def tiktok_send(bot, force: int = 0, manual_fallback: bool = False) -> int:
     sent = 0
     smart = tiktok_smart_captions(a, cands[:need])
     for i, c in enumerate(cands[:need]):
-        cap = c["caption"] if c.get("campaign") else (smart.get(c["id"]) or tiktok_caption(a, c["caption"]))
+        cap = rulecheck.caption(a, c["caption"] if c.get("campaign") else (smart.get(c["id"]) or tiktok_caption(a, c["caption"])))
         when = TT_TIMES[(sent_today + i) % len(TT_TIMES)]
         try:
             vid = bot.send_video(Path(c["file"]), f"🎵 Для TikTok · лучше выложить в {when}\n⏱ {round(c['dur'] or 0)} сек")

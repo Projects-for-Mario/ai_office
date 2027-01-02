@@ -271,6 +271,12 @@ def block(a: dict, c: dict, d: dict):
     return now
 
 
+def _due(a: dict, c: dict) -> bool:
+    """Пора проверять? После сбоя ролик ждёт своего времени и не занимает место остальных."""
+    r = _row(a, c["id"]) or {}
+    return r.get("sig") != sig(c) or (r.get("next") or 0) <= time.time()
+
+
 def check(a: dict, c: dict) -> str:
     """Проверить один ролик (или вернуть готовое решение)."""
     v = verdict(a, c)
@@ -280,7 +286,7 @@ def check(a: dict, c: dict) -> str:
     if not s:
         return ""
     r = _row(a, c["id"]) or {}
-    if r.get("sig") == s and (r.get("next") or 0) > time.time():
+    if not _due(a, c):
         return ""
     with RUN:
         v = verdict(a, c)
@@ -327,7 +333,7 @@ def sweep(a: dict, limit: int = 12, bot=None) -> str:
     if not on(a) or not g("ai_ok")():
         return "выкл"
     n = {"ok": 0, "block": 0, "": 0}
-    for c in waiting(a)[:limit]:
+    for c in [c for c in waiting(a) if _due(a, c)][:limit]:
         n[check(a, c)] += 1
     if n["block"] and bot:
         try:

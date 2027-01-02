@@ -33,7 +33,8 @@ ST = [("Алиса", "ж", "звонкая, бойкая"), ("Вика", "ж", "
       ("Лёва", "м", "лёгкий, молодой"), ("Борис", "м", "низкий, уверенный"), ("Глеб", "м", "ровный, дикторский"), ("Тимур", "м", "живой, разговорный"), ("Захар", "м", "бас, солидный")]
 LIVE = Path(os.environ.get("AIO_LIVE_SAMPLES") or HERE / "voices" / "live")                                  # образцы живых голосов: <имя>.wav и <имя>.txt (что в нём сказано), <имя>.<эмоция>.wav — тот же голос в этой эмоции
 LV = {"paren": ("м", "парень лет двадцати пяти, тёплый, с улыбкой"), "klerk": ("м", "мужчина, сухой и усталый"), "dyadya": ("м", "большой добродушный дядя, низкий"), "ded": ("м", "ворчливый дед"), "malchik": ("м", "мальчик, звонкий"),
-      "devushka": ("ж", "девушка, мягкая, как в сказке"), "mama": ("ж", "женщина лет сорока, бойкая и заботливая"), "babushka": ("ж", "пожилая, строгая, с хитрецой")}
+      "devushka": ("ж", "девушка, мягкая, как в сказке"), "mama": ("ж", "женщина лет сорока, бойкая и заботливая"), "babushka": ("ж", "пожилая, строгая, с хитрецой"),
+      "diktor": ("м", "диктор за кадром, бархатный, уверенный"), "diktorsha": ("ж", "диктор за кадром, тёплая, уверенная")}
 LV_EMO = {"furious": "angry", "disgust": "angry", "laugh": "happy", "love": "happy", "shock": "surprised", "confused": "surprised", "cry": "sad", "dead": "tired", "shy": "think"}      # своего образца у чувства нет — берём ближайшее
 EDGE_M, EDGE_F = "ru-RU-DmitryNeural", "ru-RU-SvetlanaNeural"
 UK_EDGE = {"м": "uk-UA-OstapNeural", "ж": "uk-UA-PolinaNeural"}
@@ -517,10 +518,11 @@ def live_id(text, voice, emotion="neutral", take=0):
     """Реплика живого голоса: образец под эмоцию, если он записан, и имя, по которому её пробы узнаются при повторе"""
     v = voice[3:]; e = next((q for q in (emotion, LV_EMO.get(emotion, "")) if q and (LIVE / f"{v}.{q}.wav").exists()), ""); v = f"{v}.{e}" if e else v
     key = [text, v, take, *([(LIVE / f"{v}.wav").stat().st_size] if e else [])]      # образец чувства перезаписали — реплика пишется заново
-    return {"id": hashlib.sha1(json.dumps(key, ensure_ascii=False).encode()).hexdigest()[:12], "text": text, "voice": v, "take": take}
+    return {"id": hashlib.sha1(json.dumps(key, ensure_ascii=False).encode()).hexdigest()[:12], "text": text, "voice": v, "take": take, "feel": LV_EMO.get(emotion, emotion)}
 
 
 CALM = ("sad", "tired", "think", "whisper")                # здесь ровный тон и медленный темп — это и есть игра: не подгоняем
+LV_UP = {"happy": 1.5, "surprised": 2.5, "scared": 1.5, "angry": 1.5, "think": -1, "sad": -2, "tired": -3, "whisper": -3}      # насколько голос хотя бы уходит в этом чувстве, полутонов от обычного
 
 
 class Wait(Exception):
@@ -554,7 +556,7 @@ def live_run(items, d, lang, takes=3):
         time.sleep(1)
 
 
-def live_score(f, text, voice, lang):
+def live_score(f, text, voice, lang, feel=""):
     """(штраф, пропавшие слова) пробы: все ли слова сказаны, ровный ли темп, та ли высота голоса"""
     import numpy as np
     ear, pr = _mod("ear"), _mod("prosody"); x = _pcm(f); on = np.nonzero(np.abs(x) > .012)[0]
@@ -567,9 +569,9 @@ def live_score(f, text, voice, lang):
         except Exception as z:
             print(f"⚠ слух: {str(z)[:100]}", file=sys.stderr)
     if pr:
-        wide, hz = pr.stats(x, sr); base = pr.stats(_pcm(LIVE / f"{voice}.wav"), sr)[1]
+        wide, hz = pr.stats(x, sr); e = feel or voice.partition(".")[2]; base = pr.stats(_pcm(LIVE / f"{voice.split('.')[0]}.wav"), sr)[1]
         if hz and base:
-            off += max(0, abs(12 * np.log2(hz / base)) - 3) * .15 + (0 if voice.split(".")[-1] in CALM else max(0, 1 - wide / 15) * .6)      # из чистых проб берём самую живую: ровный голос проигрывает
+            up = 12 * np.log2(hz / base); n = LV_UP.get(e); k = -1 if n and n < 0 else 1; off += (max(0, k * (n - up), k * (up - n) - 4) if n else max(0, abs(up) - 3)) * .15 + (0 if e in CALM else max(0, 1 - wide / 15) * .6)      # из чистых проб берём самую живую: ровный голос проигрывает
     return off, lost
 
 
@@ -587,7 +589,7 @@ def live_best(items, d, lang, takes=3):
             for k in range(takes):
                 f = d / f"{x['id']}_{k}.wav"; c = f.with_suffix(".json")
                 if not c.exists():
-                    c.write_text(json.dumps(live_score(f, x["text"], x["voice"], lang), ensure_ascii=False), encoding="utf-8")
+                    c.write_text(json.dumps(live_score(f, x["text"], x["voice"], lang, x.get("feel")), ensure_ascii=False), encoding="utf-8")
                 off, lost = json.loads(c.read_text(encoding="utf-8"))
                 if x0["id"] not in best or off + 3 * len(lost) < best[x0["id"]][0]:
                     best[x0["id"]] = (off + 3 * len(lost), f, lost)

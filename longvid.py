@@ -91,7 +91,7 @@ async def fetch(agent: Path, work: Path, days: int, target: float, mx: float, us
     except Exception:
         pass
     removed = set()        # то, что владелец просил нигде не выставлять
-    for r in db.execute("SELECT video_ids FROM prepared WHERE status='removed'"):
+    for r in db.execute("SELECT video_ids FROM prepared WHERE status IN ('removed', 'blocked')"):
         try:
             removed |= set(json.loads(r["video_ids"] or "[]"))
         except ValueError:

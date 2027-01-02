@@ -558,6 +558,7 @@ async function openTikTok(id){
     <p class="note">Свободные времена: ${t.next.map(fmt).join(', ') || 'всё занято'}</p>
     <p class="note">Всего: запланировано ${st.scheduled||0} · вышло ${st.done||0} · в боте ${st.sent||0} · ошибок ${st.failed||0}</p>
     <div id="campBox"></div>
+    ${rulesHtml(id, t.rules)}
     <h4>Последние</h4>
     ${t.posts.length ? `<div class="log">${t.posts.map(p=>`${icon[p.status]||p.status} ${fmt(p.slot||p.sent_at)}${p.views!=null?` · 👁 ${p.views}`:''} · ${esc(Array.from((p.caption||'').split('\n')[0]).slice(0,60).join(''))}${p.status==='failed'?'\n   '+esc(p.note||''):''}`).join('\n')}</div>` : '<p class="empty">Пока ничего.</p>'}
     <p class="note" style="font-size:12px">Время, хэштеги и количество: settings.txt офиса — TIKTOK_TIMES_${id.toUpperCase()} (часы через запятую) · TIKTOK_TAGS_${id.toUpperCase()} · TIKTOK_PER_DAY. Автозагрузка — неофициальный способ (как и у Instagram), TikTok может попросить проверку «я не робот» — тогда офис пришлёт ролики в бота.</p>`;
@@ -665,6 +666,13 @@ async function watchDel(wid,id){ const r = await post('/api/watch/del',{id:wid})
 async function campMore(cid,id){ const r = await post('/api/campaign/more',{id:cid,count:12}); toast(r.msg); setTimeout(()=>campLoad(id),1500); }
 async function campRetry(cid,id){ const r = await post('/api/campaign/retry',{id:cid}); toast(r.msg); setTimeout(()=>campLoad(id),1500); }
 async function ttLogin(id){ const r = await post('/api/tiktok/login',{agent:id}); toast(r.msg); setTimeout(()=>openTikTok(id),1000); }
+function rulesHtml(id, r){
+  if (!r || !r.on) return '';
+  return `<h4>🛡 Не прошли проверку</h4>
+    <p class="note">До публикации ИИ смотрит кадры и слушает речь каждого ролика. Что нарушает правила TikTok или Instagram, не выходит нигде.${r.waiting ? ` Ждут проверки: ${r.waiting}.` : ''}</p>
+    ${r.blocked.map(x=>`<p class="note"><b>${esc(x.why)}</b> · ${esc(x.title)}<br>${esc(x.reason)}<br><button class="btn" onclick="rulesAllow('${id}',${+x.clip_id})">Всё равно опубликовать</button></p>`).join('') || '<p class="empty">Таких роликов нет.</p>'}`;
+}
+async function rulesAllow(id,n){ const r = await post('/api/rules/allow',{agent:id,id:n}); toast(r.msg); setTimeout(()=>openTikTok(id),500); }
 async function ttRun(id){ const r = await post('/api/tiktok/run',{agent:id}); toast(r.msg); setTimeout(()=>openTikTok(id),1000); }
 async function ttReset(id){ if(!confirm('Забыть всё, что уже загружалось в TikTok, и начать заново? (сами ролики в TikTok удаляешь ты)')) return;
   const r = await post('/api/tiktok/reset',{agent:id}); toast(r.msg); setTimeout(()=>openTikTok(id),500); }

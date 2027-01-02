@@ -650,6 +650,8 @@ def caption_save(a: dict, name: str, caption: str) -> str:
     txt = (Path(a["folder"]) / "data" / "prepared" / name).with_suffix(".txt")
     if txt.exists() or a.get("type") == "comedy":
         txt.write_text(caption, encoding="utf-8")
+    if a.get("type") == "rehab":
+        ometa(f"igcap:{a['id']}:{row['id']}", "1")          # подпись владельца ИИ больше не меняет
     log(f"{a['name']}: подпись изменена ({name})")
     return "Подпись сохранена"
 
@@ -660,6 +662,12 @@ def publish_now(a: dict, name: str) -> str:
         return "Ролик не найден в очереди"
     if not agent_pids(a):
         return f"{a['name']} остановлен — сначала запусти агента"
+    if rulecheck.on(a) and not rulecheck.known(a, row["id"]):
+        def _later(pid=row["id"]):
+            if rulecheck.cleared(a, pid):
+                db_write(a, "INSERT OR REPLACE INTO meta(key, value) VALUES('publish_now', ?)", (str(pid),))
+        bg(_later)
+        return "Сначала проверю ролик по правилам TikTok и Instagram (пара минут). Если всё в порядке, он выйдет сразу"
     db_write(a, "INSERT OR REPLACE INTO meta(key, value) VALUES('publish_now', ?)", (str(row["id"]),))
     log(f"{a['name']}: опубликовать сейчас [{row['id']}]")
     return f"Агент опубликует этот ролик в течение минуты (окна и лимиты не учитываются)"
@@ -668,7 +676,7 @@ def publish_now(a: dict, name: str) -> str:
 VIDEO_DIRS = ("prepared", "ready", "tiktok")
 VIDEO_STATUS = {"ready": "⏳ ждёт публикации", "hold": "⏸ отложен", "published": "✅ опубликован", "ext": "✅ опубликован",
                 "yt_only": "▶ только для YouTube", "yt_done": "✅ опубликован на YouTube", "failed": "⚠️ не опубликовался",
-                "done": "✅ опубликован", "scheduled": "🗓 запланирован в TikTok", "skipped": "⏭ пропущен"}
+                "done": "✅ опубликован", "scheduled": "🗓 запланирован в TikTok", "skipped": "⏭ пропущен", "blocked": "🛡 не прошёл по правилам"}
 
 
 def video_path(a: dict, raw: str) -> Path | None:
@@ -1373,8 +1381,9 @@ class ChannelBot:
             with olock:
                 rest = {r[0] for r in odb.execute("SELECT clip_id FROM phone_posts WHERE agent=? AND status='skipped' "
                                                   "AND done_at>=?", (self.aid, since))}
-            clips = [c for c in phone_ready_clips(a) if c["id"] not in rest and c["file"] and Path(c["file"]).exists()
+            clips = [dict(c) for c in phone_ready_clips(a) if c["id"] not in rest and c["file"] and Path(c["file"]).exists()
                      and Path(c["file"]).stat().st_size < 49 * 1048576]
+            clips = [dict(c, caption=rulecheck.caption(a, c["caption"] or "")) for c in rulecheck.passed(a, clips)]
             if not slots:
                 if manual:
                     self.say("На ближайшие сутки все времена уже заняты ✅. Новые ролики пришлю, когда освободится время.")
@@ -2328,6 +2337,8 @@ with olock:
 CAMP = {"running": None, "msg": "", "run": None}
 import clipq  # noqa: E402
 clipq.bind(globals())
+import rulecheck  # noqa: E402
+rulecheck.bind(globals())
 SPOILER_RE = re.compile(r"вылет|выбыва|выбыл|покида[ею]т|уходит из шоу|победител|побеждает|выигра[лв]|финал|"
                         r"забира[ею]т (?:приз|деньги)|главный приз", re.I)
 
@@ -4062,7 +4073,7 @@ def tt_candidates(a: dict, limit: int = 10) -> list[dict]:
     with olock:
         done_ids = {r[0] for r in odb.execute("SELECT clip_id FROM tiktok_posts WHERE agent=? AND status IN ('scheduled','done','check','skipped')", (a["id"],))}
     if clips_only(a):
-        return tt_drop_stuck(a, camp_candidates(a, done_ids))[:limit]
+        return tt_drop_stuck(a, rulecheck.passed(a, camp_candidates(a, done_ids)))[:limit]
     rows = db_query(a, f"SELECT * FROM {t} WHERE status IN ('ready','published','phone','ext') "
                        "AND file IS NOT NULL ORDER BY id DESC LIMIT 120")
     rows = [dict(r) for r in rows]
@@ -4080,7 +4091,8 @@ def tt_candidates(a: dict, limit: int = 10) -> list[dict]:
     out = [x for g in order for x in sorted(g, key=part_no)]
     # нарезки кампаний и обычные ролики — у каждых свои времена; раньше нарезки занимали всю пачку,
     # и обычные ролики Рехаба с 17.11 в TikTok не попадали
-    return tt_drop_stuck(a, camp_candidates(a, done_ids))[:limit] + tt_drop_stuck(a, out)[:limit]
+    return (tt_drop_stuck(a, rulecheck.passed(a, camp_candidates(a, done_ids)))[:limit]
+            + tt_drop_stuck(a, rulecheck.passed(a, out))[:limit])
 
 
 TT_CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
@@ -4181,6 +4193,8 @@ def tiktok_auto_plan(a: dict, bot=None) -> str:
             for k_, i_ in enumerate(rush):
                 if i_ in on_tt or i_ not in rows_ or not Path(str(rows_[i_]["file"])).exists():
                     continue
+                if rulecheck.on(a) and rulecheck.check(a, rows_[i_]) != "ok":
+                    continue
                 pairs.append((nowm + dt.timedelta(seconds=k_), dict(rows_[i_], publish_now=True, rush=True)))
             if not pairs:
                 ometa(f"rush_tt:{aid}", "")
@@ -4215,6 +4229,7 @@ def tiktok_auto_plan(a: dict, bot=None) -> str:
                 break
             TT_STATE["up"] = c["id"]
             cap = c["caption"] if c.get("campaign") else (smart.get(c["id"]) or tiktok_caption(a, c["caption"]))
+            cap = rulecheck.caption(a, cap)
             cf = TT_DIR / aid / "caption.txt"
             cf.parent.mkdir(parents=True, exist_ok=True)
             cf.write_text(cap, encoding="utf-8")
@@ -4373,8 +4388,13 @@ def yt_candidates(a: dict) -> list[dict]:
             and not str(r["note"] or "").startswith("campclip:")           # «clip» — части длинного видео из Telegram
             and "campaigns" not in Path(str(r["file"])).parts]             # нарезки YouTube-выпусков в YouTube не идут
     out, have = [], {(r["video_ids"], part_no(r)) for r in rows if r["id"] in done}
+    have |= {(r["video_ids"], part_no(r)) for r in db_query(a, "SELECT * FROM prepared WHERE status='blocked'")}
     for r in rows:
         if r["id"] in done or not Path(r["file"]).exists():
+            continue
+        if rulecheck.on(a) and rulecheck.verdict(a, r) != "ok":       # запрещённая часть серию не держит, непроверенная — держит
+            if rulecheck.verdict(a, r) == "block":
+                have.add((r["video_ids"], part_no(r)))
             continue
         n = part_no(r)
         if n > 1 and (r["video_ids"], n - 1) not in have:
@@ -4509,6 +4529,9 @@ def yt_transcript(a: dict, f: Path) -> str:
 
 def yt_ai_meta(a: dict, c: dict) -> dict:
     """Название и хэштеги для Shorts по тому, что реально говорят в ролике (кэш на диске)."""
+    t = rulecheck.texts(a, c)
+    if t:
+        return {"title": t["title"], "hashtags": t["tags"], "hook": t["cover"].upper()[:30], "about": t["about"], "question": t["question"]}
     cache = YT_DIR / a["id"] / "meta_cache"
     cache.mkdir(parents=True, exist_ok=True)
     cf = cache / f"{c['id']}.json"
@@ -4567,6 +4590,8 @@ def yt_meta(a: dict, c: dict) -> dict:
     # название в описании не повторяем
     body = "\n".join(l for l in body.splitlines()
                      if l.strip() != title.strip() and not (first and l.strip() == first and title.startswith(first))).strip()
+    if ai.get("about") and not str(c.get("note") or "").startswith("campclip:"):
+        body = "\n\n".join(x for x in (ai["about"], ai.get("question", "")) if x)
     # без #зависимость/#трезвость/#реабилитация: это тема «здоровье», а наш контент — развлекательный (реалити)
     drop = {"#зависимость", "#трезвость", "#реабилитация", "#реабилитационныйцентр"}
     hashtags = " ".join(h for h in dict.fromkeys(tags.split() + ["#лайфрехаб", "#liferehab"] + ai.get("hashtags", []))
@@ -5207,6 +5232,10 @@ def truba_rush(aid: str, chan: int, after_msg: int, want: int, hold_id: int = 0)
         db_write(a, "UPDATE prepared SET caption=?, part=?, kind=?, video_ids=?, score=1000 WHERE id=?",
                  (cap, f"{k_}/{n}" if n > 1 else "", "clip" if n > 1 else "regular", vids, pid))
         out.append(pid)
+    out = [pid for pid in out if rulecheck.cleared(a, pid)]
+    if not out:
+        log(f"{a['name']}: серия из Трубы — ни одна часть не прошла проверку по правилам")
+        return
     log(f"{a['name']}: серия из Трубы готова — {n} част(и), публикую сейчас: Instagram, TikTok, YouTube Shorts")
     try:
         ig_smart_captions(a, limit=len(out), ids=out)
@@ -5306,6 +5335,12 @@ def truba_rush2(aid: str, chan: int, after_msg: int, want: int):
                          ("\n".join(lines), f"{n_}/{want}", first_ids or r["video_ids"], f"rush:{vid_}", pid))
             # Instagram
             st = (db_query(a, "SELECT status FROM prepared WHERE id=?", (pid,)) or [{"status": ""}])[0]["status"]
+            if not rulecheck.cleared(a, pid):
+                if rulecheck.blocked(a, pid):
+                    k += 1                         # нарушает правила — серия идёт дальше без этой части
+                else:
+                    time.sleep(120)
+                continue
             if st != "published":
                 db_write(a, "UPDATE prepared SET status='ready' WHERE id=?", (pid,))
                 mset("publish_now", pid)
@@ -5642,8 +5677,15 @@ def tiktok_smart_captions(a: dict, clips: list[dict]) -> dict:
         have = {r[0]: r[1] for r in odb.execute("SELECT clip_id, caption FROM tiktok_caps WHERE agent=?", (a["id"],))}
     todo = [c for c in clips if c["id"] not in have]
     if todo:
-        items = []
+        items, ready = [], []
         for c in todo:
+            t = rulecheck.texts(a, c)          # Рехаб: тексты по кадрам и речи
+            if t:
+                wide = [x for x in read_settings(SETTINGS).get(f"TIKTOK_TAGS_{a['id'].upper()}", TT_TAGS.get(a.get("type"), "")).split()
+                        if x.startswith("#")][:2]
+                ready.append({"id": c["id"], "speech": t.get("about", ""), "caption": "\n".join(
+                    x for x in (t["tiktok"] or t["hook"], t["question"], " ".join(dict.fromkeys(t["tags"] + wide))) if x)})
+                continue
             sp = clip_speech(Path(c["file"]))
             items.append({"id": c["id"], "sec": round(c["dur"] or 0), "speech": sp or "(речи нет — только видео/музыка)",
                           "old_caption": re.sub(r"(?:^|\s)[#@][\w.]+", "", c["caption"] or "").strip()[:200]})
@@ -5669,10 +5711,16 @@ def tiktok_smart_captions(a: dict, clips: list[dict]) -> dict:
 
 Ответ — ТОЛЬКО JSON: {{"captions":[{{"id":<id>,"caption":"строка1\nстрока2\nхэштеги"}}]}}"""
         try:
-            res = _json_from(brain_ask(prompt, timeout=300, light=True))
+            try:
+                res = _json_from(brain_ask(prompt, timeout=300, light=True)) if items else {"captions": []}
+            except Exception:
+                if not ready:
+                    raise
+                res = {"captions": []}
+            res = {"captions": ready + list(res.get("captions", []))}
             credits = {c["id"]: _credit(c["caption"]) for c in todo}
             now = dt.datetime.now().isoformat(timespec="minutes")
-            sp_by = {i["id"]: i["speech"] for i in items}
+            sp_by = {i["id"]: i["speech"] for i in items + ready}
             for x in res.get("captions", []):
                 cid, cap = int(x.get("id", 0)), str(x.get("caption", "")).strip()
                 cap = "\n".join(re.sub(r"\s*@[\w.]{3,}", "", l).rstrip() for l in cap.split("\n")).strip()
@@ -5700,6 +5748,24 @@ def tiktok_smart_captions(a: dict, clips: list[dict]) -> dict:
     return {c["id"]: have[c["id"]] for c in clips if c["id"] in have}
 
 
+def ig_put(a: dict, c: dict, t: dict) -> bool:
+    """Рехаб: подпись Instagram по содержанию. Часть серии, отметку @ и автора сохраняем; свою подпись владельца и нарезки
+    кампаний (там текст задан условиями) не трогаем."""
+    if not t or c["id"] < 0 or str(c.get("note") or "").startswith("campclip:") or ometa(f"igcap:{a['id']}:{c['id']}") \
+            or read_settings(SETTINGS).get("IG_SMART_CAPTIONS", "1") != "1":
+        return False
+    st = Path(a["folder"]) / "settings.txt"
+    mention = read_settings(st).get("CAPTION_MENTION", "@centr_life") if st.exists() else "@centr_life"
+    pm = re.search(r"[Чч]асть\s*\d+\s*/\s*\d+", c["caption"] or "")
+    tags = " ".join(dict.fromkeys(["#rehablive", "#лайфрехаб", "#рехаб"] + t["tags"][:3]))
+    parts = [t["hook"] + (f" · {pm.group(0)}" if pm else ""), t.get("about", ""), t.get("question", ""),
+             f"👉 {mention}" if mention else "", _credit(c["caption"]), tags]
+    if db_write(a, "UPDATE prepared SET caption=? WHERE id=? AND status='ready'", ("\n\n".join(p for p in parts if p)[:2000], c["id"])) != 1:
+        return False
+    ometa(f"igcap:{a['id']}:{c['id']}", "1")
+    return True
+
+
 def ig_smart_captions(a: dict, limit: int = 8, ids: list | None = None) -> str:
     """Рехаб: подписи Instagram у готовых (ещё не вышедших) роликов — по содержанию, цепляющие, с вопросом.
     Часть серии, отметку @ и автора ролика сохраняем."""
@@ -5709,7 +5775,17 @@ def ig_smart_captions(a: dict, limit: int = 8, ids: list | None = None) -> str:
                                          "ORDER BY score DESC, id LIMIT 40")]
     if ids:
         rows = [r for r in rows if r["id"] in ids]
-    rows = [r for r in rows if not ometa(f"igcap:{a['id']}:{r['id']}") and Path(r["file"]).exists()][:limit]
+    rows = [r for r in rows if not ometa(f"igcap:{a['id']}:{r['id']}") and Path(r["file"]).exists()]
+    if rulecheck.on(a):                 # непроверенным подпись напишет сама проверка
+        rows = rulecheck.passed(a, rows)
+    left = []
+    for r in rows[:limit]:
+        t = rulecheck.texts(a, r)
+        if t:
+            ig_put(a, r, t)
+        else:
+            left.append(r)
+    rows = left
     if not rows:
         return "нечего"
     items = []
@@ -5948,10 +6024,11 @@ def tiktok_send(bot, force: int = 0, manual_fallback: bool = False) -> int:
                        "AND file IS NOT NULL ORDER BY CASE status WHEN 'published' THEN 0 ELSE 1 END, id DESC LIMIT 60")
     cands = [r for r in rows if r["id"] not in done_ids and Path(r["file"]).exists()
              and Path(r["file"]).stat().st_size < 49 * 1048576]
+    cands = rulecheck.passed(a, [dict(r) for r in cands])
     sent = 0
     smart = tiktok_smart_captions(a, cands[:need])
     for i, c in enumerate(cands[:need]):
-        cap = c["caption"] if c.get("campaign") else (smart.get(c["id"]) or tiktok_caption(a, c["caption"]))
+        cap = rulecheck.caption(a, c["caption"] if c.get("campaign") else (smart.get(c["id"]) or tiktok_caption(a, c["caption"])))
         when = TT_TIMES[(sent_today + i) % len(TT_TIMES)]
         try:
             vid = bot.send_video(Path(c["file"]), f"🎵 Для TikTok · лучше выложить в {when}\n⏱ {round(c['dur'] or 0)} сек")
@@ -6382,6 +6459,7 @@ class Handler(BaseHTTPRequestHandler):
                     rows = [dict(x) for x in odb.execute("SELECT clip_id, status, slot, sent_at, note, caption, views FROM tiktok_posts "
                                                          "WHERE agent=? ORDER BY id DESC LIMIT 12", (a["id"],))]
                 out["agents"].append({"id": a["id"], "name": a["name"], "on": tiktok_on(a), "logged": tt_logged(a["id"]),
+                                      "rules": rulecheck.view(a),
                                       "auto": tt_auto(a), "mode": read_settings(SETTINGS).get(f"TIKTOK_MODE_{a['id'].upper()}", "auto"),
                                       "login": TT_STATE["login"].get(a["id"], ""), "stats": tiktok_stats(a["id"]),
                                       "pause": TT_STATE["pause_until"].get(a["id"], 0) > time.time(), "live": bool(TT_STATE["live"].get(a["id"])),
@@ -6836,6 +6914,9 @@ class Handler(BaseHTTPRequestHandler):
             ometa(f"tt_pause:{a['id']}", str(int(TT_STATE["pause_until"][a["id"]])))
             log(f"{a['name']}: TikTok — история очищена ({n}), начну заново через 30 минут")
             return self._json({"msg": f"Очистил историю TikTok ({n}). Загрузки начнутся заново через 30 минут или по «Загрузить сейчас»"})
+        if u.path == "/api/rules/allow":
+            a = agent_by_id(b.get("agent", ""))
+            return self._json({"msg": rulecheck.allow(a, int(b.get("id") or 0)) if a else "?"})
         if u.path == "/api/tiktok/set":
             a = agent_by_id(b.get("agent", ""))
             if not a:
@@ -8708,6 +8789,7 @@ def staff_loop(bot_holder: dict):
                 for a_t in load_agents():
                     if a_t.get("type") == "rehab":
                         bg(ig_smart_captions, a_t)          # подписи Instagram по содержанию — до публикации
+                        bg(rulecheck.sweep, a_t, 12, CHANNEL_BOTS.get(a_t["id"]))     # правила TikTok и Instagram
                     if a_t.get("type") in READY_TABLE and tiktok_on(a_t) and tt_auto(a_t):
                         bg(tiktok_auto_plan, a_t, CHANNEL_BOTS.get(a_t["id"]))
                         every = float(cfg_b.get("TIKTOK_STATS_EVERY_H", "24") or 24) * 3600   # реже — TikTok просит «я не робот»

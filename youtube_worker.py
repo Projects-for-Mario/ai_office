@@ -746,6 +746,33 @@ def _related_after(page, ch: str, vid: str, title: str) -> bool:
         return False
 
 
+TOP = """() => { const at = (x, y) => { let r = document, t = null; for (;;) { const n = r.elementFromPoint(x, y); if (!n || n === t) return t; t = n; if (!n.shadowRoot) return t; r = n.shadowRoot; } };
+    const has = (e, t) => { for (let n = t; n; n = n.parentNode || n.host) if (n === e) return true; return false; };
+    const text = [], links = [], roots = [document];
+    while (roots.length) for (const e of roots.pop().querySelectorAll('*')) {
+        if (e.shadowRoot) roots.push(e.shadowRoot);
+        if (['STYLE', 'SCRIPT', 'TEMPLATE'].includes(e.tagName) || e.isContentEditable) continue;
+        const own = [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()), a = e.tagName === 'A' ? e.href : '';
+        if (!own && !a) continue;
+        const r = e.getClientRects()[0]; if (!r || !r.width || !r.height || e.checkVisibility && !e.checkVisibility({opacityProperty: true, visibilityProperty: true})) continue;
+        const t = at(r.x + r.width / 2, r.y + r.height / 2); if (!t || !has(e, t) && !has(t, e)) continue;
+        if (own) text.push((e.textContent || '').slice(0, 400)); if (a) links.push(a); }
+    return [text.join('\\n'), links]; }"""
+DONE_RE = re.compile(r"Публикация видео запланирована|Видео опубликовано|Video scheduled|Video published|"
+                     r"Публікацію відео заплановано|Відео (опубліковано|заплановано)|Video (geplant|veröffentlicht)", re.I)
+WORK_RE = re.compile(r"Обработка видео|мы установим для|Обробка відео|Video processing|we.ll set|Video wird verarbeitet", re.I)
+VID_RE = re.compile(r"(?:youtube\.com/shorts/|youtu\.be/|youtube\.com/watch\?v=)([\w-]{11})")
+
+
+def _top(page) -> tuple[str, str]:
+    """Что на самом деле видно поверх остального: (текст, id ролика из ссылки). Поиск Playwright по словам здесь не годится: Студия ставит
+    неразрывные пробелы, и «Публикация видео запланирована» не находилась, хотя окно было на экране."""
+    text, links = page.evaluate(TOP)
+    text = re.sub(r"[\s\u00a0\u200b]+", " ", text)
+    m = VID_RE.search(" ".join(links)) or VID_RE.search(text)
+    return text, m.group(1) if m else ""
+
+
 def _finish(page, done, what: str, limit: int = 150) -> tuple[bool, str]:
     """Последняя кнопка загрузки и подтверждение Студии: (вышло ли, ссылка). Пока кнопка на экране, ролик остаётся черновиком, что бы ни было
     написано рядом: «Обработка видео…» висит на обложке в самом окне загрузки, и раньше офис принимал её за подтверждение."""
@@ -764,26 +791,19 @@ def _finish(page, done, what: str, limit: int = 150) -> tuple[bool, str]:
             except Exception:
                 pass
         try:
-            if done.is_visible():
+            text, vid = _top(page)
+            here = done.is_visible()
+            if DONE_RE.search(text) or not here and WORK_RE.search(text):      # окно «Публикация видео запланирована» / «Видео опубликовано»
+                return True, "https://youtu.be/" + vid if vid else ""
+            if here:
                 if time.time() - again > 40 and done.get_attribute("aria-disabled") != "true":      # нажатие не дошло: это тот же ролик, второго не будет
                     _press(page, done, what)
                     again = time.time()
                 gone = 0.0
                 time.sleep(1)
                 continue
-            # окно «Публикация видео запланирована» / «Видео опубликовано» (текст в shadow DOM — ищем локатором)
-            conf = page.get_by_text(re.compile(r"Публикация видео запланирована|Видео опубликовано|Обработка видео|"
-                                               r"мы установим для|Video scheduled|Video published|Публікацію відео заплановано|Відео (опубліковано|заплановано)|Обробка відео|Video (geplant|veröffentlicht)|"
-                                               r"Video processing|we.ll set", re.I))
-            if any(x.is_visible() for x in conf.all()[:40]):      # первыми в странице лежат скрытые заготовки окон
-                try:
-                    lk = page.get_by_text(re.compile(r"youtube\.com/shorts/[\w-]{11}|youtu\.be/[\w-]{11}")).first.inner_text(timeout=5000)
-                    m = re.search(r"(?:shorts/|youtu\.be/)([\w-]{11})", lk)
-                    return True, "https://youtu.be/" + m.group(1) if m else ""
-                except Exception:
-                    return True, ""
-        except Exception:
-            pass
+        except Exception as e:
+            print("подтверждение:", str(e)[:200], flush=True)
         gone = gone or time.time()
         if time.time() - gone > 20:                      # окно загрузки закрылось, а знакомых слов нет — проверит _is_out
             break
@@ -791,14 +811,34 @@ def _finish(page, done, what: str, limit: int = 150) -> tuple[bool, str]:
     return False, ""
 
 
-def _is_out(page, cid: str, vid: str, sched: bool) -> bool:
-    """Вышел ли ролик (или встал в расписание) по данным самой Студии: черновик в списке закрытый и без времени выхода."""
+def _is_out(page, cid: str, vid: str, title: str, since: float, sched) -> tuple[bool, str]:
+    """Вышел ли ролик (или встал в расписание) по данным самой Студии: (да, id). Черновик в списке закрытый и без времени выхода.
+    Id неизвестен — берём ролик с этим названием, загруженный только что; если таких несколько, ничего не утверждаем."""
+    key = lambda s: re.sub(r"\W+", "", str(s or "")).lower()      # noqa: E731
     try:
-        v = next((x for x in _content(page, cid) if x["videoId"] == vid), {})
-        return bool(_when(v)) and (sched or str(v.get("privacy") or "").upper().endswith("PUBLIC"))
+        vs = _content(page, cid)
+        mine = [v for v in vs if v["videoId"] == vid] if vid else [
+            v for v in vs if key(v.get("title")) == key(title) and float(v.get("timeCreatedSeconds") or 0) >= since - 120]
+        if len(mine) != 1:
+            return False, vid
+        v, at = mine[0], _when(mine[0])
+        if sched:
+            return any(abs(x - sched.timestamp()) < 120 for x in at), v["videoId"]
+        return bool(at) and str(v.get("privacy") or "").upper().endswith("PUBLIC"), v["videoId"]
     except Exception as e:
         print("проверка по списку роликов:", str(e)[:200], flush=True)
-        return False
+        return False, vid
+
+
+def _already(page, cid: str, title: str, sched) -> str:
+    """Id ролика, который уже стоит в расписании с тем же названием и на то же время: прошлая загрузка удалась, а офис этого не увидел."""
+    key = lambda s: re.sub(r"\W+", "", str(s or "")).lower()      # noqa: E731
+    try:
+        return next((v["videoId"] for v in _content(page, cid) if key(title) and key(v.get("title")) == key(title)
+                     and any(abs(x - sched.timestamp()) < 120 for x in _when(v))), "")
+    except Exception as e:
+        print("проверка, не загружен ли уже:", str(e)[:200], flush=True)
+        return ""
 
 
 def cmd_upload(ch: str, video: str, meta_file: str, when: str):
@@ -828,11 +868,15 @@ def cmd_upload(ch: str, video: str, meta_file: str, when: str):
         cid = studio_channel(page)
         if not cid:
             out(False, "вход в YouTube устарел — нужно «Войти в YouTube» заново")
+        was = _already(page, cid, meta.get("title", "")[:100], sched) if sched else ""
+        if was:
+            out(True, "запланирован", scheduled=True, video_id=was)
         page.goto(f"https://studio.youtube.com/channel/{cid}/videos/upload?d=ud", wait_until="domcontentloaded",
                   timeout=120000)
         for old in (chan_dir(ch) / "steps").glob("*.png") if (chan_dir(ch) / "steps").exists() else []:
             old.unlink(missing_ok=True)
         _open_upload(page, ch)
+        t_up = time.time()
         page.locator("input[type=file]").first.set_input_files(video)
         time.sleep(4)
         try:      # суточный лимит загрузок канала: «Загрузка недоступна. Загрузить это видео можно будет через 24 часа»
@@ -892,7 +936,7 @@ def cmd_upload(ch: str, video: str, meta_file: str, when: str):
             raise RuntimeError("не дошёл до шага «Доступ»")
         _snap(page, ch, "2_visibility")
         try:
-            link = page.locator("span.video-url-fadeable a, a.ytcp-video-info").first.get_attribute("href", timeout=20000) or ""
+            link = page.locator("span.video-url-fadeable a, a.ytcp-video-info").first.get_attribute("href", timeout=5000) or ""
         except Exception:
             pass
         if sched:
@@ -926,13 +970,15 @@ def cmd_upload(ch: str, video: str, meta_file: str, when: str):
         ok, got = _finish(page, done, "Запланировать" if sched else "Опубликовать")
         link = got or link
         _snap(page, ch, "4_after_done")
-        m = re.search(r"(?:shorts/|youtu\.be/|v=)([\w-]{11})", link or "")
-        if not ok and m:
-            ok = _is_out(page, cid, m.group(1), bool(sched))
+        m = VID_RE.search(link or "")
+        if not ok or not m:          # подтверждения или ссылки не видно — спрашиваем список роликов Студии
+            out_, vid = _is_out(page, cid, m.group(1) if m else "", title, t_up, sched)
+            ok, link = ok or out_, f"https://youtu.be/{vid}" if vid else link
         if not ok:          # повтор загрузил бы ролик второй раз — решает владелец
-            out(False, "после «Запланировать» YouTube не показал подтверждение — проверь в YouTube Studio, не остался ли ролик черновиком", maybe_posted=True)
+            out(False, "после «Запланировать» YouTube не показал подтверждение — проверь в YouTube Studio, не остался ли ролик черновиком", maybe_posted=True,
+                video_id=(VID_RE.search(link or "") or ["", ""])[1])
         time.sleep(3)          # даём Студии сохранить, прежде чем закрыть браузер
-        m = re.search(r"(?:shorts/|youtu\.be/|v=)([\w-]{11})", link or "")
+        m = VID_RE.search(link or "")
         if meta.get("related") and not related_ok and m:
             related_ok = _related_after(page, ch, m.group(1), meta["related"])
         out(True, ("запланирован" if sched else "опубликован"), scheduled=bool(sched), video_id=m.group(1) if m else "",

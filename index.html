@@ -578,7 +578,7 @@ async function ytLoad(id, force){
   if (!force && document.querySelector('#ytBox details[open]')) return;   // не мешаем копировать промт / качать кадры
   const y = await (await fetch('/api/youtube?agent='+id)).json(); if(!$('#ytBox')) return;
   const fmt = s => s ? `${s.slice(8,10)}.${s.slice(5,7)} ${s.slice(11,16)}` : '';
-  const icon = {scheduled:'🗓 запланирован', done:'✅ вышел', skipped:'⏭ пропущен', failed:'⚠️ ошибка'};
+  const icon = {scheduled:'🗓 запланирован', check:'❓ проверь в Studio', done:'✅ вышел', skipped:'⏭ пропущен', failed:'⚠️ ошибка'};
   const st = y.stats||{};
   $('#ytBox').innerHTML = `<h4>▶️ YouTube Shorts (кружки 3:4 и видео из Telegram, без баннера)</h4>
     <label class="note"><input type="checkbox" style="width:auto" ${y.on?'checked':''} onchange="ytSet('${id}',{on:this.checked})"> YouTube для этого канала включён</label>

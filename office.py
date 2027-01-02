@@ -660,6 +660,12 @@ def publish_now(a: dict, name: str) -> str:
         return "Ролик не найден в очереди"
     if not agent_pids(a):
         return f"{a['name']} остановлен — сначала запусти агента"
+    if rulecheck.on(a) and not rulecheck.known(a, row["id"]):
+        def _later(pid=row["id"]):
+            if rulecheck.cleared(a, pid):
+                db_write(a, "INSERT OR REPLACE INTO meta(key, value) VALUES('publish_now', ?)", (str(pid),))
+        bg(_later)
+        return "Сначала проверю ролик по правилам TikTok и Instagram (пара минут). Если всё в порядке, он выйдет сразу"
     db_write(a, "INSERT OR REPLACE INTO meta(key, value) VALUES('publish_now', ?)", (str(row["id"]),))
     log(f"{a['name']}: опубликовать сейчас [{row['id']}]")
     return f"Агент опубликует этот ролик в течение минуты (окна и лимиты не учитываются)"
@@ -4353,7 +4359,7 @@ def yt_slots(a: dict) -> list[dt.datetime]:
     times = sorted(cfg.get(f"YT_TIMES_{a['id'].upper()}", "09:00,13:00,17:00,21:00").replace(" ", "").split(","))
     with olock:
         taken = {r[0][:16] for r in odb.execute("SELECT slot FROM yt_posts WHERE agent=? AND slot IS NOT NULL "
-                                                "AND status IN ('scheduled','done')", (a["id"],))}
+                                                "AND status IN ('scheduled','done','check')", (a["id"],))}
     soon, out = dt.datetime.now() + dt.timedelta(minutes=30), []
     for d in range(ahead + 1):
         for t in times:
@@ -4372,7 +4378,7 @@ def yt_candidates(a: dict) -> list[dict]:
     since = (dt.datetime.now() - dt.timedelta(days=fresh)).isoformat(timespec="seconds")
     with olock:
         done = {r[0] for r in odb.execute("SELECT clip_id FROM yt_posts WHERE agent=? AND status IN "
-                                          "('scheduled','done','skipped','draft')", (a["id"],))}
+                                          "('scheduled','done','skipped','draft','check')", (a["id"],))}
     rows = db_query(a, "SELECT * FROM prepared WHERE status IN ('ready','published','yt_only','ext') AND file IS NOT NULL "
                        "AND created_at>=? ORDER BY id", (since,))
     rows = [dict(r) for r in rows if r["kind"] in ("round", "regular", "clip")
@@ -4750,8 +4756,8 @@ def youtube_auto_plan(a: dict, force: bool = False, limit: int = 0) -> str:
             with olock:
                 odb.execute("INSERT INTO yt_posts(agent, clip_id, status, sent_at, slot, title, video_id, note) "
                             "VALUES(?,?,?,?,?,?,?,?)",
-                            (aid, c["id"], ("scheduled" if res.get("scheduled") else "done") if res["ok"] else "failed",
-                             now, slot.isoformat(timespec="minutes"), meta["title"], res.get("video_id", ""),
+                            (aid, c["id"], ("scheduled" if res.get("scheduled") else "done") if res["ok"]
+                             else "check" if res.get("maybe_posted") else "failed", now, slot.isoformat(timespec="minutes"), meta["title"], res.get("video_id", ""),
                              str(res.get("msg"))[:300]))
                 odb.commit()
             if not res["ok"] and res.get("limit"):
@@ -4761,6 +4767,9 @@ def youtube_auto_plan(a: dict, force: bool = False, limit: int = 0) -> str:
                     odb.execute("DELETE FROM yt_posts WHERE agent=? AND clip_id=? AND status='failed' AND sent_at=?",
                                 (aid, c["id"], now))
                     odb.commit()
+                break
+            if res.get("maybe_posted"):          # ролик уже на канале: вторая загрузка дала бы дубль
+                log(f"{a['name']}: YouTube — ролик [{c['id']}] загружен, но без подтверждения; повторять не буду, проверь его в YouTube Studio")
                 break
             if not res["ok"]:
                 log(f"{a['name']}: YouTube не загрузил ролик [{c['id']}] — {str(res.get('msg'))[:160]} (повторю позже)")
@@ -5092,7 +5101,7 @@ def long_publish(a: dict, bid: str, when: str = "") -> str:
         long_update(aid, bid, status="built", msg=f"⏳ дневной лимит загрузок YouTube — нажми «Опубликовать» после {until:%d.%m %H:%M}")
         return "лимит"
     if not res.get("ok"):
-        long_update(aid, bid, status="built", msg="⚠️ " + str(res.get("msg"))[:200] + " — можно нажать ещё раз")
+        long_update(aid, bid, status="built", msg="⚠️ " + str(res.get("msg"))[:200] + ("" if res.get("maybe_posted") else " — можно нажать ещё раз"))
         bot = CHANNEL_BOTS.get(aid)
         if bot and bot.owner:
             bot.say("⚠️ Длинный ролик не загрузился: " + str(res.get("msg"))[:300], buttons=_long_pub_button(bid)["inline_keyboard"])
@@ -5215,6 +5224,10 @@ def truba_rush(aid: str, chan: int, after_msg: int, want: int, hold_id: int = 0)
         db_write(a, "UPDATE prepared SET caption=?, part=?, kind=?, video_ids=?, score=1000 WHERE id=?",
                  (cap, f"{k_}/{n}" if n > 1 else "", "clip" if n > 1 else "regular", vids, pid))
         out.append(pid)
+    out = [pid for pid in out if rulecheck.cleared(a, pid)]
+    if not out:
+        log(f"{a['name']}: серия из Трубы — ни одна часть не прошла проверку по правилам")
+        return
     log(f"{a['name']}: серия из Трубы готова — {n} част(и), публикую сейчас: Instagram, TikTok, YouTube Shorts")
     try:
         ig_smart_captions(a, limit=len(out), ids=out)
@@ -5314,6 +5327,12 @@ def truba_rush2(aid: str, chan: int, after_msg: int, want: int):
                          ("\n".join(lines), f"{n_}/{want}", first_ids or r["video_ids"], f"rush:{vid_}", pid))
             # Instagram
             st = (db_query(a, "SELECT status FROM prepared WHERE id=?", (pid,)) or [{"status": ""}])[0]["status"]
+            if not rulecheck.cleared(a, pid):
+                if rulecheck.blocked(a, pid):
+                    k += 1                         # нарушает правила — серия идёт дальше без этой части
+                else:
+                    time.sleep(120)
+                continue
             if st != "published":
                 db_write(a, "UPDATE prepared SET status='ready' WHERE id=?", (pid,))
                 mset("publish_now", pid)

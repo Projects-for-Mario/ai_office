@@ -522,6 +522,7 @@ def live_id(text, voice, emotion="neutral", take=0):
 
 
 CALM = ("sad", "tired", "think", "whisper")                # здесь ровный тон и медленный темп — это и есть игра: не подгоняем
+LV_UP = {"happy": 1.5, "surprised": 2.5, "scared": 1.5, "angry": 1.5, "think": -1, "sad": -2, "tired": -3, "whisper": -3}      # насколько голос хотя бы уходит в этом чувстве, полутонов от обычного
 
 
 class Wait(Exception):
@@ -568,9 +569,9 @@ def live_score(f, text, voice, lang):
         except Exception as z:
             print(f"⚠ слух: {str(z)[:100]}", file=sys.stderr)
     if pr:
-        wide, hz = pr.stats(x, sr); base = pr.stats(_pcm(LIVE / f"{voice}.wav"), sr)[1]
+        wide, hz = pr.stats(x, sr); v, _, e = voice.partition("."); base = pr.stats(_pcm(LIVE / f"{v}.wav"), sr)[1]
         if hz and base:
-            off += max(0, abs(12 * np.log2(hz / base)) - 3) * .15 + (0 if voice.split(".")[-1] in CALM else max(0, 1 - wide / 15) * .6)      # из чистых проб берём самую живую: ровный голос проигрывает
+            up = 12 * np.log2(hz / base); n = LV_UP.get(e); k = -1 if n and n < 0 else 1; off += (max(0, k * (n - up), k * (up - n) - 4) if n else max(0, abs(up) - 3)) * .15 + (0 if e in CALM else max(0, 1 - wide / 15) * .6)      # из чистых проб берём самую живую: ровный голос проигрывает
     return off, lost
 
 
